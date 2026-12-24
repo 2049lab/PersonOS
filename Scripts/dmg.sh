@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+bash AppleSync/Tests/run.sh
 out="$PWD/.build/releases"
 mkdir -p "$out"
 work=$(mktemp -d "$out/stage.XXXXXXXX")

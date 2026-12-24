@@ -18,6 +18,8 @@ python3 -IB Tests/checks.py
 
 This checks tracked source files, wheel checksums and design tokens. It runs synthetic connector, WeChat archive, browser and memory tests without an installed app or cloud account. Some fixtures open loopback sockets. The optional Codex CLI installation test is skipped when unavailable.
 
+Pull requests and pushes to main run these checks and parse each Swift source on Linux. The Mac packaging script also runs the Apple sync tests locally. Use **Actions → Checks → Run workflow** for a separate hosted Mac sync test. DMGs are built locally.
+
 For Mac changes, follow the [build instructions](README.md), then run the checks relevant to your change. [iPhone tests](iPhone/README.md) use a clean simulator.
 
 | Area | Command on macOS |
