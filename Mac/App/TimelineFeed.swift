@@ -238,21 +238,10 @@ private struct RecordCard: View {
     @State private var hover = false
     private var e: Event { row.first }
 
-    private var label: String {
-        let kind = e.kind.rawValue
-        if e.kind == .audio { return "录音" }
-        if e.session != nil || e.timeSource == "继续会话" { return e.source + " · " + e.timeSource }
-        let source = e.source + (e.timeSource.hasPrefix("文件") ? " · " + e.timeSource : "")
-        if row.items.count > 1 { return "\(row.items.count) 张图片 · " + source }
-        if e.inGallery { return kind + " · " + source }
-        if e.kind == .journal || e.source == kind { return e.source }
-        return e.source.isEmpty ? kind : kind + " · " + e.source
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             HStack(spacing: POS.posSpace8) {
-                Text(label).lineLimit(1)
+                Text(row.displayLabel).lineLimit(1)
                 if e.kind == .audio, let url = e.url { AudioTrace(file: url, mime: e.capture?.mimeType) }
                 Spacer(minLength: 0)
                 if row.items.count == 1 && e.session == nil {

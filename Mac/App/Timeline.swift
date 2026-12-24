@@ -81,6 +81,22 @@ struct TimelineRow: Identifiable {
     var spansAbove = [Category]()
     var spansBelow = [Category]()
 
+    var displayLabel: String {
+        let kind = first.kind.rawValue
+        if first.kind == .audio { return "录音" }
+        if first.session != nil || first.timeSource == "继续会话" {
+            return first.source + " · " + first.timeSource
+        }
+        if items.count > 1 || first.inGallery {
+            var parts = [items.count > 1 ? "\(items.count) 张图片" : kind]
+            if !first.source.isEmpty, first.source != parts[0] { parts.append(first.source) }
+            if first.timeSource.hasPrefix("文件"), first.timeSource != parts.last { parts.append(first.timeSource) }
+            return parts.joined(separator: " · ")
+        }
+        if first.kind == .journal || first.source == kind { return first.source }
+        return first.source.isEmpty ? kind : kind + " · " + first.source
+    }
+
     // Search shows the same groups without the feed's duration rails.
     static func grouped(_ events: [Event], columns: Int) -> [TimelineRow] {
         var rows = [TimelineRow]()

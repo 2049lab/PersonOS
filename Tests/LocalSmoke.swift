@@ -1193,6 +1193,12 @@ enum LocalSmoke {
             source: "Audio", created: Dates.sql.date(from: "2024-02-29T09:10:25")!.timeIntervalSince1970))
         let sequence = [photo("end", "09:15"), sound, photo("a", "09:10"), photo("b", "09:10"),
                         nested, photo("alone", "09:03"), clip]
+        var image = Event(Capture(id: "file", kind: "file", url: "", title: "Moon", text: "", source: "文件"))
+        image.path = "moon.jpg"
+        image.timeSource = "文件创建"
+        let fileRow = TimelineRow(first: image, items: [image], showsClock: true)
+        try check(image.inGallery && fileRow.displayLabel == "文件 · 文件创建",
+                  "Gallery metadata should identify the file source only once")
         let moments = TimelineRow.rows(sequence, columns: 5)
         try check(moments.flatMap(\.items).map(\.id) == sequence.map(\.id), "Original order changed")
         try check(moments.map(\.items.count) == [1, 1, 2, 1, 1, 1], "Mixed media hid a distinct node")
