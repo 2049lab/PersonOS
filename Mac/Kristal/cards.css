@@ -141,3 +141,4 @@ body:not(.day) .market :is(svg,.key i){filter:invert(1) hue-rotate(180deg) brigh
 .miniGrid th,.miniGrid td{border-color:var(--rule)}
 
 @media print{#sky,header{display:none!important}#sheet, #sheet article{position:static;max-height:none;overflow:visible}}
+.card-figure{display:block;max-width:100%;height:auto;margin:1em auto;border-radius:6px}

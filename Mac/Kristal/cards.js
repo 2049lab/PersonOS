@@ -303,7 +303,7 @@ function reference(c){
 function lesson(c,query,narrow){
  const root=document.createElement('div');
  root.className='prose';
- root.innerHTML=markdown.render(c.content);
+ root.innerHTML=markdown.render(c.content, {figures:c.view?.figures, byId});
  for(const marker of root.querySelectorAll('[data-figure]')){
   const kind=marker.dataset.figure;
   if(!c[kind])continue;

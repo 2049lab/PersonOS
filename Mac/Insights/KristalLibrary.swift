@@ -42,11 +42,16 @@ enum KristalLibrary {
         let id, title, text, memoryID: String
     }
 
+    struct Choice: Decodable, Identifiable, Equatable, Sendable {
+        let id, name: String
+    }
+
     struct Output: Decodable, Sendable {
         let error: String?
         let cardJSON: String?
         let count: Int?
         let hits: [Hit]?
+        let choices: [Choice]?
         let phoneCards: [PhoneCard]?
         let plan: ImportPlan?
         let libraryID, revision, exportJSONL: String?
@@ -203,16 +208,22 @@ final class KnowledgeShelf: ObservableObject {
 }
 
 extension KristalLibrary {
+    static func evidence(_ question: String, in library: Choice?) async throws -> [POEvidence] {
+        let input = Input(action: "knowledge_context", query: String(question.prefix(1024)),
+                          libraryID: library?.id, name: library?.name)
+        let hits = try await read(input).hits ?? []
+        return hits.prefix(2).map {
+            POEvidence(id: "knowledge:" + $0.id, title: $0.title, text: $0.text,
+                       source: library?.name ?? "知识卡片", date: Date())
+        }
+    }
+
     /// Read only when an active question requests a knowledge search.
     static func excerpts(_ question: String) async -> [POEvidence] {
         let manifest = Library.support.appendingPathComponent("Kristal/knowledge.json")
         guard FileManager.default.fileExists(atPath: manifest.path) else { return [] }
         do {
-            let hits = try await read(.init(action: "knowledge_context", query: String(question.prefix(1024)))).hits ?? []
-            return hits.prefix(2).map {
-                POEvidence(id: "knowledge:" + $0.id, title: $0.title, text: $0.text,
-                           source: "知识卡片", date: Date())
-            }
+            return try await evidence(question, in: nil)
         } catch {
             NSLog("Local knowledge retrieval unavailable: %@", error.localizedDescription)
             return []

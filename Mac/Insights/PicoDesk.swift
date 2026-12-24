@@ -9,6 +9,16 @@ final class PicoDesk: ObservableObject {
   @Published var pending: String?
   @Published private(set) var partial = ""
   @Published private(set) var status = ""
+  @Published private(set) var knowledgeChoice: KristalLibrary.Choice?
+
+  func chooseKnowledge(_ choice: KristalLibrary.Choice?) {
+    guard pending == nil, knowledgeChoice != choice else { return }
+    // A model session can retain earlier results even when the new query is scoped.
+    resetSession()
+    knowledgeChoice = choice
+    failure = nil
+  }
+
   private var session = UUID()
   private var settingsRevision: UUID?
   private var unread = false
@@ -108,6 +118,7 @@ final class PicoDesk: ObservableObject {
     let model = pa.active
     let agent = pa.agent
     let profile = pa.profile
+    let library = knowledgeChoice
     if let settingsRevision, settingsRevision != revision { resetSession() }
     settingsRevision = revision
     let epoch = session
@@ -123,7 +134,7 @@ final class PicoDesk: ObservableObject {
       do {
         let external = model != nil ? await m.local.allowsExternalAnalysis() : false
         try Task.checkCancellation()
-        let connectors = (external ? model : nil).map { provider in
+        let connectors = (external && library == nil ? model : nil).map { provider in
           ChatConnectors(cloud: m.cloud, store: m.local) { [weak self] app in
             guard let self, self.token == stamp, revision == pa.revision else { return false }
             let target = provider.providerName + " · " + provider.name
@@ -140,7 +151,7 @@ final class PicoDesk: ObservableObject {
           question, previous: Array(previous), pinned: ids,
           store: m.local, memory: memory, model: model,
           agent: agent, epoch: epoch, connectors: connectors, profile: profile,
-          sessions: { m.sessionPreviews }
+          library: library, sessions: { m.sessionPreviews }
         ) { type, text in
           guard stamp == self.token, revision == pa.revision else { return }
           if type == "delta" { self.partial += text }

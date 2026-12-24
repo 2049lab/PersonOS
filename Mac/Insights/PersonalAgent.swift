@@ -103,6 +103,7 @@ enum PersonalAgent {
     memory: POInsightFile<[MemoryEntry]>, model: PAModel? = nil,
     agent: PicoAgent? = nil, epoch: UUID = UUID(),
     connectors: ChatConnectors? = nil, profile: BotProfile = BotProfile(),
+    library: KristalLibrary.Choice? = nil,
     sessions: (@MainActor () -> [Event])? = nil,
     progress: @escaping @MainActor (String, String) -> Void = { _, _ in }
   ) async throws -> Turn {
@@ -110,10 +111,21 @@ enum PersonalAgent {
       throw LocalFailure("当前没有可用的回答服务。")
     }
     try Task.checkCancellation()
-    let originals = try await store.assistantOriginals(pinned)
+    var originals = try await store.assistantOriginals(pinned)
     guard originals.count == pinned.count else { throw LocalFailure("引用的原件已不可用") }
-    let sources = originals.isEmpty && (agent == nil || agent?.kind == .codex) ? sessions.map {
-      QuestionSources(store: store, memory: memory, sessions: $0)
+    let canQuery = (agent == nil || agent?.kind == .codex) && sessions != nil
+    if let library {
+      guard await store.allowsExternalAnalysis() else { throw LocalFailure("外部资料分析已暂停") }
+      let cards = try await KristalLibrary.evidence(question, in: library)
+      try Task.checkCancellation()
+      guard await store.allowsExternalAnalysis() else { throw LocalFailure("外部资料分析已暂停") }
+      guard !cards.isEmpty || canQuery else {
+        throw LocalFailure("在「\(library.name)」里没找到匹配卡片。请换个主题词或切换知识库。")
+      }
+      originals.append(contentsOf: cards)
+    }
+    let sources = canQuery && (library != nil || originals.isEmpty) ? sessions.map {
+      QuestionSources(store: store, memory: memory, sessions: $0, library: library, initial: originals)
     } : nil
     let excerpts = render(originals, query: question)
     try await store.logModelCall(route.id, excerptCount: originals.count)

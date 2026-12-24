@@ -46,6 +46,30 @@ import SwiftUI
         try check(await shelf.save(nil, name: "入门版", ids: ["x1","x0"]), shelf)
         let second = shelf.library!
         try check(!shelf.cardsJSON!.contains("示例 2"), shelf)
+        let choice = KristalLibrary.Choice(id: second.id, name: second.name)
+        let initial = try await KristalLibrary.evidence("时间序列动量", in: choice)
+        try check(initial.map(\.id) == ["knowledge:x0"], shelf)
+        let queries = QuestionSources(store: .shared, memory: .init(transient: []),
+                                     sessions: { fatalError("Unexpected timeline access") },
+                                     library: choice, initial: initial)
+        for field in [["overview": "profile"], ["date": "2025-01-12"]] {
+            try check(try await queries.search(field).isError, shelf)
+        }
+        let outside = try await queries.search(["query": "波动率"])
+        try check(!outside.isError && !outside.text.contains("示例 2") && queries.references.count == 1, shelf)
+        let inside = try await queries.search(["query": "流动性"])
+        try check(inside.text.contains("[2]") && inside.text.contains("示例 1"), shelf)
+        try check(try await queries.search(["query": "时间序列动量"]).text.contains("[1]"), shelf)
+        try check(await shelf.save(second, name: "进阶版", ids: ["x2"]), shelf)
+        do {
+            _ = try await KristalLibrary.evidence("波动率", in: choice)
+            throw LocalFailure("Stale selection returned initial excerpts")
+        } catch let error as LocalFailure where error.localizedDescription.contains("重新选择") {}
+        do {
+            _ = try await queries.search(["query": "波动率"])
+            throw LocalFailure("Stale selection returned follow-up excerpts")
+        } catch let error as LocalFailure where error.localizedDescription.contains("重新选择") {}
+        try check(queries.references.count == 2, shelf)
         let reopened = KnowledgeShelf()
         await reopened.select(first.id)
         try check(reopened.library?.cardIDs == first.cardIDs, reopened)

@@ -8,18 +8,30 @@ final class QuestionSources {
   private let store: LocalStore
   private let memory: POInsightFile<[MemoryEntry]>
   private let sessions: @MainActor () -> [Event]
+  let library: KristalLibrary.Choice?
   private var calls = 0
   private(set) var usedProfile = false
   private(set) var references: [POReference] = []
   private(set) var memoryIDs: [UUID] = []
 
-  init(store: LocalStore, memory: POInsightFile<[MemoryEntry]>, sessions: @escaping @MainActor () -> [Event]) {
+  init(store: LocalStore, memory: POInsightFile<[MemoryEntry]>, sessions: @escaping @MainActor () -> [Event],
+       library: KristalLibrary.Choice? = nil, initial: [POEvidence] = []) {
     self.store = store
     self.memory = memory
     self.sessions = sessions
+    self.library = library
+    self.references = initial.map(POReference.init)
   }
 
   var definition: [String: Any] {
+    if library != nil {
+      let schema: [String: Any] = [
+        "type": "object", "required": ["query"], "additionalProperties": false,
+        "properties": ["query": ["type": "string", "description": "一个关键词、概念名或别名。"]],
+      ]
+      return ["name": Self.name, "inputSchema": schema,
+              "description": "仅查本人选定的知识库。每轮最多四次，不可查询其他资料。"]
+    }
     let fields: [String: Any] = [
       "overview": [
         "type": "string", "enum": ["profile", "threads", "goals"],
@@ -50,6 +62,14 @@ final class QuestionSources {
     var account: [String: String] = [:]
     var availability = ""
     switch (field, term) {
+    case _ where library != nil:
+      guard let library, field == "query", !term.isEmpty else {
+        return .error("当前只能用非空 query 查询选中的知识库。")
+      }
+      calls += 1
+      guard await store.allowsExternalAnalysis() else { throw LocalFailure("外部资料分析已暂停") }
+      hits = try await KristalLibrary.evidence(term, in: library)
+      guard await store.allowsExternalAnalysis() else { throw LocalFailure("外部资料分析已暂停") }
     case ("date", _):
       guard term.count == 10, let day = Dates.sql.date(from: term + "T12:00:00"), Dates.day(day) == term
       else { return .error("日期应为有效的 YYYY-MM-DD。") }

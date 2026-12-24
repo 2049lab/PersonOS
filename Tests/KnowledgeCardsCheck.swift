@@ -29,6 +29,10 @@ import WebKit
         const target=cards.find(c=>c.id==="macd")||cards.at(-1)
         window.showKnowledge(json,target.id)
         await document.fonts.ready
+        const md=knowledgeMarkdown()
+        const prices=md.render('仅售 $X 你会买吗，还是 $20？')
+        if(prices.includes('katex') || !prices.includes('$20')) throw Error('prices treated as math')
+        if(!md.render('比例 $a/b$').includes('katex')) throw Error('inline formula lost')
         if ($('article h1').textContent!==target.title||$('#list,#catalog,#rail,#guide')) throw Error('initial page')
         if ($('#sky').hidden || !$('#sheet') || $('#sheet').hidden) throw Error('expected an in-place card')
         if ($('#approve,#edit,#panel,#meter,#state,#drafts,#export') || /通过并继续|待审|导出审阅/.test(document.body.innerText)) throw Error('review workflow')
@@ -66,6 +70,10 @@ import WebKit
           if (article.querySelector('.katex-error')) throw Error(c.id+' math '+article.querySelector('.katex-error').title)
           if (c.view && count('article .formula .equation')<c.content.split('$$').length/2-0.5) throw Error(c.id+' missing formula')
           if (article.querySelector('script,iframe,object,embed')) throw Error(c.id+' executable markup')
+          for(const image of article.querySelectorAll('img.card-figure')){
+            await image.decode()
+            if(!image.naturalWidth || !image.naturalHeight) throw Error(c.id+' missing image')
+          }
           if (c.chart&&!article.querySelector('.market svg')) throw Error(c.id+' chart')
           if (c.grid&&!article.querySelector('.market table')) throw Error(c.id+' grid')
           for(const v of [...(c.variants||[]),...(c.implementations||[])]) {

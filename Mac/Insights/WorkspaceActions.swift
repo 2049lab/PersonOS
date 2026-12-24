@@ -34,6 +34,10 @@ struct QuickSurface: View {
             HStack(spacing: 2) {
                 tab("记录", selected: recording) { m.actionPanel = .record }
                 tab("提问", selected: !recording) { m.openActions() }
+                if !recording && m.actionPanel != .closed {
+                    Spacer()
+                    QuestionLibraryMenu(desk: desk).padding(.trailing, 16)
+                }
             }
             .padding(.leading, 10).padding(.top, 10)
             if recording {
@@ -73,5 +77,46 @@ struct QuickSurface: View {
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// A question's knowledge scope is independent of the book open in the reader.
+private struct QuestionLibraryMenu: View {
+    @ObservedObject var desk: PicoDesk
+    @State private var choices: [KristalLibrary.Choice] = []
+    @State private var unavailable = false
+
+    var body: some View {
+        Menu {
+            option(nil)
+            Divider()
+            ForEach(choices) { option($0) }
+            if unavailable { Text("知识库目录暂不可用") }
+        } label: {
+            Label(desk.knowledgeChoice?.name ?? "知识库", systemImage: "books.vertical")
+                .font(.posControl).lineLimit(1)
+                .foregroundStyle(desk.knowledgeChoice == nil ? Color.muted : POS.posTextAccent)
+        }
+        .menuStyle(.borderlessButton).fixedSize().frame(maxWidth: 220, alignment: .trailing)
+        .accessibilityLabel("提问范围，" + (desk.knowledgeChoice?.name ?? "自动"))
+        .help("自动按需查询个人资料。选库后只检索该库，匹配摘录随提问发送给当前模型。")
+        .disabled(desk.pending != nil)
+        .task {
+            do {
+                choices = try await KristalLibrary.read(.init(action: "library_choices")).choices ?? []
+                unavailable = false
+            } catch { unavailable = true }
+        }
+    }
+
+    private func option(_ book: KristalLibrary.Choice?) -> some View {
+        Button { desk.chooseKnowledge(book) } label: {
+            let title = book?.name ?? "自动"
+            if desk.knowledgeChoice?.id == book?.id {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 }

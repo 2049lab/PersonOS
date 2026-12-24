@@ -23,13 +23,13 @@ from knowledge_model import (
 
 
 @contextmanager
-def open_store(directory: Path, count: int) -> Iterator[Kristal]:
+def open_store(directory: Path, count: int, *, members: frozenset[str] | None = None) -> Iterator[Kristal]:
     """Use the same per-instance registry for ingestion and Context queries."""
     with Kristal(app=APP, data_dir=directory, storage="sqlite", pipeline="local",
                  llm_provider="mock", log_level="ERROR") as k:
         pipeline = k.runtime.pipeline
         pipeline.profiles.register(card_profile())
-        pipeline.models.register(KnowledgeMemoryModel(count))
+        pipeline.models.register(KnowledgeMemoryModel(count, members))
         pipeline.models.bind_policy(k.services.ctx.routing)
         yield k
 
@@ -230,11 +230,15 @@ def phone_page(root: Path, query: str, offset: int, limit: int) -> list[Row]:
     return [{key: c[key] for key in ("id", "title", "content", "created")} for c in cards[offset:offset+limit]]
 
 
-def lookup(root: Path, query: str) -> list[Row]:
-    if not query.strip() or not (root / "knowledge.json").exists():
-        return []
+def lookup(root: Path, query: str, *, library_id: str | None = None, library_name: str | None = None) -> list[Row]:
     with locked(root) as saved:
-        with open_store(root / saved["folder"], saved["count"]) as k:
+        members = None
+        if library_id is not None or library_name is not None:
+            from knowledge_libraries import member_ids
+            members = member_ids(root, library_id, library_name)
+        if not query.strip() or not saved:
+            return []
+        with open_store(root / saved["folder"], saved["count"], members=members) as k:
             package = k.context(USER, query=query, memory_types=[TYPE])
             hits = []
             for memory in package["sections"][0]["memories"]:

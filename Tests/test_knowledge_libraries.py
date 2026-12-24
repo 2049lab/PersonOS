@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 import knowledge
 import knowledge_libraries as books
+import bridge
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_knowledge import fixture
 
@@ -74,6 +75,56 @@ class Libraries(unittest.TestCase):
         data = self.call("export_library", libraryID=s["libraryID"], revision=s["revision"])
         self.assertEqual(knowledge.read_source(data["exportJSONL"].encode()), [self.cards[1], self.cards[0]])
         self.assertNotIn("Independent.", data["exportJSONL"])
+
+    def test_scope_before_ranking_and_stale_library(self):
+        rows = [dict(id=f"other{i}", title="路线图", content="Elsewhere") for i in range(9)]
+        rows.append(dict(id="wanted", title="绘制产品路线图", content="Here"))
+        self.write(rows)
+        knowledge.publish(self.root, self.source)
+        book = self.create("Only", ["wanted"])
+        query = dict(action="knowledge_context", query="路线图", libraryID=book["libraryID"], name="Only")
+        hits = bridge.request(self.root, query)["hits"]
+        self.assertEqual([r["id"] for r in hits], ["wanted"])
+        self.assertEqual(bridge.request(self.root, dict(query, query="Elsewhere"))["hits"], [])
+        self.write(rows[:-1])
+        knowledge.publish(self.root, self.source)
+        self.assertEqual(bridge.request(self.root, query)["hits"], [])
+        self.assertEqual(bridge.request(self.root, dict(action="library_choices"))["choices"],
+                         [dict(id=book["libraryID"], name="Only")])
+        self.call("delete_library", libraryID=book["libraryID"], revision=self.call()["revision"])
+        with self.assertRaisesRegex(ValueError, "知识库"):
+            knowledge.lookup(self.root, "路线图", library_id=book["libraryID"], library_name="Only")
+
+    def test_question_rejects_stale_or_incomplete_selection(self):
+        original = self.create("Basics", ["arc"])
+        selected = dict(libraryID=original["libraryID"], name="Basics")
+        query = dict(action="knowledge_context", query="Clock")
+        self.assertEqual(bridge.request(self.root, {**query, **selected})["hits"], [])
+        self.call("save_library", libraryID=original["libraryID"], name="Time", cardIDs=["clock"],
+                  revision=original["revision"])
+        replacement = self.create("Basics", ["distance"])
+        for scope in (selected, dict(libraryID=original["libraryID"]), dict(name="Basics")):
+            with self.subTest(scope=scope), self.assertRaisesRegex(bridge.ReadError, "重新选择"):
+                bridge.request(self.root, {**query, **scope})
+        self.assertEqual(bridge.request(self.root, dict(query, libraryID=replacement["libraryID"],
+                                                       name="Basics"))["hits"], [])
+        current = dict(query, libraryID=original["libraryID"], name="Time")
+        for request in (current, query):
+            self.assertEqual([hit["id"] for hit in bridge.request(self.root, request)["hits"]], ["clock"])
+
+    def test_reading_topics_do_not_change_exports(self):
+        book = self.create("Study", ["arc", "clock"])
+        books.save_topics(self.root, self.cards[1:], {
+            "arc": ("Geometry", ["clock", "arc"]), "clock": ("Physics", ["arc"])})
+        selected = self.call(libraryID=book["libraryID"])
+        self.assertEqual(json.loads(selected["cardJSON"])[0]["view"],
+                         dict(reviewGroup="Geometry", related=["clock"]))
+        self.assertEqual(selected["catalog"][1]["topic"], "Geometry")
+        data = self.call("export_library", libraryID=book["libraryID"], revision=selected["revision"])
+        self.assertEqual(knowledge.read_source(data["exportJSONL"].encode()), self.cards[1:])
+        self.write([dict(self.cards[1], title="A different subject")])
+        knowledge.publish(self.root, self.source)
+        self.assertNotIn("view", json.loads(self.call()["cardJSON"])[0])
 
     def test_two_editors_cannot_overwrite_each_other(self):
         view = self.create("Original", ["clock"])

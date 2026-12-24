@@ -29,15 +29,71 @@ def _load(path: Path) -> list[Row]:
     return rows
 
 
-def _write(path: Path, books: list[Row]) -> None:
+def member_ids(root: Path, library_id: str | None, library_name: str | None) -> frozenset[str]:
+    """Match the panel's selection and read its members under the same knowledge lock."""
+    for book in _load(root / "libraries.json"):
+        if book["id"] == library_id and book["name"] == library_name:
+            return frozenset(book["cardIDs"])
+    raise ValueError("所选知识库已更名或不存在，请重新选择知识库。")
+
+
+def _write(path: Path, data: Row) -> None:
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         tmp = Path(out.name)
         try:
-            out.write(json.dumps(dict(version=1, libraries=books), ensure_ascii=False).encode())
+            out.write(json.dumps(data, ensure_ascii=False).encode())
             out.flush()
             tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def _fingerprint(card: Row) -> str:
+    content = [card["id"], card["title"], card.get("aliases", []), card["content"]]
+    return hashlib.sha256(json.dumps(content, ensure_ascii=False).encode()).hexdigest()
+
+
+def save_topics(root: Path, cards: list[Row], topics: dict[str, tuple[str, list[str]]], *,
+                figures: dict[str, dict[str, str]] | None = None) -> None:
+    """Attach optional reading metadata to a specific revision without changing the original card."""
+    path = root / "card-topics.json"
+    ids = {card["id"] for card in cards}
+    if ids != topics.keys() or len(ids) != len(cards):
+        raise ValueError("主题目录与卡片不一致。")
+    with locked(root):
+        index = json.loads(path.read_bytes()) if path.exists() else {}
+        for card in cards:
+            key = card["id"]
+            group, links = topics[key]
+            if not group.strip() or not set(links) <= ids:
+                raise ValueError("卡片主题或关联不完整。")
+            index[key] = dict(digest=_fingerprint(card), topic=group,
+                              related=list(dict.fromkeys(x for x in links if x != key)))
+            if figures and key in figures:
+                directory = root / "card-figures"
+                directory.mkdir(mode=0o700, exist_ok=True)
+                _write(directory / (index[key]["digest"] + ".json"), figures[key])
+                index[key]["figures"] = True
+        _write(path, index)
+
+
+def _annotate(path: Path, cards: list[Row], selected: list[Row]) -> None:
+    if not path.exists():
+        return
+    index = json.loads(path.read_bytes())
+    valid = {c["id"] for c in cards if c["id"] in index and index[c["id"]]["digest"] == _fingerprint(c)}
+    for card in cards:
+        if card["id"] in valid:
+            item = index[card["id"]]
+            card.setdefault("view", {}).update(reviewGroup=item["topic"],
+                                               related=[i for i in item["related"] if i in valid])
+    # Only trusted, prepackaged figures for the selected, readable card revision.
+    # Never resolve paths in incoming Markdown or send the artwork to chat.
+    for card in selected:
+        if card["id"] in valid and index[card["id"]].get("figures"):
+            file = path.parent / "card-figures" / (_fingerprint(card) + ".json")
+            if file.is_file() and not file.is_symlink():
+                card["view"]["figures"] = json.loads(file.read_bytes())
 
 
 def _revision(saved: Row, books: list[Row], visible: dict[str, Row]) -> str:
@@ -69,6 +125,8 @@ def request(root: Path, data: Row) -> Row:
     path = root / "libraries.json"
     with locked(root) as saved:
         books = _load(path)
+        if action == "library_choices":
+            return dict(choices=[dict(id=b["id"], name=b["name"]) for b in books])
         raw: dict[str, tuple[Row, str]] = {}
         cards = []
         if saved:
@@ -94,12 +152,19 @@ def request(root: Path, data: Row) -> Row:
                 book = _save(books, book, data, visible)
             else:
                 raise ValueError("请选择知识库。")
-            _write(path, books)
+            _write(path, dict(version=1, libraries=books))
         summaries = []
         for b in books:
             ids = [i for i in b["cardIDs"] if i in visible]
             summaries.append(dict(id=b["id"], name=b["name"], cardIDs=ids, missing=len(b["cardIDs"])-len(ids)))
         selected = [visible[i] for i in book["cardIDs"] if i in visible] if book else cards
+        _annotate(root / "card-topics.json", cards, selected)
+        if book:
+            members = set(book["cardIDs"])
+            for card in selected:
+                info = card.get("view", {})
+                if "related" in info:
+                    info["related"] = [key for key in info["related"] if key in members]
         catalog = [dict(id=c["id"], title=c["title"], aliases=c.get("aliases", []),
                         topic=c.get("view", {}).get("reviewGroup") or "其他") for c in cards]
         return dict(libraryID=book["id"] if book else None, libraries=summaries, catalog=catalog,

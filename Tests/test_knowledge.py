@@ -94,6 +94,52 @@ class Cards(unittest.TestCase):
             with self.subTest(keys=list(extra)), self.assertRaises(ValueError):
                 knowledge.read_source(json.dumps(dict(fixture(), **extra)).encode())
 
+    def test_find_short_topics_in_longer_titles_and_questions(self):
+        self.write([
+            dict(id="a", title="写租赁合同之前检查哪些项目", content="A", aliases=["租房合同"]),
+            dict(id="b", title="怎样整理验收清单", content="B"),
+            dict(id="c", title="检查月租", content="C", aliases=["合同"]),
+            dict(id="d", title="快递到站和签收", content="D"),
+            dict(id="0", title="业务范围调整后核查验收清单的版本", content="E"),
+        ])
+        def ids(text):
+            return [x["id"] for x in knowledge.lookup(self.home, text)]
+        self.assertEqual(ids("租赁合同")[0], "a")
+        self.assertCountEqual(ids("我想写一份租赁合同和验收清单")[:2], ["a", "b"])
+        self.assertEqual(ids("到站")[0], "d")
+        self.assertEqual(ids("租房合同")[0], "a")
+        self.assertEqual(ids("验收清单")[0], "b")
+        self.assertEqual(ids("明天的天气"), [])
+
+    def test_unmodified_title_wins_over_abbreviation(self):
+        self.write([dict(id="a", title="测试名称策略", content="A"),
+                    dict(id="b", title="测试名称", content="B")])
+        self.assertEqual(knowledge.lookup(self.home, "测试名称")[0]["id"], "b")
+
+    def test_reranking_keeps_the_title_when_only_another_body_repeats_it(self):
+        self.write([dict(id="a", title="渠道留存分析", content="参见同期留存分析。"),
+                    dict(id="b", title="同期留存分析", content="按注册日期分组。")])
+        self.assertEqual(knowledge.lookup(self.home, "同期留存分析")[0]["id"], "b")
+
+    def test_cooccurring_terms_beat_a_short_title_fragment(self):
+        self.write([dict(id="a", title="核算购物车份额", content="商品详情页。"),
+                    dict(id="b", title="弃购提醒", content="发送返回购物车的链接，已下单则退出。"),
+                    dict(id="c", title="其他案例", content="购物车。\n\n另一节讲下单。")])
+        hits = knowledge.lookup(self.home, "放进购物车但没下单，怎么跟进")
+        self.assertEqual(hits[0]["id"], "b")
+        self.assertNotIn("c", [hit["id"] for hit in hits])
+        self.assertEqual(knowledge.lookup(self.home, "核算购物车份额")[0]["id"], "a")
+        self.assertEqual(knowledge.lookup(self.home, "帮我查一下弃购")[0]["id"], "b")
+
+    def test_general_question_words_do_not_supply_passage_evidence(self):
+        self.write([dict(id="a", title="回复进度", content="客户可能一直不知道由谁处理。")])
+        self.assertEqual(knowledge.lookup(self.home, "客户一直不付款，怎么办"), [])
+
+    def test_body_hit_reaches_short_chat_excerpt(self):
+        self.write([dict(id="long", title="Example", content="口径。"*900 + "\n\n核对交付登记簿。")])
+        hit, = knowledge.lookup(self.home, "交付登记簿")
+        self.assertIn("交付登记簿", hit["text"][:1600])
+
     def test_phone_page(self):
         self.assertEqual(knowledge.phone_page(self.home, "", 0, 5), [])
         first = fixture()

@@ -195,7 +195,7 @@ def request(root: Path, data: Record) -> Record:
     if version("kristal") != "0.1.14rc1":
         raise ReadError("请重新构建 PersonOS 的本地知识库环境。")
     action = data["action"]
-    library_actions = {"library_view", "save_library", "delete_library", "export_library"}
+    library_actions = {"library_view", "save_library", "delete_library", "export_library", "library_choices"}
     if action in library_actions or action in {"cards", "plan_import", "import_cards", "knowledge_context", "phone_cards"}:
         # Python -I excludes the script's directory. Use only the trusted bundle.
         module_dir = str(Path(__file__).resolve().parent)
@@ -205,9 +205,10 @@ def request(root: Path, data: Record) -> Record:
 
         if action == "phone_cards":
             return {"phoneCards": knowledge.phone_page(root, data["query"], data["offset"], data["limit"])}
-        if action == "knowledge_context":
-            return {"hits": knowledge.lookup(root, data["query"])}
         try:
+            if action == "knowledge_context":
+                return {"hits": knowledge.lookup(root, data["query"], library_id=data.get("libraryID"),
+                                                 library_name=data.get("name"))}
             if action in library_actions:
                 import knowledge_libraries
                 return knowledge_libraries.request(root, data)

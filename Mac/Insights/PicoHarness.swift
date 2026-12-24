@@ -120,8 +120,15 @@ enum PicoHarness {
     var guidance = [instructions]
     if let sources, !testConnection {
       tools.append(sources.definition)
+    }
+    if let sources, sources.library != nil, !testConnection {
       guidance.append("""
-        本人在 PersonOS 内提问。涉及个人事实时，按需直接调用 search_personos，无需另行申请权限。与个人无关的问题直接回答。
+        用户已限定一个知识库。先核对本轮摘录。摘录不足、没有摘录或与问题无关时，调用 search_personos，按用户意图提炼专业词或换用同义词，只查询当前库。
+        只为实际使用的卡片标注本轮编号。没有相关证据时，说明在所选库中未找到，不编造出处或借用其他知识库。
+        """)
+    } else if sources != nil, !testConnection {
+      guidance.append("""
+        本人在 PersonOS 内提问。涉及个人事实或明确要求查知识库时，按需直接调用 search_personos，无需另行申请权限。查知识卡用 query 每次检索一个主题。其余通用问题直接回答。
         本人身份、称呼或自述先查 overview=profile。引用账号显示名时明确说出来源应用，不推断实名、职位或称呼偏好。优先采用本人自述。
         了解经历、项目或目标时可先看主线和目标概览，再按具体主题查证。按日期回顾用 date。追问承接本次对话，注意记录时间和后续变化。
         结果稀少、只命中标题或不相关时，换用更合适的资料范围或更短的主题词核对。区分未匹配、资料暂不可用和事实不存在。

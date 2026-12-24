@@ -4,7 +4,21 @@
 function knowledgeMarkdown() {
   const md = window.markdownit({html: false, linkify: false, breaks: true});
   const escape = md.utils.escapeHtml;
-  md.validateLink = url => /^(https?:\/\/|personos-source:\/\/qpp\/|#|attachment:(?:grid|chart)$)/i.test(url);
+  const normalize = md.normalizeLink;
+  md.normalizeLink = url => {
+    const local = url.match(/^(?:[一二三四五六七八九十]+领域)?知识卡\.html#([A-Za-z0-9_-]+)(?:~[^#]*)?$/);
+    return local ? '#' + local[1] : normalize(url);
+  };
+  const imagePath = /^(?:\.\.\/)?[^:?#\\]+\.(?:png|jpg|webp|svg)$/i;
+  md.validateLink = url => /^(https?:\/\/|personos-source:\/\/qpp\/|#|attachment:(?:grid|chart)$)/i.test(url) || imagePath.test(url);
+  const open = md.renderer.rules.link_open;
+  md.renderer.rules.link_open = (tokens, i, opts, env, self) => {
+    const href = tokens[i].attrGet('href') || '';
+    if (imagePath.test(href) || (href.startsWith('#') && env.byId && !env.byId.has(href.slice(1)))) {
+      tokens[i].attrs = tokens[i].attrs.filter(([key]) => key !== 'href');
+    }
+    return open ? open(tokens,i,opts,env,self) : self.renderToken(tokens,i,opts);
+  };
   md.inline.ruler.before('escape', 'math', (state, silent) => {
     const start = state.pos;
     if (state.src[start] !== '$') return false;
@@ -14,7 +28,8 @@ function knowledgeMarkdown() {
     while (end > begin && state.src[end-1] === '\\') end = state.src.indexOf(delimiter, end+1);
     if (end <= begin || end + delimiter.length > state.posMax) return false;
     const body = state.src.slice(begin, end);
-    if (delimiter === '$' && (body.includes('\n') || /^\s|\s$/.test(body))) return false;
+    // A dollar sign before a price starts a new amount, e.g. "$50 to $100".
+    if (delimiter === '$' && (body.includes('\n') || /^\s|\s$/.test(body) || /\d/.test(state.src[end+1]))) return false;
     if (!silent) {
       const token = state.push('math', '', 0);
       token.content = body.trim();
@@ -29,10 +44,16 @@ function knowledgeMarkdown() {
         maxSize:40, maxExpand:1000, strict:'error', output:'htmlAndMathml'});
     return t.block ? '<span class="formula"><span class="display"><span class="equation">'+html+'</span></span></span>' : html;
   };
-  md.renderer.rules.image = (tokens, i) => {
+  md.renderer.rules.image = (tokens, i, opts, env) => {
     const alt = escape(tokens[i].content);
     const url = tokens[i].attrGet('src') || '';
     if (/^attachment:(chart|grid)$/.test(url)) return '<span data-figure="'+url.slice(11)+'">'+alt+'</span>';
+    if (imagePath.test(url) && env.figures) {
+      const source = env.figures[url];
+      if (typeof source === 'string' && /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[a-z0-9+/=]+$/i.test(source)) {
+        return '<img class="card-figure" alt="'+alt+'" src="'+source+'">';
+      }
+    }
     return /^https?:\/\//i.test(url) ? '<a href="'+escape(url)+'">'+alt+'</a>' : alt;
   };
   return md;
