@@ -138,9 +138,21 @@ def group_speakers(turns):
     return names
 
 
+def _paused_inputs(db):
+    """Mirror hiddenOriginals using the immutable channel and id from archive.py."""
+    return {key for (key,) in db.execute("""
+        SELECT key FROM policy WHERE value='off'
+          AND (key IN ('manual','agents','browser','files') OR key GLOB 'local-journal:*')
+    """)}
+
+
 def inputs(support, archive, counts):
     seen = set()
     for name, folder, allowed in libraries(support, archive):
+        paused = set()
+        if name == "PersonOS" and (support / "PersonOS.sqlite3").is_file():
+            with closing(readonly(support / "PersonOS.sqlite3")) as db:
+                paused = _paused_inputs(db)
         for it in original_items(folder):
             if (
                 allowed is not None
@@ -154,6 +166,9 @@ def inputs(support, archive, counts):
                 counts["duplicates"] += 1
                 continue
             seen.add(external)
+            if paused and (meta["channel"] in paused or "local-journal:" + meta["id"] in paused):
+                counts["PersonOS_excluded"] += 1
+                continue
             kind, sub = str(it["kind"]), it["subtype"]
             title = payload.get("title") or ""
             origin = dict(
@@ -244,6 +259,8 @@ def signature(support, archive, media):
                 add(row)
     if (support / "PersonOS.sqlite3").is_file():
         with closing(readonly(support / "PersonOS.sqlite3")) as db:
+            if paused := _paused_inputs(db):
+                add(["paused-inputs", sorted(paused)])
             if db.execute("SELECT 1 FROM policy WHERE key='media' AND value='off'").fetchone():
                 add("media-off")
                 return stamp.hexdigest()

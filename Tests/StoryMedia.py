@@ -8,12 +8,49 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
+from decision_reviews import review
 from stories import project
 from story_index import read
 from story_media import evidence, scan, visible
-from story_sources import signature
+from story_sources import inputs, signature
+
+
+def check_paused_inputs(root, index, stamp):
+    # The policy stamp must still include archive sources when media is off.
+    original = stamp()
+    with closing(sqlite3.connect(index)) as db:
+        db.execute("UPDATE state SET stats=?", (json.dumps({"formal": 1}),))
+        db.commit()
+    assert review(root, index, original, dict(action="reviews"))["status"] == "ready"
+
+    def item(identifier, channel):
+        return dict(
+            item_id=identifier, external_id=identifier, version=1, occurred_at="2025-01-02",
+            metadata=dict(id=identifier, channel=channel), payload=dict(content=[dict(text="Cedar")]),
+            kind="document", subtype="note",
+        )
+
+    rows = [item("n1", "manual"), item("n2", "manual"), item("clip", "browser")]
+    with closing(sqlite3.connect(root / "PersonOS.sqlite3")) as app:
+        app.execute("INSERT INTO policy VALUES('chat','off')")
+        app.commit()
+        assert stamp() == original
+        for key, expected in (("browser", ["n1", "n2"]), ("local-journal:n1", ["n2", "clip"])):
+            app.execute("INSERT INTO policy VALUES(?,'off')", (key,))
+            app.commit()
+            current = stamp()
+            assert read(index, current, dict(action="list")) is None
+            for action in ("reviews", "related"):
+                assert review(root, index, current, dict(action=action)) == {"status": "changed"}
+            with patch("story_sources.original_items", return_value=rows):
+                result = inputs(root, root / "archive", collections.Counter())
+                assert [row["origin"]["original"] for row in result] == expected
+            app.execute("UPDATE policy SET value='on' WHERE key=?", (key,))
+            app.commit()
+            assert stamp() == original
 
 
 def check(root):
@@ -80,6 +117,7 @@ def check(root):
         app.execute("INSERT INTO policy VALUES('media','off')")
         app.commit()
     assert read(path, stamp(), dict(action="list")) is None and rebuild()["total"] == 0
+    check_paused_inputs(root, path, stamp)
 
 
 if __name__ == "__main__":

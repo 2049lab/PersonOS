@@ -11,7 +11,10 @@ struct StoryReply: Decodable, Sendable {
         var kind: String? = nil
     }
     struct Step: Decodable, Sendable {
-        let name, title, body, phase, source, note: String
+        var name: String
+        let title: String
+        var body: String
+        let phase, source, note: String
         let original: String?
         let child, head: String?
         var offset: Int? = nil
@@ -21,7 +24,10 @@ struct StoryReply: Decodable, Sendable {
     let step, stamp: String?
     let stats: [String: Int]?
     let items: [Entry]?
-    let steps: [Step]?
+    var steps: [Step]?
+    var linked: [Entry]? = nil
+    var axis: [ContextSpan]? = nil
+    var density: [ContextDay]? = nil
     let more: Bool?
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
@@ -35,9 +41,12 @@ enum StoryWorker {
         let id: String?
         let offset: Int
         let excluded: [String]?
+        let start, end: Double?
+        let newest: Bool
     }
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
-                     offset: Int = 0, excluded: [String]? = nil) async throws -> StoryReply {
+                     offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
+                     newest: Bool = false) async throws -> StoryReply {
         try await Task.detached(priority: action == "sync" ? .background : .userInitiated) {
             let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
             let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
@@ -55,7 +64,9 @@ enum StoryWorker {
             job.standardError = FileHandle.nullDevice
             job.qualityOfService = action == "sync" ? .utility : .userInitiated
             let data = try JSONEncoder().encode(Request(action: action, mode: mode, query: query,
-                                                        id: id, offset: offset, excluded: excluded))
+                                                        id: id, offset: offset, excluded: excluded,
+                                                        start: interval?.start.timeIntervalSince1970,
+                                                        end: interval?.end.timeIntervalSince1970, newest: newest))
             try job.run()
             let writer = input.fileHandleForWriting
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -78,6 +89,7 @@ final class TimeStories: ObservableObject {
     @Published var reviewLens = 0
     @Published var reviewSelection = ""
     @Published var reviewFindFocus = 0
+    @Published var findFocus = 0
     private var running = false
     private var pending = false
     private var scheduled: Task<Void, Never>?
@@ -131,136 +143,280 @@ final class TimeStories: ObservableObject {
 
 private typealias Palette = POInsightPalette
 
+struct MemorySearchField: View {
+    let title: String
+    @Binding var query: String
+    let findFocus: Int
+    var autofocus = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
+        HStack(spacing: POS.posSpace8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(POS.posTextMuted).accessibilityHidden(true)
+            TextField(title, text: $query)
+                .textFieldStyle(.plain).focused($focused)
+                .onExitCommand {
+                    if query.isEmpty { focused = false } else { query = "" }
+                }
+            if !query.isEmpty {
+                POSIconButton(symbol: "xmark.circle.fill", label: "清除搜索") {
+                    query = ""
+                    focused = true
+                }
+            } else if !focused {
+                Text("⌘F").font(.posMeta).foregroundStyle(POS.posTextMuted).accessibilityHidden(true)
+                    .padding(.trailing, POS.posSpace8)
+            }
+        }
+        .font(.posControl).padding(.leading, POS.posSpace12).padding(.trailing, POS.posSpace4)
+        .frame(height: POS.posSizeInput)
+        .background(POS.posSurfaceSubtle, in: shape)
+        .overlay(shape.strokeBorder(focused ? POS.posLineFocus.opacity(POS.posOpacityFocus) : .clear)
+            .allowsHitTesting(false))
+        .onAppear { if autofocus { focused = true } }
+        .onChange(of: findFocus) { focused = true }
+    }
+}
+
 @MainActor
 struct TimeStoriesView: View {
     @ObservedObject var model: TimeStories
     let open: (String) -> Void
-    @State private var mode = 0
+    let compose: () -> Void
+    let connect: () -> Void
+    let prepare: (MemoryEntry) -> Void
+    var facet: MemoryFacet?
+    var saved: (() -> Void)?
+    var findFocus: Int?
+    var lens = MemoryLens()
+    @State private var choice: String?
     @State private var query = ""
     @State private var rows: [StoryReply.Entry] = []
-    @State private var selected: String?
+    @State private var selections: [String: String] = [:]
     @State private var more = false
-    @State private var loading = false
+    @State private var loading = true
     @State private var issue = false
     @State private var inventory = false
     @State private var page = 0
+    @State private var retry = 0
 
     private var formal: Bool { model.stats["formal"] == 1 }
-    private var sections: [String] {
-        formal ? ["主线","事项","全部原件","目标","人物","视频","按天回顾","跨来源主线","AI 会话"] : ["跨来源","全部主线","全部原件"]
+    // Keep the order aligned with story_atlas.KINDS and the legacy index.
+    private var sections: [(title: String, key: String)] {
+        formal ? [("主线", "thread"), ("事项", "matter"), ("全部原件", "total"), ("目标", "goal"),
+                  ("人物", "person"), ("视频", "video"), ("按天回顾", "day"), ("跨来源主线", "mixed"),
+                  ("AI 会话", "session")] : [("跨来源", "mixed"), ("全部主线", "stories"), ("全部原件", "total")]
     }
-    private var statKey: String {
-        let keys = formal ? ["thread","matter","total","goal","person","video","day","mixed","session"] : ["mixed","stories","total"]
-        return keys.indices.contains(mode) ? keys[mode] : keys[0]
+    private var mode: Int {
+        if formal, let facet { return facet.mode }
+        if let choice, let index = sections.firstIndex(where: { $0.key == choice }) { return index }
+        if !formal, model.stats["mixed", default: 0] == 0, model.stats["stories", default: 0] > 0 { return 1 }
+        return 0
     }
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private func choose(_ value: Int) {
-        guard value != mode else { return }
+        guard value != mode, sections.indices.contains(value) else { return }
+        choice = sections[value].key
         reset()
-        mode = value
     }
 
-    private var active: StoryReply.Entry? { rows.first { $0.id == selected } ?? rows.first }
-    private var request: String { "\(model.stamp ?? "")/\(mode)/\(page)/\(query)" }
+    private var active: StoryReply.Entry? {
+        let selected = selections[sections[mode].key]
+        return rows.first { $0.id == selected } ?? rows.first
+    }
+    private var request: String { "\(lens.key)/\(model.stamp ?? "")/\(mode)/\(page)/\(retry)/\(term)" }
     var body: some View {
+        let id = request
         POSSplitView(showsDirectory: model.stamp != nil) {
             directory
         } detail: {
-            if model.failed || issue {
-                VStack(spacing: 12) {
-                    Text("本机主线暂时无法更新").font(.posSection)
-                    Button("重新整理") { issue = false; page = 0; model.refresh() }.buttonStyle(POSChoice())
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.failed || (issue && rows.isEmpty) {
+                ContentUnavailableView {
+                    Label("暂时无法读取主线", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("重新读取") { reset(); model.refresh(); retry += 1 }.buttonStyle(POSChoice())
+                }
             } else if model.stamp == nil {
-                VStack(spacing: 14) {
+                VStack(spacing: POS.posSpace12) {
                     ProgressView().controlSize(.small)
                     Text("正在本机整理时间线").font(.posSection)
                     Text("整理期间可以继续使用其他页面").font(.posBody).foregroundStyle(Palette.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let entry = active {
                 StoryTimeline(entry: entry, mode: mode, stamp: model.stamp ?? "", open: open,
-                              invalidated: { model.refresh() }).id("\(mode)/\(entry.id)/\(model.stamp ?? "")")
+                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")")
             } else if loading {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text(query.isEmpty ? "还没有这类记录" : "没有匹配的记录")
-                    .foregroundStyle(Palette.muted).frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyState
             }
         }
         .onAppear { model.refresh() }
-        .onChange(of: model.stamp) { _,_ in if !sections.indices.contains(mode) { mode = 0 }; reset() }
-        .onChange(of: query) { _,_ in reset() }
-        .task(id: request) { await load() }
+        .onChange(of: model.stamp) { reset() }
+        .onChange(of: term) { reset() }
+        .onChange(of: lens.key) { reset() }
+        .task(id: id) { await load(id) }
     }
+
+    @ViewBuilder private var emptyState: some View {
+        if !term.isEmpty {
+            ContentUnavailableView {
+                Label("没有匹配的记录", systemImage: "magnifyingglass")
+            } description: {
+                Text("换个关键词，或切换左侧的查看范围。")
+            } actions: {
+                Button("清除搜索") { query = "" }.buttonStyle(POSChoice())
+            }
+        } else if lens.scale != .all {
+            ContentUnavailableView("这段时间没有" + sections[mode].title,
+                                   systemImage: "calendar", description: Text("切换时间范围，或放大到更长的一段。"))
+        } else if mode != 2, model.stats["total", default: 0] > 0 {
+            ContentUnavailableView {
+                Label("暂时没有" + (formal ? sections[mode].title : "这类主线"), systemImage: "point.3.connected.trianglepath.dotted")
+            } description: {
+                Text("可以先浏览时间线里的原件。")
+            } actions: {
+                Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
+            }
+        } else {
+            ContentUnavailableView {
+                Label("还没有可整理的记录", systemImage: "clock")
+            } description: {
+                Text("时间线上的手记、剪藏和对话可以在这里串成主线。")
+            } actions: {
+                Button("写手记", action: compose).buttonStyle(POSChoice(primary: true))
+                Button("连接来源", action: connect).buttonStyle(POSChoice())
+            }
+        }
+    }
+
     private func reset() {
-        page = 0; selected = nil; rows = []; more = false; issue = false
-    }
-    private func load() async {
-        guard let stamp = model.stamp else { return }
+        page = 0
+        rows = []
+        more = false
+        issue = false
         loading = true
-        defer { if !Task.isCancelled { loading = false } }
+    }
+
+    private func load(_ id: String) async {
+        guard id == request, let stamp = model.stamp else { return }
+        loading = true
+        defer { if !Task.isCancelled, id == request { loading = false } }
         do {
-            if !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
-            let reply = try await StoryWorker.call("list", mode: mode, query: query, offset: page*50)
-            guard !Task.isCancelled else { return }
-            guard reply.stamp == stamp else { reset(); model.refresh(); return }
-            rows = (page == 0 ? [] : rows) + (reply.items ?? [])
+            if !term.isEmpty && page == 0 { try await Task.sleep(for: .milliseconds(180)) }
+            guard !Task.isCancelled, id == request else { return }
+            let offset = page * 50
+            let reply = try await StoryWorker.call("list", mode: mode, query: term, offset: offset, interval: lens.interval)
+            guard !Task.isCancelled, id == request else { return }
+            guard reply.status == "ready", reply.stamp == stamp, let items = reply.items else {
+                if reply.status != "failed" {
+                    rows = []
+                    more = false
+                    model.refresh()
+                }
+                issue = true
+                return
+            }
+            rows = Array(rows.prefix(offset)) + items
             more = reply.more ?? false
             issue = false
-        } catch { if !Task.isCancelled { issue = true } }
+        } catch { if !Task.isCancelled, id == request { issue = true } }
+    }
+
+    private var scopeBar: some View {
+        let primary = formal ? [0, 1, 6] : [1, 0, 2]
+        let extra = [2, 5, 7, 8]
+        let other = !primary.contains(mode)
+        return HStack(spacing: POS.posSpace4) {
+            ForEach(primary, id: \.self) { i in
+                Button { choose(i) } label: {
+                    Text(sections[i].title).fixedSize().frame(maxWidth: .infinity)
+                        .frame(height: POS.posSizeButton)
+                        .foregroundStyle(mode == i ? Palette.violet : Palette.muted)
+                        .posSelection(mode == i)
+                }.buttonStyle(.plain).accessibilityAddTraits(mode == i ? .isSelected : [])
+            }
+            if formal {
+                Menu {
+                    ForEach(extra, id: \.self) { i in
+                        Button { choose(i) } label: {
+                            if mode == i { Label(sections[i].title, systemImage: "checkmark") }
+                            else { Text(sections[i].title) }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: POS.posSpace4) {
+                        if other { Text(sections[mode].title) }
+                        Image(systemName: other ? "chevron.down" : "ellipsis.circle")
+                    }
+                    .foregroundStyle(other ? Palette.violet : Palette.muted)
+                    .padding(.horizontal, POS.posSpace4)
+                    .frame(minWidth: POS.posSizeBadge, minHeight: POS.posSizeButton)
+                    .posSelection(other)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(other ? sections[mode].title : "更多查看范围")
+                .help("全部原件、视频、跨来源主线和 AI 会话")
+            }
+        }.font(.posMeta)
     }
 
     private var directory: some View {
-        VStack(alignment: .leading, spacing: POS.posSpace12) {
-            HStack {
-                POSValueMenu(label: "查看", choices: sections,
-                    current: sections.indices.contains(mode) ? sections[mode] : sections[0], select: choose)
-                Spacer()
-                let count = model.stats[statKey] ?? 0
-                Text(count.formatted()).font(.posTime).foregroundStyle(Palette.muted)
+        VStack(alignment: .leading, spacing: POS.posSpace8) {
+            let section = sections[mode]
+            if let saved {
+                MemoryScopePicker(discovered: true) { if !$0 { saved() } }
+            } else {
+                scopeBar
             }
-            if formal {
-                HStack(spacing: POS.posSpace4) {
-                    ForEach([0, 1, 3, 4, 5], id: \.self) { i in
-                        Button { choose(i) } label: {
-                            Text(sections[i]).font(.posMeta).fixedSize().frame(maxWidth: .infinity)
-                                .padding(.vertical, POS.posSpace8)
-                                .foregroundStyle(mode == i ? Palette.violet : Palette.muted)
-                                .posSelection(mode == i, sliding: false)
-                        }.buttonStyle(.plain)
+            MemorySearchField(title: "查找内容或来源", query: $query, findFocus: findFocus ?? model.findFocus)
+            let chosen = active?.id
+            POSDirectoryRows {
+                ForEach(rows) { item in
+                    Button { selections[section.key] = item.id } label: {
+                        VStack(alignment: .leading, spacing: POS.posSpace4) {
+                            Text(verbatim: item.title).font(.posControl.weight(chosen == item.id ? .medium : .regular))
+                                .lineLimit(2).help(item.title)
+                            HStack(spacing: POS.posSpace4) {
+                                Text(verbatim: item.names).lineLimit(1).help(item.names)
+                                Spacer(minLength: 0)
+                                Text(Date(timeIntervalSince1970: item.at), format: .dateTime.year(.twoDigits).month().day())
+                                    .fixedSize()
+                            }.font(.posMeta).foregroundStyle(Palette.muted)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(POS.posSpace12)
+                            .posSelection(chosen == item.id, sliding: true)
+                    }.buttonStyle(POSNavigationButton())
+                        .accessibilityAddTraits(chosen == item.id ? .isSelected : [])
+                }
+                if more {
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else if issue {
+                        Button("重试加载更多") { retry += 1 }.buttonStyle(POSChoice())
+                    } else {
+                        Button("显示更多") { loading = true; page += 1 }.buttonStyle(POSChoice())
                     }
                 }
             }
-            HStack {
-                Image(systemName: "magnifyingglass")
-                TextField("查找内容或来源", text: $query).textFieldStyle(.plain)
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                }
-            }.foregroundStyle(Palette.muted).padding(10).background(Palette.cloud, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
-            POSDirectoryRows {
-                ForEach(rows) { item in
-                    Button { selected = item.id } label: {
-                        VStack(alignment: .leading, spacing: POS.posSpace4) {
-                            Text(verbatim: item.title).font(.posControl).lineLimit(2)
-                            HStack {
-                                Text(item.names).lineLimit(1)
-                                Spacer()
-                                Text(Date(timeIntervalSince1970: item.at), format: .dateTime.year(.twoDigits).month().day())
-                            }.font(.posMeta).foregroundStyle(Palette.muted)
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(POS.posSpace12)
-                            .posSelection(active?.id == item.id, sliding: true)
-                    }.buttonStyle(POSNavigationButton())
-                }
-                if more {
-                    Button("显示更多") { page += 1 }.buttonStyle(POSChoice()).disabled(loading)
-                }
-            }
+            .id("\(mode)/\(term)")
+            Rule()
             Button { inventory.toggle() } label: {
                 HStack {
-                    Text(formal ? "TiMem · \((model.stats["segments"] ?? 0).formatted()) 段记忆" : "自动整理 · \((model.stats["total"] ?? 0).formatted()) 份原件")
+                    if !term.isEmpty && loading {
+                        ProgressView().controlSize(.small)
+                    } else if !issue || !rows.isEmpty {
+                        let count = term.isEmpty && lens.scale == .all ? model.stats[section.key, default: 0] : rows.count
+                        Text("\(count.formatted())\((!term.isEmpty || lens.scale != .all) && more ? "+" : "") 条").font(.posTime)
+                    }
+                    Spacer(minLength: POS.posSpace4)
+                    Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")
                     Image(systemName: "info.circle")
-                }.font(.posMeta).foregroundStyle(Palette.muted)
-            }.popover(isPresented: $inventory) { coverage }
+                }.font(.posMeta).foregroundStyle(Palette.muted).padding(.horizontal, POS.posSpace8)
+                    .frame(minHeight: POS.posSizeBadge).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("查看原件来源与整理范围")
+                .popover(isPresented: $inventory) { coverage }
         }
     }
 
@@ -271,7 +427,7 @@ struct TimeStoriesView: View {
     }
     private var coverage: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
-            Text("本机原件").font(.posSection)
+            Text("本机原件 · \(model.stats["total", default: 0].formatted()) 份").font(.posSection)
             ForEach(sources, id: \.self) { key in
                 let name = String(key.dropFirst("source.".count))
                 HStack {
@@ -281,12 +437,17 @@ struct TimeStoriesView: View {
                 }.font(.posBody)
             }
             Rule()
-            Text("\((model.stats["native"] ?? 0).formatted()) 份有文字内容，可用于关联。")
+            if formal {
+                let matched = model.stats["native", default: 0]
+                Text("完整整理匹配了 \(matched) 份当前原件，另有 \(max(0, model.stats["total", default: 0] - matched)) 份可在全部原件查看。")
+            } else {
+                Text("\((model.stats["native"] ?? 0).formatted()) 份有文字内容，可用于关联。")
+            }
             Text("\((model.stats["linkedSources"] ?? 0).formatted()) 份已出现在主线里。")
             if formal {
                 Text("已整理 \(model.stats["matter"] ?? 0) 件事，\(model.stats["thread"] ?? 0) 条主线。\(model.stats["mixed"] ?? 0) 条有多种活动来源。")
                 Text("视频在本机识别，已整理 \(model.stats["scenes"] ?? 0) 段画面和 \(model.stats["speech"] ?? 0) 段转写。")
-                Text("已授权的文本由 DeepSeek 加工。主线仅反映本次生成时的记录。原件更新或移除后，受影响的记忆会隐藏。")
+                Text("完整索引只反映生成时的记录。刷新会核对来源，新增原件可在洞察里查看，不会自动重写历史主线。")
                     .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("单帧预览和原始资料可在全部原件查看。").foregroundStyle(Palette.muted)
@@ -330,115 +491,295 @@ struct QuestionStoryView: View {
 }
 
 @MainActor
-private struct StoryTimeline: View {
+struct StoryTimeline: View {
     let entry: StoryReply.Entry
     let mode: Int
     let stamp: String
     let open: (String) -> Void
     let invalidated: () -> Void
+    var prepare: ((MemoryEntry) -> Void)?
+    var lens = MemoryLens()
+    var formal = false
+    var showsLinks = true
+    @State private var linked = [StoryReply.Entry]()
+    @State private var newest = false
     @State private var rows: [StoryReply.Step] = []
     @State private var more = false
     @State private var page = 0
-    @State private var loading = false
+    @State private var loading = true
     @State private var failed = false
+    @State private var retry = 0
     @State private var source: StoryReply.Entry?
+    @State private var pendingDraft: MemoryEntry?
     @State private var expanded: Set<Int> = []
     private let phases = ["started":"起点", "continued":"后续", "reference":"参考资料",
                           "pending":"待定", "changed":"变化", "uncertain":"待核实"]
 
+    private var kind: String? {
+        guard mode != 2 else { return nil }
+        if let name = entry.kind {
+            return ["thread", "matter", "goal", "person"].contains(name) ? name : nil
+        }
+        switch mode {
+        case 0, 7: return "thread"
+        case 1: return formal ? "matter" : "thread"
+        case 3: return "goal"
+        case 4: return "person"
+        default: return nil
+        }
+    }
+
+    private var request: String { "\(stamp)/\(entry.id)/\(mode)/\(lens.key)/\(newest)/\(page)/\(retry)" }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: POS.posSpace12) {
-            Text(verbatim: entry.title).font(.posSection).lineLimit(2).textSelection(.enabled)
-            HStack {
-                Text(entry.names).lineLimit(1)
-                if mode != 2 && !entry.id.hasPrefix("matter:") { Text("·  \(entry.amount) 份原件") }
-                Spacer()
+        let id = request
+        Group {
+            if failed {
+                ContentUnavailableView {
+                    Label("资料已变化或暂时不可用", systemImage: "clock.badge.exclamationmark")
+                } actions: {
+                    Button("重新读取") { restart() }.buttonStyle(POSChoice())
+                }
+            } else if rows.isEmpty {
+                if loading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("暂时没有可查看的片段").font(.posBody).foregroundStyle(Palette.muted)
+                }
+            } else {
+                timeline
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(item: $source, onDismiss: finishSheet) { row in
+            sourceSheet(row)
+        }
+        .task(id: id) { await load(id) }
+    }
+
+    private var sourceSummary: (names: String, amount: Int) {
+        // A dated link counts only the shared matters. Its destination shows the
+        // entire period, so wait for the last page before reporting that total.
+        guard entry.amount > 0, !showsLinks, lens.interval != nil, kind == "goal" || kind == "thread" else {
+            return (entry.names, entry.amount)
+        }
+        guard !more else { return ("", 0) }
+        let names = Set(rows.map(\.name)).sorted().joined(separator: " · ")
+        return (names, Set(rows.map(\.source)).count)
+    }
+
+    private var timeline: some View {
+        let sources = sourceSummary
+        return VStack(alignment: .leading, spacing: POS.posSpace12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: entry.title).font(.posSection).lineLimit(2)
+                    .help(entry.title).textSelection(.enabled)
+                Spacer(minLength: POS.posSpace4)
+                if let prepare, let kind {
+                    Menu("整理为记忆") {
+                        ForEach(Perspective.visible, id: \.self) { category in
+                            Button(category.name, systemImage: category.icon) {
+                                prepare(entry.draft(category, kind: kind, steps: rows))
+                            }
+                        }
+                    }.fixedSize().help("选择分类，核对内容后再保存")
+                }
+            }
+            HStack(spacing: POS.posSpace8) {
+                Text(verbatim: sources.names).lineLimit(1).help(sources.names)
+                if mode != 2 && sources.amount > 0 { Text("·  \(sources.amount) 份原件").fixedSize() }
+                Spacer(minLength: POS.posSpace4)
                 if mode == 2, let id = rows.first?.original {
                     Button("打开原件") { open(id) }.buttonStyle(POSChoice())
+                } else if mode != 2 && (rows.count > 1 || more) {
+                    Picker("阅读顺序", selection: Binding(get: { newest }, set: { value in
+                        guard value != newest else { return }
+                        newest = value
+                        restart()
+                    })) {
+                        Text("从头看").tag(false)
+                        Text("看最近").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
             }.font(.posMeta).foregroundStyle(Palette.muted)
-            if mode != 2 && entry.summary == nil {
-                Text("按时间查看相关片段和原始出处").font(.posMeta).foregroundStyle(Palette.muted)
-            }
             Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let first = linked.first { relationships(first) }
                     if let summary = entry.summary, !summary.isEmpty {
                         Text(verbatim: summary).font(.posBody).lineSpacing(5).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(POS.posSpace12).background(Palette.cloud, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
                             .padding(.bottom, POS.posSpace20)
                     }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i,row in
+                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
                         step(i, row)
                     }
-                    if failed { Text("内容已变化，请重新打开。").foregroundStyle(Palette.muted) }
-                    if loading { ProgressView().controlSize(.small) }
-                    if more { Button("继续阅读") { page += 1 }.buttonStyle(POSChoice()).disabled(loading) }
+                    if loading {
+                        ProgressView().controlSize(.small)
+                    } else if more {
+                        Button(mode == 2 ? "继续阅读" : newest ? "查看更早记录" : "查看后续记录") {
+                            loading = true
+                            page += 1
+                        }.buttonStyle(POSChoice())
+                    }
                 }
-            }
-        }
-        .sheet(item: $source) { row in
-            VStack {
-                HStack { Spacer(); Button("完成") { source = nil }.keyboardShortcut(.cancelAction) }
-                StoryTimeline(entry: row, mode: row.id.hasPrefix("matter:") ? 1 : 2, stamp: stamp, open: { source = nil; open($0) },
-                              invalidated: { source = nil; invalidated() })
-            }.padding(24).frame(width: 720, height: 560)
-        }
-        .task(id: page) {
-            loading = true
-            defer { loading = false }
-            do {
-                let res = try await StoryWorker.call("detail", mode: mode, id: entry.id, offset: mode == 2 ? page : page*40)
-                guard !Task.isCancelled else { return }
-                guard res.stamp == stamp else { rows = []; failed = true; invalidated(); return }
-                rows += res.steps ?? []
-                more = res.more ?? false
-            } catch { failed = true }
+            }.id(newest)
         }
     }
+
+    private func relationships(_ first: StoryReply.Entry) -> some View {
+        HStack(spacing: POS.posSpace8) {
+            Text(first.kind == "goal" ? "关联目标" : "关联主线").font(.posMeta).foregroundStyle(Palette.muted)
+                .fixedSize()
+            Button { source = first } label: {
+                Text(verbatim: first.title).lineLimit(1)
+            }.buttonStyle(.plain).foregroundStyle(Palette.violet).help(first.title)
+            if linked.count > 1 {
+                Menu("另 \(linked.count - 1) 条") {
+                    ForEach(linked.dropFirst()) { other in
+                        Button(other.title) { source = other }
+                    }
+                }.fixedSize()
+            }
+        }.font(.posControl).padding(.bottom, POS.posSpace12)
+    }
+
+    private func sourceSheet(_ row: StoryReply.Entry) -> some View {
+        let paired = row.kind == "thread" || row.kind == "goal"
+        let target = row.kind == "goal" ? 3 : row.kind == "thread" ? 0 : row.kind == "matter" ? 1 : 2
+        let nextPrepare: ((MemoryEntry) -> Void)?
+        if prepare == nil { nextPrepare = nil } else { nextPrepare = stageDraft }
+        let detail = StoryTimeline(entry: row, mode: target, stamp: stamp,
+                                   open: { source = nil; open($0) }, invalidated: invalidate,
+                                   prepare: nextPrepare, lens: paired ? lens : MemoryLens(),
+                                   formal: formal, showsLinks: false)
+        return VStack(spacing: POS.posSpace12) {
+            HStack {
+                if paired {
+                    Text(row.kind == "goal" ? "关联目标" : "关联主线")
+                    Text(lens.title)
+                } else {
+                    Text(target == 1 ? "完整事项" : "原件")
+                }
+                Spacer()
+                Button("完成") { source = nil }.keyboardShortcut(.cancelAction)
+            }.font(.posControl).foregroundStyle(Palette.muted)
+            detail
+        }.padding(POS.posSpace24).frame(width: 680, height: 520)
+    }
+
+    // Dismiss the current sheet before the editor is presented by the workspace.
+    private func stageDraft(_ draft: MemoryEntry) {
+        pendingDraft = draft
+        source = nil
+    }
+
+    private func finishSheet() {
+        guard let pendingDraft else { return }
+        self.pendingDraft = nil
+        if !failed { prepare?(pendingDraft) }
+    }
+
+    private func restart() {
+        page = 0
+        more = false
+        rows.removeAll()
+        linked.removeAll()
+        expanded.removeAll()
+        loading = true
+        failed = false
+        retry += 1
+    }
+
+    private func invalidate() {
+        rows.removeAll()
+        linked.removeAll()
+        pendingDraft = nil
+        source = nil
+        failed = true
+        invalidated()
+    }
+
+    private func load(_ id: String) async {
+        guard id == request else { return }
+        loading = true
+        defer { if !Task.isCancelled, id == request { loading = false } }
+        do {
+            let offset = mode == 2 ? page : page * 40
+            let result = try await StoryWorker.call("detail", mode: mode, id: entry.id, offset: offset,
+                                                    interval: mode == 2 ? nil : lens.interval, newest: newest)
+            guard !Task.isCancelled, id == request else { return }
+            guard result.status == "ready", result.stamp == stamp, let steps = result.steps else {
+                invalidate()
+                return
+            }
+            if page == 0 && showsLinks && (kind == "thread" || kind == "goal") {
+                let counterpart = kind == "thread" ? "goal" : "thread"
+                linked = (result.linked ?? []).filter { $0.kind == counterpart && $0.id != entry.id }
+            }
+            rows = Array(rows.prefix(offset)) + steps
+            more = result.more ?? false
+        } catch {
+            if !Task.isCancelled, id == request { invalidate() }
+        }
+    }
+
+    private func endpoint(_ index: Int) -> String? {
+        guard mode != 2, rows.count > 1 || more else { return nil }
+        if index == 0 { return newest ? "最近" : "起点" }
+        if index == rows.count - 1 && !more { return newest ? "起点" : "最近" }
+        return nil
+    }
+
     private func step(_ i: Int, _ row: StoryReply.Step) -> some View {
-        HStack(alignment: .top, spacing: POS.posSpace12) {
+        let edge = endpoint(i)
+        let child = (kind == "thread" || kind == "goal") && row.child != entry.id ? row.child : nil
+        let collapsible = mode != 2 && (row.body.utf8.count > 260 || row.body.filter(\.isNewline).count > 4)
+        return HStack(alignment: .top, spacing: POS.posSpace12) {
             if mode != 2 {
                 VStack(spacing: 0) {
-                    Circle().fill(Palette.violet).frame(width: 8,height: 8).padding(.top, 7)
-                    Rectangle().fill(Palette.line).frame(width: 1)
+                    Circle().fill(edge == nil ? Palette.line : Palette.violet).frame(width: 8, height: 8).padding(.top, 5)
+                    if i < rows.count - 1 || more { Rectangle().fill(Palette.line).frame(width: 1) }
                 }
             }
             VStack(alignment: .leading, spacing: POS.posSpace8) {
                 if mode != 2 || i == 0 {
-                    HStack {
-                        Text(row.child != nil ? "事项" : row.name).foregroundStyle(Palette.violet)
+                    HStack(spacing: POS.posSpace8) {
+                        if let edge {
+                            Text(edge).fontWeight(.medium).foregroundStyle(Palette.violet).fixedSize()
+                        }
                         if row.phase != "video" {
                             Text(Date(timeIntervalSince1970: row.at), format: .dateTime.year().month().day().hour().minute())
+                                .monospacedDigit().lineLimit(1).layoutPriority(1)
                         }
-                        if let label = phases[row.phase] { Text(label) }
-                        Spacer()
-                        if let child = row.child {
+                        Text(child != nil ? "事项" : row.name).lineLimit(1).help(row.name)
+                        if let label = phases[row.phase], label != edge { Text(label).lineLimit(1) }
+                        Spacer(minLength: POS.posSpace4)
+                        if let child, !child.isEmpty {
                             Button("展开事项") {
                                 source = .init(id: child, title: row.head ?? row.title, names: row.note,
-                                               at: row.at, amount: 1, summary: row.body)
-                            }.foregroundStyle(Palette.violet)
+                                               at: row.at, amount: 0, summary: row.body, kind: "matter")
+                            }.buttonStyle(.plain).foregroundStyle(Palette.violet).fixedSize()
                         } else if mode != 2 {
                             Button("查看出处") {
                                 source = .init(id: row.source, title: row.title, names: row.name, at: row.at, amount: 1)
-                            }.foregroundStyle(Palette.violet)
+                            }.buttonStyle(.plain).foregroundStyle(Palette.violet).fixedSize()
                         }
                     }.font(.posMeta).foregroundStyle(Palette.muted)
                     if let head = row.head, !head.isEmpty {
-                        Text(verbatim: head).font(.posControl).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        Text(verbatim: head).font(.posControl.weight(.medium)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
                     if !row.note.isEmpty { Text(verbatim: row.note).font(.posMeta).foregroundStyle(Palette.muted) }
                 }
                 Text(verbatim: row.body.isEmpty ? "仅有时间和原件记录" : row.body)
                     .font(.posBody).lineSpacing(5).textSelection(.enabled)
-                    .lineLimit(mode != 2 && !expanded.contains(i) ? 6 : nil)
+                    .lineLimit(collapsible && !expanded.contains(i) ? 6 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if mode != 2 && (row.body.count > 120 || row.body.split(separator: "\n").count > 4) {
+                if collapsible {
                     Button(expanded.contains(i) ? "收起" : "展开片段") {
                         if !expanded.insert(i).inserted { expanded.remove(i) }
-                    }.font(.posMeta).foregroundStyle(Palette.violet)
+                    }.buttonStyle(.plain).font(.posMeta).foregroundStyle(Palette.violet)
                 }
             }.padding(.bottom, POS.posSpace24)
         }

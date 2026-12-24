@@ -18,12 +18,13 @@ struct TabHitTests {
         if !checkConnectorIcons() { failures += 1 }
         let groups: [([String], CGFloat, String, String)] = [
             (InsightsMemoryView.tabs, InsightsMemoryView.tabWidth(compact: false), SectionID.memory.rawValue, "添加目标"),
-            (["AI 与设备", "授权审计", "访问权限", "访问记录"], 84, SectionID.access.rawValue, "管理连接器"),
-            (Connector.Filter.choices.map(\.title), Connector.Filter.width, SectionID.sources.rawValue, "使用与授权"),
+            (ControlCenterView.accessTabs, ControlCenterView.tabWidth, SectionID.access.rawValue, "查看审计"),
+            (ControlCenterView.auditTabs, ControlCenterView.tabWidth, SectionID.audit.rawValue, "管理授权"),
+            (Connector.Filter.choices.map(\.title), Connector.Filter.width, SectionID.sources.rawValue, "授权"),
         ]
         for panelWidth in [CGFloat(760), 1020] {
             for (labels, regularWidth, title, action) in groups {
-                let width = title == SectionID.memory.rawValue ? InsightsMemoryView.tabWidth(compact: panelWidth < 980) : regularWidth
+                let width = title == SectionID.memory.rawValue ? InsightsMemoryView.tabWidth(compact: panelWidth < 940) : regularWidth
                 let n = CGFloat(labels.count)
                 let gallery = title == SectionID.sources.rawValue
                 let start = gallery ? POS.posSpace32 : (panelWidth - n * width) / 2
@@ -418,11 +419,20 @@ struct TabHitTests {
         }
         guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
-        try await click(w, x: 96, top: railY + step * 2)
-        try await click(w, x: center + 2.5 * 76, top: 54)
-        guard m.page == .memory && m.knowledge.isSelected else { print("Missing knowledge tab"); return false }
-        try await click(w, x: center - 2.5 * 76, top: 54)
-        guard !m.knowledge.isSelected else { print("Memory category did not switch back"); return false }
+        for (row, page) in [(4, SectionID.access), (5, .audit), (2, .memory)] {
+            try await click(w, x: 96, top: railY + step * CGFloat(row))
+            guard m.page == page else { print("Unreachable sidebar row", page); return false }
+        }
+        let tabWidth = InsightsMemoryView.tabWidth(compact: rect.width - POS.posSizeSidebar - 48 < 940)
+        for (index, tab) in MemoryTab.all.enumerated() {
+            let offset = (CGFloat(index) - CGFloat(MemoryTab.all.count - 1) / 2) * tabWidth
+            try await click(w, x: center + offset, top: 54)
+            guard m.page == .memory && m.memoryTab == tab else { print("Unreachable tab", tab); return false }
+        }
+        m.openMemoryInsights()
+        guard m.memoryTab == .insights else { print("Missing insights shortcut"); return false }
+        try await click(w, x: center - 1.5 * tabWidth, top: 54)
+        guard m.memoryTab == .manual(.project) else { print("Memory category did not switch back"); return false }
         if let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
             let folder = URL(fileURLWithPath: directory)

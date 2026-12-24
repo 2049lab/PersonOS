@@ -91,18 +91,171 @@ extension LocalStore {
     }
 }
 
+private struct AuditSearch: View {
+    let prompt: String
+    let all: String
+    let choices: [String]
+    let findFocus: Int
+    @Binding var query: String
+    @Binding var filter: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: POS.posSpace12) {
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).accessibilityHidden(true)
+                TextField(prompt, text: $query).textFieldStyle(.plain).focused($focused)
+                if !query.isEmpty {
+                    POSIconButton(symbol: "xmark.circle.fill", label: "清空搜索") { query = "" }
+                }
+            }
+            .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeTile)
+            .background(Color.soft, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
+            .onChange(of: findFocus) { _, _ in focused = true }
+            let values = [all] + choices
+            POSValueMenu(label: "筛选", choices: values, current: filter.isEmpty ? all : filter) { index in
+                filter = index == 0 ? "" : values[index]
+            }.disabled(choices.isEmpty)
+        }
+        .onChange(of: choices) { _, values in
+            if !values.contains(filter) { filter = "" }
+        }
+    }
+}
+
+private struct AuditEmptyState: View {
+    let title: String
+    let icon: String
+    @Binding var search: String
+    @Binding var filter: String
+
+    var body: some View {
+        let filtered = !filter.isEmpty || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        ContentUnavailableView {
+            Label(filtered ? "没有匹配的记录" : title, systemImage: filtered ? "magnifyingglass" : icon)
+        } actions: {
+            if filtered {
+                Button("清除搜索和筛选") {
+                    search = ""
+                    filter = ""
+                }.buttonStyle(POSChoice())
+            }
+        }.padding(.vertical, POS.posSpace48)
+    }
+}
+
+struct AccessLogView: View {
+    @ObservedObject var access: LocalAccess
+    let revision: Int
+    let findFocus: Int
+    let open: (String) -> Void
+    @State private var rows: [Entry]?
+    @State private var search = ""
+    @State private var filter = ""
+    @State private var failed = false
+
+    private struct Entry: Identifiable {
+        let id: String
+        let channel: String
+        let action: String
+        let date: Date?
+        let original: String?
+
+        init(_ row: DBRow) {
+            id = row["id"]
+            let key = row["channel"]
+            action = row["action"]
+            switch key {
+            case "browser": channel = "浏览器插件"
+            case "media": channel = "本地照片与视频"
+            case "files": channel = "文件与录音"
+            case "manual": channel = "手记"
+            case "agents": channel = "本地 AI 会话"
+            case "chat":
+                if action.hasPrefix("生成洞察") { channel = "洞察" }
+                else { channel = action == "开启" || action == "暂停" ? "外部资料分析" : "本机聊天" }
+            case "access": channel = "跨应用访问"
+            default: channel = LocalAgent.allCases.first { $0.key == key }?.name ?? key
+            }
+            date = Double(row["stamp"]).map(Date.init(timeIntervalSince1970:))
+            original = row["item"].isEmpty || action == "移除" ? nil : row["item"]
+        }
+    }
+
+    var body: some View {
+        let entries = rows ?? []
+        let channels = Set(entries.map(\.channel)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = entries.filter {
+            (filter.isEmpty || $0.channel == filter) &&
+            (term.isEmpty || $0.channel.localizedCaseInsensitiveContains(term) || $0.action.localizedCaseInsensitiveContains(term))
+        }
+        VStack(alignment: .leading, spacing: POS.posSpace16) {
+            AuditSearch(prompt: "搜索来源或操作", all: "全部来源", choices: channels,
+                        findFocus: findFocus, query: $search, filter: $filter)
+            if failed {
+                ContentUnavailableView("无法读取访问记录", systemImage: "exclamationmark.triangle")
+            } else if rows == nil {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if matches.isEmpty {
+                AuditEmptyState(title: "暂无访问记录", icon: "clock", search: $search, filter: $filter)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(matches) { entry in
+                        row(entry)
+                        Rule()
+                    }
+                }.padding(.trailing, POS.posSpace36)
+                Text("显示最近 150 条本机记录中的 \(matches.count) 条。")
+                    .font(.posMeta).foregroundStyle(Color.muted)
+            }
+        }
+        .task(id: [revision, access.revision]) {
+            do {
+                let latest = try await LocalStore.shared.accessLog()
+                guard !Task.isCancelled else { return }
+                rows = latest.map(Entry.init)
+                failed = false
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    private func row(_ entry: Entry) -> some View {
+        HStack(spacing: POS.posSpace16) {
+            VStack(alignment: .leading, spacing: POS.posSpace4) {
+                Text(verbatim: entry.channel).font(.posTitle)
+                Text(verbatim: entry.action).font(.posControl).foregroundStyle(Color.hint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: POS.posSpace8)
+            if let original = entry.original {
+                Button("查看原件") { open(original) }.buttonStyle(POSChoice()).fixedSize()
+            }
+            Text(entry.date?.formatted(date: .abbreviated, time: .standard) ?? "时间未知")
+                .font(.posTime).foregroundStyle(Color.muted).fixedSize()
+        }
+        .padding(.vertical, POS.posSpace12)
+    }
+}
+
 struct AccessHistoryView: View {
     @ObservedObject var access: LocalAccess
     @ObservedObject var cloud: PersonCloud
+    let findFocus: Int
     @State private var events = [LinkedAudit]()
+    @State private var loaded = false
     @State private var search = ""
     @State private var filter = ""
     @State private var selected: String?
     @State private var issue = ""
 
     private var outcomes: [String] {
-        let standard = ["已允许", "已拒绝", "云端领取"]
-        return standard + Set(events.map(\.outcome)).subtracting(standard).sorted()
+        let standard = ["已允许", "自动允许", "已拒绝", "已撤销", "云端领取"]
+        var available = Set(events.map(\.outcome))
+        if !cloud.deliveries.isEmpty { available.insert("云端领取") }
+        return standard.filter(available.contains) + available.subtracting(standard).sorted()
     }
 
     private var filtered: [LinkedAudit] {
@@ -114,29 +267,23 @@ struct AccessHistoryView: View {
                 scope: "云空间", device: "PersonOS 云", outcome: "已领取",
                 created: stamp?.timeIntervalSince1970 ?? 0, titles: item.recordIds.map { cloud.record($0)?.title ?? $0 })
         }
+        let outcome = filter == "云端领取" ? "已领取" : filter
         return (events + hosted).filter { entry in
-            entry.matches(term: term, outcome: filter == "云端领取" ? "已领取" : filter)
+            guard outcome.isEmpty || entry.outcome == outcome else { return false }
+            return entry.matches(term: term, outcome: "") || entry.id.localizedStandardContains(term)
         }.sorted { $0.created > $1.created }
     }
 
     var body: some View {
         let list = filtered
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-                    TextField("搜索申请方、用途、标题或授权编号", text: $search).textFieldStyle(.plain)
-                    if !search.isEmpty { POSIconButton(symbol: "xmark.circle.fill", label: "清空搜索") { search = "" } }
-                }.padding(.horizontal, 12).frame(height: 36).background(Color.soft, in: RoundedRectangle(cornerRadius: 10))
-                let values = ["全部结果"] + outcomes
-                POSValueMenu(label: "筛选", choices: values, current: filter.isEmpty ? values[0] : filter) { index in
-                    filter = index == 0 ? "" : values[index]
-                }
-            }
+            AuditSearch(prompt: "搜索申请方、用途、标题或授权编号", all: "全部结果", choices: outcomes,
+                        findFocus: findFocus, query: $search, filter: $filter)
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
-            if list.isEmpty {
-                ContentUnavailableView(search.isEmpty && filter.isEmpty ? "暂无授权记录" : "没有匹配的记录",
-                                       systemImage: "checkmark.shield").padding(.vertical, 54)
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if list.isEmpty && issue.isEmpty {
+                AuditEmptyState(title: "暂无授权记录", icon: "checkmark.shield", search: $search, filter: $filter)
             }
             LazyVStack(spacing: 0) {
                 ForEach(list) { entry in
@@ -168,14 +315,23 @@ struct AccessHistoryView: View {
                     }
                     Rule()
                 }
+            }.padding(.trailing, POS.posSpace36)
+            if !list.isEmpty {
+                Text("最近 250 条本机决定和 30 条云端领取记录。已验证表示持有本机专用凭据，其他名称由申请方提供。")
+                    .font(.posMeta).foregroundStyle(Color.muted)
             }
-            Text("最近 250 条本机决定和 30 条云端领取记录。已验证表示持有本机专用凭据，其他名称由申请方提供。")
-                .font(.posMeta).foregroundStyle(Color.muted)
-        }.onChange(of: outcomes) { _, values in
-            if !values.contains(filter) { filter = "" }
         }.task(id: access.revision) {
-            do { events = try await LocalStore.shared.auditHistory(); issue = "" }
-            catch { issue = "无法读取授权记录。" }
+            do {
+                let latest = try await LocalStore.shared.auditHistory()
+                guard !Task.isCancelled else { return }
+                events = latest
+                issue = ""
+            } catch {
+                guard !Task.isCancelled else { return }
+                events = []
+                issue = "无法读取本机授权记录。"
+            }
+            loaded = true
         }
     }
 

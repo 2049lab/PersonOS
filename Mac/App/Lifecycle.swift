@@ -206,7 +206,11 @@ private final class QuickPanel: NSPanel {
         if isTest, let start = ProcessInfo.processInfo.environment["PO_SCREEN"],
            let page = SectionID(storedTitle: start) {
             m.page = page
-            m.knowledge.isSelected = start == "知识库"
+            if start == "知识库" {
+                m.memoryTab = .knowledge
+            } else if start == "洞察" {
+                m.memoryTab = .insights
+            }
         }
         if !isTest, pending == nil, !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
             m.setupStage = .welcome
@@ -509,7 +513,7 @@ private final class QuickPanel: NSPanel {
         guard let source = sender.representedObject as? LocalImportSource else { return }
         enter { chooseLocalSource(source, model: $0) }
     }
-    @objc func showInsights() { enter { $0.route(.insights) } }
+    @objc func showInsights() { enter { $0.openMemoryInsights() } }
     @objc func showChat() { enter { $0.openActions() } }
     @objc func toggleActions() {
         if panel?.isVisible == true { hideQuickPanel() } else { showChat() }
@@ -517,13 +521,18 @@ private final class QuickPanel: NSPanel {
     @objc func showTimeline() { enter { $0.route(.timeline) } }
     @objc func search() {
         enter { m in
-            if m.page == .sources && m.setupStage == nil { m.connectorFindFocus += 1 }
-            else if m.page == .memory && m.knowledge.isSelected && m.setupStage == nil { m.knowledge.findFocus += 1 }
-            else if m.page == .insights && m.setupStage == nil { m.timeStories.reviewFindFocus += 1 }
-            else { m.quickFind() }
+            guard m.setupStage == nil else { m.quickFind(); return }
+            switch m.page {
+            case .sources: m.connectorFindFocus += 1
+            case .memory: m.findInMemory()
+            case .audit: m.auditFindFocus += 1
+            default: m.quickFind()
+            }
         }
     }
-    @objc func accessSettings() { enter { $0.route(.access) } }
+    @objc func showSources() { enter { $0.route(.sources) } }
+    @objc func showAccess() { enter { $0.route(.access) } }
+    @objc func showAudit() { enter { $0.route(.audit) } }
     @objc func settings() {
         enter { m in
             m.settingsKey = 0
@@ -535,6 +544,13 @@ private final class QuickPanel: NSPanel {
         let v = NSMenuItem(title: text, action: action, keyEquivalent: key)
         v.target = target ?? self
         return v
+    }
+    private func addNavigation(to menu: NSMenu, shortcuts: Bool) {
+        menu.addItem(menuEntry(SectionID.timeline.rawValue, #selector(showTimeline), shortcuts ? "1" : ""))
+        menu.addItem(menuEntry("记忆中的洞察", #selector(showInsights), shortcuts ? "2" : ""))
+        menu.addItem(menuEntry(SectionID.sources.rawValue, #selector(showSources)))
+        menu.addItem(menuEntry(SectionID.access.rawValue, #selector(showAccess)))
+        menu.addItem(menuEntry(SectionID.audit.rawValue, #selector(showAudit)))
     }
     func buildMenu() {
         let main = NSMenu()
@@ -548,7 +564,6 @@ private final class QuickPanel: NSPanel {
         let app = top("PersonOS")
         app.addItem(
             menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
-        app.addItem(menuEntry("使用与授权…", #selector(accessSettings)))
         app.addItem(menuEntry("设置…", #selector(settings), ","))
         app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
         app.addItem(.separator())
@@ -564,11 +579,12 @@ private final class QuickPanel: NSPanel {
             imports.addItem(item)
         }
         file.addItem(withTitle: "导入", action: nil, keyEquivalent: "").submenu = imports
-        file.addItem(menuEntry("查找原件", #selector(search), "f"))
+        file.addItem(menuEntry("查找", #selector(search), "f"))
         file.addItem(menuEntry("打开或收起提问", #selector(toggleActions), "k"))
         file.addItem(menuEntry("打开提问", #selector(showChat), "j"))
-        file.addItem(menuEntry("时间线", #selector(showTimeline), "1"))
-        file.addItem(menuEntry("洞察", #selector(showInsights), "2"))
+        file.addItem(.separator())
+        addNavigation(to: file, shortcuts: true)
+        file.addItem(.separator())
         file.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         let edit = top("编辑")
         for (s, sel, key) in [
@@ -586,12 +602,11 @@ private final class QuickPanel: NSPanel {
         item.button?.toolTip = "PersonOS"
         let menu = NSMenu()
         menu.addItem(menuEntry("记录", #selector(togglePanel)))
-        menu.addItem(menuEntry("时间线", #selector(showTimeline)))
-        menu.addItem(menuEntry("洞察", #selector(showInsights)))
         menu.addItem(menuEntry("提问", #selector(showChat)))
         menu.addItem(.separator())
+        addNavigation(to: menu, shortcuts: false)
+        menu.addItem(.separator())
         menu.addItem(menuEntry("立即锁定", #selector(lockNow)))
-        menu.addItem(menuEntry("使用与授权…", #selector(accessSettings)))
         menu.addItem(menuEntry("设置…", #selector(settings)))
         menu.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), target: NSApp))
         item.menu = menu

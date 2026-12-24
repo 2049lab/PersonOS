@@ -26,7 +26,7 @@ struct ChatActivity: Identifiable, Sendable {
     if turns.contains(where: { $0.proposal != nil }) { return .approval }
     let linked = turns.filter { $0.kind == .saved }.flatMap { $0.memoryIDs ?? [] }.compactMap { memory[$0] }
     if linked.contains(where: { $0.followUp != nil }) { return .pending }
-    if linked.contains(where: { ["已完成", "已达成"].contains($0.latest.state) }) { return .done }
+    if linked.contains(where: { $0.latest.completedStep != nil || ["已完成", "已达成"].contains($0.latest.state) }) { return .done }
     return linked.isEmpty ? .answered : .saved
   }
 

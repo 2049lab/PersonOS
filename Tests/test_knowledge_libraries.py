@@ -1,9 +1,11 @@
 """Real SDK round trips for local ordered card selections."""
 import json
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
@@ -159,15 +161,21 @@ class Libraries(unittest.TestCase):
 
     def test_add_update_and_reopen(self):
         old = self.create("Basics", ["arc", "distance"])
+        first = {c["id"]: c["collectedAt"] for c in old["catalog"]}
         self.create("Second", ["arc"])
         times = knowledge.phone_page(self.root, "", 0, 10)
         self.write([dict(self.cards[1], content="Revised."), dict(id="sphere", title="Sphere", content="Round.")])
+        os.utime(self.source, (100, 100))
         preview = knowledge.plan_import(self.root, self.source)
         self.assertEqual(preview["added"], 1)
         self.assertEqual(preview["updates"], ["Arc"])
         with self.assertRaises(ValueError):
             knowledge.merge_import(self.root, self.source, "expired")
+        start = time.time()
         knowledge.merge_import(self.root, self.source, preview["token"])
+        current = {c["id"]: c["collectedAt"] for c in self.call()["catalog"]}
+        self.assertGreaterEqual(current.pop("sphere"), start)
+        self.assertEqual(current, first)
         self.assertEqual(len(knowledge.list_cards(self.root)), 4)
         for lib in self.call()["libraries"]:
             data = self.call(libraryID=lib["id"])
@@ -178,6 +186,20 @@ class Libraries(unittest.TestCase):
         self.assertFalse(knowledge.plan_import(self.root, self.source)["updates"])
         with self.assertRaises(ValueError):
             knowledge.merge_import(self.root, self.source, preview["token"])
+
+    def test_undated_cards_stay_undated_after_import(self):
+        manifest = json.loads((self.root / "knowledge.json").read_bytes())
+        (self.root / manifest["folder"] / "collected-at.json").unlink()
+        self.assertTrue(all(c.get("collectedAt") is None for c in self.call()["catalog"]))
+        self.write([dict(self.cards[1], content="Updated."), dict(id="new", title="New", content="Added.")])
+        knowledge.merge_import(self.root, self.source, knowledge.plan_import(self.root, self.source)["token"])
+        selected = self.create("Mixed", ["arc", "new"])
+        dates = {c["id"]: c.get("collectedAt") for c in selected["catalog"]}
+        self.assertIsNotNone(dates.pop("new"))
+        self.assertTrue(all(value is None for value in dates.values()))
+        self.assertNotIn("collectedAt", selected["cardJSON"])
+        exported = self.call("export_library", revision=selected["revision"], libraryID=selected["libraryID"])
+        self.assertNotIn("collectedAt", exported["exportJSONL"])
 
     def test_no_title_guess_and_no_unrelated_removal(self):
         self.write([dict(title="Ambiguous", content="First.")])

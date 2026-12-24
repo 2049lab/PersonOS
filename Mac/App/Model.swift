@@ -7,14 +7,15 @@ enum ActionPanelMode { case closed, record, input, expanded }
 enum SectionID: String, CaseIterable, Identifiable {
     case timeline = "时间线"
     case memory = "记忆"
-    case insights = "洞察"
     case sources = "连接器"
-    case access = "使用与授权"
+    case access = "授权"
+    case audit = "审计"
     case settings = "设置"
     init?(storedTitle: String) {
         switch storedTitle {
         case "采集来源", "智能硬件": self = .sources
-        case "知识库": self = .memory
+        case "知识库", "洞察": self = .memory
+        case "使用与授权": self = .access
         default: self.init(rawValue: storedTitle)
         }
     }
@@ -23,9 +24,9 @@ enum SectionID: String, CaseIterable, Identifiable {
         switch self {
         case .timeline: return "clock"
         case .memory: return "square.2.layers.3d"
-        case .insights: return "point.3.connected.trianglepath.dotted"
         case .sources: return "powerplug"
         case .access: return "checkmark.shield"
+        case .audit: return "doc.text.magnifyingglass"
         case .settings: return "gearshape"
         }
     }
@@ -514,15 +515,19 @@ actor LocalStore {
             """)
         return Set(rows.map { $0["id"] })
     }
-    func status() throws -> (permissions: [String: Bool], audit: [DBRow]) {
-        let a = try archive()
-        var active = [String: Bool]()
-        for key in ["browser", "media", "agents", "files", "chat"] { active[key] = try a.allowed(key) }
-        return (
-            active,
-            try a.db.run("SELECT stamp,channel,action,item FROM audit ORDER BY stamp DESC LIMIT 150")
-        )
+    func sourcePermissions() throws -> [String: Bool] {
+        let keys = ["browser", "media", "agents", "files", "chat"]
+        let placeholders = keys.map { _ in "?" }.joined(separator: ",")
+        let paused = try archive().db.run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
+        var active = Dictionary(uniqueKeysWithValues: keys.map { ($0, true) })
+        for row in paused { active[row["key"]] = false }
+        return active
     }
+
+    func accessLog() throws -> [DBRow] {
+        try archive().db.run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
+    }
+
     func assistantSearch(_ query: String) -> [POEvidence] {
         let hits = evidence(query)
         try? archive().log("chat", "查询 \(hits.count) 条结果", "")
@@ -568,6 +573,9 @@ final class PersonModel: ObservableObject {
     let wechat = HiConnector(.wechat)
     let redoc = HiConnector(.redoc)
     @Published var page: SectionID = .timeline
+    @Published var memoryTab: MemoryTab = .stories
+    @Published var memoryLens = MemoryLens()
+    @Published var memoryFindFocus = 0
     lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
     lazy var answers = POInsightFile<[Discussion]>(transient: [])
     lazy var desk = PicoDesk()
@@ -823,6 +831,7 @@ final class PersonModel: ObservableObject {
     @Published var feedback = ""
     @Published var findFocus = 0
     @Published var connectorFindFocus = 0
+    @Published var auditFindFocus = 0
     @Published var settingsKey = 0
     @Published var revision = 0
     @Published var shortcuts = 0
@@ -923,6 +932,8 @@ final class PersonModel: ObservableObject {
     func open(_ id: String) {
         if id.hasPrefix("knowledge:") {
             knowledge.showCard(String(id.dropFirst("knowledge:".count)))
+            memoryLens = MemoryLens()
+            memoryTab = .knowledge
             route(.memory)
         } else {
             open(id, attachment: false)

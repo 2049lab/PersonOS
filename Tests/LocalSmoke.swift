@@ -26,6 +26,9 @@ enum LocalSmoke {
             try await imageMessages(store)
             try await sessions(store)
             try connectors()
+            try InsightCheck.run()
+            try ChronologyCheck.run()
+            try PersonalContextCheck.run()
             try await hiConnection()
             try await weChatConnection()
             try await cloudConnections()
@@ -223,7 +226,7 @@ enum LocalSmoke {
         try await store.remove(note.id)
         try check(try await store.one(note.id) == nil, "Removed entry is still present")
         try check(
-            try await store.status().audit.contains { $0["channel"] == "chat" && $0["action"] == "暂停" },
+            try await store.accessLog().contains { $0["channel"] == "chat" && $0["action"] == "暂停" },
             "Revocation missing from audit")
         let file = Library.support.appendingPathComponent("fixture.jpg")
         try Data("synthetic".utf8).write(to: file)
@@ -912,16 +915,19 @@ enum LocalSmoke {
                   "The action panel should not be a page")
         let model = PersonModel()
         try check(model.page == .timeline && model.actionPanel == .closed, "Unexpected initial workspace")
-        model.route(.insights)
+        model.openMemoryInsights()
         model.deepLink(URL(string: "personos://chat")!)
-        try check(model.page == .insights && model.actionPanel == .input, "Link replaced the active page")
+        try check(model.page == .memory && model.memoryTab == .insights && model.actionPanel == .input, "Link replaced the active page")
         model.toggleActions()
-        try check(model.page == .insights && model.actionPanel == .closed, "Collapse changed the page")
+        try check(model.page == .memory && model.memoryTab == .insights && model.actionPanel == .closed, "Collapse changed the page")
         model.open("knowledge:example")
-        try check(model.page == .memory && model.knowledge.isSelected && model.knowledge.targetCard == "example",
+        try check(model.page == .memory && model.memoryTab == .knowledge && model.knowledge.targetCard == "example",
                   "Card citations must open the knowledge view in memory")
         try check(SectionID(storedTitle: "知识库") == .memory && SectionID(rawValue: "知识库") == nil &&
-                  InsightsMemoryView.tabs == ["项目","目标","人物","认知","画像","主线","知识"], "Memory and knowledge navigation")
+                  SectionID(storedTitle: "洞察") == .memory && SectionID(rawValue: "洞察") == nil &&
+                  SectionID(storedTitle: "使用与授权") == .access &&
+                  SectionID.allCases == [.timeline, .memory, .sources, .access, .audit, .settings] &&
+                  InsightsMemoryView.tabs == ["主线","洞察","项目","目标","人物","认知","画像","知识"], "Memory and knowledge navigation")
         for original in [Perspective.idea, .change, .cognition, .profile] {
             var item = MemoryEntry(original)
             item.latest.pending = "仅作解释"
@@ -1451,6 +1457,32 @@ enum LocalSmoke {
             try check(PicoHarness.resume(previous, route: .provider(model), epoch: UUID()) == nil, "Revoked session reused")
             print("PASS  Pico host, OpenCode, \(format) and restart")
             try await semanticActivities(store, model: model, epoch: epoch, original: original)
+            let route = PicoRoute.provider(model)
+            let excerpts = [
+                ("眼镜", "INSIGHT-FIXTURE 海边的蓝调时刻"),
+                ("聊天", "LOCAL-INSIGHT-ONLY 未勾选的私人约定"),
+                ("手记", "下次日落后多留十分钟拍海面")
+            ].enumerated().map { index, item in
+                InsightTopic.Sample(id: "LOCAL-INSIGHT-ID-\(index)", source: item.0,
+                    title: "LOCAL-INSIGHT-TITLE", quote: item.1, original: "LOCAL-INSIGHT-ORIGINAL-\(index)",
+                    date: Dates.shift(Date(timeIntervalSince1970: 1_700_000_000), index))
+            }
+            let selected = excerpts.filter { $0.id != excerpts[1].id }
+            if original {
+                try await store.access("chat", enable: false)
+                let denied = (try? await store.authorizeInsight(route, samples: selected)) == nil
+                try await store.access("chat", enable: true)
+                try check(denied, "Paused analysis accepted an insight request")
+            }
+            try await store.authorizeInsight(route, samples: selected)
+            let reading = try await InsightReading.generate(selected, via: route)
+            try check(reading.references.map(\.id) == [excerpts[0].id, excerpts[2].id] &&
+                      reading.observation == "两条记录都与海边的暮色有关。" && reading.model == route.name,
+                      "Insight evidence did not map back to the two selected originals")
+            let receipt = try await store.accessLog().first
+            try check(receipt?["channel"] == "chat" && receipt?["action"] == "生成洞察 · \(route.name) · 2 条摘录" &&
+                      receipt?["item"] == "", "Insight audit must record the selected count without content")
+            print("PASS  \(format) insight generation, two selected excerpts, one withheld and verified citations")
             if original {
                 try await quickRoundTrip(catalog)
                 let dir = Library.support.appendingPathComponent("fixture-course-912")

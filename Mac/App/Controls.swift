@@ -8,30 +8,32 @@ private let controls: [(String, String)] = [
 
 struct ControlCenterView: View {
     static let assistantIndex = 4
+    static let accessTabs = ["AI 与设备", "访问权限"]
+    static let auditTabs = ["授权记录", "访问记录"]
+    static let tabWidth: CGFloat = 88
     @EnvironmentObject private var pa: PASettings
     @ObservedObject var m: PersonModel
     @State private var detailPosition = ScrollPosition(edge: .top)
     @State private var permissions = [String: Bool]()
-    @State private var rows = [DBRow]()
-    @State private var accessTab = 0
+    @State private var selectedTab = 0
     @State private var login = SMAppService.mainApp.status == .enabled
     @AppStorage("poShortcut") private var hot = 0
-    private let channels = [
-        "browser": "浏览器插件", "media": "本地照片与视频", "files": "文件与录音", "manual": "手记", "agents": "本地 AI 会话",
-        "chat": "本机聊天", "access": "跨应用访问",
-    ]
+
     private func refresh() async {
+        guard m.page != .audit else { return }
         do {
-            (permissions, rows) = try await m.local.status()
+            let latest = try await m.local.sourcePermissions()
+            if !Task.isCancelled { permissions = latest }
         } catch {
-            m.error = error.localizedDescription
+            if !Task.isCancelled { m.error = error.localizedDescription }
         }
     }
-    private func enabled(_ name: String) -> Bool { permissions[name] != false }
+
     private func allow(_ key: String, _ value: Bool) {
         Task {
             do {
                 try await m.local.access(key, enable: value)
+                permissions[key] = value
                 if key == "chat" && !value { pa.setExcerpts(false) }
                 if key == "agents" { m.refreshSessions(); await m.agents.resume() }
                 m.reload()
@@ -40,8 +42,8 @@ struct ControlCenterView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if m.page == .access {
-                access
+            if m.page == .access || m.page == .audit {
+                accessAndAudit
             } else if m.page == .sources {
                 ConnectorGallery(m: m, sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc, permissions: $permissions, allow: allow)
             } else {
@@ -82,62 +84,68 @@ struct ControlCenterView: View {
         }
     }
 
-    private var access: some View {
-        VStack(alignment: .leading, spacing: POS.posSpace12) {
-            POSPageHeader(SectionID.access.rawValue) {
-                POSSegments(labels: ["AI 与设备", "授权审计", "访问权限", "访问记录"], selected: accessTab, width: 84) {
-                    accessTab = $0
+    private var accessAndAudit: some View {
+        let audit = m.page == .audit
+        return VStack(alignment: .leading, spacing: POS.posSpace12) {
+            POSPageHeader(m.page.rawValue) {
+                POSSegments(labels: audit ? Self.auditTabs : Self.accessTabs, selected: selectedTab, width: Self.tabWidth) {
+                    selectedTab = $0
                 }
             } actions: {
-                Button("管理连接器") { m.route(.sources) }.buttonStyle(POSChoice())
+                Button(audit ? "管理授权" : "查看审计") { m.route(audit ? .access : .audit) }
+                    .buttonStyle(POSChoice())
             }
             ScrollView {
-                if accessTab == 0 {
+                if audit {
+                    if selectedTab == 0 {
+                        AccessHistoryView(access: m.localAccess, cloud: m.hosted, findFocus: m.auditFindFocus)
+                    } else {
+                        AccessLogView(access: m.localAccess, revision: m.revision, findFocus: m.auditFindFocus, open: m.open)
+                    }
+                } else if selectedTab == 0 {
                     AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
-                } else if accessTab == 1 {
-                    AccessHistoryView(access: m.localAccess, cloud: m.hosted)
-                } else if accessTab == 3 {
-                    if rows.isEmpty { Text("还没有访问记录").padding(.top, 60).foregroundStyle(Color.muted) }
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows.indices, id: \.self) { idx in
-                            let r = rows[idx]
-                            if idx > 0 { Rule() }
-                            POSFormRow(
-                                title: channels[r["channel"]] ?? LocalAgent.allCases.first(where: { $0.key == r["channel"] })?.name ?? r["channel"],
-                                icon: "clock"
-                            ) {
-                                Text(Date(timeIntervalSince1970: Double(r["stamp"]) ?? 0).formatted(
-                                    date: .abbreviated, time: .standard)).font(.posTime).foregroundStyle(Color.muted)
-                                Text(r["action"])
-                                if !r["item"].isEmpty && r["action"] != "移除" {
-                                    Button("查看原件") { m.open(r["item"]) }.buttonStyle(POSChoice())
-                                }
-                            }
-                        }
-                    }
                 } else {
-                    let icons = ["browser": "globe", "chat": "bubble.left", "media": "photo.on.rectangle",
-                                 "files": "folder", "agents": "bubble.left.and.bubble.right"]
-                    POSFormGroup {
-                        ForEach(["browser", "chat", "media", "files", "agents"], id: \.self) { key in
-                            let title = key == "chat" ? "外部资料分析" : channels[key] ?? key
-                            POSFormRow(title: title, icon: icons[key] ?? "lock") {
-                                Toggle(title, isOn: Binding(get: { enabled(key) }, set: { allow(key, $0) }))
-                                    .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                            }.help([
-                                    "browser": "允许保存和回读浏览器剪藏", "chat": "管理云端应用读取和文件夹分析。PersonOS 内的提问和引用照常可用。",
-                                    "media": "允许读取已导入的照片与视频", "agents": "允许本机会话索引、会话导入和已连接 Agent 的同步。暂停后保留已有记录。",
-                                    "files": "允许手动复制所选文件",
-                                ][key] ?? "")
-                        }
-                    }
+                    sourceControls
                 }
-            }.padding(POS.posSpace24).posCanvas()
-                .onReceive(m.localAccess.$revision) { _ in
-                    if accessTab == 3 { Task { await refresh() } }
-                }.task(id: accessTab) {
-                    if accessTab == 3 { await refresh() }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollPosition($detailPosition)
+            .onChange(of: selectedTab) { _, _ in detailPosition.scrollTo(edge: .top) }
+            .onChange(of: m.auditFindFocus) { _, _ in detailPosition.scrollTo(edge: .top) }
+            .padding(POS.posSpace24).posCanvas()
+        }
+    }
+
+    private var sourceControls: some View {
+        POSFormGroup {
+            sourceToggle("browser", "浏览器插件", "globe", "允许浏览器保存和读取剪藏。")
+            sourceToggle("chat", "外部资料分析", "bubble.left", "允许读取云端应用、分析文件夹和查询指定知识库。经你确认后，可将勾选的摘录发给外部模型生成洞察。关闭后仍可在 PersonOS 内提问。")
+            sourceToggle("media", "本地照片与视频", "photo.on.rectangle", "读取已导入这台 Mac 的照片与视频。")
+            sourceToggle("files", "文件与录音", "folder", "将手动选择的文件和录音复制到本机原件库。")
+            sourceToggle("agents", "本地 AI 会话", "bubble.left.and.bubble.right", "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。")
+        }
+    }
+
+    private func sourceToggle(_ key: String, _ title: String, _ icon: String, _ detail: String) -> some View {
+        Toggle(isOn: Binding(get: { permissions[key] == true }, set: { allow(key, $0) })) {
+            HStack(spacing: POS.posSpace12) {
+                Image(systemName: icon).font(.posTitle).foregroundStyle(Color.hint)
+                    .frame(width: POS.posSpace20).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    Text(title).font(.posBody)
+                    Text(detail).font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
                 }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .disabled(permissions[key] == nil)
+        .padding(.vertical, POS.posSpace12)
+    }
+
+    private var accessLinks: some View {
+        Group {
+            POSNavigationRow(title: SectionID.access.rawValue, icon: SectionID.access.icon) { m.route(.access) }
+            POSNavigationRow(title: SectionID.audit.rawValue, icon: SectionID.audit.icon) { m.route(.audit) }
         }
     }
 
@@ -159,8 +167,8 @@ struct ControlCenterView: View {
             POSFormGroup {
                 POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
                 POSNavigationRow(title: "桌面小组件", icon: "rectangle.grid.2x2", value: "隐私选项") { m.settingsKey = 3 }
-                POSNavigationRow(title: "使用与授权", icon: "checkmark.shield") { m.route(.access) }
                 POSNavigationRow(title: SectionID.sources.rawValue, icon: SectionID.sources.icon) { m.route(.sources) }
+                accessLinks
             }
         case 1:
             POSFormGroup {
@@ -173,7 +181,9 @@ struct ControlCenterView: View {
             POSFormGroup {
                 shortcut("立即锁定", "lock", "⌘ L")
                 shortcut("新建手记", "square.and.pencil", "⌘ N")
-                shortcut("查找原件", "magnifyingglass", "⌘ F")
+                shortcut("时间线", "clock", "⌘ 1")
+                shortcut("记忆中的洞察", SectionID.memory.icon, "⌘ 2")
+                shortcut("查找", "magnifyingglass", "⌘ F")
                 shortcut("打开或收起提问", "command", "⌘ K")
                 shortcut("保存记录", "checkmark", "⌘ Return")
                 shortcut("时间线缩放", "plus.magnifyingglass", "⌘ + / −")
@@ -196,7 +206,7 @@ struct ControlCenterView: View {
             }
             sessionIndex
             POSFormGroup {
-                POSNavigationRow(title: "使用与授权", icon: "checkmark.shield") { m.route(.access) }
+                accessLinks
             }
         case 3:
             POSFormGroup {
@@ -223,7 +233,7 @@ struct ControlCenterView: View {
                 POSFormRow(title: "桌面小组件", icon: "rectangle.grid.2x2") {
                     Text("仅显示数量和时段").foregroundStyle(Color.hint)
                 }
-                POSNavigationRow(title: "使用与授权", icon: "checkmark.shield") { m.route(.access) }
+                accessLinks
             }
         case Self.assistantIndex:
             PAConfigurationView(desk: m.desk)

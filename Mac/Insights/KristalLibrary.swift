@@ -19,6 +19,7 @@ enum KristalLibrary {
     struct CardSummary: Decodable, Sendable, Identifiable {
         let id, title, topic: String
         let aliases: [String]
+        var collectedAt: Double? = nil
     }
 
     struct Book: Decodable, Sendable, Identifiable {
@@ -105,9 +106,44 @@ enum KristalLibrary {
     }
 }
 
+/// Reading a time slice never changes the library membership used by editing and export.
+struct KnowledgeCardWindow: Sendable {
+    var ids = Set<String>()
+    var visible = 0
+    var undated = 0
+
+    init(_ interval: DateInterval, catalog: [KristalLibrary.CardSummary], library: KristalLibrary.Book?) {
+        let members = library.map { Set($0.cardIDs) }
+        let start = interval.start.timeIntervalSince1970
+        let end = interval.end.timeIntervalSince1970
+        for card in catalog {
+            let selected = members?.contains(card.id) ?? true
+            guard let date = card.collectedAt, date.isFinite else {
+                if selected { undated += 1 }
+                continue
+            }
+            if start <= date && date < end {
+                ids.insert(card.id)
+                if selected { visible += 1 }
+            }
+        }
+    }
+
+    func filter(_ json: String) throws -> String {
+        guard let cards = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
+            throw LocalFailure("无法读取卡片内容。")
+        }
+        let selected = cards.filter { card in
+            guard let id = card["id"] as? String else { return false }
+            return ids.contains(id)
+        }
+        guard selected.count == visible else { throw LocalFailure("卡片目录有变化，请重新读取。") }
+        return String(decoding: try JSONSerialization.data(withJSONObject: selected), as: UTF8.self)
+    }
+}
+
 @MainActor
 final class KnowledgeShelf: ObservableObject {
-    @Published var isSelected = false
     @Published var findFocus = 0
     @Published var targetCard: String?
     @Published var outline: KnowledgeOutline?
@@ -124,7 +160,6 @@ final class KnowledgeShelf: ObservableObject {
 
     func showCard(_ id: String) {
         targetCard = id
-        isSelected = true
         if let library, !library.cardIDs.contains(id) {
             Task { await select(nil) }
         } else {

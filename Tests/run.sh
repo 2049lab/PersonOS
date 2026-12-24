@@ -73,6 +73,7 @@ if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
 if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
 sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
+if [[ "$entry" == Tests/LocalSmoke.swift ]]; then sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift); fi
 for source in Mac/App/*.swift; do
     if [[ "$source" == Mac/App/Lifecycle.swift ]]; then
         sed 's/^@main //' "$source" > "$run/Lifecycle.swift"

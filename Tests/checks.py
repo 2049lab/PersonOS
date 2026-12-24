@@ -67,6 +67,8 @@ def main() -> None:
         # Keep the optional installed Codex CLI integration out of the portable suite.
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],
                        cwd=ROOT, env={**os.environ, "PATH": os.defpath}, check=True)
+    for reader in ["StoryAtlas", "DecisionReviews"]:
+        subprocess.run([*python, f"Tests/{reader}.py"], cwd=ROOT, check=True)
     cases = ["Chronicle", "MemoryEntities", "Motive", "OrbitCheck", "PicoEvents", "PicoLimits"]
     subprocess.run(["node", "--test", "Browser/tests/core.test.mjs",
                     *(f"Tests/{case}.mjs" for case in cases)], cwd=ROOT, check=True)

@@ -56,7 +56,6 @@ struct POShell: View {
   @ObservedObject var m: PersonModel
   @AppStorage("compactSidebar") private var compact = true
   @Environment(\.accessibilityReduceMotion) private var reduce
-  @State private var hovered: SectionID?
   @State private var hoverBrand = false
   @ObservedObject private var pa: PASettings
   private var desk: PicoDesk { m.desk }
@@ -163,11 +162,10 @@ struct POShell: View {
   @ViewBuilder private var page: some View {
     switch m.page {
     case .timeline: Timeline(m: m)
-    case .insights: DecisionWorkspace(model: m.timeStories, open: m.open)
     case .memory:
       InsightsMemoryView(
         m: m, file: m.memory, search: { await LocalStore.shared.evidence($0) }, open: m.open)
-    case .sources, .settings, .access: ControlCenterView(m: m).id(m.page)
+    case .sources, .access, .audit, .settings: ControlCenterView(m: m).id(m.page)
     }
   }
   private func resizeSidebar() {
@@ -199,24 +197,17 @@ struct POShell: View {
           .contentShape(Rectangle())
         }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
           .onHover { hoverBrand = $0 }
-        nav(.timeline)
-        nav(.memory)
-        nav(.insights)
+        nav(.timeline, help: "时间线  ⌘ 1")
+        nav(.memory, help: "记忆  ⌘ 2 打开洞察")
         nav(.sources)
+        nav(.access)
+        nav(.audit)
       }.railGroup()
       Spacer(minLength: POS.posSpace12)
       VStack(spacing: POS.posSpace8) {
-        Button { m.lockNow?() } label: {
-          HStack(spacing: 10) {
-            Image(systemName: "lock").font(.system(size: POS.posSizeSymbol)).frame(width: 20, height: 20)
-            if !compact { Text("立即锁定").font(.posBody).fixedSize() }
-          }
-          .padding(.horizontal, compact ? 0 : POS.posSpace12)
-          .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-          .frame(height: POS.posSizeTile).foregroundStyle(Color.hint).contentShape(Rectangle())
-        }.help("立即锁定  ⌘ L").accessibilityLabel("立即锁定")
-        nav(.access)
-        nav(.settings)
+        SidebarItem(title: "立即锁定", icon: "lock", compact: compact, selected: false) { m.lockNow?() }
+          .help("立即锁定  ⌘ L")
+        nav(.settings, help: "设置  ⌘ ,")
       }.railGroup()
     }
     .posSelectionTrack(raised: true)
@@ -227,33 +218,41 @@ struct POShell: View {
     }
   }
 
-  private func nav(_ id: SectionID) -> some View {
-    let selected = m.page == id
-    let title = id.rawValue
-    let shape = RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous)
-    return Button {
+  private func nav(_ id: SectionID, help: String? = nil) -> some View {
+    SidebarItem(title: id.rawValue, icon: id.icon, compact: compact, selected: m.page == id) {
       if id == .settings { m.settingsKey = 0 }
       m.route(id)
-    } label: {
+    }.help(help ?? id.rawValue)
+  }
+}
+
+private struct SidebarItem: View {
+  let title: String
+  let icon: String
+  let compact: Bool
+  let selected: Bool
+  let action: () -> Void
+  @State private var hovered = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous)
+    Button(action: action) {
       HStack(spacing: 10) {
-        Image(systemName: id.icon)
+        Image(systemName: icon)
           .font(.system(size: POS.posSizeSymbol, weight: .regular))
-          .frame(width: 20, height: 20)
+          .frame(width: POS.posSpace20, height: POS.posSpace20)
         if !compact { Text(title).font(.posBody).lineLimit(1).fixedSize() }
       }
-      .foregroundStyle(selected || hovered == id ? Color.ink : Color.hint)
+      .foregroundStyle(selected || hovered ? Color.ink : Color.hint)
       .padding(.horizontal, compact ? 0 : POS.posSpace12)
       .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
       .frame(height: POS.posSizeTile)
-      .background(shape.fill(POS.posTextMain.opacity(!selected && hovered == id ? 0.045 : 0)))
+      .background(shape.fill(POS.posTextMain.opacity(!selected && hovered ? 0.045 : 0)))
       .contentShape(shape)
       .posSelectionAnchor(selected)
     }
-    .onHover { over in
-      if over { hovered = id } else if hovered == id { hovered = nil }
-    }
+    .onHover { hovered = $0 }
     .accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
-    .help(id == .insights ? "洞察  ⌘ 2" : id.rawValue)
   }
 }
 

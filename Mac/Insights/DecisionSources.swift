@@ -65,7 +65,7 @@ struct DecisionOriginal: View {
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                if !formatted && !citation.anchor.isEmpty && page == 0 {
+                if !formatted && !citation.anchor.isEmpty && page == 0 && !bodyText.contains(citation.anchor) {
                     ScrollView {
                         Text(verbatim: citation.excerpt).font(.posReading).lineSpacing(4)
                             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)

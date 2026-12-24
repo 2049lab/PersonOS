@@ -1,0 +1,75 @@
+import Foundation
+
+/// Local topic and citation checks. No model, account or archive is involved.
+enum InsightCheck {
+    static func run() throws {
+        func step(_ id: Int, _ source: String, _ body: String, day: Int = 0) -> StoryReply.Step {
+            let start = Date(timeIntervalSince1970: 1_700_000_000)
+            return StoryReply.Step(name: source, title: "（\(id)）", body: body, phase: "",
+                                   source: "source-\(id)", note: "", original: "private-\(id)",
+                                   child: nil, head: nil, at: Dates.shift(start, day).timeIntervalSince1970)
+        }
+
+        let early = step(1, "眼镜", "鲸鱼。海浪翻涌。")
+        let middle = step(2, "聊天", "鲸鱼。不要发出这句话。")
+        let recent = step(3, "网页剪藏", "鲸鱼。等日落再出发。", day: 6)
+        let duplicateID = step(1, "眼镜", "鲸鱼。海面很静。")
+        let duplicateText = step(4, "手记", " \(early.body)\n")
+        guard InsightTopic.discover([early, duplicateID, duplicateText]).isEmpty else {
+            throw LocalFailure("Duplicate originals or repeated text produced a topic")
+        }
+        guard let topic = InsightTopic.discover([recent, middle, early]).first(where: { $0.title == "鲸鱼" }),
+              topic.count == 3, topic.sources.count == 3, topic.days == 2,
+              topic.first.timeIntervalSince1970 == early.at, topic.last.timeIntervalSince1970 == recent.at else {
+            throw LocalFailure("Lost a Chinese topic, its distinct days or its date range")
+        }
+
+        let chat = step(7, "AI 会话", "2026-04-01T15:25:16.100+08:00 user 鲸鱼。能看见吗？\n2026-04-01T15:25:19.900+08:00 assistant 还没出现。")
+        guard let cleaned = InsightTopic.discover([chat, recent]).first?.samples.first,
+              cleaned.quote == "我：鲸鱼。能看见吗？\n助手：还没出现。", cleaned.citation.anchor == "鲸鱼。能看见吗？" else {
+            throw LocalFailure("Speaker labels or the original transcript anchor were lost")
+        }
+        let padding = String(repeating: "。", count: 200)
+        let rows = (0..<9).reversed().map { i in
+            step(i, i == 1 ? "照片" : "手记", "\(padding)Aurora \(i)\(padding)", day: i)
+        }
+        guard let long = InsightTopic.discover(rows).first(where: { $0.id == "aurora" }),
+              long.count == 9, long.samples.count == 6, long.samples.contains(where: { $0.source == "照片" }),
+              long.samples.first?.id == "source-0", long.samples.last?.id == "source-8",
+              long.samples.allSatisfy({ $0.quote.count <= 180 && $0.quote.contains("Aurora") }) else {
+            throw LocalFailure("Topic sampling lost range, source diversity or the quoted keyword")
+        }
+
+        let selected = topic.samples.filter { $0.id != middle.source }
+        let expected = "[1] \(Dates.day(topic.first)) · 眼镜\n\(early.body)\n\n[2] \(Dates.day(topic.last)) · 网页剪藏\n\(recent.body)"
+        guard InsightReading.prompt(selected) == expected else {
+            throw LocalFailure("Prompt must contain only the selected dates, source names and excerpts")
+        }
+        func parse(_ evidence: String) throws -> InsightReading {
+            let json = #"{"observation":"观鲸时间待定","question":"日落前出发吗？","evidence":\#(evidence)}"#
+            return try InsightReading.parse(json, samples: selected, model: "fixture")
+        }
+        for invalid in ["[]", "[1]", "[1,1]", "[0,1]", "[1,3]", "[1,2,3]", #"[1,"2"]"#] {
+            if (try? parse(invalid)) != nil { throw LocalFailure("Accepted invalid citation numbers \(invalid)") }
+        }
+        let reading = try parse("[2,1,2]")
+        guard reading.references.map(\.id) == [early.source, recent.source],
+              reading.references.last?.citation.original == recent.original else {
+            throw LocalFailure("Citation numbers must map back to the selected originals")
+        }
+        for category in Perspective.visible {
+            let draft = topic.draft(category, reading: reading)
+            guard draft.prior.isEmpty, draft.category == category,
+                  draft.latest.name == topic.title, draft.latest.state == "待核对",
+                  draft.latest.summary == reading.observation, draft.latest.interpretation?.contains(reading.question) == true, draft.latest.context.isEmpty,
+                  draft.latest.links.map(\.id) == ["private-1", "private-3"] else {
+                throw LocalFailure("An insight draft must stay editable and include only cited originals")
+            }
+        }
+        let manual = topic.draft(.cognition, reading: nil)
+        guard manual.latest.links.count == 3, manual.latest.summary.isEmpty else {
+            throw LocalFailure("An unreviewed topic should link its sources without inventing a finding")
+        }
+        print("PASS  Local insight topics, bounded excerpts, selection and citation mapping")
+    }
+}

@@ -614,7 +614,7 @@ import SwiftUI
         try verify(!access.phone.paired)
         do { _ = try await second.list(); throw LocalFailure("Revoked phone read") } catch is LinkFailure {}
         let cloud = PersonCloud()
-        try await capture(AccessHistoryView(access: access, cloud: cloud).padding(20)
+        try await capture(AccessHistoryView(access: access, cloud: cloud, findFocus: 0).padding(20)
             .frame(width: 840, height: 816).background(.white), "history")
         try await capture(AccessSettings(access: access, cloud: cloud, apple: PersonAppleSync()).padding(20)
             .frame(width: 840, height: 630).background(.white), "settings")

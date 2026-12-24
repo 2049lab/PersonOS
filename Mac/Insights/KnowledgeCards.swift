@@ -5,91 +5,193 @@ import WebKit
 
 struct KnowledgeCardActions: View {
     @ObservedObject var shelf: KnowledgeShelf
-    @State private var pending: Pending?
-    struct Pending: Identifiable {
-        let id = UUID()
-        let url: URL
-        let plan: KristalLibrary.ImportPlan
-    }
+    @State private var pending: KnowledgeImport?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: POS.posSpace8) {
             if shelf.cardsLoading {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
             } else {
                 POSIconButton(symbol: "arrow.clockwise", label: "重新读取知识卡片") {
                     Task { await shelf.loadCards() }
                 }
-                POSIconButton(symbol: "square.and.arrow.down", label: "导入知识卡片") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [UTType(filenameExtension: "jsonl") ?? .data]
-                    panel.message = "选择知识卡片 JSONL 文件。导入前会校验卡片和来源。"
-                    guard panel.runModal() == .OK, let url = panel.url else { return }
-                    Task {
-                        if let plan = await shelf.preview(url) { pending = Pending(url: url, plan: plan) }
-                    }
+            }
+            POSIconButton(symbol: "square.and.arrow.down", label: "导入知识卡片") {
+                KnowledgeImport.choose(shelf) { pending = $0 }
+            }.disabled(shelf.cardsLoading)
+        }
+        .sheet(item: $pending) { KnowledgeImportConfirmation(shelf: shelf, input: $0) }
+    }
+}
+
+private struct KnowledgeImport: Identifiable {
+    let id = UUID()
+    let url: URL
+    let plan: KristalLibrary.ImportPlan
+
+    @MainActor static func choose(_ shelf: KnowledgeShelf, present: @escaping (KnowledgeImport) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "jsonl") ?? .data]
+        panel.message = "选择知识卡片 JSONL 文件。导入前会校验卡片和来源。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            if let plan = await shelf.preview(url) { present(KnowledgeImport(url: url, plan: plan)) }
+        }
+    }
+}
+
+private struct KnowledgeImportConfirmation: View {
+    let shelf: KnowledgeShelf
+    let input: KnowledgeImport
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let changes = input.plan.updates
+        let empty = changes.isEmpty && input.plan.added == 0
+        VStack(alignment: .leading, spacing: POS.posSpace16) {
+            Text(empty ? "卡片已是最新" : "导入知识卡片").font(.posSection)
+            Text(verbatim: input.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                .help(input.url.lastPathComponent).foregroundStyle(POS.posTextMuted)
+            Text("新增 \(input.plan.added) 张，更新 \(changes.count) 张。其他卡片保留。")
+            if !changes.isEmpty {
+                Text("以下卡片的正文和原件会更新，引用它们的知识库将显示新版。").foregroundStyle(.secondary)
+                List(changes.indices, id: \.self) { Text(verbatim: changes[$0]) }.frame(height: 165)
+            }
+            HStack {
+                Spacer()
+                Button(empty ? "完成" : "取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                if !empty {
+                    Button("确认导入") {
+                        dismiss()
+                        Task { await shelf.add(input.url, plan: input.plan) }
+                    }.buttonStyle(POSChoice(primary: true))
                 }
             }
-        }
-        .sheet(item: $pending) { input in
-            let changes = input.plan.updates
-            let empty = changes.isEmpty && input.plan.added == 0
-            VStack(alignment: .leading, spacing: 14) {
-                Text(empty ? "卡片已是最新" : "导入知识卡片").font(.posSection)
-                Text(input.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                Text("新增 \(input.plan.added) 张，更新 \(changes.count) 张。其他卡片保留。")
-                if !changes.isEmpty {
-                    Text("以下卡片的正文和原件会更新，引用它们的知识库将显示新版。").foregroundStyle(.secondary)
-                    List(changes.indices, id: \.self) { Text(changes[$0]) }.frame(height: 165)
-                }
-                HStack {
-                    Spacer()
-                    Button(empty ? "完成" : "取消") { pending = nil }.keyboardShortcut(.cancelAction)
-                    if !empty {
-                        Button("确认导入") {
-                            pending = nil
-                            Task { await shelf.add(input.url, plan: input.plan) }
-                        }.buttonStyle(POSChoice(primary: true))
-                    }
-                }
-            }.padding(22).frame(width: 460)
-        }
+        }.padding(POS.posSpace24).frame(width: 460)
     }
 }
 
 struct KnowledgeCardCollection: View {
     @ObservedObject var shelf: KnowledgeShelf
+    var lens = MemoryLens()
+    @State private var pending: KnowledgeImport?
+    @State private var browsing = false
+    @State private var readerFindFocus = 0
 
     var body: some View {
-        VStack(spacing: 8) {
+        let window = lens.interval.map { KnowledgeCardWindow($0, catalog: shelf.catalog, library: shelf.library) }
+        VStack(spacing: POS.posSpace8) {
             if let outline = shelf.outline {
+                if window != nil {
+                    Text("编辑完整知识库，包含所选时间以外的卡片。").font(.posMeta).foregroundStyle(POS.posTextMuted)
+                }
                 KnowledgeLibraryEditor(shelf: shelf, original: outline.original, draft: outline)
                     .id(outline.id).posCanvas()
             } else {
-              if !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
-                  KnowledgeLibraryBar(shelf: shelf)
-              }
-              if let error = shelf.cardsError {
-                  Text(error).font(.posControl).foregroundStyle(POS.posTextDanger)
-              }
-              Group {
-                if let data = shelf.cardsJSON {
-                    CardWebReader(json: data, initialID: shelf.targetCard ?? "", findFocus: shelf.findFocus)
-                        .id(shelf.cardsRevision)
-                } else if shelf.cardsLoading {
-                    ProgressView("正在读取知识卡片")
-                } else if shelf.library != nil {
-                    ContentUnavailableView("当前知识库暂无可读卡片", systemImage: "books.vertical",
-                        description: Text("可切换到全部卡片，或编辑知识库。"))
-                } else {
-                    ContentUnavailableView("还没有知识卡片", systemImage: "rectangle.stack",
-                        description: Text("从右上角导入知识卡片 JSONL 文件。"))
+                if !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
+                    KnowledgeLibraryBar(shelf: shelf, window: window) { browsing = $0 }
+                    if let window, window.visible > 0 {
+                        Text(window.undated == 0 ? "按首次收录时间显示" :
+                            "按首次收录时间显示，另有 \(window.undated) 张收录时间未知，可在「全部」中查看。")
+                            .font(.posMeta).foregroundStyle(POS.posTextMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, POS.posSpace8)
+                    }
                 }
-              }.frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
+                if let error = shelf.cardsError, shelf.cardsJSON != nil {
+                    HStack(spacing: POS.posSpace12) {
+                        Text(error).foregroundStyle(POS.posTextDanger).textSelection(.enabled)
+                        Spacer()
+                        reload
+                    }.font(.posControl).padding(.horizontal, POS.posSpace8)
+                }
+                reader(window).frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
             }
         }
-        .task { if shelf.cardsJSON == nil { await shelf.loadCards() } }
+        .sheet(item: $pending) { KnowledgeImportConfirmation(shelf: shelf, input: $0) }
+        .task { if shelf.cardsJSON == nil && shelf.outline == nil { await shelf.loadCards() } }
+        .onChange(of: shelf.findFocus) {
+            if shelf.outline == nil && !browsing { readerFindFocus += 1 }
+        }
         .onDisappear { shelf.targetCard = nil }
+    }
+
+    private var reload: some View {
+        Button("重新读取") { Task { await shelf.loadCards() } }.buttonStyle(POSChoice()).disabled(shelf.cardsLoading)
+    }
+
+    @ViewBuilder private func reader(_ window: KnowledgeCardWindow?) -> some View {
+        if let data = shelf.cardsJSON {
+            if let window, window.visible == 0 {
+                ContentUnavailableView {
+                    Label("这段时间没有收录的卡片", systemImage: "calendar")
+                } description: {
+                    Text(window.undated > 0 ? "\(window.undated) 张卡片缺少收录时间，请切换到「全部」查看。" :
+                        "请选择其他日期或切换到「全部」。")
+                }
+            } else if let window, window.visible < (shelf.library?.cardIDs.count ?? shelf.catalog.count) {
+                FilteredCardReader(json: data, window: window, initialID: shelf.targetCard ?? "", findFocus: readerFindFocus)
+                    .id(shelf.cardsRevision).id(lens.key)
+            } else {
+                CardWebReader(json: data, initialID: shelf.targetCard ?? "", findFocus: readerFindFocus)
+                    .id(shelf.cardsRevision)
+            }
+        } else if shelf.cardsLoading {
+            ProgressView("正在读取知识卡片").controlSize(.small)
+        } else if let error = shelf.cardsError {
+            ContentUnavailableView {
+                Label("暂时无法读取知识卡片", systemImage: "exclamationmark.circle")
+            } description: {
+                Text(error).textSelection(.enabled)
+            } actions: { reload }
+        } else if let book = shelf.library {
+            ContentUnavailableView {
+                Label("当前知识库暂无可读卡片", systemImage: "books.vertical")
+            } description: {
+                Text("已保留原有引用。可以浏览其他卡片，或为这个知识库添加卡片。")
+            } actions: {
+                Button("查看全部卡片") { Task { await shelf.select(nil) } }.buttonStyle(POSChoice())
+                if !shelf.catalog.isEmpty {
+                    Button("编辑知识库") { shelf.outline = KnowledgeOutline(shelf: shelf, original: book) }
+                        .buttonStyle(POSChoice(primary: true))
+                }
+            }
+        } else {
+            VStack(spacing: POS.posSpace12) {
+                POInsightSymbol(icon: "rectangle.stack", fill: POS.posEventNote, side: 48)
+                Text("还没有知识卡片").font(.posSection)
+                Text("导入 JSONL 文件后，可以按主题阅读卡片，或将卡片整理成知识库。")
+                    .font(.posBody).foregroundStyle(POS.posTextMuted)
+                    .multilineTextAlignment(.center).frame(maxWidth: 310)
+                Button("导入知识卡片") { KnowledgeImport.choose(shelf) { pending = $0 } }
+                    .buttonStyle(POSChoice(primary: true)).padding(.top, POS.posSpace4)
+            }.padding(POS.posSpace24)
+        }
+    }
+}
+
+private struct FilteredCardReader: View {
+    let json: String
+    let window: KnowledgeCardWindow
+    let initialID: String
+    let findFocus: Int
+    @State private var filtered: String?
+    @State private var failed = false
+
+    var body: some View {
+        if let filtered {
+            CardWebReader(json: filtered, initialID: window.ids.contains(initialID) ? initialID : "", findFocus: findFocus)
+        } else if failed {
+            ContentUnavailableView("卡片筛选失败，请重新读取", systemImage: "exclamationmark.triangle")
+        } else {
+            ProgressView("正在筛选知识卡片").controlSize(.small).task {
+                do {
+                    let result = try await Task.detached(priority: .userInitiated) { [window, json] in
+                        try window.filter(json)
+                    }.value
+                    if !Task.isCancelled { filtered = result }
+                } catch { if !Task.isCancelled { failed = true } }
+            }
+        }
     }
 }
 
@@ -121,8 +223,7 @@ struct CardWebReader: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         guard context.coordinator.findFocus != findFocus else { return }
         context.coordinator.findFocus = findFocus
-        view.window?.makeFirstResponder(view)
-        view.evaluateJavaScript("window.findKnowledge?.()")
+        context.coordinator.find(in: view)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
@@ -130,6 +231,15 @@ struct CardWebReader: NSViewRepresentable {
 
         var appearance: NSKeyValueObservation?
         var findFocus: Int
+        private var ready = false
+        private var pendingFind = false
+
+        @MainActor func find(in view: WKWebView) {
+            guard ready else { pendingFind = true; return }
+            pendingFind = false
+            view.window?.makeFirstResponder(view)
+            view.evaluateJavaScript("window.findKnowledge?.()")
+        }
 
         init(_ data: String, _ target: String, _ findFocus: Int) {
             self.findFocus = findFocus
@@ -141,8 +251,11 @@ struct CardWebReader: NSViewRepresentable {
             guard webView.url?.lastPathComponent == "cards.html" else { return }
             webView.callAsyncJavaScript("window.showKnowledge(json, target)",
                 arguments: ["json": data, "target": initialID], in: nil, in: .page) { result in
-                if case .failure(let error) = result {
-                    NSLog("Knowledge reader failed: %@", error.localizedDescription)
+                switch result {
+                case .success:
+                    self.ready = true
+                    if self.pendingFind { self.find(in: webView) }
+                case .failure:
                     webView.loadHTMLString("卡片未能显示，请重新读取或检查卡片格式。", baseURL: nil)
                 }
             }

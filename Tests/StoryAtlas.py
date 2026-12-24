@@ -1,6 +1,7 @@
 """Exercise the installed formal reader contract with fictional, mutable originals."""
 
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 import sys
@@ -65,6 +66,108 @@ def check_display_names():
     assert group["phone_speakers"] == {group["text"].index("\n") + 1: "June Smith"}
     assert not direct["phone_speakers"]
     assert all(name not in json.dumps(group) for name in ["private", "Secret", "Owner", "System"])
+
+
+def check_window(path):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            update stories set summary='Whole voyage' where id='thread:ferry';
+            update steps set body='Boarding' where story='thread:ferry' and at=1;
+            update steps set body='Landing' where story='thread:ferry' and at=2;
+            insert into stories values('thread:other','thread','Other','Whole voyage','Hi',99,1,0);
+            insert into steps select 'thread:other',1.5,phase,'Unrelated',source,locator,null,'Other'
+                from steps where story='goal:ferry';
+        """)
+
+    def listing(**params):
+        return read(path, "a", dict(action="list", **params))["items"]
+
+    def detail(key="thread:ferry", mode=0, **params):
+        return read(path, "a", dict(action="detail", mode=mode, id=key, **params))
+
+    interval = dict(start=1, end=2)
+    rows = listing(**interval)
+    assert [(r["id"], r["at"]) for r in rows] == [("thread:other", 1.5), ("thread:ferry", 1)]
+    assert all(not r["summary"] and r["amount"] == 1 for r in rows)
+    assert rows[1]["names"] == "Sayver"
+    assert listing(offset=1, **interval) == rows[1:]
+    assert listing(mode=7, **interval) == rows[1:]
+    assert listing(query="FERRY", **interval) == rows[1:]
+    assert listing(query="boarding", **interval) == rows[1:]
+    assert not listing(query="landing", **interval)
+    assert not listing(query="Whole voyage", **interval)
+    assert listing(query="landing", start=2)[0]["at"] == 2
+    assert not listing(end=1) and not listing(start=2, end=2)
+    assert [x["body"] for x in detail(**interval)["steps"]] == ["Boarding"]
+    assert [x["body"] for x in detail(start=2, newest=True)["steps"]] == ["Landing"]
+    assert not detail(end=1)["steps"]
+
+    # A goal cites the second matter at t=1, the thread records its completion at t=2.
+    assert not detail(**interval)["linked"]
+    assert not detail(start=2)["linked"]
+    assert not detail("goal:ferry", 3, **interval)["linked"]
+    linked, = detail(start=1, end=3)["linked"]
+    assert linked["id"] == "goal:ferry" and linked["at"] == 1 and not linked["summary"]
+    reverse, = detail("goal:ferry", 3, start=1, end=3)["linked"]
+    assert reverse["id"] == "thread:ferry" and reverse["at"] == 2 and not reverse["summary"]
+
+
+def check_linked(path):
+    def detail(key, mode, offset=0, **options):
+        return read(path, "a", dict(action="detail", id=key, mode=mode, offset=offset, **options))
+
+    thread = detail("thread:ferry", 0)
+    assert [s["child"] for s in thread["steps"]] == ["matter:s0", "matter:s1"]
+    newest = detail("thread:ferry", 0, newest=True)
+    assert newest["steps"] == thread["steps"][::-1]
+    assert detail("thread:ferry", 0, 1, newest=True)["steps"] == newest["steps"][1:]
+    assert detail("thread:ferry", 0, newest="true")["steps"] == thread["steps"]
+    goal, = read(path, "a", dict(action="list", mode=3))["items"]
+    assert thread["linked"] == [dict(goal, kind="goal")]
+    assert detail("thread:ferry", 7)["linked"] == thread["linked"]
+    reverse = detail("goal:ferry", 3)["linked"]
+    assert [(row["kind"], row["id"]) for row in reverse] == [("thread", "thread:ferry")]
+    assert "private goal quote" not in json.dumps(thread)
+    assert "linked" not in detail("thread:ferry", 0, 1)
+    assert not detail("matter:s1", 1).get("linked")
+
+    # All entries share the same title and source. Only an exact, nonempty matter ID counts.
+    with closing(sqlite3.connect(path)) as db, db:
+        def step(key, child):
+            db.execute("""insert into steps
+                select ?,at,phase,body,source,locator,?,head from steps where story='goal:ferry'""",
+                (key, child))
+
+        # Push the only shared matter past the first 40 rows, with tied timestamps.
+        for child in ["", None] * 20:
+            step("thread:ferry", child)
+        for number, child in enumerate(["matter:s1"] * 8 + ["matter:other", "", None]):
+            key = "goal:" + str(number)
+            db.execute("""insert into stories
+                select ?,kind,title,summary,names,?,amount,mixed from stories where id='goal:ferry'""",
+                (key, 10 + number))
+            step(key, child)
+            step(key, child)
+    first = detail("thread:ferry", 0)
+    last = detail("thread:ferry", 0, 40)
+    assert first["more"] and not last["more"] and "linked" not in last
+    assert all(row["child"] != "matter:s1" for row in first["steps"])
+    descending = detail("thread:ferry", 0, newest=True)["steps"]
+    descending += detail("thread:ferry", 0, 40, newest=True)["steps"]
+    assert descending == (first["steps"] + last["steps"])[::-1]
+    assert [item["id"] for item in first["linked"]] == [
+        "goal:7", "goal:6", "goal:5", "goal:4", "goal:3", "goal:2"
+    ]
+
+    # Early publications without matter IDs still expose their original steps.
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            create table legacy as select story,at,phase,body,source,locator from steps;
+            drop table steps;
+            alter table legacy rename to steps;
+        """)
+    legacy = detail("goal:ferry", 3)
+    assert len(legacy["steps"]) == 1 and not legacy.get("linked")
 
 
 def check(base):
@@ -162,12 +265,15 @@ def check(base):
     assert len(read(output, "a", request)["items"]) == 2
     assert read(output, "b", request) is None
     assert read(output, "a", dict(action="list", mode=7))["items"][0]["amount"] == 2
-    steps = read(output, "a", dict(action="detail", id="thread:ferry", mode=0))["steps"]
-    assert [s["child"] for s in steps] == ["matter:s0", "matter:s1"]
+    check_window(output)
+    check_linked(output)
     assert read(output, "b", dict(action="status")) is None
     rows[0]["origin"]["version"] = 2
     stats = publish(output, base, "b", rows)
     assert stats["matter"] == 1 and stats["mixed"] == 0 and stats["stories"] == 0
+    assert read(output, "a", dict(action="detail", id="goal:ferry", mode=3)) is None
+    remaining = read(output, "b", dict(action="detail", id="goal:ferry", mode=3))
+    assert remaining["steps"] and not remaining["linked"]
     for mode in (0, 5, 7, 8):
         assert not read(output, "b", dict(action="list", mode=mode))["items"]
     assert not read(output, "b", dict(action="detail", id="thread:ferry", mode=0))[

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from contextlib import closing
@@ -72,7 +73,7 @@ def source(row):
     meta = row["origin"]
     name = "AI 会话" if meta["subtype"] == "agent.session" else NAMES.get(meta["library"], meta["library"])
     if meta["library"] == "PersonOS" and meta["subtype"] not in ("agent.session", "note"):
-        name = "PersonOS"
+        name = "网页剪藏" if meta["subtype"] == "web.clip" else "PersonOS"
     stamp = moment(row["at"])
     body = row["text"] or "\n".join(t["at"] + "  " + t["role"] + "  " + t["text"] for t in row["turns"])
     note = ""
@@ -185,11 +186,115 @@ def publish(path, stamp, rows, k, native, counts):
         db.execute("INSERT INTO state VALUES(?,?)", (stamp, json.dumps(counts)))
         db.executescript("""
           CREATE INDEX steps_by_story ON steps(story,at);
+          CREATE INDEX steps_by_date ON steps(at,story);
+          CREATE INDEX stories_by_title ON stories(title);
           CREATE INDEX stories_by_date ON stories(at DESC,id);
           CREATE INDEX originals_by_date ON originals(at DESC,id);
         """)
         db.commit()
     temp.replace(path)
+
+
+def time_range(column, start, end):
+    """Build a half-open window on a trusted timestamp column in Unix seconds."""
+    terms, values = [], []
+    for operator, value in ((">=", start), ("<", end)):
+        if value is None:
+            continue
+        if type(value) not in (float, int) or not math.isfinite(value):
+            raise ValueError("Expected a finite Unix timestamp")
+        terms.append(f"{column} {operator} ?")
+        values.append(value)
+    return " AND ".join(terms) or "1", values
+
+
+def _daily_counts(db, window, bounds):
+    # Stream the date index backwards. Resolve midnight once per local day so
+    # daylight-saving transitions do not split a day into multiple buckets.
+    days = []
+    for (at,) in db.execute(f"SELECT at FROM originals WHERE {window} ORDER BY at DESC", bounds):
+        if not days or at < days[-1]["at"]:
+            if len(days) == 5000:
+                break
+            midnight = datetime.fromtimestamp(at).replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+            days.append(dict(at=midnight.timestamp(), count=0))
+        days[-1]["count"] += 1
+    return days[::-1]
+
+
+def _axis_parents(db, axis, window, bounds):
+    threads = [r["id"] for r in axis if r["kind"] == "thread"]
+    matters = [r["id"] for r in axis if r["kind"] == "matter"]
+    if not threads or not matters or "child" not in {r["name"] for r in db.execute("PRAGMA table_info(steps)")}:
+        return {}
+    parents = {}
+    for child, thread in db.execute(f"""
+        SELECT child,story FROM steps WHERE {window}
+          AND story IN (SELECT value FROM json_each(?))
+          AND child IN (SELECT value FROM json_each(?))
+        GROUP BY child,story ORDER BY max(at) DESC,story
+    """, (*bounds, json.dumps(threads), json.dumps(matters))):
+        parents.setdefault(child, thread)
+    return parents
+
+
+def memory_axis(path, stamp, *, formal, start=None, end=None):
+    """Place dated spans and original counts on the same visible snapshot."""
+    if not path.is_file() or path.is_symlink():
+        return dict(status="waiting")
+    with closing(readonly(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if db.execute("SELECT stamp FROM state").fetchone()[0] != stamp:
+            return dict(status="changed")
+        window, bounds = time_range("at", start, end)
+        kind = "s.kind" if formal else "'thread'"
+        # Reserve half of each kind for long spans and fill the rest by recency.
+        rows = db.execute(f"""
+            WITH spans AS (
+                SELECT story, min(at) AS first, max(at) AS last
+                FROM steps WHERE {window} GROUP BY story
+            ), duration AS (
+                SELECT story, first, last, {kind} AS kind,
+                       row_number() OVER (PARTITION BY {kind} ORDER BY last-first DESC,last DESC,story) AS longest
+                FROM spans JOIN stories s ON s.id=story
+                WHERE {kind} IN ('thread','goal','matter','person')
+            ), ranked AS (
+                SELECT *, row_number() OVER (PARTITION BY kind ORDER BY (longest<=24) DESC,last DESC,story) AS rank
+                FROM duration
+            )
+            SELECT story AS id,substr(s.title,1,64) AS title,r.kind,first AS start,last AS end
+            FROM ranked r JOIN stories s ON s.id=story WHERE rank<=48 ORDER BY first,last,story
+        """, bounds)
+        axis = [dict(row) for row in rows]
+        parents = _axis_parents(db, axis, window, bounds) if formal else {}
+        for row in axis:
+            row["parent"] = parents.get(row["id"])
+        return dict(status="ready", stamp=stamp, axis=axis, density=_daily_counts(db, window, bounds))
+
+
+def insight_sources(path, stamp, excluded, *, start=None, end=None):
+    """Return a bounded sample of current originals for on-device topic discovery."""
+    if not isinstance(excluded, list) or not all(isinstance(key, str) for key in excluded):
+        raise ValueError("An explicit visibility filter is required")
+    if not path.is_file() or path.is_symlink():
+        return dict(status="waiting")
+    with closing(readonly(path)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if db.execute("SELECT stamp FROM state").fetchone()[0] != stamp:
+            return dict(status="changed")
+        # Both index editions have the same originals schema and date index.
+        # Keep excerpts on page zero so citations resolve to the same passage.
+        window, bounds = time_range("at", start, end)
+        rows = db.execute(f"""
+            SELECT id AS source, name, at, substr(title,1,100) AS title,
+                   substr(body,1,640) AS body, original, note, '' AS phase
+              FROM originals WHERE {window} AND body != ''
+               AND (original IS NULL OR original NOT IN (SELECT value FROM json_each(?)))
+             ORDER BY at DESC,id LIMIT 400
+        """, (*bounds, json.dumps(excluded)))
+        return dict(status="ready", stamp=stamp, steps=[dict(row) for row in rows])
 
 
 def question_memories(path, stamp, request, *, formal):
@@ -206,7 +311,10 @@ def question_memories(path, stamp, request, *, formal):
         # The legacy index has titles but no generated summaries or goal facets.
         columns = "kind, summary" if formal else "'thread' AS kind, '' AS summary"
         sql = f"SELECT id, title, names, at, amount, {columns} FROM stories"
-        sql = f"SELECT * FROM ({sql}) WHERE kind IN ('thread','goal','matter')"
+        kinds = "'thread','goal','matter'"
+        if key and request.get("action") == "saved_story":
+            kinds += ",'person'"
+        sql = f"SELECT * FROM ({sql}) WHERE kind IN ({kinds})"
         args = []
         if key:
             sql += " AND id=?"
@@ -249,6 +357,7 @@ def read(path, stamp, request):
         key = request.get("id")
         mode = request.get("mode", 0)
         q = request.get("query", "").strip()
+        window, bounds = time_range("at" if mode == 2 else "s.at", request.get("start"), request.get("end"))
         if key:
             if mode == 2:
                 # Split long originals only at display time. Keep every character.
@@ -275,11 +384,12 @@ def read(path, stamp, request):
                     ],
                     more=start + 8000 < len(body),
                 )
+            order = "s.at DESC,s.rowid DESC" if request.get("newest") is True else "s.at,s.rowid"
             rows = db.execute(
-                """SELECT o.name,s.at,o.title,o.original,o.note,s.phase,s.body,s.source
+                f"""SELECT o.name,s.at,o.title,o.original,o.note,s.phase,s.body,s.source
                 FROM steps s JOIN originals o ON o.id=s.source
-                WHERE s.story=? ORDER BY s.at,s.rowid LIMIT 41 OFFSET ?""",
-                (key, offset),
+                WHERE s.story=? AND {window} ORDER BY {order} LIMIT 41 OFFSET ?""",
+                (key, *bounds, offset),
             ).fetchall()
             return dict(response, steps=[dict(r) for r in rows[:40]], more=len(rows) > 40)
 
@@ -287,26 +397,26 @@ def read(path, stamp, request):
             # Apply current native channel policy before paging, even for older indexes.
             # Media edits and source withdrawals are also checked by stories.dispatch.
             rows = db.execute(
-                """SELECT id, title, at, name AS names, 1 AS amount,
+                f"""SELECT id, title, at, name AS names, 1 AS amount,
                           substr(body, max(1, instr(lower(body),lower(?1))-1200), 8000) AS summary
                    FROM originals
                    WHERE (original IS NULL OR original NOT IN (SELECT value FROM json_each(?2)))
-                   AND instr(lower(title||' '||name||' '||body),lower(?1))
-                   ORDER BY at DESC,id LIMIT 51 OFFSET ?3""",
-                (q, json.dumps(request["excluded"]), offset),
+                   AND {window} AND instr(lower(title||' '||name||' '||body),lower(?1))
+                   ORDER BY at DESC,id LIMIT 51 OFFSET ?""",
+                (q, json.dumps(request["excluded"]), *bounds, offset),
             ).fetchall()
             return dict(response, items=[dict(r) for r in rows[:50]], more=len(rows) > 50)
         if mode == 2 and request.get("action") in ("library", "phone_library"):
             # A single page of bounded excerpts. PersonOS originals and media have
             # their own controls and must not be readable via a second route.
             rows = db.execute(
-                """SELECT id, title, at, name AS names, 1 AS amount,
+                f"""SELECT id, title, at, name AS names, 1 AS amount,
                           max(0, instr(lower(body),lower(?1))-1201) AS clip_start,
                           substr(body, max(1, instr(lower(body),lower(?1))-1200), 8000) AS summary
                    FROM originals WHERE name IN ('Hi', 'REDoc', 'Sayver', '飞书', '知识卡', '课程', '记录')
-                   AND instr(lower(title||' '||name||' '||body),lower(?1))
-                   ORDER BY at DESC,id LIMIT 51 OFFSET ?2""",
-                (q, offset),
+                   AND {window} AND instr(lower(title||' '||name||' '||body),lower(?1))
+                   ORDER BY at DESC,id LIMIT 51 OFFSET ?""",
+                (q, *bounds, offset),
             ).fetchall()
             items = [dict(r) for r in rows[:50]]
             if request["action"] == "phone_library":
@@ -315,38 +425,61 @@ def read(path, stamp, request):
                 for item in items:
                     item.pop("clip_start")
             return dict(response, items=items, more=len(rows) > 50)
+        params = list(bounds)
         if mode == 2:
-            sql = "SELECT id,title,at,name AS names,1 AS amount FROM originals WHERE 1"
+            sql = f"SELECT id,title,at,name AS names,1 AS amount FROM originals WHERE {window}"
             if q:
                 sql += " AND instr(lower(title||' '||name||' '||body),lower(?))"
+                params.append(q)
+        elif bounds:
+            # A thread can span many periods. Rank by its last activity inside the
+            # window, including when the search hit was an earlier step.
+            sql = f"""SELECT t.id AS id,t.title,max(s.at) AS at,
+                             replace(group_concat(DISTINCT o.name), ',', ' · ') AS names,
+                             count(DISTINCT s.source) AS amount
+                      FROM steps s CROSS JOIN stories t ON t.id=s.story
+                      JOIN originals o ON o.id=s.source WHERE {window}"""
+            if mode == 0:
+                sql += " AND mixed=1"
+            sql += " GROUP BY t.id"
+            if q:
+                sql += """ HAVING instr(lower(t.title),lower(?))
+                           OR max(instr(lower(o.name||' '||s.body),lower(?)))"""
+                params.extend((q, q))
         else:
             sql = "SELECT id,title,at,names,amount FROM stories WHERE " + ("mixed=1" if mode == 0 else "1")
             if q:
                 sql += """ AND (instr(lower(title||' '||names),lower(?1)) OR EXISTS
                    (SELECT 1 FROM steps WHERE story=stories.id AND instr(lower(body),lower(?1))))"""
-        params = ([q] if q else []) + [offset]
-        rows = db.execute(sql + " ORDER BY at DESC,id LIMIT 51 OFFSET ?", params).fetchall()
+                params.append(q)
+        rows = db.execute(sql + " ORDER BY at DESC,id LIMIT 51 OFFSET ?", (*params, offset)).fetchall()
         items = [dict(r) for r in rows[:50]]
-        if mode != 2:
-            # Many distinct threads can cite one long file. Give these rows
-            # a distinguishing extract while preserving its original title.
-            for item in items:
-                title = item["title"]
-                duplicate = db.execute(
-                    "SELECT 1 FROM stories WHERE title=? AND id<>? LIMIT 1",
-                    (title, item["id"]),
-                ).fetchone()
-                if duplicate or re.match(r"^\d{4}-\d{2}-\d{2} ", title):
-                    excerpt = db.execute(
-                        "SELECT substr(body,1,256) FROM steps WHERE story=? ORDER BY at,rowid LIMIT 1",
-                        (item["id"],),
-                    ).fetchone()
-                    if excerpt:
-                        lead = re.sub(
-                            r"^(?:\d{4}-\d{2}-\d{2}[T ][0-9:Z.+-]+\s+)?(?:participant\s+)?",
-                            "",
-                            caption(excerpt[0]),
-                        )
-                        if lead and not title.startswith(lead):
-                            item["title"] = lead[:44] + " · " + title
+        if mode != 2 and items:
+            # Titles on this page can collide with threads outside the current filter.
+            duplicates = {title for (title,) in db.execute(
+                """SELECT title FROM stories WHERE title IN (SELECT value FROM json_each(?))
+                   GROUP BY title HAVING count(*) > 1""",
+                (json.dumps([item["title"] for item in items]),),
+            )}
+            candidates = {
+                item["id"]: item for item in items
+                if item["title"] in duplicates or re.match(r"^\d{4}-\d{2}-\d{2} ", item["title"])
+            }
+            # Use steps_by_story to stop at the earliest excerpt even in long threads.
+            if candidates:
+                for key, text in db.execute(
+                    f"""SELECT page.value, (SELECT substr(body,1,256) FROM steps s
+                       WHERE s.story=page.value AND {window} ORDER BY s.at,s.rowid LIMIT 1)
+                       FROM json_each(?) AS page""", (*bounds, json.dumps(list(candidates)))
+                ):
+                    if not text:
+                        continue
+                    lead = re.sub(
+                        r"^(?:\d{4}-\d{2}-\d{2}[T ][0-9:Z.+-]+\s+)?(?:participant\s+)?",
+                        "",
+                        caption(text),
+                    )
+                    title = candidates[key]["title"]
+                    if lead and not title.startswith(lead):
+                        candidates[key]["title"] = lead[:44] + " · " + title
         return dict(response, items=items, more=len(rows) > 50)

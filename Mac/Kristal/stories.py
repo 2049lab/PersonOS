@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from story_index import publish, question_memories, read
+from story_index import insight_sources, memory_axis, publish, question_memories, read
 from story_media import evidence, scan, visible
 from story_sources import APP, USER, digest, inputs, owner_display_name, signature
 
@@ -252,11 +252,21 @@ def dispatch(support, archive, media, helper, request):
         if current != stamp():
             return dict(status="changed")
         return dict(status="ready", displayName=label)
-    if request["action"] == "question":
+    if request["action"] in ("question", "saved_story"):
         result = question_memories(index, current, request, formal=bool(edition))
         if current != stamp():
             return dict(status="changed")
         return result if result is not None else dict(status="waiting")
+    if request["action"] == "axis":
+        result = memory_axis(index, current, formal=bool(edition),
+                             start=request.get("start"), end=request.get("end"))
+        return result if stamp() == current else dict(status="changed")
+    if request["action"] == "insights":
+        result = insight_sources(index, current, request.get("excluded"),
+                                 start=request.get("start"), end=request.get("end"))
+        if edition and (support / "Insights" / "DecisionReviews.json").is_file():
+            result["stats"] = {"hasSavedReviews": 1}
+        return result if stamp() == current else dict(status="changed")
     if request["action"] in ("reviews", "related"):
         from decision_reviews import review
         if not edition:
@@ -269,7 +279,7 @@ def dispatch(support, archive, media, helper, request):
         # The legacy desktop reader orders mixed and all threads as modes 0 and 1.
         request = dict(request, mode=0 if request["mode"] == 7 else 1)
     found = (read_atlas if edition else read)(index, current, request)
-    if request["action"] in ("library", "phone_library", "facet", "threads", "phone_threads", "phone_originals") and current != stamp():
+    if request["action"] in ("list", "detail", "library", "phone_library", "facet", "threads", "phone_threads", "phone_originals") and current != stamp():
         return dict(status="changed")
     if found is not None:
         return found

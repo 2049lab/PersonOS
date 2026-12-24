@@ -109,14 +109,25 @@ const server = createServer(async (req, res) => {
     res.writeHead(403).end()
     return
   }
-  if (text.includes('判断新消息属于') || text.includes('你为私人助手整理活动')) {
+  assert.ok(!text.includes('LOCAL-INSIGHT-'), 'Insight disclosed a withheld excerpt or local metadata')
+  const insight = text.includes('INSIGHT-FIXTURE')
+  if (insight || text.includes('判断新消息属于') || text.includes('你为私人助手整理活动')) {
     assert.ok(!body.tools && !text.includes('DEMO-NEVER-SHARE'))
-    const prompt = JSON.parse(body.input ?? body.messages?.at(-1)?.content ?? body.contents?.[0].parts[0].text)
-    const selection = prompt.activities?.find(item => item.title === '山野手册封面校样')
-    const match = prompt.question === 'invalid' ? 500 : prompt.question.includes('纸样') ? selection?.index : 0
-    const result = JSON.stringify(prompt.activities ? { match } : {
-      title: '山野手册封面校样', summary: '纸张已定为暖白色，周五核对样张。', topic: 'writing',
-    })
+    const input = body.input ?? body.messages?.at(-1)?.content ?? body.contents?.[0].parts[0].text
+    let result
+    if (insight) {
+      assert.deepEqual(input.match(/^\[\d+\]/gm), ['[1]', '[2]'])
+      assert.ok(input.includes('眼镜\nINSIGHT-FIXTURE 海边的蓝调时刻') && input.includes('手记\n下次日落后多留十分钟拍海面'))
+      if (path === '/responses') assert.equal(body.store, false)
+      result = JSON.stringify({ observation: '两条记录都与海边的暮色有关。', question: '日落之后还想拍什么？', evidence: [2, 1] })
+    } else {
+      const prompt = JSON.parse(input)
+      const selection = prompt.activities?.find(item => item.title === '山野手册封面校样')
+      const match = prompt.question === 'invalid' ? 500 : prompt.question.includes('纸样') ? selection?.index : 0
+      result = JSON.stringify(prompt.activities ? { match } : {
+        title: '山野手册封面校样', summary: '纸张已定为暖白色，周五核对样张。', topic: 'writing',
+      })
+    }
     const payload = {
       '/chat/completions': { choices: [{ message: { content: result } }] },
       '/responses': { output: [{ type: 'message', content: [{ type: 'output_text', text: result }] }] },

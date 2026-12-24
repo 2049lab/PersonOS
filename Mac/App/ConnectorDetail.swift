@@ -56,9 +56,9 @@ struct ConnectorDetail: View {
         case .wechat:
             return "同步微信会话需要在这台 Mac 上运行 WeFlow Lite。原文仅在本机明文保存，不发送给模型。"
         case .hi:
-            return "会话原文只保存在这台 Mac。提问时，当前模型可按需收到你的 Hi 显示名和记忆摘要。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
+            return "会话同步到本机。提问时，模型可按需收到 Hi 显示名和记忆摘要。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
         case .redoc:
-            return "按空间或文档所有者同步你能读取的普通文档。正文仅保存在这台 Mac，不含表格、评论和附件。"
+            return "按空间或文档所有者同步你能读取的普通文档。正文同步到本机，不含表格、评论和附件。在洞察中，勾选并确认的摘录可发给所选模型。"
         case .agent(let agent):
             let plugin = agent.hasPlugin ? "连接时会尝试安装本机同步插件，可能需要在 \(agent.name) 中确认。" : ""
             let preview = enabled && !sync.connected.contains(agent) && m.previewAgents.contains(agent)

@@ -1,0 +1,121 @@
+import SwiftUI
+
+/// Only surface a discovery lens for facets the current TiMem projection actually contains.
+struct MemoryFacet {
+    let category: Perspective
+    let mode: Int
+
+    init?(_ category: Perspective, stats: [String: Int]) {
+        guard stats["formal"] == 1 else { return nil }
+        switch category {
+        case .goal where stats["goal", default: 0] > 0: mode = 3
+        case .person where stats["person", default: 0] > 0: mode = 4
+        default: return nil
+        }
+        self.category = category
+    }
+}
+
+struct MemoryScopePicker: View {
+    let discovered: Bool
+    let change: (Bool) -> Void
+
+    var body: some View {
+        Picker("来源", selection: Binding(get: { discovered }, set: change)) {
+            Text("我保存的").tag(false)
+            Text("从原件发现").tag(true)
+        }.labelsHidden().pickerStyle(.segmented)
+    }
+}
+
+/// A saved memory holds a reference to its story. Reopening reads the current authorized projection.
+struct MemoryTrail: Codable, Equatable {
+    let id: String
+    let kind: String
+
+    var mode: Int {
+        switch kind {
+        case "matter": 1
+        case "goal": 3
+        case "person": 4
+        default: 0
+        }
+    }
+
+    var label: String {
+        switch kind {
+        case "matter": "回看这件事"
+        case "goal": "回看目标原话"
+        case "person": "回看共同经历"
+        default: "回看关联主线"
+        }
+    }
+}
+
+extension StoryReply.Entry {
+    func draft(_ category: Perspective, kind: String, steps: [StoryReply.Step]) -> MemoryEntry {
+        var draft = MemoryEntry(category)
+        draft.latest.name = title
+        draft.latest.state = "待核对"
+        draft.latest.trail = MemoryTrail(id: id, kind: kind)
+        // The first-party statement is more useful than a generated summary for an unconfirmed goal.
+        if kind == "goal", let claim = steps.first {
+            draft.latest.focus = claim.body
+        }
+        var seen = Set<String>()
+        draft.latest.links = steps.compactMap { step in
+            guard let original = step.original, !original.isEmpty, seen.insert(original).inserted else { return nil }
+            return POReference(POEvidence(id: original, title: step.title, text: "", source: step.name,
+                                          date: Date(timeIntervalSince1970: step.at)))
+        }
+        return draft
+    }
+}
+
+struct MemoryTrailButton: View {
+    let trail: MemoryTrail
+    @ObservedObject var model: TimeStories
+    let open: (String) -> Void
+    @State private var presented = false
+    @State private var loaded: StoryReply?
+    @State private var failed = false
+
+    var body: some View {
+        Button(trail.label, systemImage: "clock.arrow.circlepath") { presented = true }
+            .buttonStyle(POSChoice())
+            .sheet(isPresented: $presented) {
+                VStack {
+                    HStack {
+                        Text(trail.label).font(.posControl).foregroundStyle(Color.muted)
+                        Spacer()
+                        Button("完成") { presented = false }.keyboardShortcut(.cancelAction)
+                    }
+                    if failed || model.failed {
+                        ContentUnavailableView("关联内容已变化或暂不可用", systemImage: "clock.badge.exclamationmark")
+                    } else if let stamp = model.stamp, loaded?.stamp == stamp, let entry = loaded?.items?.first {
+                        StoryTimeline(entry: entry, mode: trail.mode, stamp: stamp,
+                                      open: { presented = false; open($0) },
+                                      invalidated: { failed = true; model.refresh() }).id(stamp)
+                    } else {
+                        ProgressView().frame(maxHeight: .infinity)
+                    }
+                }.padding(POS.posSpace24).frame(width: 720, height: 560)
+                .task(id: model.stamp) {
+                    failed = false
+                    loaded = nil
+                    guard let stamp = model.stamp else { model.refresh(); return }
+                    do {
+                        let result = try await StoryWorker.call("saved_story", id: trail.id)
+                        guard !Task.isCancelled else { return }
+                        guard result.status == "ready", result.stamp == stamp,
+                              result.items?.first?.id == trail.id, result.items?.first?.kind == trail.kind else {
+                            failed = true
+                            model.refresh()
+                            return
+                        }
+                        loaded = result
+                    } catch { if !Task.isCancelled { failed = true } }
+                }
+            }
+    }
+}

@@ -61,6 +61,7 @@ final class QuestionSources {
     var summary = ""
     var account: [String: String] = [:]
     var availability = ""
+    var relationships = [String]()
     switch (field, term) {
     case _ where library != nil:
       guard let library, field == "query", !term.isEmpty else {
@@ -99,10 +100,10 @@ final class QuestionSources {
       async let stories = store.questionStories(query: term)
       async let cards = KristalLibrary.excerpts(term)
       let timeline = try await store.questionSearch(term, sessions: sessions())
-      let memories = memory.value.lazy.map(\.evidence).filter { $0.text.localizedCaseInsensitiveContains(term) }
+      let memories = Array(memory.value.lazy.map(\.evidence).filter { $0.text.localizedCaseInsensitiveContains(term) }.prefix(2))
       let found = await stories
       availability = found.notice
-      hits = Self.mix([Array(memories.prefix(2)), found.evidence, timeline, await cards])
+      hits = Self.mix([memories, found.evidence, timeline, await cards])
     default:
       return .error("请提供 overview（profile、threads、goals）、非空 query 或 date。")
     }
@@ -118,7 +119,23 @@ final class QuestionSources {
       if index == references.count { references.append(POReference(hit)) }
       excerpts.append(PersonalAgent.render([hit], query: field == "query" ? term : "", offset: index))
     }
+    // Never add a neighbor's name just because another memory matched. Edges only join two returned citations.
+    let citations = Set(hits.map(\.id))
+    let included = memory.value.filter { citations.contains("memory-" + $0.id.uuidString) }
+    if included.count > 1 {
+      let graph = PersonalContext(included)
+      func index(_ entry: MemoryEntry) -> Int? {
+        references.firstIndex { $0.id == "memory-" + entry.id.uuidString }.map { $0 + 1 }
+      }
+      for entry in included {
+        guard let source = index(entry) else { continue }
+        for edge in graph.neighbors(of: entry.id) where !edge.incoming {
+          if let target = index(edge.entry) { relationships.append("[\(source)] \(edge.label) [\(target)]") }
+        }
+      }
+    }
     var result: [String: Any] = ["count": count, "excerpts": excerpts.joined(separator: "\n\n")]
+    if !relationships.isEmpty { result["relations"] = relationships }
     if !summary.isEmpty { result["timeline"] = summary }
     if !account.isEmpty { result["account"] = account }
     if !availability.isEmpty { result["notice"] = availability }
@@ -169,7 +186,7 @@ struct QuestionStories: Sendable {
 extension LocalStore {
   private func pausedStorySources() throws -> [String] {
     let sources = ["agents": ["AI 会话"], "manual": ["手记", "PersonOS"], "media": ["照片", "视频"],
-                   "files": ["PersonOS"], "browser": ["PersonOS"]]
+                   "files": ["PersonOS"], "browser": ["PersonOS", "网页剪藏"]]
     return try archive().db.run("SELECT key FROM policy WHERE value='off' ORDER BY key")
       .flatMap { sources[$0["key"]] ?? [] }
   }

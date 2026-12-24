@@ -47,8 +47,8 @@ extension MemoryEntry {
     guard followUp != nil else { return self }
     var update = latest
     update.date = Date()
+    update.completedStep = latest.pending
     update.pending = ""
-    if category == .goal && latest.pending == latest.name { update.state = "已达成" }
     return corrected(update)
   }
 
@@ -58,7 +58,8 @@ extension MemoryEntry {
       (category.focus, f.focus), ("简述", f.summary), (category.context, f.context),
       (category.pending, f.pending),
     ]
-    let body = fields.filter { !$0.1.isEmpty }.map { $0.0 + " · " + $0.1 }
+    var body = fields.filter { !$0.1.isEmpty }.map { $0.0 + " · " + $0.1 }
+    if let horizon = f.horizon { body.insert(horizon.title, at: 0) }
     return POEvidence(
       id: "memory-" + id.uuidString, title: f.name,
       text: ([f.name + "（" + f.state + "）"] + body).joined(separator: "\n"),

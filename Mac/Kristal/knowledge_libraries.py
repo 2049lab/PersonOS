@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from uuid import uuid4
 
-from knowledge import locked, open_store, read_edition
+from knowledge import collection_times, locked, open_store, read_edition
 from knowledge_model import Row, normalize
 
 
@@ -165,7 +165,8 @@ def request(root: Path, data: Row) -> Row:
                 info = card.get("view", {})
                 if "related" in info:
                     info["related"] = [key for key in info["related"] if key in members]
-        catalog = [dict(id=c["id"], title=c["title"], aliases=c.get("aliases", []),
+        collected = collection_times(root, saved)
+        catalog = [dict(id=c["id"], title=c["title"], aliases=c.get("aliases", []), collectedAt=collected.get(c["id"]),
                         topic=c.get("view", {}).get("reviewGroup") or "其他") for c in cards]
         return dict(libraryID=book["id"] if book else None, libraries=summaries, catalog=catalog,
                     revision=_revision(saved, books, visible), count=len(selected),

@@ -257,7 +257,7 @@ extension LocalStore {
         "video": ("视频", "facet", 5), "storySession": ("AI 会话", "facet", 8)
     ]
 
-    private func hiddenOriginals() throws -> [String] {
+    func hiddenOriginals() throws -> [String] {
         try archive().db.run("""
             SELECT id FROM originals WHERE channel IN (SELECT key FROM policy WHERE value='off')
                OR 'local-journal:'||id IN (SELECT key FROM policy WHERE value='off') ORDER BY id
@@ -305,7 +305,7 @@ extension LocalStore {
 private extension MemoryEntry {
     func phoneItem(scope: String, term: String) -> LinkedItem {
         let fields = [(category.focus, latest.focus), (category.context, latest.context), (category.pending, latest.pending)]
-        let lines = [latest.state, latest.summary] + fields.compactMap { label, value in
+        let lines = [latest.state, latest.horizon?.title ?? "", latest.summary] + fields.compactMap { label, value in
             value.isEmpty ? nil : label + "\n" + value
         }
         let text = lines.filter { !$0.isEmpty }.joined(separator: "\n\n")

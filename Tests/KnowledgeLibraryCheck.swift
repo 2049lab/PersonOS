@@ -7,6 +7,23 @@ import SwiftUI
         if !ok { throw LocalFailure("Library check failed at \(line). \(shelf.cardsError ?? "")") }
     }
 
+    static func checkWindow(_ shelf: KnowledgeShelf) throws {
+        var catalog = shelf.catalog
+        try check(catalog.allSatisfy { $0.collectedAt != nil }, shelf)
+        let dates: [Double?] = [10, 20, 15, nil, 13, 25, 16]
+        for index in catalog.indices { catalog[index].collectedAt = dates[index] }
+        let interval = DateInterval(start: Date(timeIntervalSince1970: 10), duration: 10)
+        let window = KnowledgeCardWindow(interval, catalog: catalog, library: shelf.library)
+        try check(window.ids == ["x0", "x2", "x4", "x6"], shelf)
+        try check(window.visible == 3 && window.undated == 1, shelf)
+        let json = try window.filter(shelf.cardsJSON!)
+        struct Card: Decodable { let id: String }
+        let cards = try JSONDecoder().decode([Card].self, from: Data(json.utf8))
+        try check(cards.map(\.id) == ["x0", "x2", "x4"], shelf)
+        let outline = KnowledgeOutline(shelf: shelf, original: shelf.library)
+        try check(outline.ids == ["x0","x2","x1","x4","x3","x5"], shelf)
+    }
+
     static func snapshot<V: View>(_ content: V, _ name: String, width: CGFloat, height: CGFloat) async throws {
         guard let folder = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"] else { return }
         let rect = NSRect(x: -8000, y: -8000, width: width, height: height)
@@ -73,6 +90,7 @@ import SwiftUI
         let reopened = KnowledgeShelf()
         await reopened.select(first.id)
         try check(reopened.library?.cardIDs == first.cardIDs, reopened)
+        try checkWindow(reopened)
         try await snapshot(KnowledgeLibraryBar(shelf: reopened), "bar", width: 780, height: 44)
         try await snapshot(KnowledgeLibraryEditor(shelf: reopened, original: first), "edit", width: 744, height: 552)
         try await snapshot(KnowledgeLibraryEditor(shelf: reopened, original: nil), "create", width: 744, height: 552)

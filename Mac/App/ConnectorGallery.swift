@@ -109,7 +109,7 @@ struct ConnectorGallery: View {
             }
             Button { m.route(.access) } label: {
                 HStack(spacing: 5) {
-                    Text("使用与授权")
+                    Text(SectionID.access.rawValue)
                     Image(systemName: "arrow.up.right").font(.caption)
                 }.font(.posControl).foregroundStyle(Color.hint)
             }

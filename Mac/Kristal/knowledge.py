@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -127,12 +128,37 @@ def _input(source: Path, inferred: set[str]) -> tuple[list[Row], str, str]:
     return read_source(raw, inferred=inferred), hashlib.sha256(raw).hexdigest(), stamp
 
 
+def collection_times(root: Path, saved: Row) -> dict[str, float | None]:
+    """First local import dates, separate from the source file's modification time."""
+    if not saved:
+        return {}
+    path = root / saved["folder"] / "collected-at.json"
+    if path.is_symlink() or not path.is_file():
+        return {}
+    try:
+        times = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(times, dict):
+        return {}
+    return {key: value if type(value) in (float, int) and math.isfinite(value) else None
+            for key, value in times.items()}
+
+
 def _install(root: Path, old: Row, cards: list[Row], stamp: str, meta: Row,
              retained: dict[str, str] | None = None) -> Row:
     """Build off to the side. Keep a rollback pointer before switching the active edition."""
     directory = Path(tempfile.mkdtemp(prefix="knowledge-", dir=root))
     try:
         build(directory, cards, stamp, retained)
+        previous = collection_times(root, old)
+        if old and not previous:
+            # Merges append new IDs. An offline legacy rebuild cannot establish their first import.
+            existing = cards[:old["count"]] if retained is not None else cards
+            previous = dict.fromkeys(c["id"] for c in existing)
+        now = datetime.now(timezone.utc).timestamp()
+        times = {c["id"]: previous.get(c["id"], now) for c in cards}
+        (directory / "collected-at.json").write_text(json.dumps(times))
         pointer = dict(format=FORMAT, folder=directory.name, count=len(cards), **meta)
         if old:
             backup = root / ("previous-" + old["folder"] + ".json")

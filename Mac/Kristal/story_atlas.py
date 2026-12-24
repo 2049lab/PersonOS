@@ -8,7 +8,7 @@ import tempfile
 from contextlib import closing
 
 from story_index import read as original_read
-from story_index import index_speakers, source
+from story_index import index_speakers, source, time_range
 from story_sources import digest, readonly
 
 KINDS = [
@@ -31,7 +31,7 @@ def revision(root):
     stats = p.stat()
     v = root / "video.json"
     return digest(
-        f"atlas-4/{stats.st_mtime_ns}/{stats.st_size}/{v.stat().st_mtime_ns if v.exists() else 0}"
+        f"atlas-5/{stats.st_mtime_ns}/{stats.st_size}/{v.stat().st_mtime_ns if v.exists() else 0}"
     )
 
 
@@ -289,9 +289,13 @@ def publish(target, folder, stamp, rows):
             ).fetchone()[0]
             stats["stories"] = stats.get("thread", 0)
             db.execute("insert into state values(?,?)", (stamp, json.dumps(stats)))
-            db.executescript(
-                """create index by_story on steps(story,at);create index by_date on stories(kind,at desc,id);create index originals_by_date on originals(at desc,id);"""
-            )
+            db.executescript("""
+                create index by_story on steps(story,at);
+                create index by_child on steps(child,at,story) where child is not null;
+                create index by_step_date on steps(at,story);
+                create index by_date on stories(kind,at desc,id);
+                create index originals_by_date on originals(at desc,id);
+            """)
             if db.execute(
                 "select 1 from steps s left join originals o on o.id=s.source where o.id is null limit 1"
             ).fetchone():
@@ -299,6 +303,50 @@ def publish(target, folder, stamp, rows):
             db.commit()
         stage.replace(target)
         return stats
+
+
+# A whole-story summary can describe events outside the selected dates.
+_WINDOW_FIELDS = """
+    max(p.at) as at, replace(group_concat(distinct o.name), ',', ' · ') as names,
+    count(distinct p.source) as amount, null as summary
+"""
+
+
+def _linked(db, key, window, bounds):
+    """Only a shared matter inside both timelines can link a thread and a goal."""
+    fields = _WINDOW_FIELDS if bounds else "s.at as at,s.names,s.amount,s.summary"
+    originals = "join originals o on o.id=p.source" if bounds else ""
+    rows = db.execute(f"""
+        select s.id,s.title,{fields},s.kind
+        from steps p join stories s on s.id=p.story
+        join stories anchor on anchor.id=?1 {originals}
+        where {window} and p.child in (
+            select p.child from steps p where p.story=?1 and {window} and trim(p.child)!=''
+        ) and anchor.kind = case s.kind when 'goal' then 'thread' when 'thread' then 'goal' end
+        group by s.id order by at desc,s.id limit 6
+    """, [key, *bounds, *bounds])
+    return [dict(row) for row in rows]
+
+
+def _window_stories(db, kind, query, off, window, bounds):
+    # Start with the date index so zooming into a day does not touch every story.
+    sql = f"""
+        select s.id,s.title,{_WINDOW_FIELDS}
+        from steps p cross join stories s on s.id=p.story
+        join originals o on o.id=p.source
+        where {window} and s.kind=?
+    """
+    args = [*bounds, "thread" if kind == "mixed" else kind]
+    if kind == "mixed":
+        sql += " and s.mixed=1"
+    sql += " group by s.id"
+    if query:
+        # A match selects the story, without discarding its other in-window steps.
+        sql += """ having instr(lower(s.title),lower(?))
+                   or max(instr(lower(coalesce(p.head,'')||' '||p.body),lower(?)))"""
+        args.extend([query, query])
+    sql += " order by at desc,s.id limit 51 offset ?"
+    return db.execute(sql, args + [off]).fetchall()
 
 
 def read(path, stamp, request):
@@ -317,14 +365,26 @@ def read(path, stamp, request):
             return reply
         kind = KINDS[mode]
         off = max(int(request.get("offset", 0)), 0)
+        window, bounds = time_range("p.at", request.get("start"), request.get("end"))
         key = request.get("id")
         if key:
+            columns = {row["name"] for row in db.execute("pragma table_info(steps)")}
+            if not {"child", "head"} <= columns:
+                return original_read(path, stamp, request)
+            order = "p.at desc,p.rowid desc" if request.get("newest") is True else "p.at,p.rowid"
             rows = db.execute(
-                """select o.name,s.at,o.title,o.original,s.locator as note,s.phase,s.body,s.source,s.child,s.head from steps s join originals o on o.id=s.source where s.story=? order by s.at,s.rowid limit 41 offset ?""",
-                (key, off),
+                f"""select o.name,p.at,o.title,o.original,p.locator as note,p.phase,p.body,p.source,p.child,p.head
+                    from steps p join originals o on o.id=p.source
+                    where p.story=? and {window} order by {order} limit 41 offset ?""",
+                [key, *bounds, off],
             ).fetchall()
+            if off == 0 and request.get("action") == "detail" and kind in ("thread", "mixed", "goal"):
+                reply["linked"] = _linked(db, key, window, bounds)
             return dict(reply, steps=[dict(x) for x in rows[:40]], more=len(rows) > 40)
         query = request.get("query", "").strip()
+        if bounds:
+            rows = _window_stories(db, kind, query, off, window, bounds)
+            return dict(reply, items=[dict(x) for x in rows[:50]], more=len(rows) > 50)
         sql = "select id,title,names,at,amount,summary from stories where kind=?"
         args = ["thread" if mode == 7 else kind]
         if mode == 7:
