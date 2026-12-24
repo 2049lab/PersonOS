@@ -61,6 +61,7 @@ def main() -> None:
     for folder, pattern in [
         ("Connectors/tests", "test_connectors.py"),
         ("Scripts/knowledge_probe", "test_scenes.py"),
+        ("Tests", "test_developer_id.py"),
         ("Tests", "test_wechat_archive.py"),
     ]:
         # Keep the optional installed Codex CLI integration out of the portable suite.

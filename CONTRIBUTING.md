@@ -29,6 +29,20 @@ For Mac changes, follow the [build instructions](README.md), then run the checks
 | App lock | `bash Tests/run.sh --lock` |
 | Window controls and navigation | `bash Tests/run.sh --tabs` |
 
+## Build a Mac release
+
+`Scripts/dmg.sh` builds the ad-hoc preview locally. For a signed release, install the [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) with its private key in Keychain. Use `xcrun notarytool store-credentials` interactively to create a profile for the same team.
+
+```sh
+export PERSONOS_DEVELOPER_ID="FULL_CERTIFICATE_NAME_OR_SHA1"
+export PERSONOS_NOTARY_PROFILE="KEYCHAIN_PROFILE_NAME"
+Scripts/dmg.sh --notarize
+```
+
+This signs and tests the app, then sends [only the signed DMG to Apple](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). After Apple accepts it, the script staples the ticket, checks Gatekeeper on the image and app, then writes `*-signed.dmg` and its SHA-256 file to `.build/releases/`. Publishing is separate.
+
+If the wait is interrupted, keep the same environment and run `Scripts/dmg.sh --resume notary.XXXXXXXX` with the printed directory name. The DMG and submission ID in `submission.json` remain in that directory until verification succeeds. For a rejection, inspect `xcrun notarytool log SUBMISSION_ID --keychain-profile "$PERSONOS_NOTARY_PROFILE"`, fix the issue and build again.
+
 ## Open a pull request
 
 Explain the user-visible result, add a regression test for a fix and list what you verified. Mention any hardware or services you could not test. Review `git diff --cached` before committing. Keep upstream notices with reused code or assets.

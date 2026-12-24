@@ -3,6 +3,7 @@ import json
 import os
 import mmap
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,29 @@ def worker(runtime, name, args, request):
         text=True, input=json.dumps(request) + "\n", stdout=subprocess.PIPE,
     )
     return json.loads(result.stdout)
+
+
+def check_javascript(home, env):
+    # Exercise both embedded engines after signing, without starting an agent.
+    sandbox = "(version 1) (allow default) (deny network*)"
+    isolated = dict(
+        env, TMPDIR=home, XDG_CONFIG_HOME=home / "config", XDG_CACHE_HOME=home / "cache",
+        XDG_DATA_HOME=home / "data", XDG_STATE_HOME=home / "state",
+        OPENCODE_DISABLE_AUTOUPDATE="1", OPENCODE_DISABLE_MODELS_FETCH="1",
+        OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_DISABLE_CLAUDE_CODE="1",
+        OPENCODE_DISABLE_DEFAULT_PLUGINS="1", OPENCODE_DISABLE_FILEWATCHER="1",
+    )
+
+    def run(helper, *args):
+        return subprocess.check_output(
+            ["/usr/bin/sandbox-exec", "-p", sandbox, contents / "Helpers" / helper, *args],
+            cwd=home, env=isolated, stdin=subprocess.DEVNULL, text=True, timeout=20,
+        ).strip()
+
+    assert run("pico-node", "-p", "[1,2,3].map(x => x*x).join(',')") == "1,4,9"
+    version = run("opencode", "--version")
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?", version), version
+    print(f"PASS  Offline JavaScript and OpenCode {version}")
 
 
 def check_bundle():
@@ -46,6 +70,7 @@ check_bundle()
 with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     home = Path(tmp)
     env = dict(HOME=tmp, CFFIXED_USER_HOME=tmp, PERSONOS_HOME=tmp, LANG="en_US.UTF-8", PATH="/usr/bin:/bin")
+    check_javascript(home, env)
     archive = home / ".kristal"
     note = dict(id="preview", kind="journal", url="", title="旅行", text="周六去看海。",
                 source="Notes", created=1780201012.7, updated=1780201013.2, attachment="",
