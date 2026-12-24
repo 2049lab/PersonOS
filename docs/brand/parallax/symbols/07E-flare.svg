@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1000 1000">
+<title>PersonOS / 07E flare</title>
+<rect width="1000" height="1000" fill="#E6DDFF"/>
+<g transform="translate(495 500) skewX(-13)" fill="currentColor">
+<path d="M-175-242C-322-207-400-97-391 26C-384 151-295 241-163 263C-237 204-265 98-265 0C-265-99-239-181-175-242Z" fill="#FF7228"/>
+<path d="M-18-317C-163-272-229-156-229 0C-229 160-158 275-24 305C-83 223-116 113-116-2C-116-128-84-236-18-317Z" fill="#FF3094"/>
+<path fill-rule="evenodd" d="M142-342C-14-342-80-177-80 0S-14 342 142 342S384 177 384 0S298-342 142-342ZM149-216C137-68 100-32 7 0C98 34 137 68 149 216C169 68 210 34 305 0C210-32 169-68 149-216Z" fill="#CA00B5"/>
+</g>
+</svg>

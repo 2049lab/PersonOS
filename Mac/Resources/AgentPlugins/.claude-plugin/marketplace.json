@@ -1,0 +1,5 @@
+{
+  "name":"personos-local",
+  "owner":{"name":"PersonOS"},
+  "plugins":[{"name":"personos-sync","source":"./plugins/personos-sync","version":"1.0.0"}]
+}

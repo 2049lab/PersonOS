@@ -1,0 +1,31 @@
+@import "tailwindcss/theme.css";
+@import "tailwindcss/preflight.css";
+@import "./base.css";
+@import "tailwindcss/utilities.css" source(none);
+@import "tw-animate-css";
+@source "./**/*.tsx";
+@source "../*.tsx";
+@custom-variant dark (&:where(.dark, .dark *));
+@theme {
+  --color-background: #fff;
+  --color-foreground: oklch(0.145 0 0);
+  --color-muted: oklch(0.97 0 0);
+  --color-muted-foreground: oklch(0.556 0 0);
+  --color-accent: var(--color-muted);
+  --color-accent-foreground: var(--color-primary);
+  --color-secondary: var(--color-muted);
+  --color-secondary-foreground: var(--color-primary);
+  --color-popover: var(--color-background);
+  --color-popover-foreground: var(--color-foreground);
+  --color-primary: oklch(0.205 0 0);
+  --color-primary-foreground: oklch(0.985 0 0);
+  --color-destructive: oklch(0.577 0.245 27.325);
+  --color-border: oklch(0.922 0 0);
+  --color-input: var(--color-border);
+  --color-ring: oklch(0.708 0 0);
+}
+@custom-variant open (&:is([open], [data-state=open]));
+@custom-variant data-open (&[data-state=open]);
+@custom-variant data-closed (&[data-state=closed]);
+@custom-variant data-selected (&[data-selected=true]);
+@custom-variant data-disabled (&[data-disabled=true]);

@@ -1,0 +1,2 @@
+// Keep each developer’s signing settings out of source control.
+#include? ".build/Signing.local.xcconfig"

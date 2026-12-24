@@ -1,0 +1,12 @@
+{
+  "name": "personos-mac",
+  "interface": { "displayName": "PersonOS" },
+  "plugins": [
+    {
+      "name": "personos-local",
+      "source": { "source": "local", "path": "./plugins/personos-local" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+      "category": "Productivity"
+    }
+  ]
+}

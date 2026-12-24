@@ -1,0 +1,314 @@
+"""PersonOS local TiMem builder and reader. Private inputs never cross a network."""
+
+from __future__ import annotations
+
+import collections
+import fcntl
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from story_index import publish, question_memories, read
+from story_media import evidence, scan, visible
+from story_sources import APP, USER, digest, inputs, owner_display_name, signature
+
+
+def atomic(path, obj):
+    tmp = path.with_suffix(".part")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def material(source):
+    ext, stamp = source["external"], source["at"]
+    args = dict(
+        kind_version="1",
+        schema_version="1.0",
+        visibility="app",
+        occurred_at=stamp,
+        metadata=source["origin"],
+        subtype=source["sub"],
+    )
+    if "details" in source:
+        if not source["text"]:
+            return
+        kind = source["sub"]
+        payload = dict(media_type=kind, ref={"url": Path(source["path"]).as_uri()})
+        if kind == "image":
+            payload["description"] = source["text"]
+        else:
+            ms = max(0, round((source["origin"]["frame"] or 0) * 1000))
+            payload["script"] = dict(segments=[dict(time_ms=[ms, ms + 1], text=source["text"])])
+        args["metadata"] = dict(source["origin"], revision=digest(source["text"]))
+        yield dict(args, kind="media", external_id=ext, payload=payload)
+    elif source["turns"]:
+        messages = [
+            dict(
+                id="m" + digest(str(t["id"]) + "-" + str(i)),
+                at=t["at"],
+                role=t["role"],
+                content=[{"type": "text", "text": t["text"]}],
+            )
+            for i, t in enumerate(source["turns"])
+        ]
+        yield dict(args, kind="conversation", external_id=ext, payload=dict(messages=messages))
+    else:
+        text = source["text"]
+        for i in range(0, len(text), 32000):
+            snippet = text[i : i + 32000]
+            if snippet.strip():
+                yield dict(
+                    args,
+                    kind="document",
+                    external_id=f"{ext}-{i}",
+                    payload=dict(content=[dict(type="text", text=snippet)]),
+                )
+
+
+def open_store(path):
+    from kristal import Kristal
+    from timem_kristal import register
+
+    k = Kristal(
+        app=APP,
+        data_dir=path,
+        storage="sqlite",
+        pipeline="local",
+        llm_provider="mock",
+        log_level="ERROR",
+        pipeline_debounce_seconds=3600,
+    )
+    model = register(k, private_projection=True)
+    # Batch writes. Kristal.flush explicitly drains native follow-ups and rebuilds.
+    model.followups = {model.linker.name: 3600}
+    return k
+
+
+def existing_items(k):
+    page = 1
+    existing = {}
+    while True:
+        result = k.items(USER, page=page, page_size=100, include_payload=False)
+        for it in result["items"]:
+            if it["external_id"] in existing or not it.get("metadata"):
+                raise ValueError("Unexpected source in private projection")
+            existing[it["external_id"]] = it
+        if not result["has_more"]:
+            return existing
+        page += 1
+
+
+def needs_reset(k, existing, wanted):
+    # Kristal merges turns on update. Rebuild the disposable model when a
+    # document or turn disappeared rather than carrying an obsolete source.
+    for key, previous in existing.items():
+        item = wanted.get(key)
+        if not item or item["subtype"] != previous["subtype"]:
+            return True
+        if item["metadata"] == previous["metadata"]:
+            continue
+        if item["kind"] == "conversation":
+            old = k.item(USER, previous["item_id"])["item"]
+            ids = {m["id"] for m in item["payload"]["messages"]}
+            if any(m["id"] not in ids for m in old["payload"]["messages"]):
+                return True
+    return False
+
+
+def push(k, batch):
+    from kristal.domain.errors import DomainError
+
+    for attempt in range(4):
+        try:
+            results = k.add(user_id=USER, items=batch)
+            break
+        except DomainError as exc:
+            if exc.http_status != 429 or attempt == 3:
+                raise
+            time.sleep(max(1, (exc.details or {}).get("retry_after", 60)))
+    for item, out in zip(batch, results, strict=True):
+        if out["status"] not in ("accepted", "updated", "duplicate"):
+            raise RuntimeError("Source not accepted")
+        yield out["item_id"], item["metadata"]
+
+
+def resume_interrupted(k):
+    """The SDK's durable flush marker can outlive its in-process queue after a quit.
+
+    Only called under PersonOS's exclusive projection lock on a newly opened
+    engine. Resume that user's same task through the dispatcher and its lock.
+    """
+    from kristal.application.memory.flush import _active_ptr_id
+    from kristal.application.pipeline.tasks import TaskName
+    from kristal.domain.ports import Task
+
+    rt = k.runtime.pipeline
+    types = ["timem"]
+    marker = rt.ctx.deletions.get(_active_ptr_id(k.account_domain, USER, types))
+    if not marker or not marker.get("flush_id"):
+        return
+    fid = marker["flush_id"]
+    job = rt.ctx.deletions.get(fid)
+    if not job or job.get("status") != "running":
+        return
+    if (job.get("_user"), job.get("_domain"), job.get("_app_id"), job.get("memory_types")) != (
+        USER,
+        k.account_domain,
+        APP,
+        types,
+    ):
+        raise ValueError("Unrecognized projection job")
+    rt.dispatcher.run_inline(
+        Task(
+            TaskName.FLUSH,
+            dict(account_domain=k.account_domain, user_id=USER, flush_id=fid, memory_types=types),
+            "resume:" + fid,
+        )
+    )
+
+
+def project(folder, rows, counts, stamp):
+    wanted = {}
+    for row in rows:
+        for item in material(row):
+            if item["external_id"] in wanted:
+                raise ValueError("Ambiguous origin")
+            wanted[item["external_id"]] = item
+    model = folder / "model"
+    for attempt in range(2):
+        with open_store(model) as k:
+            existing = existing_items(k)
+            if not needs_reset(k, existing, wanted):
+                native = {}
+                batch = []
+                for key, item in wanted.items():
+                    old = existing.get(key)
+                    if old and old["metadata"] == item["metadata"]:
+                        native[old["item_id"]] = item["metadata"]
+                        continue
+                    batch.append(item)
+                    if len(batch) == 32:
+                        native.update(push(k, batch))
+                        batch = []
+                        atomic(
+                            folder / "progress.json",
+                            dict(step="ingest", done=len(native), total=len(wanted)),
+                        )
+                if batch:
+                    native.update(push(k, batch))
+                if len(native) != len(wanted):
+                    raise ValueError("Source count mismatch")
+                atomic(folder / "progress.json", dict(step="link", done=len(native)))
+                resume_interrupted(k)
+                if native and not k.flush(timeout=7200, user_id=USER, memory_types=["timem"]):
+                    raise RuntimeError("Kristal flush failed")
+                rt = k.runtime.pipeline
+                d = k.account_domain
+                counts["revision"] = rt.segments.latest_revision(d, USER)
+                if rt.cursors.get(d, USER, "timem.link") != counts["revision"] or rt.dirty.of_user(
+                    d, USER, "timem"
+                ):
+                    raise RuntimeError("TiMem has pending changes")
+                counts["segments"] = sum(1 for _ in rt.segments.query_user(d, USER, light=True))
+                atomic(folder / "progress.json", dict(step="index"))
+                publish(folder / "index.sqlite3", stamp, rows, k, native, counts)
+                return
+        if attempt:
+            raise ValueError("Model reset failed")
+        # Only our generated engine inside this dedicated folder is disposable.
+        if model.is_symlink() or model.parent != folder:
+            raise ValueError("Unexpected model directory")
+        shutil.rmtree(model)
+
+
+def dispatch(support, archive, media, helper, request):
+    root = support / "TiMem"
+    root.mkdir(mode=0o700, exist_ok=True)
+    folder = root / "engine"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or folder.is_symlink() or (folder / "model").is_symlink():
+        raise ValueError("Unexpected location for derived data")
+    index = folder / "index.sqlite3"
+    progress = folder / "progress.json"
+
+    from story_atlas import revision, read as read_atlas, publish as publish_atlas
+    production = root / "production"
+    edition = revision(production)
+    if edition:
+        index = folder / "atlas.sqlite3"
+
+    def stamp():
+        current = signature(support, archive, media)
+        version = revision(production)
+        return digest(current + version) if version else current
+
+    current = stamp()
+    if request["action"] == "profile":
+        label = owner_display_name(support, archive)
+        if current != stamp():
+            return dict(status="changed")
+        return dict(status="ready", displayName=label)
+    if request["action"] == "question":
+        result = question_memories(index, current, request, formal=bool(edition))
+        if current != stamp():
+            return dict(status="changed")
+        return result if result is not None else dict(status="waiting")
+    if request["action"] in ("reviews", "related"):
+        from decision_reviews import review
+        if not edition:
+            return dict(status="unavailable")
+        result = review(support, index, current, request)
+        return result if stamp() == current else dict(status="changed")
+    if not edition and request.get("action") == "facet":
+        return dict(status="unavailable")
+    if not edition and request["action"] == "phone_threads":
+        # The legacy desktop reader orders mixed and all threads as modes 0 and 1.
+        request = dict(request, mode=0 if request["mode"] == 7 else 1)
+    found = (read_atlas if edition else read)(index, current, request)
+    if request["action"] in ("library", "phone_library", "facet", "threads", "phone_threads", "phone_originals") and current != stamp():
+        return dict(status="changed")
+    if found is not None:
+        return found
+    if request["action"] != "sync":
+        status = json.loads(progress.read_bytes()) if progress.exists() else {}
+        return dict(status="waiting", step=status.get("step", "start"))
+    with (root / "sync.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return dict(status="waiting")
+        try:
+            counts = collections.Counter()
+            photos = list(visible(support, media))
+            atomic(progress, dict(step="vision", total=len(photos)))
+            scan(root, photos, helper)
+            atomic(progress, dict(step="sources"))
+            rows = list(inputs(support, archive, counts))
+            rows.extend(evidence(root, photos, counts))
+            if current != stamp():
+                return dict(status="changed")
+            if edition:
+                counts = publish_atlas(index,production,current,rows)
+            else:
+                project(folder, rows, counts, current)
+            if current != stamp():
+                return dict(status="changed")
+            atomic(progress, dict(step="ready", **counts))
+            return dict(status="ready", stats=counts, stamp=current)
+        except Exception:
+            atomic(progress, dict(step="failed"))
+            raise
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        response = dispatch(*map(Path, sys.argv[1:]), json.load(sys.stdin))
+    except Exception as error:
+        # Do not log private paths, input text or model output.
+        response = dict(status="failed", step=type(error).__name__)
+    print(json.dumps(response, ensure_ascii=False))

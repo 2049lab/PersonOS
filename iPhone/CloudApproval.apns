@@ -1,0 +1,12 @@
+{
+  "aps": {
+    "alert": {
+      "title": "Context · 有一条授权请求",
+      "body": "打开 Context，选择允许 AI 使用的资料。"
+    },
+    "sound": "default",
+    "thread-id": "context-approvals",
+    "category": "CONTEXT_APPROVAL"
+  },
+  "requestId": "req_demo_001"
+}

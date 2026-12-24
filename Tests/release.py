@@ -1,0 +1,69 @@
+"""Exercise a relocated PersonOS.app without a development home, pip or network."""
+import json
+import os
+import mmap
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+contents = Path(sys.argv[1]).resolve(strict=True) / "Contents"
+resources = contents / "Resources"
+scripts = resources / "Kristal"
+
+
+def worker(runtime, name, args, request):
+    binary = resources / "Runtime" / runtime / "bin/python3.11"
+    result = subprocess.run(
+        [binary, "-IB", scripts / name, *args], cwd=scripts, env=env, check=True, timeout=90,
+        text=True, input=json.dumps(request) + "\n", stdout=subprocess.PIPE,
+    )
+    return json.loads(result.stdout)
+
+
+def check_bundle():
+    markers = [os.fsencode(str(Path.home()) + "/"), os.fsencode(tempfile.gettempdir() + "/")]
+    for path in contents.rglob("*"):
+        if path.is_symlink():
+            assert path.resolve().is_relative_to(contents), path
+        if not path.is_file():
+            continue
+        assert path.suffix not in {".db", ".sqlite", ".sqlite3", ".p8", ".p12", ".provisionprofile", ".jsonl"}, path
+        assert path.name not in {".env", ".DS_Store", "direct_url.json", "models.json"}, path
+        if path.stat().st_size:
+            with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                if any(data.find(marker) >= 0 for marker in markers):
+                    raise ValueError(f"Build machine path in {path.relative_to(contents)}")
+    for name in ("manifest.json", "panel.js", "worker.js", "native.mjs"):
+        assert (resources / "Browser" / name).is_file(), name
+    print("PASS  Bundle paths, development metadata and browser resources")
+
+
+check_bundle()
+with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
+    home = Path(tmp)
+    env = dict(HOME=tmp, CFFIXED_USER_HOME=tmp, PERSONOS_HOME=tmp, LANG="en_US.UTF-8", PATH="/usr/bin:/bin")
+    archive = home / ".kristal"
+    note = dict(id="preview", kind="journal", url="", title="旅行", text="周六去看海。",
+                source="Notes", created=1780201012.7, updated=1780201013.2, attachment="",
+                tags=["sample"], note="", html="", anchor="")
+    assert worker("Archive", "archive.py", [archive], dict(op="page"))["rows"] == []
+    worker("Archive", "archive.py", [archive], dict(op="put", capture=note, channel="manual"))
+    saved = worker("Archive", "archive.py", [archive], dict(op="page"))["rows"]
+    assert len(saved) == 1 and saved[0]["capture"]["text"] == note["text"]
+    assert worker("Archive", "bridge.py", [home / "Kristal"], dict(action="cards"))["count"] == 0
+    result = worker("Stories", "stories.py", [home, archive, home / "Media", contents / "Helpers/PersonOSVision"],
+                    dict(action="sync", mode=0, query="", offset=0))
+    assert result["status"] == "ready", result
+    worker("Archive", "archive.py", [archive], dict(op="remove", id="preview", channel="manual"))
+    assert not worker("Archive", "archive.py", [archive], dict(op="page"))["rows"]
+    assert not (home / "Library/Application Support/PersonOS/Runtime").exists()
+    print("PASS  Offline archive write, reopen, knowledge, TiMem sync and deletion")
+
+    python = resources / "Runtime/Archive/bin/python3.11"
+    subprocess.run([python, "-IB", Path(__file__).with_name("archive_host.py"), contents],
+                   check=True, env=env, timeout=100)
+    apps = json.loads((resources / "CloudApps/catalog.json").read_text())
+    assert apps and not any(".invalid" in row.get("direct", "") or row["slug"] == "sayver" for row in apps)
+    assert not (scripts / "models.js").read_text().strip()
+    print("PASS  Public connector catalog and optional integrations")

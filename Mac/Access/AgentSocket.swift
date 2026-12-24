@@ -1,0 +1,191 @@
+import Darwin
+import Foundation
+
+struct AgentQuery: Codable, Sendable {
+    let client, purpose, query, scope: String
+    let limit: Int
+    var authentication: AgentProof?
+
+    var valid: Bool {
+        func line(_ value: String, maximum: Int) -> Bool {
+            guard value.unicodeScalars.count <= maximum,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            return value.unicodeScalars.allSatisfy {
+                switch $0.properties.generalCategory {
+                case .control, .format, .surrogate, .lineSeparator, .paragraphSeparator: false
+                default: true
+                }
+            }
+        }
+        return line(client, maximum: 80) && line(purpose, maximum: 300) &&
+            (query.isEmpty || line(query, maximum: 256)) &&
+            ContextScope(rawValue: scope) != nil && (1...20).contains(limit)
+    }
+}
+
+struct AgentAnswer: Codable, Sendable {
+    enum Status: String, Codable { case approved, denied, expired, busy, unavailable, invalid }
+    let status: Status
+    var items: [LinkedItem] = []
+}
+
+/// A local caller can only submit a request and wait. It cannot access the owner's
+/// decision interface. Do not infer a verified application identity from its name.
+@MainActor final class AgentSocket {
+    typealias Handler = (String, AgentQuery, Int32, String?) -> Void
+    var received: Handler?
+    var cancelled: ((String) -> Void)?
+    private var listener: DispatchSourceRead?
+    private var peers: [String: Peer] = [:]
+    private var socketPath = ""
+    private var lockFD: Int32 = -1
+    private struct Peer {
+        let fd: Int32
+        let pid: Int32
+        let source: DispatchSourceRead
+        var bytes = Data()
+        var submitted = false
+        var challenge: String?
+    }
+
+    // Darwin limits sun_path to 104 bytes. Only the bind argument needs an alias.
+    // The socket, its lease and all permission checks stay in the original directory.
+    private func bindListener(_ fd: Int32, directory: URL, path: String) -> Int32 {
+        var address = sockaddr_un()
+        func bindPath(_ name: String) -> Int32 {
+            guard name.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return -1 }
+            address.sun_family = sa_family_t(AF_UNIX)
+            address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: name.utf8) }
+            return withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+        }
+        if path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) { return bindPath(path) }
+        var template = Array("/private/tmp/personos.XXXXXXXX".utf8CString)
+        guard mkdtemp(&template) != nil else { return -1 }
+        let temporary = String(cString: template)
+        defer { rmdir(temporary) }
+        let alias = temporary + "/library"
+        guard symlink(directory.path, alias) == 0 else { return -1 }
+        defer { unlink(alias) }
+        return bindPath(alias + "/access.sock")
+    }
+
+    func start(directory: URL) throws {
+        guard listener == nil else { return }
+        let failure = LocalFailure("无法打开本机授权通道，请检查是否已运行另一个 PersonOS。")
+        let path = directory.appendingPathComponent("access.sock").path
+        let lease = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lease >= 0 else { throw failure }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer {
+            if listener == nil { close(lease); if fd >= 0 { close(fd) } }
+        }
+        guard flock(lease, LOCK_EX | LOCK_NB) == 0, fd >= 0,
+              fcntl(fd, F_SETFD, FD_CLOEXEC) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw failure }
+        var info = stat()
+        if lstat(path, &info) == 0 {
+            guard info.st_uid == getuid(), (info.st_mode & S_IFMT) == S_IFSOCK, unlink(path) == 0 else { throw failure }
+        }
+        let bound = bindListener(fd, directory: directory, path: path)
+        guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else { throw failure }
+        lockFD = lease
+        socketPath = path
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        source.setEventHandler { [weak self] in self?.acceptOne(fd) }
+        source.setCancelHandler { close(fd) }
+        listener = source
+        source.resume()
+    }
+
+    private func acceptOne(_ listenerFD: Int32) {
+        let fd = accept(listenerFD, nil, nil)
+        guard fd >= 0 else { return }
+        var uid = uid_t(), gid = gid_t(), pid = pid_t(), size = socklen_t(MemoryLayout<pid_t>.size)
+        guard peers.count < 12, getpeereid(fd, &uid, &gid) == 0, uid == getuid(),
+              getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0,
+              fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFD, FD_CLOEXEC) == 0,
+              fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { close(fd); return }
+        let id = UUID().uuidString
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        source.setEventHandler { [weak self] in self?.readLine(id) }
+        source.setCancelHandler { close(fd) }
+        peers[id] = Peer(fd: fd, pid: pid, source: source)
+        source.resume()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.peers[id]?.submitted == false { self?.answer(id, AgentAnswer(status: .invalid)) }
+        }
+    }
+
+    private func readLine(_ id: String) {
+        guard var peer = peers[id] else { return }
+        var chunk = [UInt8](repeating: 0, count: 8193)
+        let count = Darwin.read(peer.fd, &chunk, chunk.count)
+        if count < 0 && (errno == EAGAIN || errno == EINTR) { return }
+        guard count > 0, !peer.submitted else {
+            peers.removeValue(forKey: id)?.source.cancel()
+            cancelled?(id)
+            return
+        }
+        peer.bytes.append(contentsOf: chunk.prefix(count))
+        guard peer.bytes.count <= 8192 else { answer(id, AgentAnswer(status: .invalid)); return }
+        guard let end = peer.bytes.firstIndex(of: 10) else { peers[id] = peer; return }
+        if peer.bytes == Data("PERSONOS-AUTH-1\n".utf8), peer.challenge == nil {
+            // One challenge per peer. Proofs also cover the kernel-reported PID
+            // so a second local process cannot relay another client's signature.
+            let challenge = UUID().uuidString
+            peer.challenge = challenge
+            peer.bytes = Data()
+            peers[id] = peer
+            let data = Data((challenge + "\n").utf8)
+            let sent = data.withUnsafeBytes { Darwin.write(peer.fd, $0.baseAddress!, $0.count) }
+            if sent != data.count { peers.removeValue(forKey: id)?.source.cancel() }
+            return
+        }
+        guard end + 1 == peer.bytes.count, let query = try? JSONDecoder().decode(AgentQuery.self, from: peer.bytes),
+              query.valid, (query.authentication == nil) == (peer.challenge == nil) else {
+            answer(id, AgentAnswer(status: .invalid))
+            return
+        }
+        peer.submitted = true
+        peers[id] = peer
+        received?(id, query, peer.pid, peer.challenge)
+    }
+
+    func answer(_ id: String, _ result: AgentAnswer) {
+        guard let peer = peers.removeValue(forKey: id) else { return }
+        let fd = fcntl(peer.fd, F_DUPFD_CLOEXEC, 0)
+        peer.source.cancel()
+        guard fd >= 0 else { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { close(fd) }
+            guard var bytes = try? JSONEncoder().encode(result) else { return }
+            bytes.append(10)
+            var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let deadline = ProcessInfo.processInfo.systemUptime + 3
+            bytes.withUnsafeBytes { buffer in
+                var cursor = 0
+                while cursor < buffer.count, ProcessInfo.processInfo.systemUptime < deadline,
+                      poll(&descriptor, 1, 1000) > 0 {
+                    let sent = Darwin.write(fd, buffer.baseAddress!.advanced(by: cursor), buffer.count - cursor)
+                    guard sent > 0 else { return }
+                    cursor += sent
+                }
+            }
+        }
+    }
+
+    func stop() {
+        guard let listener else { return }
+        listener.cancel()
+        self.listener = nil
+        for peer in peers.values { peer.source.cancel() }
+        peers.removeAll()
+        unlink(socketPath)
+        close(lockFD)
+        lockFD = -1
+    }
+}

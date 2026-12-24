@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; font-src 'self' file:; img-src data:; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="katex.min.css">
+<link rel="stylesheet" href="cards.css">
+<link rel="stylesheet" href="galaxy.css">
+<title>知识</title></head><body>
+<div id="sky" hidden>
+  <canvas id="dust" aria-hidden="true"></canvas>
+  <canvas id="stars" tabindex="0" aria-label="三维知识星云。全景拖动旋转，近景拖动平移，滚轮缩放。按住 Option 拖动可旋转，按住 Shift 拖动可平移。点击主题靠近，点击星点阅读，也可以搜索卡片。"></canvas>
+  <button id="locator" hidden aria-label="返回星云全景" title="回到全景 · 按住 ⌥ 拖动旋转，按住 Shift 拖动平移">
+    <canvas width="196" height="124" aria-hidden="true"></canvas>
+    <span><strong id="regionName"></strong><small id="regionMode"></small></span>
+    <svg viewBox="0 0 20 20"><path d="M15.5 15.5 5 5m0 8V5h8"/></svg>
+  </button>
+  <div class="tools-left">
+    <label id="finder"><svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="6"/><path d="m13 13 4.5 4.5"/></svg>
+      <input type="search" placeholder="搜索知识" autocomplete="off" aria-label="搜索知识" role="combobox" aria-controls="suggestions" aria-expanded="false">
+    </label>
+    <div id="suggestions" role="listbox" hidden></div>
+  </div>
+  <div class="tools-right">
+    <label id="appearance" title="星云外观">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 2.4a7.6 7.6 0 0 1 0 15.2Z" fill="currentColor" stroke="none"/></svg>
+      <select id="mode" aria-label="星云外观">
+        <option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+      </select>
+    </label>
+    <button id="spin" aria-label="暂停旋转" title="暂停旋转">
+      <svg viewBox="0 0 20 20"><path d="M7 4v12M13 4v12" stroke-width="2.3"/></svg>
+      <svg hidden viewBox="0 0 20 20"><path d="M6 3.5 16 10 6 16.5Z"/></svg>
+    </button>
+    <button id="minus" aria-label="缩小" title="缩小"><svg viewBox="0 0 20 20"><path d="M3 10h14"/></svg></button>
+    <button id="plus" aria-label="放大" title="放大"><svg viewBox="0 0 20 20"><path d="M3 10h14M10 3v14"/></svg></button>
+    <button id="fit" aria-label="回到全景" title="回到全景"><svg viewBox="0 0 20 20"><path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4"/></svg></button>
+  </div>
+</div>
+<main id="sheet" class="glass" aria-label="知识卡片" tabindex="-1" hidden>
+  <header>
+    <label id="chapters">
+      <span id="crumb"></span>
+      <select id="jump" aria-label="跳转到卡片章节" title="跳转到卡片章节"></select>
+    </label>
+    <span id="progress" aria-hidden="true"></span>
+    <button id="expand" aria-label="展开阅读" title="展开阅读">
+      <svg class="ic" viewBox="0 0 20 20"><path d="M11 3h6v6m0-6-6 6M9 17H3v-6m0 6 6-6"/></svg>
+      <svg class="ic" viewBox="0 0 20 20"><path d="M17 8h-5V3m0 5 6-6M3 12h5v5m0-5-6 6"/></svg>
+    </button>
+    <button id="backSky" title="关闭 · Esc" aria-label="关闭卡片"><svg class="ic" viewBox="0 0 20 20"><path d="m5 5 10 10M5 15 15 5"/></svg></button>
+  </header>
+  <article tabindex="0"></article>
+</main>
+<div role="status" hidden id="notice"></div>
+<script src="katex.min.js"></script>
+<script src="markdown-it.min.js"></script>
+<script src="card_markdown.js"></script>
+<script src="stardust.js"></script><script src="orbit.js"></script><script src="galaxy.js"></script><script src="cards.js"></script>
+</body></html>

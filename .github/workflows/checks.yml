@@ -1,0 +1,33 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    name: Source and offline fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: python3 -IB Tests/checks.py
+
+  apple:
+    name: Swift syntax and local sync
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Parse each Swift source, including standalone scripts
+        shell: bash
+        run: |
+          git ls-files -z -- '*.swift' |
+            xargs -0 -n 1 "$(xcrun --find swiftc)" -frontend -parse -swift-version 5 -enable-bare-slash-regex
+      - name: Test the offline replica and folder sync
+        run: DEVELOPER_DIR="$(xcode-select -p)" bash AppleSync/Tests/run.sh

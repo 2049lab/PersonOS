@@ -1,0 +1,14 @@
+services:
+  relay:
+    environment:
+      APNS_KEY_PATH: /run/secrets/apple.p8
+      APNS_TEAM_ID: ${APNS_TEAM_ID:?Provide APNS_TEAM_ID}
+      APNS_KEY_ID: ${APNS_KEY_ID:?Provide APNS_KEY_ID}
+      APNS_SANDBOX: ${APNS_SANDBOX:-1}
+      APNS_TOPIC: ${APNS_TOPIC:-com.galapand.personos.context}
+    secrets:
+      - source: apple
+        target: apple.p8
+secrets:
+  apple:
+    file: ${APNS_KEY_PATH:?Provide APNS_KEY_PATH outside the repository}

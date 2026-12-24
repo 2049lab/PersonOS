@@ -1,0 +1,5 @@
+Adapted from ThinkShaper's chat and the assistant-ui shadcn registry
+(https://r.assistant-ui.com/), including model selector, thread, Markdown
+and clipboard controls. See ThinkShaper-LICENSE and LICENSE.
+The ui/ controls are from https://ui.shadcn.com/r/styles/new-york-v4/
+(button, command, popover, tooltip). See ui/LICENSE.

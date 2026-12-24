@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "personos_local": {
+      "command": "/usr/bin/python3",
+      "args": ["-IB", "./personos.py", "mcp", "--client", "Codex", "--codex-plugin"],
+      "env_vars": ["PERSONOS_CODEX_TOKEN"],
+      "cwd": ".",
+      "tool_timeout_sec": 120
+    }
+  }
+}

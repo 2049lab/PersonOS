@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PersonOS</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header>
+    <button class="icon" id="back" data-icon="back" title="返回" hidden></button>
+    <img id="logo" src="icons/personos-48.png" width="24" height="24" alt="">
+    <h1 id="name">PersonOS</h1>
+    <button class="icon" id="refresh" data-icon="refresh" title="刷新当前页"></button>
+    <button class="icon" id="history" data-icon="history" title="剪藏历史"></button>
+    <button class="icon" id="settings" data-icon="settings" title="自动保存设置"></button>
+  </header>
+  <div id="notice" role="status" hidden></div>
+  <main>
+    <section id="home">
+      <div id="blocked" class="empty" hidden>
+        <span data-icon="page"></span>
+        <strong>在网页中使用剪藏</strong>
+        <p id="reason"></p>
+      </div>
+      <div id="compose" hidden>
+        <div class="card">
+          <div class="line"><span id="site"></span><span class="dim" id="count"></span></div>
+          <h2 id="title"></h2>
+          <div id="preview"></div>
+          <img id="screen-preview" alt="当前可见区域的截图预览" hidden>
+          <button id="expand" class="text"></button>
+        </div>
+        <div class="switch" aria-label="剪藏方式" role="group">
+          <button id="full" data-icon="page" aria-pressed="true">网页</button>
+          <button id="quote" data-icon="pen" aria-pressed="false">选区</button>
+          <button id="video" data-icon="video" title="记录视频此刻" aria-pressed="false">视频</button>
+          <button id="screen" data-icon="screen" aria-pressed="false">截图</button>
+        </div>
+        <label for="note" class="sr-only">批注</label>
+        <textarea id="note" maxlength="30000" rows="2" placeholder="写点批注…"></textarea>
+        <label class="input" for="tags"><span data-icon="tag"></span>
+          <input id="tags" maxlength="500" placeholder="添加标签，用空格分隔" aria-label="标签">
+        </label>
+        <button class="primary" id="save" data-icon="save">保存到这台 Mac</button>
+        <p class="dim" id="hint"></p>
+      </div>
+      <div id="recent">
+        <div class="line"><h3>最近剪藏</h3><button id="all" class="text">查看全部</button></div>
+        <div id="recent-list"></div>
+      </div>
+    </section>
+    <section id="archive" hidden>
+      <label class="input search"><span data-icon="search"></span>
+        <input type="search" id="query" placeholder="搜索最近 50 条剪藏" aria-label="搜索最近剪藏">
+      </label>
+      <div class="line">
+        <span id="results" class="dim"></span>
+        <select id="filter" aria-label="筛选来源">
+          <option value="">全部来源</option>
+          <option>ChatGPT</option><option>Claude</option><option>Gemini</option>
+          <option value="page">网页</option><option value="highlight">划线</option>
+          <option value="video">视频此刻</option>
+          <option value="screenshot">截图</option><option value="bookmark">书签</option>
+        </select>
+      </div>
+      <div id="items"></div>
+    </section>
+    <section id="detail" hidden>
+      <div class="line"><span id="detail-site"></span><time id="date" class="dim"></time></div>
+      <h2 id="detail-title"></h2>
+      <p id="detail-note"></p>
+      <div id="detail-tags"></div>
+      <article id="body"></article>
+      <button class="secondary" id="open-item" data-icon="arrow">在 PersonOS 中查看</button>
+    </section>
+    <section id="preferences" hidden>
+      <h3>自动保存对话</h3>
+      <p>按站点单独授权。只在你打开对话、页面停止更新后，保存当前已加载的消息。不会补抓其他对话。</p>
+      <div id="providers"></div>
+      <h3>浏览器书签</h3>
+      <p>开启后，新增书签的标题和网址会保存到这台 Mac。浏览器会请求书签权限。</p>
+      <div id="bookmark-setting"></div>
+      <p>关闭后停止后续自动保存，已保存的内容仍保留在 PersonOS。</p>
+    </section>
+    <section id="activity" hidden>
+      <p>仅在此浏览器保留最近 40 次保存结果。记录不包含网页标题、网址或正文。</p>
+      <div id="logs"></div>
+    </section>
+  </main>
+  <footer>
+    <button id="open" data-icon="arrow">打开 PersonOS</button>
+    <span id="status" class="dim">正在连接</span>
+    <button id="log" class="icon" data-icon="pulse" title="保存日志"></button>
+  </footer>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

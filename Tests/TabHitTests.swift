@@ -1,0 +1,674 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Inject events only into an isolated control in this process, with no global mouse movement.
+@main
+struct TabHitTests {
+    @MainActor static func main() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        var failures = 0
+        if let menu = Mark.menuImage, menu.isTemplate, menu.isValid,
+           NSImage(named: "PersonMark")?.isTemplate == false, NSImage(named: "PersonWord")?.isValid == true {
+            print("PASS  full-color mark, wordmark and menu template")
+        } else {
+            print("Missing PersonOS artwork or menu template modified the full-color mark")
+            failures += 1
+        }
+        if !checkConnectorIcons() { failures += 1 }
+        let groups: [([String], CGFloat, String, String)] = [
+            (InsightsMemoryView.tabs, InsightsMemoryView.tabWidth(compact: false), SectionID.memory.rawValue, "添加目标"),
+            (["AI 与设备", "授权审计", "访问权限", "访问记录"], 84, SectionID.access.rawValue, "管理连接器"),
+            (Connector.Filter.choices.map(\.title), Connector.Filter.width, SectionID.sources.rawValue, "使用与授权"),
+        ]
+        for panelWidth in [CGFloat(760), 1020] {
+            for (labels, regularWidth, title, action) in groups {
+                let width = title == SectionID.memory.rawValue ? InsightsMemoryView.tabWidth(compact: panelWidth < 980) : regularWidth
+                let n = CGFloat(labels.count)
+                let gallery = title == SectionID.sources.rawValue
+                let start = gallery ? POS.posSpace32 : (panelWidth - n * width) / 2
+                let bounds = NSRect(x: 0, y: 0, width: panelWidth, height: POS.posSizeHeader + 20)
+                let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+                var actions = [Int]()
+                let tabs = POSSegments(labels: labels, selected: 0, width: width, capsule: gallery) { actions.append($0) }
+                let control = Group {
+                    if gallery {
+                        HStack {
+                            tabs.padding(.leading, POS.posSpace32)
+                            Spacer()
+                            Button(action) { actions.append(-1) }.buttonStyle(POSChoice())
+                        }
+                    } else {
+                        POSPageHeader(title) { tabs } actions: {
+                            Button(action) { actions.append(-1) }.buttonStyle(POSChoice())
+                        }
+                    }
+                }
+                window.contentView = NSHostingView(rootView: control.frame(width: bounds.width, height: bounds.height))
+                window.orderBack(nil)
+                try await Task.sleep(for: .milliseconds(150))
+
+                func send(_ x: CGFloat, _ y: CGFloat, _ type: NSEvent.EventType) {
+                    let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x + start, y: y + 10),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                    window.sendEvent(event)
+                }
+
+                var hits = 0
+                let ys = [CGFloat(2), 5, POS.posSizeHeader / 2, POS.posSizeHeader - 2]
+                for i in labels.indices {
+                    for dx in [CGFloat(2), width / 2, width - 2] {
+                        for y in ys {
+                            let x = CGFloat(i) * width + dx
+                            actions.removeAll()
+                            send(x, y, .leftMouseDown)
+                            send(x, y, .leftMouseUp)
+                            try await Task.sleep(for: .milliseconds(12))
+                            if actions == [i] { hits += 1 } else { failures += 1 }
+                        }
+                    }
+                }
+                actions.removeAll()
+                send(width / 2, 22, .leftMouseDown)
+                send(width * n / 2, 22, .leftMouseDragged)
+                send(width * (n - 0.5), 22, .leftMouseDragged)
+                send(width * (n - 0.5), 22, .leftMouseUp)
+                try await Task.sleep(for: .milliseconds(40))
+                if actions != [labels.count - 1] { failures += 1 }
+                print(labels[0], panelWidth, "hits", hits, "/", labels.count * 3 * ys.count, "drag", actions)
+                actions.removeAll()
+                let trailing = panelWidth - start - POS.posSpace24
+                send(trailing, 22, .leftMouseDown)
+                send(trailing, 22, .leftMouseUp)
+                try await Task.sleep(for: .milliseconds(40))
+                if actions != [-1] { failures += 1 }
+                window.orderOut(nil)
+            }
+        }
+        for width in [CGFloat(760), 1020] {
+            if try await !checkTimeline(width: width) { failures += 1 }
+        }
+        if try await !checkConnectors() { failures += 1 }
+        if try await !checkContinuousFeed() { failures += 1 }
+        if try await !checkComposerBlur() { failures += 1 }
+        if try await !checkTranscript() { failures += 1 }
+        if try await !checkMissingModel() { failures += 1 }
+        if try await !checkQuickAnswers() { failures += 1 }
+        if failures > 0 { print("FAIL", failures); exit(1) }
+    }
+
+    @MainActor private static func renderer(_ view: NSView) -> WKWebView? {
+        if let web = view as? WKWebView { return web }
+        for child in view.subviews { if let web = renderer(child) { return web } }
+        return nil
+    }
+
+    @MainActor private static func checkTranscript() async throws -> Bool {
+        let reply = """
+            **One** short answer.
+
+            ## Details
+
+            - red
+            - blue
+
+            | Time | Place |
+            | --- | --- |
+            | 12:00 | North |
+
+            ```text
+            ## This is code
+
+            ---
+            ```
+            """
+        let sample = try Data(contentsOf: Bundle.main.url(forResource: "Pico", withExtension: "png")!)
+        guard let thumbnail = SessionImage.thumbnail("data:image/png;base64," + sample.base64EncodedString()) else { return false }
+        var lines = [
+            SessionTurn(role: "user", text: "Hello\n[图片]", at: 1700000000, imageCount: 1, images: [thumbnail]),
+            SessionTurn(role: "user", text: "One more question", at: 1700000001),
+            SessionTurn(role: "assistant", text: reply, at: 1700000010),
+            SessionTurn(role: "assistant", text: "Separate message", at: 1700000011),
+            SessionTurn(role: "user", text: "Next day", at: 1700086400),
+            SessionTurn(role: "assistant", text: String(repeating: "a", count: 340) + "\n\nNext paragraph", at: nil),
+        ]
+        lines.append(SessionTurn(role: "user", text: "[2 张图片]", at: nil, imageCount: 2))
+        lines += (0..<45).map { SessionTurn(role: "user", text: "Later message \($0)", at: nil) }
+        let rect = NSRect(x: 0, y: 0, width: 480, height: 440)
+        let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: ConversationTranscript(turns: lines, source: "Sample") {})
+        w.contentView = host
+        w.setContentSize(rect.size)
+        w.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+        w.orderBack(nil)
+        defer { w.orderOut(nil) }
+        let start = ContinuousClock.now
+        while start.duration(to: .now) < .seconds(6) {
+            if let web = renderer(host),
+               try await web.evaluateJavaScript("!!document.querySelector('.reply-bubble pre') && !!document.querySelector('.transcript-images img')?.naturalWidth") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard let web = renderer(host) else { print("Transcript did not load"); return false }
+        guard try await web.evaluateJavaScript("""
+            (() => {
+              const viewport = document.querySelector('.transcript .viewport')
+              const rows = document.querySelectorAll('.messages > .question, .messages > .answer')
+              const reply = rows[2]
+              if (!reply || !viewport || rows.length !== 40 || viewport.scrollTop > 0) return false
+              const left = reply.querySelector('.reply-bubble')
+              const right = rows[0].querySelector('.question-bubble')
+              const image = right.querySelector('.transcript-images > button img')
+              if (!image?.naturalWidth || right.textContent !== 'Hello' || !rows[6].textContent.includes('2 张图片暂不可用')) return false
+              image.click()
+              const dialog = right.querySelector('dialog')
+              if (!dialog.open) return false
+              dialog.querySelector('button').click()
+              if (dialog.open) return false
+              return right.getBoundingClientRect().left > left.getBoundingClientRect().left
+                && rows[1].textContent === 'One more question' && rows[3].textContent === 'Separate message'
+                && reply.querySelectorAll('.reply-bubble').length === 2
+                && reply.querySelector('strong')?.textContent === 'One'
+                && reply.querySelector('h2')?.textContent === 'Details'
+                && reply.querySelectorAll('li').length === 2 && reply.querySelectorAll('table').length === 1
+                && reply.querySelector('pre')?.textContent.includes('## This is code')
+                && rows[4].querySelector('time') && rows[5].querySelectorAll('.reply-bubble').length === 2
+                && viewport.scrollWidth === viewport.clientWidth
+                && !document.querySelector('textarea, .actions, .activity, .proposal')
+            })()
+            """) as? Bool == true else {
+            print("Transcript bubbles, layout, Markdown or read-only state failed")
+            return false
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('.viewport').scrollTop = 100000")
+        try await Task.sleep(for: .milliseconds(500))
+        guard try await web.evaluateJavaScript("document.querySelector('.messages > :last-child').textContent") as? String
+                == "Later message 44" else { print("Transcript did not load its next page"); return false }
+        print("PASS  transcript images, preview, fallback, consecutive speakers, split replies, rich text, day break and pagination")
+        return true
+    }
+
+    @MainActor private static func checkMissingModel() async throws -> Bool {
+        struct EmptyVault: PAConfigurationStore {
+            func read() throws -> Data? { nil }
+            func replace(_ data: Data) throws { throw LocalFailure("Unexpected write") }
+            func remove() throws { throw LocalFailure("Unexpected removal") }
+        }
+        let suite = "MissingModel." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = PersonModel()
+        model.replies = PASettings(defaults: defaults, vault: EmptyVault(), availableAgents: [])
+        model.openActions()
+        let rect = NSRect(x: 0, y: 0, width: 568, height: 100)
+        let window = WorkspaceWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: InsightsChatView(
+            m: model, file: model.answers, memory: model.memory, desk: model.desk)
+            .environmentObject(model.replies).frame(width: rect.width, height: rect.height, alignment: .top))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(250))
+        guard let editor = window.firstResponder as? NSTextView else { return false }
+        let question = "第一次提问"
+        editor.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(100))
+        editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        try await Task.sleep(for: .milliseconds(100))
+        guard model.actionPanel == .input, model.desk.pending == nil, model.desk.failure != nil else {
+            print("Missing model did not keep the question in the input panel")
+            return false
+        }
+        let point = NSPoint(x: rect.width - 52, y: editor.convert(editor.visibleRect, to: nil).midY)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: point,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        guard model.page == .settings, model.settingsKey == ControlCenterView.assistantIndex,
+              model.actionPanel == .closed, model.desk.draft == question, model.desk.failure == nil, model.answers.value.isEmpty
+        else { print("Missing model setup failed to open with the question intact"); return false }
+        print("PASS  configure a missing model without losing or sending the draft")
+        return true
+    }
+
+    @MainActor private static func checkQuickAnswers() async throws -> Bool {
+        let model = PersonModel()
+        model.actionPanel = .expanded
+        let desk = model.desk
+        let pa = model.replies
+        let file = model.answers
+        let facts = model.memory
+        var last = Turn(question: "第二次修改", reply: "先给结论。\n\n## 依据\n\n**第二段**")
+        last.modelID = "sample"
+        let references = ["无关标题", "校样"].map {
+            POReference(POEvidence(id: $0, title: $0, text: "", source: "手记", date: Date()))
+        }
+        last.citations = references
+        let turns = [Turn(question: "第一次修改", reply: "校样已更新 [2]", citations: references), last]
+        guard file.save([Discussion(turns: turns)]) else { return false }
+        let rect = NSRect(x: 0, y: 0, width: 1000, height: 745)
+        let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: InsightsChatView(m: model, file: file, memory: facts, desk: desk)
+            .environmentObject(pa))
+        w.contentView = host
+        w.setContentSize(rect.size)
+        w.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+        w.orderBack(nil)
+        defer { w.orderOut(nil) }
+        let start = ContinuousClock.now
+        while start.duration(to: .now) < .seconds(6) {
+            if let web = renderer(host),
+               try await web.evaluateJavaScript("document.querySelectorAll('.question').length") as? Int == 2 { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard let web = renderer(host),
+              try await web.evaluateJavaScript("document.querySelectorAll('.question').length") as? Int == 2
+        else { print("Chat page did not load"); return false }
+        guard try await web.evaluateJavaScript("""
+            (() => {
+              const last = document.querySelector('.answer:last-child')
+              return last.querySelectorAll('.reply-bubble').length === 2 &&
+                document.querySelectorAll('.actions,.tools,.earlier,textarea,button:not(.source)').length === 0 &&
+                document.querySelectorAll('.source').length === 1 &&
+                document.querySelector('.source').textContent.includes('[2] 校样') &&
+                last.querySelector('strong')?.innerText === '第二段' &&
+                !!document.querySelector('.answer .plain.reply-bubble')
+            })()
+            """) as? Bool == true else { print("Live chat lost its reply bubbles or actions"); return false }
+        print("PASS  inline replies with no history list, duplicate web editor or action toolbar")
+
+        // Replay two native payloads in the isolated renderer, without calling a model.
+        func stream(_ partial: String) async throws {
+            let payload: [String: Any] = [
+                "history": [], "pending": "Question", "partial": partial, "status": "Writing",
+            ]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+            _ = try await web.evaluateJavaScript("window.updatePico(\(json))")
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        try await stream("First")
+        let first = try await web.evaluateJavaScript("document.querySelector('.reply-bubble')?.textContent")
+        try await stream("First\n\n## Details\n\nSecond")
+        let parts = try await web.evaluateJavaScript(
+            "Array.from(document.querySelectorAll('.reply-bubble'), b => b.textContent)")
+        guard first as? String == "First", let parts = parts as? [String], parts.count == 2,
+              parts[0] == "First", parts[1].contains("Second") else {
+            print("Streaming reply was hidden or changed the first bubble", first as Any, parts as Any)
+            return false
+        }
+        print("PASS  streaming replies append a new section without changing the first bubble")
+        _ = try await web.evaluateJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})); true")
+        try await Task.sleep(for: .milliseconds(200))
+        guard model.actionPanel == .closed && file.value.isEmpty else {
+            print("Escape left a previous conversation in the panel")
+            return false
+        }
+        return true
+    }
+
+    @MainActor private static func checkConnectorIcons() -> Bool {
+        guard !CloudApp.catalog.isEmpty else { print("Missing cloud catalog"); return false }
+        let missing = Connector.all.filter { item in
+            switch item {
+            case .cloud, .agent:
+                guard let image = item.logo, image.isValid else { return true }
+                return image.cgImage(forProposedRect: nil, context: nil, hints: nil) == nil
+            default:
+                return NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil) == nil
+            }
+        }
+        guard missing.isEmpty else { print("Missing connector icons", missing.map(\.name)); return false }
+        guard SmartHardware.allCases.allSatisfy({ $0.logo?.isValid == true }),
+              AppIcon.image(at: "AgentIcons/chatgpt.png")?.isValid == true
+        else { print("Missing hardware or conversation icons"); return false }
+        print("PASS  connector icons", Connector.all.count, "and hardware icons", SmartHardware.allCases.count)
+        return true
+    }
+
+    @MainActor private static func checkConnectors() async throws -> Bool {
+        let m = PersonModel()
+        m.page = .sources
+        let home = Library.support.appendingPathComponent("fixture")
+        let dir = home.appendingPathComponent(LocalAgent.dsh.directory)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let rect = NSRect(x: 0, y: 0, width: 1120, height: 760)
+        let w = WorkspaceWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView],
+                                backing: .buffered, defer: false)
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        let preferences = UserDefaults(suiteName: "ConnectorTests")!
+        preferences.set(false, forKey: "compactSidebar")
+        let host = NSHostingView(rootView: POShell(m: m).defaultAppStorage(preferences))
+        host.sizingOptions = [.minSize]
+        w.contentView = host
+        w.setContentSize(rect.size)
+        w.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+        w.orderBack(nil)
+        defer { w.orderOut(nil) }
+        // A cold SDK start precedes the permission check. Wait for discovery before clicking.
+        let start = ContinuousClock.now
+        while m.agents.discoveries.count < LocalAgent.allCases.count || m.agents.scanning {
+            guard start.duration(to: .now) < .seconds(8) else {
+                print("Discovery timed out", m.agents.discoveries.count, m.agents.issue, m.error)
+                return false
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        print("Discovery complete", start.duration(to: .now))
+        try await Task.sleep(for: .milliseconds(150))
+        func click(_ window: NSWindow, x: CGFloat, top: CGFloat) async throws {
+            let point = NSPoint(x: x, y: window.contentView!.bounds.height - top)
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            }
+            // AppKit switches use a synchronous tracking loop. Invoke the control in-process.
+            if let control = window.contentView?.hitTest(point) as? NSControl {
+                control.performClick(nil)
+            } else {
+                window.sendEvent(mouse(.leftMouseDown))
+                window.sendEvent(mouse(.leftMouseUp))
+            }
+            try await Task.sleep(for: .milliseconds(450))
+        }
+        guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
+        try await click(w, x: 356, top: 308)
+        guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
+            print("Expected detail with no sync", w.attachedSheet != nil, w.contentView!.bounds); return false
+        }
+        try await click(detail, x: 427, top: 166)
+        guard try await m.local.activeAgents() == [.dsh] else { print("Single Agent opt-in failed"); return false }
+        for expected in [false, true] {
+            try await click(detail, x: 459, top: detail.contentView!.bounds.height - 50)
+            guard try await m.local.agentsAllowed() == expected, m.agents.paused != expected,
+                  m.agents.connected == [.dsh] else { print("Permission toggle failed", expected); return false }
+        }
+        try await click(detail, x: 482, top: 46)
+        guard w.attachedSheet == nil else { print("Failed to close detail"); return false }
+        let center = (rect.width + POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 - POS.posSpace20) / 2
+        func tab(_ filter: Connector.Filter) async throws {
+            guard let i = Connector.Filter.choices.firstIndex(of: filter) else { throw LocalFailure("Missing tab") }
+            let start = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
+            try await click(w, x: start + (CGFloat(i) + 0.5) * Connector.Filter.width, top: 134)
+        }
+        try await tab(.apps)
+        try await click(w, x: 812, top: 240)
+        guard let gmail = w.attachedSheet, m.cloud.busy == nil, m.cloud.logins.isEmpty else {
+            print("Cloud tab failed or began authorization on open"); return false
+        }
+        try await click(gmail, x: 482, top: 46)
+        m.connectorFindFocus += 1
+        try await Task.sleep(for: .milliseconds(200))
+        guard let search = w.firstResponder as? NSTextView else { print("Missing search focus"); return false }
+        search.insertText("Chrome", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(200))
+        try await click(w, x: 356, top: 236)
+        guard let browser = w.attachedSheet else { print("Browser search failed"); return false }
+        try await click(browser, x: 482, top: 46)
+        let railY = POS.posSizeTitlebar + POS.posSpace4 + POS.posSizeTile / 2
+        let step = POS.posSizeTile + POS.posSpace8
+        try await tab(.hardware)
+        for point in [(356,204), (812,204), (356,272), (812,272)] {
+            try await click(w, x: CGFloat(point.0), top: CGFloat(point.1))
+        }
+        guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
+              try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
+        try await click(w, x: 96, top: railY + step * 2)
+        try await click(w, x: center + 2.5 * 76, top: 54)
+        guard m.page == .memory && m.knowledge.isSelected else { print("Missing knowledge tab"); return false }
+        try await click(w, x: center - 2.5 * 76, top: 54)
+        guard !m.knowledge.isSelected else { print("Memory category did not switch back"); return false }
+        if let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
+           let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            let folder = URL(fileURLWithPath: directory)
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("launcher.png"))
+        }
+        try await click(w, x: rect.width - 54, top: rect.height - 50)
+        guard m.actionPanel == .input, m.page == .memory, renderer(host) == nil else {
+            print("Launcher did not request the shared question window", m.actionPanel)
+            return false
+        }
+        m.toggleActions()
+        guard m.actionPanel == .closed, m.page == .memory else { return false }
+        print("PASS  compact launcher opens a separate question panel without replacing the page")
+        await m.agents.disconnect(.dsh)
+        print("PASS  connector discovery, opt-in, pause, resume, hardware state, search and disconnect")
+        return try await m.local.activeAgents().isEmpty
+    }
+
+    /// The calendar and the hour chart both navigate the same scroll view.
+    @MainActor private static func checkTimeline(width: CGFloat) async throws -> Bool {
+        let model = PersonModel()
+        let selected = Dates.sql.date(from: "2026-12-16T12:00:00")!
+        model.selected = selected
+        model.category = .photo
+        let rect = NSRect(x: 0, y: 0, width: width, height: 620)
+        let window = WorkspaceWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: Timeline(m: model).frame(width: width, height: rect.height))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(250))
+
+        func click(x: CGFloat, top: CGFloat) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: rect.height - top),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        try await click(x: width / 2, top: POS.posSizeHeader / 2)
+        guard model.selected == selected else { return false }
+        let day = Dates.at(selected, day: 8)
+        let index = MonthGrid.weekday(Dates.month(day)) + 7
+        let panel = width - POS.posSizeDirectory + POS.posSpace16
+        let inner = POS.posSizeDirectory - 2 * POS.posSpace16
+        let column = inner / 7
+        let x = panel + (CGFloat(index % 7) + 0.5) * column
+        let y = CGFloat(156 + (index / 7) * 36)
+        model.timeline = TimelineWindow([selected, day].flatMap { date in
+            (0..<20).reversed().map { hour in
+                Event(DBRow(values: ["id": "\(Dates.day(date))-\(hour)", "kind": "photo",
+                    "local_time": Dates.day(date) + String(format: "T%02d:00:00", hour)]))
+            }
+        })
+        try await Task.sleep(for: .milliseconds(300))
+        func offsets(_ root: NSView) -> CGFloat {
+            let here = (root as? NSScrollView)?.contentView.bounds.origin.y ?? 0
+            return max(here, root.subviews.map(offsets).max() ?? 0)
+        }
+        func feedTop(_ view: NSView) -> CGFloat? {
+            if view is NSScrollView, view.bounds.height > 220 {
+                return rect.height - view.convert(view.bounds, to: nil).maxY
+            }
+            return view.subviews.compactMap(feedTop).first
+        }
+        // Header, page gutter, collapsed editor and a fixed gap above the scrolling content.
+        let expectedTop = POS.posSizeHeader + POS.posSpace12 + 106 + POS.posSpace12
+        guard let origin = feedTop(window.contentView!), origin >= expectedTop - 1 else {
+            print("Missing editor gap", feedTop(window.contentView!) ?? 0)
+            return false
+        }
+        guard model.expandedDay == nil && offsets(window.contentView!) < 5 else {
+            print("Timeline should start folded")
+            return false
+        }
+        try await click(x: 170, top: 212)
+        guard model.expandedDay == Dates.day(selected) else { print("Day card did not expand"); return false }
+        try await click(x: 170, top: 212)
+        guard model.expandedDay == nil else { print("Day card did not collapse"); return false }
+        try await click(x: x, top: y)
+        let top = offsets(window.contentView!)
+        guard Dates.day(model.selected) == Dates.day(day), model.category == .photo, model.expandedDay == Dates.day(day), top > 45 else {
+            print("Calendar failed", width, Dates.day(model.selected), top)
+            return false
+        }
+        try await click(x: panel + inner * 8.5 / 24, top: 470)
+        let morning = offsets(window.contentView!)
+        guard feedTop(window.contentView!) == origin, morning > top + 100, Dates.day(model.selected) == Dates.day(day) else {
+            print("Hour jump failed", width, top, morning, Dates.day(model.selected))
+            return false
+        }
+        model.fetching = true
+        try await Task.sleep(for: .milliseconds(150))
+        model.timeline = TimelineWindow(model.timelineRecords.events)
+        model.fetching = false
+        try await Task.sleep(for: .milliseconds(350))
+        guard abs(offsets(window.contentView!) - morning) < POS.posSpace16 else {
+            print("Refresh lost reading position", width, morning, offsets(window.contentView!))
+            return false
+        }
+        model.fetching = true
+        try await click(x: x, top: y)
+        model.fetching = false
+        try await Task.sleep(for: .milliseconds(400))
+        let returned = offsets(window.contentView!)
+        guard returned < morning - 100, Dates.day(model.selected) == Dates.day(day) else {
+            print("Repeated date tap failed", width, returned)
+            return false
+        }
+        try await click(x: x + column, top: y)
+        guard Dates.day(model.selected) == "2026-12-09", model.timelineRecords.byDay.count == 2 else {
+            print("Empty day dropped adjacent records")
+            return false
+        }
+        print("PASS  date, hourly bar, refresh, same-day return and empty date", width, top, morning, returned)
+        return true
+    }
+
+    @MainActor private static func checkContinuousFeed() async throws -> Bool {
+        let model = PersonModel()
+        let today = Dates.sql.date(from: "2027-01-09T10:30:00")!
+        model.selected = today
+        let archive = try Archive()
+        // Leave a gap in autumn and enough older rows to put the end of June at the top.
+        let june = Dates.sql.date(from: "2024-06-30T12:00:00")!
+        let recent = (Array(0..<75) + [180, 270, 365]).map { Dates.shift(today, -$0) }
+        let older = (3...16).map { Dates.shift(june, -$0) }
+        for (day, date) in (recent + older).enumerated() {
+            try archive.save(Capture(id: "fixture-\(day)", kind: "journal", url: "", title: "Entry \(day)",
+                                     text: "Synthetic", source: "Test", created: date.timeIntervalSince1970), channel: "manual")
+        }
+        let rect = NSRect(x: 0, y: 0, width: 960, height: 620)
+        let window = WorkspaceWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: Timeline(m: model).frame(width: rect.width, height: rect.height))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        model.reload()
+        try await Task.sleep(for: .milliseconds(650))
+        func list(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.bounds.height > 250 { return scroll }
+            return view.subviews.compactMap(list).first
+        }
+        guard let scroll = list(window.contentView!), let document = scroll.documentView else { return false }
+        let stride = POS.posSizeDaySummary + POS.posSpace12
+        guard document.bounds.height >= 75 * stride else {
+            print("List stops at the end of the month", document.bounds.height)
+            return false
+        }
+        func wheel(_ pixels: Int32) async throws {
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                             wheel1: pixels, wheel2: 0, wheel3: 0)!
+            scroll.scrollWheel(with: NSEvent(cgEvent: cg)!)
+            try await Task.sleep(for: .milliseconds(350))
+        }
+        for step in [11, 21, 22, -22, -21, -11] {
+            try await wheel(-Int32(stride) * Int32(step))
+            let row = Int((scroll.contentView.bounds.minY + 12) / stride)
+            let expected = Dates.day(Dates.shift(today, -row))
+            guard Dates.day(model.selected) == expected && model.timelineRecords.byDay[expected]?.first?.id == "fixture-\(row)" else {
+                print("Scroll and calendar diverged", expected, Dates.day(model.selected), scroll.contentView.bounds.minY)
+                return false
+            }
+            print("Wheel", step, "reading day", row)
+        }
+        model.choose(Dates.shift(today, -35), expand: false)
+        try await Task.sleep(for: .milliseconds(550))
+        guard abs(scroll.contentView.bounds.minY - stride * 35) < 2 else {
+            print("Calendar jump lost its target", scroll.contentView.bounds.minY)
+            return false
+        }
+        print("PASS  continuous wheel scrolling, year boundary, reverse scroll and calendar jump")
+
+        // Include both an exact return and a wheel movement clamped at the top.
+        for distance in [35, 43, 35] {
+            if Dates.day(model.selected) == Dates.day(today) {
+                model.choose(Dates.shift(today, -35), expand: false)
+                try await Task.sleep(for: .milliseconds(550))
+            }
+            try await wheel(Int32(stride * CGFloat(distance)))
+            guard abs(scroll.contentView.bounds.minY) < 2, Dates.day(model.selected) == Dates.day(today) else {
+                print("Could not return to the start of the list", distance, scroll.contentView.bounds.minY,
+                      Dates.day(model.selected), Dates.day(today))
+                return false
+            }
+        }
+        model.choose(june, expand: false)
+        try await Task.sleep(for: .milliseconds(550))
+        let top = scroll.contentView.bounds.minY
+        guard let index = model.timeline.keys.firstIndex(of: Dates.day(june)),
+              abs(top - stride * CGFloat(index)) < 2 else {
+            print("Month jump missed the empty day", top)
+            return false
+        }
+        let point = document.convert(NSPoint(x: 120, y: top + stride * 1.5), to: nil)
+        let hover = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+        window.contentView!.mouseMoved(with: hover)
+        try await Task.sleep(for: .milliseconds(180))
+        guard abs(scroll.contentView.bounds.minY - top) < 2 else {
+            print("Hover moved the list", top, scroll.contentView.bounds.minY)
+            return false
+        }
+        model.reload()
+        try await Task.sleep(for: .milliseconds(550))
+        guard abs(scroll.contentView.bounds.minY - top) < 2, Dates.day(model.selected) == Dates.day(june) else {
+            print("Calendar position lost on hover and refresh", top, scroll.contentView.bounds.minY, Dates.day(model.selected))
+            return false
+        }
+        try await wheel(-Int32(stride))
+        guard Dates.day(model.selected) == Dates.day(Dates.shift(june, -3)) else {
+            print("Scroll after month jump followed a stale day", Dates.day(model.selected))
+            return false
+        }
+        print("PASS  jump to June 2024, hover, refresh and resume scrolling")
+        return true
+    }
+
+    @MainActor private static func checkComposerBlur() async throws -> Bool {
+        let model = PersonModel()
+        model.compose()
+        let window = WorkspaceWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 440),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: Composer(m: model, quick: false) {}
+            .frame(width: 600).frame(width: 760, height: 440, alignment: .top))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(250))
+        guard let editor = window.firstResponder as? NSTextView else {
+            print("Composer did not focus")
+            return false
+        }
+        editor.insertText("draft", replacementRange: NSRange(location: NSNotFound, length: 0))
+        for eventType in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: eventType, location: NSPoint(x: 20, y: 24),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let blurred = window.firstResponder !== editor
+        model.compose()
+        try await Task.sleep(for: .milliseconds(250))
+        let restored = window.firstResponder === editor && editor.string == "draft"
+        print("Composer outside click", blurred, "refocus with draft", restored)
+        return blurred && restored
+    }
+}

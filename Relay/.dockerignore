@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!requirements.txt
+!__init__.py
+!app.py
+!store.py
+!push.py

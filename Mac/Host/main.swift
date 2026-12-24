@@ -1,0 +1,140 @@
+import AppKit
+import Darwin
+import Foundation
+
+let origin = "chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/"
+typealias Object = [String: Any]
+func message(_ entry: Capture, limit: Int) -> Object {
+    [
+        "id": entry.id, "kind": entry.kind, "url": entry.url, "title": String(entry.title.prefix(512)),
+        "text": String(decoding: entry.text.utf8.prefix(limit), as: UTF8.self),
+        "note": String(entry.note.prefix(500)),
+        "source": String(entry.source.prefix(80)), "tags": entry.tags, "created": entry.created,
+        "updated": entry.updated,
+        "createdAt": Int(entry.created * 1000), "updatedAt": Int(entry.updated * 1000),
+    ]
+}
+func handle(_ req: Object, store: Archive) throws -> Object {
+    func field(_ k: String) -> String { req[k] as? String ?? "" }
+    let action = field("action")
+    let id = field("id")
+    guard (req["v"] as? Int) == 1 else { throw LocalFailure("版本不匹配") }
+    if action == "ping" { return ["ok": true, "version": "1", "enabled": try store.allowed("browser")] }
+    guard try store.allowed("browser") else {
+        try store.log("browser", "拒绝访问", "")
+        throw LocalFailure("浏览器连接已暂停")
+    }
+    switch action {
+    case "save", "saveDialogue":
+        let kind = field("kind")
+        guard ["conversation", "bookmark", "page", "highlight", "image", "screenshot", "note"].contains(kind),
+            field("url").utf8.count < 8192, field("title").utf8.count < 8192,
+            field("note").utf8.count < 200000, field("source").utf8.count < 256,
+            !id.isEmpty, let url = URL(string: field("url")), let scheme = url.scheme?.lowercased(),
+            ["https", "http"].contains(scheme), url.host != nil, url.user == nil, url.password == nil
+        else { throw LocalFailure("仅支持保存标准网页") }
+        let tags = (req["tags"] as? [String] ?? []).prefix(20).map { String($0.prefix(60)) }
+        let src = String(field("source").prefix(64))
+        var capture = Capture(
+            id: id, kind: kind, url: field("url"), title: field("title"), text: field("text"),
+            source: src.isEmpty ? (url.host ?? "浏览器") : src, note: field("note"), tags: tags,
+            anchor: field("anchor"), html: field("html"))
+        if action == "saveDialogue" {
+            let sites = ["chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT",
+                         "claude.ai": "Claude", "gemini.google.com": "Gemini"]
+            guard kind == "conversation", scheme == "https", sites[url.host?.lowercased() ?? ""] == src,
+                  let rows = req["turns"] as? [[String: String]], !rows.isEmpty,
+                  field("image").isEmpty, field("html").isEmpty, field("text").isEmpty else {
+                throw LocalFailure("无法识别对话来源。")
+            }
+            let input = try rows.map { row -> SessionTurn in
+                guard let role = row["role"], let text = row["text"], row.count == 2 else {
+                    throw LocalFailure("无法识别说话人或对话正文。")
+                }
+                return SessionTurn(role: role, text: text, at: nil)
+            }
+            let turns = try AgentsView.browser(input)
+            capture.text = AgentsView.transcript(turns, speaker: src)
+            capture.turns = turns
+            capture.timeSource = "网页剪藏"
+            capture.occurred = capture.created
+            if AgentsView.filtered(capture.title) == nil { capture.title = src }
+        } else if kind == "conversation" {
+            throw LocalFailure("请在扩展管理页重新加载 PersonOS，再刷新对话页。")
+        }
+        var image: Data?
+        if !field("image").isEmpty {
+            let parts = field("image").split(separator: ",", maxSplits: 1)
+            guard parts.count == 2,
+                let ext = [
+                    "data:image/png;base64": "png", "data:image/jpeg;base64": "jpg",
+                    "data:image/webp;base64": "webp",
+                ][String(parts[0])], let bytes = Data(base64Encoded: String(parts[1])),
+                bytes.count <= 9 * 1024 * 1024, CGImageSourceCreateWithData(bytes as CFData, nil) != nil
+            else { throw LocalFailure("图片无效或体积过大") }
+            let name = Library.hash(field("image")) + "." + ext
+            image = bytes
+            capture.attachment = name
+        }
+        try store.save(capture, channel: "browser", image: image)
+        if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
+            DistributedNotificationCenter.default().postNotificationName(
+                Library.bus, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+        return ["ok": true, "id": id]
+    case "list":
+        try store.refresh()
+        let filter = field("url")
+        let rows = try store.db.run(
+            "SELECT " + Archive.summary + " FROM originals WHERE channel='browser' "
+                + (filter.isEmpty ? "" : "AND url=? ") + "ORDER BY updated DESC LIMIT 50",
+            filter.isEmpty ? [] : [filter])
+        var items = [Object]()
+        var budget = 900_000
+        for row in rows {
+            let item = message(Archive.decode(row), limit: 4000)
+            budget -= try JSONSerialization.data(withJSONObject: item).count + 2
+            if budget < 0 { break }
+            items.append(item)
+        }
+        try store.log("browser", "读取剪藏列表", "")
+        return ["ok": true, "items": items]
+    case "get":
+        guard let entry = try store.get(id, browserOnly: true) else { throw LocalFailure("没有找到这条剪藏") }
+        try store.log("browser", "读取剪藏", id)
+        return ["ok": true, "item": message(entry, limit: 780000)]
+    case "open":
+        if !id.isEmpty, try store.get(id, browserOnly: true) == nil { throw LocalFailure("这条剪藏不存在") }
+        let url = URL(string: id.isEmpty ? "personos://timeline" : "personos://item?id=" + id)!
+        return ["ok": NSWorkspace.shared.open(url)]
+    default: throw LocalFailure("未知指令")
+    }
+}
+func readExactly(_ size: Int) throws -> Data? {
+    var data = Data()
+    while data.count < size {
+        guard let piece = try FileHandle.standardInput.read(upToCount: size - data.count), !piece.isEmpty else {
+            return nil
+        }
+        data += piece
+    }
+    return data
+}
+umask(0o077)
+guard CommandLine.arguments.dropFirst().first == origin else { exit(64) }
+let store = try Archive(browserOnly: true)
+while let head = try readExactly(4) {
+    let len = Int(head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
+    guard len > 0, len <= 12 * 1024 * 1024, let data = try readExactly(len) else { exit(65) }
+    var result: Object
+    do {
+        guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure("格式错误") }
+        result = try handle(req, store: store)
+    } catch { result = ["ok": false, "error": error.localizedDescription] }
+    var body = try JSONSerialization.data(withJSONObject: result)
+    if body.count > 1_000_000 {
+        body = try JSONSerialization.data(withJSONObject: ["ok": false, "error": "内容过大，请在 PersonOS 中查看"])
+    }
+    var size = UInt32(body.count)
+    try FileHandle.standardOutput.write(contentsOf: Data(bytes: &size, count: 4) + body)
+}

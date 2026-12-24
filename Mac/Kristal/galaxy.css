@@ -1,0 +1,69 @@
+/* The sky lives inside the memory panel. The native frame stays light. */
+#sky {
+  --fg: #f4f7ff;
+  --glass: rgba(39, 39, 41, .54);
+  --rim: rgba(255, 255, 255, .115);
+  --fade: rgba(255, 255, 255, .63);
+  position: fixed; inset: 0; z-index: 8; overflow: hidden; isolation: isolate;
+  background: radial-gradient(ellipse 53% 32% at 50% 51%, #50342a65, transparent 84%),
+              radial-gradient(ellipse 74% 70% at 50% 50%, #171925, #090b13 68%, #050609);
+  color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  user-select:none; -webkit-user-select:none;
+}
+.day #sky {
+  --fg: #1c263c; --glass: rgba(255, 255, 255, .75); --rim: rgba(45, 60, 85, .12); --fade:#65728b;
+  background: radial-gradient(ellipse at 30% 60%, #f1f4fc, transparent 68%),
+              radial-gradient(ellipse at 75% 36%, #fff6ef, #fefeff 71%);
+}
+#sky canvas {position:absolute; inset:0; width:100%; height:100%}
+#dust {mix-blend-mode:screen;pointer-events:none}
+.day #dust {mix-blend-mode:multiply}
+#stars {touch-action:none;cursor:grab}
+#stars:focus {outline:none}
+#sky .tools-left, #sky .tools-right {position:absolute;top:18px;display:flex;gap:10px}
+#sky .tools-left {left:20px}
+#sky .tools-right {right:20px;gap:2px;border-radius:18px;padding:0 5px;align-items:center}
+#sky .tools-right button {background:transparent;border:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:50%;width:30px;height:30px}
+#appearance {position:relative;display:grid;place-items:center;width:30px;height:30px;border-radius:50%}
+#appearance:hover {background:var(--rim)}
+#appearance:focus-within {outline:2px solid var(--tone);outline-offset:1px}
+#mode {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#sky #spin {position:relative;margin-right:8px}
+#sky #spin::after {content:"";position:absolute;top:8px;right:-6px;width:1px;height:14px;background:var(--rim)}
+#sky .tools-right, #sky button, #finder, #suggestions {
+  background:var(--glass);border:1px solid var(--rim);
+  box-shadow:0 2px 7px #0309240c, inset 0 1px #ffffff0d;
+  backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)
+}
+#sky button {padding:0;width:32px;height:32px;border-radius:10px;transition:background .16s}
+#sky button:hover:not(:disabled) {background:rgba(112,137,178,.38);color:var(--fg)}
+.day #sky button:hover:not(:disabled) {background:#f0f3fc}
+#sky button:active {opacity:.7}
+#sky svg, #backSky svg {width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#sky .sky-stats {position:absolute;left:22px;bottom:18px;font-size:12px;line-height:18px;
+  color:var(--fade);pointer-events:none;font-variant-numeric:tabular-nums}
+#sky .sky-stats b {color:var(--fg);font-weight:500;margin-right:5px}
+#sky .sky-stats b+b {margin-left:16px}
+#finder {display:flex;align-items:center;gap:7px;height:32px;border-radius:18px;padding:0 12px;color:var(--fade);width:clamp(138px,18vw,230px)}
+#finder:focus-within {border-color:var(--tone)}
+#finder input {padding:0;outline:none;color:var(--fg);flex:1}
+#finder input::placeholder {color:var(--fade)}
+#suggestions {position:absolute;top:42px;left:0;width:min(330px,70vw);padding:5px;border-radius:14px;
+  max-height:calc(100vh - 88px);overflow:auto}
+#suggestions div {padding:9px 11px;border-radius:9px;cursor:pointer;line-height:1.5}
+#suggestions [aria-selected=true] {background:#749de038}
+#suggestions small {display:block;margin-top:2px;color:var(--fade)}
+@media(max-width:600px) {
+  #sky .tools-left {left:12px} #sky .tools-right {right:12px;gap:0}
+  #finder {width:clamp(100px,33vw,150px)}
+}
+#sky #locator {
+  position:absolute;bottom:18px;left:20px;width:auto;height:64px;
+  gap:8px;padding-right:12px;border-radius:15px;text-align:left;transition:none;
+}
+#sky #locator canvas {position:static;width:98px;height:62px;pointer-events:none}
+#locator span {display:grid;gap:4px;min-width:66px}
+#locator strong {color:var(--tone);max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+#locator small {font-size:11.5px;color:var(--fade);font-variant-numeric:tabular-nums}
+#sky #locator svg {color:var(--fade);width:14px;height:14px;align-self:flex-start;margin-top:13px}
+#sky #locator:hover svg {color:var(--tone)}

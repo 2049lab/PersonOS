@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.personos.local</string>
+<key>CFBundleName</key><string>PersonOS</string>
+<key>CFBundleDisplayName</key><string>PersonOS</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>PersonOS.icns</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+<key>CFBundleExecutable</key><string>PersonOS</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSLocalNetworkUsageDescription</key><string>与你配对的 iPhone 直连，浏览资料、保存手记和处理授权。</string>
+<key>NSMicrophoneUsageDescription</key><string>点按麦克风时，在聊天中使用语音输入消息。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>在本机把语音转成可编辑的消息，确认发送前仅作草稿。</string>
+<key>NSPicturesFolderUsageDescription</key><string>从这台 Mac 读取已导入的照片和视频，以便在时间线中浏览。</string>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>com.personos.local</string>
+<key>CFBundleURLSchemes</key><array><string>personos</string></array>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+</dict></array>
+</dict></plist>

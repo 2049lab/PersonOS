@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';script-src 'self';style-src 'self' 'unsafe-inline';font-src 'self';img-src data:;base-uri 'none';form-action 'none'"
+    />
+    <title>知识</title>
+    <link rel="stylesheet" href="katex.min.css" />
+    <link rel="stylesheet" href="cards.css" />
+    <link rel="stylesheet" href="reader.css" />
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" style="position: absolute">
+      <defs>
+        <symbol id="lens" viewBox="0 0 24 24">
+          <circle cx="10.6" cy="10.6" r="7.1" />
+          <path d="m16 16 5 5" />
+        </symbol>
+        <symbol id="shuffle" viewBox="0 0 24 24">
+          <path
+            d="M3 6h2.4c5.9 0 7.4 12 13.1 12H21m-3.4-3.3L21 18l-3.4 3.3M3 18h2.4c2 0 3.5-1.4 4.8-3.3m3.6-5.4C15.2 7.4 16.6 6 18.5 6H21m-3.4-3.3L21 6l-3.4 3.3"
+          />
+        </symbol>
+        <symbol id="grid" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="7" height="7" rx="1.9" />
+          <rect x="14" y="3" width="7" height="7" rx="1.9" />
+          <rect x="3" y="14" width="7" height="7" rx="1.9" />
+          <rect x="14" y="14" width="7" height="7" rx="1.9" />
+        </symbol>
+        <symbol id="chev" viewBox="0 0 24 24"><path d="m9 4 8 8-8 8" /></symbol>
+        <symbol id="contents" viewBox="0 0 24 24">
+          <path d="M8 6h13M8 12h13M8 18h13M3 6h.4M3 12h.4M3 18h.4" stroke-width="2" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" /></symbol>
+      </defs>
+    </svg>
+    <section id="shelf">
+      <header>
+        <div class="row">
+          <h1>知识</h1>
+          <span id="total"></span
+          ><button id="walk" aria-label="随机漫步">
+            <svg class="ic"><use href="#shuffle" /></svg><span>随机漫步</span>
+          </button>
+        </div>
+        <div class="row">
+          <label id="search"
+            ><svg class="ic"><use href="#lens" /></svg
+            ><input type="search" placeholder="搜索知识卡片" aria-label="搜索知识卡片"
+          /></label>
+          <label class="topic"
+            ><span>全部主题</span><svg class="ic down"><use href="#chev" /></svg
+            ><select aria-label="选择主题" id="group"></select
+          ></label>
+        </div>
+      </header>
+      <div id="tiles"></div>
+      <p id="empty" hidden></p>
+    </section>
+
+    <div id="stage" hidden>
+      <main>
+        <div class="top">
+          <button class="round" id="all" aria-label="回到卡片库">
+            <svg class="ic"><use href="#chev" /></svg></button
+          ><span id="counter"></span
+          ><button class="round" id="type" aria-label="调整字号"><small>A</small>A</button>
+        </div>
+        <section class="page"><article></article></section>
+        <div class="bottom cluster">
+          <button id="prev" aria-label="上一张">
+            <svg class="ic flip"><use href="#chev" /></svg></button
+          ><button id="index">
+            <svg class="ic"><use href="#contents" /></svg>目录</button
+          ><button id="next" aria-label="下一张">
+            <svg class="ic"><use href="#chev" /></svg>
+          </button>
+        </div>
+      </main>
+    </div>
+    <dialog>
+      <header class="row">
+        <h2></h2>
+        <button class="round" id="dismiss" aria-label="关闭">
+          <svg class="ic"><use href="#close" /></svg>
+        </button>
+      </header>
+      <div id="options"></div>
+    </dialog>
+    <script src="katex.min.js"></script>
+    <script src="markdown-it.min.js"></script>
+    <script src="card_markdown.js"></script>
+    <script src="cards.js"></script>
+    <script src="reader.js"></script>
+  </body>
+</html>

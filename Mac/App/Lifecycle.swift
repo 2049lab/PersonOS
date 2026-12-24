@@ -1,0 +1,610 @@
+import AppKit
+import Carbon.HIToolbox
+import Network
+import SwiftUI
+
+@MainActor final class HotKeys {
+    static let names = ["⌥ 空格", "⌃ ⌥ 空格", "⌥ ⇧ 空格", "⌃ ⇧ N", "关闭"]
+    private var registration: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    var invoke: (() -> Void)?
+    init() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, ctx in
+                guard let ctx, let event else { return OSStatus(eventNotHandledErr) }
+                var key = EventHotKeyID()
+                let status = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                    MemoryLayout<EventHotKeyID>.size, nil, &key)
+                guard status == noErr, key.signature == 0x5053_4f53 else { return OSStatus(eventNotHandledErr) }
+                let target = Unmanaged<HotKeys>.fromOpaque(ctx).takeUnretainedValue()
+                DispatchQueue.main.async { target.invoke?() }
+                return noErr
+            }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+    func replace(_ i: Int) -> Bool {
+        guard Self.names.indices.contains(i) else { return false }
+        if i == 4 {
+            release()
+            return true
+        }
+        let mods = [optionKey, optionKey | controlKey, optionKey | shiftKey, shiftKey | controlKey]
+        var replacement: EventHotKeyRef?
+        guard
+            RegisterEventHotKey(
+                UInt32(i == 3 ? kVK_ANSI_N : kVK_Space), UInt32(mods[i]),
+                EventHotKeyID(signature: 0x5053_4f53, id: UInt32(i + 1)), GetApplicationEventTarget(), 0,
+                &replacement) == noErr
+        else { return false }
+        release()
+        registration = replacement
+        return true
+    }
+    func release() {
+        if let registration { UnregisterEventHotKey(registration) }
+        registration = nil
+    }
+}
+private final class QuickPanel: NSPanel {
+    override func sendEvent(_ event: NSEvent) {
+        Composer.endEditingOutsideText(event, in: self)
+        super.sendEvent(event)
+    }
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let lock: AppLock
+    private let access = LocalAccess()
+    private let approvals = AccessPanel()
+    private(set) var model: PersonModel?
+    private var workspace: NSView?
+    private var lockScreen: NSView!
+    private var promptOnEntry = true
+    private var inputMonitor: Any?
+    private lazy var keys = HotKeys()
+    private(set) var window: NSWindow!
+    private(set) var panel: NSPanel?
+    private var panelCheck: Task<Void, Never>?
+    private var status: NSStatusItem?
+    private var bus: NSObjectProtocol?
+    private var pending: ((PersonModel) -> Void)?
+    private var refreshWork: DispatchWorkItem?
+    private var journalCleanup: Task<Void, Never>?
+    private let network = NWPathMonitor()
+    private var offline = false
+    private var shortcutNotice: String?
+    private var isTest: Bool { ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil }
+
+    init(lock: AppLock) {
+        self.lock = lock
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        let w = WorkspaceWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1336, height: 882),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
+            defer: false)
+        w.collectionBehavior.insert(.fullScreenPrimary)
+        window = w
+        w.isRestorable = false
+        w.title = "PersonOS"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.titlebarSeparatorStyle = .none
+        w.isMovableByWindowBackground = false
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.appearance = NSAppearance(named: .aqua)
+        let hosting = NSHostingView(rootView: LockScreen(lock: lock, access: access)
+            .environment(\.locale, Locale(identifier: "zh_CN")))
+        lockScreen = hosting
+        lock.presentationWindow = w
+        lock.canReveal = { [weak w] in
+            NSApp.isActive && !NSApp.isHidden && w?.isVisible == true && w?.isMiniaturized == false
+        }
+        lock.didUnlock = { [weak self] in self?.revealWorkspace() }
+        lock.timeout.expired = { [weak self] in self?.lockUntilReturn() }
+        inputMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
+                       .leftMouseDragged, .magnify, .rotate, .swipe]
+        ) { [weak self] event in
+            guard let self else { return event }
+            if self.lock.phase == .unlocked, !self.lock.timeout.valid, !self.lock.timeout.check() {
+                self.promptIfNeeded()
+                return nil
+            }
+            // The Mac may have gone idle with PersonOS still frontmost.
+            if event.window === self.window, event.type == .keyDown || event.type == .leftMouseDown {
+                self.promptIfNeeded()
+            }
+            return event
+        }
+        hosting.sizingOptions = [.minSize]
+        w.contentView = hosting
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1400, height: 900)
+        w.setContentSize(NSSize(width: min(1336, screen.width - 24), height: min(882, screen.height - 24)))
+        w.minSize = NSSize(width: 1000, height: 660)
+        w.center()
+        if !isTest { w.setFrameAutosaveName("PersonOS.Main.1") }
+        if !isTest || ProcessInfo.processInfo.environment["PO_KEYS"] == "1" {
+            keys.invoke = { [weak self] in self?.togglePanel() }
+            let old = UserDefaults.standard.integer(forKey: "poShortcut")
+            if !keys.replace(old) {
+                let alt = [1, 2, 3, 4].first { keys.replace($0) } ?? 4
+                UserDefaults.standard.set(alt, forKey: "poShortcut")
+                shortcutNotice = "原快捷键已被占用，快捷浮窗已设为 " + HotKeys.names[alt]
+            }
+        }
+        if !isTest {
+            createStatusItem()
+            do { try WidgetBridge.removeLegacyPreviews() }
+            catch { shortcutNotice = "未能清除旧版小组件预览，请先移除桌面小组件。" }
+        }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            center.addObserver(self, selector: #selector(secureSession), name: name, object: nil)
+        }
+        center.addObserver(self, selector: #selector(didSwitchApplication),
+                           name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(secureSession), name: .init("com.apple.screenIsLocked"), object: nil,
+            suspensionBehavior: .deliverImmediately)
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(sessionReturned), name: .init("com.apple.screenIsUnlocked"), object: nil,
+            suspensionBehavior: .deliverImmediately)
+        center.addObserver(self, selector: #selector(sessionReturned),
+                           name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        access.sessionActive = { [weak lock] in lock?.unlocked == true }
+        access.wake = { [weak self] in
+            if self?.lock.busy != true { self?.showWindow() }
+        }
+        access.changed = { [weak self] in self?.updateApprovals() }
+        access.saved = { [weak self] in self?.markChanged() }
+        access.reportFailure = { [weak self] message in self?.model?.notify(message) }
+        access.start()
+        journalCleanup = Task {
+            while !Task.isCancelled {
+                if FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("JournalBin").path) {
+                    do { try await LocalStore.shared.purgeDeletedJournals() }
+                    catch { NSLog("Journal cleanup failed. Will retry.") }
+                }
+                do { try await Task.sleep(for: .seconds(3600)) } catch { return }
+            }
+        }
+        showWindow()
+    }
+
+    private func updateApprovals() {
+        guard let model, lock.unlocked else { approvals.conceal(); return }
+        approvals.show(access, model.hosted)
+    }
+
+    private func startWorkspace() {
+        let m = PersonModel()
+        model = m
+        m.localAccess = access
+        m.hosted.pendingChanged = { [weak self] request in
+            guard let self else { return }
+            if request != nil && self.access.sessionActive() { self.showWindow() }
+            self.updateApprovals()
+        }
+        m.mainWindow = window
+        m.appLock = lock
+        m.quickAction = { [weak self] in self?.togglePanel() }
+        m.panelChanged = { [weak self] in self?.updatePanel() }
+        m.revealResult = { [weak self] in self?.showWindow() }
+        m.setHotKey = { [weak self] code in self?.setShortcut(code) }
+        m.lockNow = { [weak self] in self?.lockNow() }
+        if isTest, let start = ProcessInfo.processInfo.environment["PO_SCREEN"],
+           let page = SectionID(storedTitle: start) {
+            m.page = page
+            m.knowledge.isSelected = start == "知识库"
+        }
+        if !isTest, pending == nil, !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
+            m.setupStage = .welcome
+        }
+        if let shortcutNotice { m.notify(shortcutNotice) }
+        let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
+        hosting.sizingOptions = []
+        workspace = hosting
+        m.hi.start()
+        m.wechat.start()
+        m.redoc.start()
+        if !isTest {
+            network.pathUpdateHandler = { [weak self] path in
+                Task { @MainActor in
+                    guard let self else { return }
+                    let recovered = self.offline && path.status == .satisfied
+                    self.offline = path.status != .satisfied
+                    if recovered { self.checkConnectedSources() }
+                }
+            }
+            network.start(queue: .main)
+        }
+        bus = DistributedNotificationCenter.default().addObserver(forName: Library.bus, object: nil, queue: .main)
+        { [weak self] _ in
+            Task { @MainActor in self?.markChanged() }
+        }
+    }
+
+    private func revealWorkspace() {
+        guard lock.unlocked else { return }
+        if model == nil { startWorkspace() }
+        guard lock.unlocked, let m = model else { return }
+        if window.contentView !== workspace { window.contentView = workspace }
+        status?.button?.image = Mark.menuImage
+        m.reload()
+        let action = pending
+        pending = nil
+        action?(m)
+        access.resume()
+        m.hosted.start()
+        m.appleSync.start()
+        updateApprovals()
+    }
+
+    // Consume the request before LocalAuthentication can take and return focus.
+    private func promptIfNeeded() {
+        guard promptOnEntry, lock.phase == .locked, lock.canReveal() else { return }
+        promptOnEntry = false
+        lock.unlock()
+    }
+
+    private func returnToWorkspace(recheck: Bool = true) {
+        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        if lock.phase == .unlocked, lock.timeout.check() {
+            if recheck { lock.recheck() }
+        } else if lock.phase == .waitingForFocus {
+            lock.revealIfActive()
+        } else {
+            promptIfNeeded()
+        }
+    }
+
+    private func dismissSheets(_ host: NSWindow) {
+        for sheet in host.sheets {
+            dismissSheets(sheet)
+            sheet.orderOut(nil)
+            host.endSheet(sheet, returnCode: .cancel)
+        }
+    }
+
+    @objc private func secureSession(_ notification: Notification) { lockUntilReturn() }
+    @objc private func sessionReturned(_ notification: Notification) { promptIfNeeded() }
+
+    private func lockUntilReturn() {
+        lockNow()
+        promptOnEntry = true
+    }
+
+    @objc func lockNow() {
+        promptOnEntry = false
+        if let desk = model?.desk {
+            if let question = desk.pending {
+                if desk.draft.isEmpty { desk.draft = question }
+                desk.cancel()
+            }
+            desk.resetReads()
+        }
+        hideQuickPanel()
+        lock.lock()
+        approvals.reset()
+        access.lock()
+        model?.hosted.stop()
+        model?.appleSync.stop()
+        model?.timeStories.conceal()
+        model?.questionStory = nil
+        pending = nil
+        refreshWork?.cancel()
+        guard let window, window.contentView !== lockScreen else { return }
+        if let modal = NSApp.modalWindow {
+            NSApp.abortModal()
+            modal.orderOut(nil)
+        }
+        window.makeFirstResponder(nil)
+        dismissSheets(window)
+        model?.detail = nil
+        window.contentView = lockScreen
+        window.displayIfNeeded()
+        status?.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
+    }
+
+    @objc private func didSwitchApplication(_ notification: Notification) {
+        guard lock.busy,
+              let active = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              active.activationPolicy == .regular, active.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        lockUntilReturn()
+    }
+
+    @objc private func didWake(_ notification: Notification) {
+        lockUntilReturn()
+        model?.agents.refresh()
+        checkConnectedSources()
+    }
+    private func checkConnectedSources() {
+        guard let m = model else { return }
+        for source in [m.hi, m.redoc, m.wechat] where source.connected && !source.running {
+            source.schedule()
+        }
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        lock.lock()
+        approvals.reset()
+        journalCleanup?.cancel()
+        access.stop()
+        model?.hosted.stop()
+        model?.appleSync.stop()
+        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        let center = DistributedNotificationCenter.default()
+        center.removeObserver(self)
+        if let bus { center.removeObserver(bus) }
+        network.cancel()
+    }
+    func markChanged() {
+        guard lock.unlocked else { return }
+        refreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.lock.unlocked else { return }
+            self.model?.reload()
+        }
+        refreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+    }
+    func applicationWillResignActive(_ notification: Notification) {
+        if lock.phase == .locked { promptOnEntry = true }
+    }
+
+    private func hideWindow() {
+        hideQuickPanel()
+        if lock.busy { lockUntilReturn() }
+        else if lock.phase == .locked { promptOnEntry = true }
+    }
+
+    func applicationWillHide(_ notification: Notification) { hideWindow() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        returnToWorkspace()
+    }
+    func applicationDidUnhide(_ notification: Notification) { returnToWorkspace() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last, url.scheme == "personos" else { return }
+        if url.host == "record" {
+            if panel?.isVisible != true { togglePanel() }
+        } else {
+            enter { $0.deepLink(url) }
+        }
+    }
+
+    /// Menu, URL, widget and hotkey actions wait here without constructing a data model or a draft.
+    private func enter(_ action: @escaping (PersonModel) -> Void) {
+        if window != nil { showWindow() }
+        guard lock.unlocked, let model else {
+            pending = action
+            return
+        }
+        action(model)
+    }
+
+    @objc func showWindow() {
+        if lock.phase == .locked { promptOnEntry = true }
+        hideQuickPanel()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        returnToWorkspace(recheck: false)
+    }
+    func setShortcut(_ n: Int) {
+        guard lock.unlocked, let m = model, n != UserDefaults.standard.integer(forKey: "poShortcut") else { return }
+        guard keys.replace(n) else {
+            m.error = "这个快捷键已被占用，请换一个。"
+            return
+        }
+        UserDefaults.standard.set(n, forKey: "poShortcut")
+        m.shortcuts += 1
+    }
+    private func hideQuickPanel() {
+        panelCheck?.cancel()
+        panelCheck = nil
+        if let model, model.actionPanel != .closed { model.actionPanel = .closed }
+    }
+
+    @objc func togglePanel() {
+        if panel?.isVisible == true || panelCheck != nil {
+            if panel?.attachedSheet == nil { hideQuickPanel() }
+            return
+        }
+        if !NSApp.isActive, lock.phase == .unlocked, let model, lock.timeout.check() {
+            // Recheck device security without bringing the main window forward.
+            panelCheck = Task { [weak self] in
+                guard let self else { return }
+                let ready = await self.lock.checkSession()
+                guard !Task.isCancelled else { return }
+                self.panelCheck = nil
+                if ready { model.actionPanel = .record }
+                else if self.lock.phase == .locked { self.togglePanel() }
+            }
+        } else if lock.unlocked, let model {
+            model.actionPanel = .record
+        } else {
+            enter { $0.actionPanel = .record }
+        }
+    }
+
+    private func updatePanel() {
+        guard let m = model else { return }
+        if m.actionPanel == .closed {
+            guard let panel else { return }
+            dismissSheets(panel)
+            panel.orderOut(nil)
+            panel.contentView = nil
+            return
+        }
+        guard panel?.isVisible != true, lock.unlocked else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main else { return }
+        let bounds = screen.visibleFrame.insetBy(dx: 18, dy: 18)
+        let width = min(568, bounds.width)
+        let frame = NSRect(x: round(bounds.midX - width / 2), y: round(bounds.midY + bounds.height * 0.19 - 89),
+                           width: width, height: 89)
+        let p = panel ?? QuickPanel(contentRect: frame, styleMask: [.nonactivatingPanel, .borderless],
+                                    backing: .buffered, defer: false)
+        p.isRestorable = false
+        p.level = .floating
+        p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        p.hasShadow = true
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.isReleasedWhenClosed = false
+        p.hidesOnDeactivate = false
+        p.isMovableByWindowBackground = true
+        p.delegate = self
+        p.setFrame(frame, display: false)
+        let root = QuickSurface(m: m, desk: m.desk, availableHeight: bounds.height) { [weak p] height in
+            guard let p, height >= 60 else { return }
+            let visible = p.screen?.visibleFrame.insetBy(dx: 18, dy: 18) ?? bounds
+            var next = p.frame
+            next.size.height = min(ceil(height), visible.height)
+            next.origin.y = max(visible.minY, p.frame.maxY - next.height)
+            if p.frame != next { p.setFrame(next, display: true) }
+        }
+        let host = NSHostingView(rootView: root.environment(\.locale, Locale(identifier: "zh_CN")))
+        host.sizingOptions = []
+        panel = p
+        p.contentView = host
+        p.makeKeyAndOrderFront(nil)
+    }
+    func windowWillMiniaturize(_ notification: Notification) {
+        if let w = notification.object as? NSWindow, w === window {
+            hideWindow()
+        }
+    }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if let w = notification.object as? NSWindow, w === window { returnToWorkspace() }
+    }
+    func windowWillClose(_ notification: Notification) {
+        if let w = notification.object as? NSWindow, w === window { lockUntilReturn() }
+    }
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let w = notification.object as? NSWindow, w === window {
+            returnToWorkspace(recheck: false)
+        }
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if let w = notification.object as? NSPanel, w === panel, w.attachedSheet == nil { hideQuickPanel() }
+    }
+    @objc func newNote() { enter { $0.compose() } }
+    @objc func importOriginals(_ sender: NSMenuItem) {
+        guard let source = sender.representedObject as? LocalImportSource else { return }
+        enter { chooseLocalSource(source, model: $0) }
+    }
+    @objc func showInsights() { enter { $0.route(.insights) } }
+    @objc func showChat() { enter { $0.openActions() } }
+    @objc func toggleActions() {
+        if panel?.isVisible == true { hideQuickPanel() } else { showChat() }
+    }
+    @objc func showTimeline() { enter { $0.route(.timeline) } }
+    @objc func search() {
+        enter { m in
+            if m.page == .sources && m.setupStage == nil { m.connectorFindFocus += 1 }
+            else if m.page == .memory && m.knowledge.isSelected && m.setupStage == nil { m.knowledge.findFocus += 1 }
+            else if m.page == .insights && m.setupStage == nil { m.timeStories.reviewFindFocus += 1 }
+            else { m.quickFind() }
+        }
+    }
+    @objc func accessSettings() { enter { $0.route(.access) } }
+    @objc func settings() {
+        enter { m in
+            m.settingsKey = 0
+            m.route(.settings)
+        }
+    }
+    func menuEntry(_ text: String, _ action: Selector, _ key: String = "", target: AnyObject? = nil) -> NSMenuItem
+    {
+        let v = NSMenuItem(title: text, action: action, keyEquivalent: key)
+        v.target = target ?? self
+        return v
+    }
+    func buildMenu() {
+        let main = NSMenu()
+        func top(_ s: String) -> NSMenu {
+            let a = NSMenuItem()
+            let sub = NSMenu(title: s)
+            a.submenu = sub
+            main.addItem(a)
+            return sub
+        }
+        let app = top("PersonOS")
+        app.addItem(
+            menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+        app.addItem(menuEntry("使用与授权…", #selector(accessSettings)))
+        app.addItem(menuEntry("设置…", #selector(settings), ","))
+        app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
+        app.addItem(.separator())
+        app.addItem(menuEntry("隐藏 PersonOS", #selector(NSApplication.hide(_:)), "h", target: NSApp))
+        app.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), "q", target: NSApp))
+        let file = top("文件")
+        file.addItem(menuEntry("写记录", #selector(newNote), "n"))
+        let imports = NSMenu(title: "导入")
+        for source in LocalImportSource.allCases {
+            if source == .chatgpt { imports.addItem(.separator()) }
+            let item = menuEntry(source.name + "…", #selector(importOriginals(_:)))
+            item.representedObject = source
+            imports.addItem(item)
+        }
+        file.addItem(withTitle: "导入", action: nil, keyEquivalent: "").submenu = imports
+        file.addItem(menuEntry("查找原件", #selector(search), "f"))
+        file.addItem(menuEntry("打开或收起提问", #selector(toggleActions), "k"))
+        file.addItem(menuEntry("打开提问", #selector(showChat), "j"))
+        file.addItem(menuEntry("时间线", #selector(showTimeline), "1"))
+        file.addItem(menuEntry("洞察", #selector(showInsights), "2"))
+        file.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        let edit = top("编辑")
+        for (s, sel, key) in [
+            ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("拷贝", "copy:", "c"),
+            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+        ] { edit.addItem(withTitle: s, action: Selector(sel), keyEquivalent: key) }
+        let win = top("窗口")
+        win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        NSApp.windowsMenu = win
+        NSApp.mainMenu = main
+    }
+    func createStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
+        item.button?.toolTip = "PersonOS"
+        let menu = NSMenu()
+        menu.addItem(menuEntry("记录", #selector(togglePanel)))
+        menu.addItem(menuEntry("时间线", #selector(showTimeline)))
+        menu.addItem(menuEntry("洞察", #selector(showInsights)))
+        menu.addItem(menuEntry("提问", #selector(showChat)))
+        menu.addItem(.separator())
+        menu.addItem(menuEntry("立即锁定", #selector(lockNow)))
+        menu.addItem(menuEntry("使用与授权…", #selector(accessSettings)))
+        menu.addItem(menuEntry("设置…", #selector(settings)))
+        menu.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), target: NSApp))
+        item.menu = menu
+        status = item
+    }
+}
+@main enum PersonOSApp {
+    @MainActor static func main() {
+        umask(0o077)
+        let app = NSApplication.shared
+        let delegate = Desktop(lock: AppLock(device: MacSecurity()))
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}

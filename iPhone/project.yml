@@ -1,0 +1,111 @@
+name: PersonOS
+options:
+  minimumXcodeGenVersion: 2.44.0
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    iOS: "18.0"
+configs:
+  Debug: debug
+  Release: release
+  CloudKit: debug
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+  CloudKit: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "59"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+targets:
+  PersonOS:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+      - path: ../Widgets/Brand.xcassets
+      - path: ../Link
+        excludes: ["**/*/*", "**/*.md"]
+      - path: ../AppleSync
+        excludes: ["**/*/*", "**/*.md"]
+      - path: ../Cloud
+        excludes: ["**/*/*", "**/*.md"]
+    postBuildScripts:
+      - name: Package journal source icons
+        script: /bin/bash "$SRCROOT/../Scripts/prepare-phone-icons.sh"
+        basedOnDependencyAnalysis: false
+      - name: Package knowledge reader
+        script: /bin/bash "$SRCROOT/../Scripts/prepare-phone-reader.sh"
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - target: PersonOSWidget
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.galapand.personos.context
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Push.entitlements
+        PERSONOS_APNS: development
+      configs:
+        Release:
+          PERSONOS_APNS: production
+        CloudKit:
+          CODE_SIGN_ENTITLEMENTS: App/CloudKit.entitlements
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PERSONOS_ICLOUD"
+  PersonOSWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - Shared
+      - path: ../Widgets/Brand.xcassets
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.galapand.personos.context.widget
+        INFOPLIST_FILE: Widgets/Info.plist
+        SKIP_INSTALL: YES
+  PersonOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: PersonOS
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1"
+        PRODUCT_BUNDLE_IDENTIFIER: com.galapand.personos.context.tests
+        GENERATE_INFOPLIST_FILE: YES
+  PersonOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: PersonOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.galapand.personos.context.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PersonOS
+schemes:
+  PersonOSCapture:
+    build:
+      targets:
+        PersonOS: all
+    test:
+      targets:
+        - PersonOSUITests
+  PersonOS:
+    build:
+      targets:
+        PersonOS: all
+    test:
+      targets:
+        - PersonOSTests

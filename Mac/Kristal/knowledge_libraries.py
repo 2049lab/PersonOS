@@ -1,0 +1,107 @@
+"""Local ordered selections over the currently readable knowledge edition."""
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+from knowledge import locked, open_store, read_edition
+from knowledge_model import Row, normalize
+
+
+def _valid_ids(ids: object) -> bool:
+    return (isinstance(ids, list) and all(isinstance(i, str) and i for i in ids)
+            and len(set(ids)) == len(ids))
+
+
+def _load(path: Path) -> list[Row]:
+    if not path.exists():
+        return []
+    data = json.loads(path.read_bytes())
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("libraries"), list):
+        raise ValueError("无法识别知识库目录，未覆盖原文件。")
+    rows = data["libraries"]
+    if any(not isinstance(book, dict) or not isinstance(book.get("name"), str)
+           or not _valid_ids(book.get("cardIDs")) for book in rows) or not _valid_ids([b.get("id") for b in rows]):
+        raise ValueError("知识库目录损坏，未覆盖原文件。")
+    return rows
+
+
+def _write(path: Path, books: list[Row]) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(json.dumps(dict(version=1, libraries=books), ensure_ascii=False).encode())
+            out.flush()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def _revision(saved: Row, books: list[Row], visible: dict[str, Row]) -> str:
+    state = [saved.get("folder"), books, list(visible)]
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+
+def _save(books: list[Row], book: Row | None, data: Row, visible: dict[str, Row]) -> Row:
+    name = data["name"].strip()
+    ids = data["cardIDs"]
+    if not name or len(name) > 80 or any(c in name for c in "\r\n"):
+        raise ValueError("请输入不超过 80 个字的知识库名称。")
+    if any(b is not book and normalize(b["name"]) == normalize(name) for b in books):
+        raise ValueError("这个知识库名称已使用。")
+    if not ids or not _valid_ids(ids) or not set(ids) <= visible.keys():
+        raise ValueError("请从当前可见卡片中选择，不能重复添加。")
+    if book is None:
+        book = dict(id=uuid4().hex, cardIDs=[])
+        books.append(book)
+    # Partial visibility must never silently prune other references on edit.
+    missing = [i for i in book["cardIDs"] if i not in visible]
+    book.update(name=name, cardIDs=ids + missing)
+    return book
+
+
+def request(root: Path, data: Row) -> Row:
+    """Resolve references after Kristal authorization, under the same lock as publication."""
+    action = data["action"]
+    path = root / "libraries.json"
+    with locked(root) as saved:
+        books = _load(path)
+        raw: dict[str, tuple[Row, str]] = {}
+        cards = []
+        if saved:
+            with open_store(root / saved["folder"], saved["count"]) as k:
+                cards = read_edition(k, saved["count"], view=True, raw=raw if action == "export_library" else None)
+        visible = {c["id"]: c for c in cards}
+        target = data.get("libraryID")
+        book = next((b for b in books if b["id"] == target), None)
+        if target is not None and book is None:
+            raise ValueError("未找到该知识库，请重新读取。")
+        if action != "library_view":
+            if _revision(saved, books, visible) != data.get("revision"):
+                raise ValueError("卡片或知识库已更新，请重新读取后再试。")
+            if action == "export_library" and book:
+                ids = book["cardIDs"]
+                if not ids or not set(ids) <= visible.keys():
+                    raise ValueError("部分卡片暂不可读，未导出。")
+                return dict(exportJSONL="".join(json.dumps(raw[i][0], ensure_ascii=False) + "\n" for i in ids))
+            if action == "delete_library" and book:
+                books.remove(book)
+                book = None
+            elif action == "save_library":
+                book = _save(books, book, data, visible)
+            else:
+                raise ValueError("请选择知识库。")
+            _write(path, books)
+        summaries = []
+        for b in books:
+            ids = [i for i in b["cardIDs"] if i in visible]
+            summaries.append(dict(id=b["id"], name=b["name"], cardIDs=ids, missing=len(b["cardIDs"])-len(ids)))
+        selected = [visible[i] for i in book["cardIDs"] if i in visible] if book else cards
+        catalog = [dict(id=c["id"], title=c["title"], aliases=c.get("aliases", []),
+                        topic=c.get("view", {}).get("reviewGroup") or "其他") for c in cards]
+        return dict(libraryID=book["id"] if book else None, libraries=summaries, catalog=catalog,
+                    revision=_revision(saved, books, visible), count=len(selected),
+                    cardJSON=json.dumps(selected, ensure_ascii=False, separators=(",", ":")))

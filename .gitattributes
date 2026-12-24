@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.whl binary
+*.icns binary
+*.png binary
+*.jpg binary
+# Preserve upstream patch context, including blank lines and Go tabs.
+*.patch -whitespace

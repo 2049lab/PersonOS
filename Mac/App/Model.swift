@@ -1,0 +1,1028 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum ActionPanelMode { case closed, record, input, expanded }
+
+enum SectionID: String, CaseIterable, Identifiable {
+    case timeline = "时间线"
+    case memory = "记忆"
+    case insights = "洞察"
+    case sources = "连接器"
+    case access = "使用与授权"
+    case settings = "设置"
+    init?(storedTitle: String) {
+        switch storedTitle {
+        case "采集来源", "智能硬件": self = .sources
+        case "知识库": self = .memory
+        default: self.init(rawValue: storedTitle)
+        }
+    }
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .timeline: return "clock"
+        case .memory: return "square.2.layers.3d"
+        case .insights: return "point.3.connected.trianglepath.dotted"
+        case .sources: return "powerplug"
+        case .access: return "checkmark.shield"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+enum Category: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case journal = "手记"
+    case web = "剪藏"
+    case session = "AI 会话"
+    case photo = "图片"
+    case video = "视频"
+    case file = "文件"
+    case audio = "录音"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .journal: return "square.and.pencil"
+        case .web: return "globe"
+        case .session: return "bubble.left.and.bubble.right"
+        case .photo: return "photo"
+        case .video: return "film"
+        case .file: return "doc"
+        case .audio: return "waveform"
+        case .all: return "square.stack.3d.up"
+        }
+    }
+    var marker: Color {
+        switch self {
+        case .journal: return POS.posMarkerNote
+        case .web: return POS.posMarkerClip
+        case .session: return POS.posMarkerChat
+        case .photo: return POS.posMarkerPhoto
+        case .video: return POS.posMarkerVideo
+        case .audio: return POS.posMarkerAudio
+        case .file, .all: return POS.posMarkerFile
+        }
+    }
+    var fill: Color {
+        switch self {
+        case .journal, .file, .all: return POS.posEventNote
+        case .web: return POS.posEventClip
+        case .session: return POS.posEventChat
+        case .photo: return POS.posEventImage
+        case .video, .audio: return POS.posEventAudio
+        }
+    }
+}
+enum Dates {
+    static var cal: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        return c
+    }
+    static let sql: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return f
+    }()
+    static func day(_ date: Date) -> String { String(sql.string(from: date).prefix(10)) }
+    static func month(_ date: Date) -> Date { cal.date(from: cal.dateComponents([.year, .month], from: date))! }
+    static func shift(_ date: Date, _ n: Int, _ unit: Calendar.Component = .day) -> Date {
+        cal.date(byAdding: unit, value: n, to: date) ?? date
+    }
+    static func at(_ date: Date, day: Int) -> Date {
+        shift(month(date), min(day, cal.range(of: .day, in: .month, for: date)!.count) - 1)
+    }
+}
+struct Event: Identifiable, Sendable {
+    let id: String
+    let kind: Category
+    let source: String
+    let title: String
+    let subtitle: String
+    private(set) var stamp: String
+    var path: String = ""
+    var live: String = ""
+    var capture: Capture?
+    var session: LocalSession?
+    var timeSource = ""
+    var dated: Bool { !stamp.isEmpty }
+    static func newest(_ a: Event, _ b: Event) -> Bool {
+        a.stamp == b.stamp ? a.id > b.id : a.stamp > b.stamp
+    }
+    init(_ entry: LocalSession) {
+        session = entry
+        id = entry.key
+        kind = .session
+        source = entry.agent.name
+        stamp = entry.started.map(Dates.sql.string(from:)) ?? ""
+        timeSource = entry.started != nil ? entry.origin : "时间待定"
+        title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名会话" : entry.title
+        subtitle = ""
+    }
+    /// Reuse the same record identity for every day, including edit, delete, and open.
+    func continuations(_ times: [Double]) -> [Event] {
+        guard dated, kind == .session else { return [] }
+        var seen = Set<String>()
+        return times.sorted().compactMap { time in
+            let date = Date(timeIntervalSince1970: time)
+            let key = Dates.day(date)
+            guard key > day, seen.insert(key).inserted else { return nil }
+            var activity = self
+            activity.stamp = Dates.sql.string(from: date)
+            activity.timeSource = "继续会话"
+            return activity
+        }
+    }
+    var clock: String { String(stamp.dropFirst(11).prefix(5)) }
+    var day: String { String(stamp.prefix(10)) }
+    var date: Date { Dates.sql.date(from: String(stamp.prefix(19))) ?? .distantPast }
+    var media: Bool { capture == nil && session == nil }
+    var viewingAttachment = false
+    var mediaNote = ""
+    var searchExcerpt: String?
+    var inGallery: Bool { viewingAttachment || media || (kind == .file && (isImage || isMovie)) }
+    var isVideoMoment: Bool { capture?.kind == "page" && id.hasPrefix("video-") }
+    var momentLink: URL? {
+        guard isVideoMoment, let c = capture, let base = URLComponents(string: c.url),
+            base.scheme == "https", ["youtube.com", "m.youtube.com", "www.youtube.com"].contains(base.host ?? ""),
+            base.path == "/watch", let key = base.queryItems?.first(where: { $0.name == "v" })?.value,
+            key.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+            let top = c.text.split(separator: "\n").first, top.hasPrefix("视频此刻 · ")
+        else { return nil }
+        let clock = top.dropFirst("视频此刻 · ".count).split(separator: ":").compactMap { Int($0) }
+        guard clock.count == 3, (0...9999).contains(clock[0]), (0..<60).contains(clock[1]),
+            (0..<60).contains(clock[2])
+        else { return nil }
+        let seconds = clock[0] * 3600 + clock[1] * 60 + clock[2]
+        return URL(string: "https://www.youtube.com/watch?v=\(key)&t=\(seconds)s")
+    }
+    var videoTime: String?
+    // Only use a span if the source provides both an original timestamp and duration.
+    private(set) var duration: TimeInterval?
+    var url: URL? {
+        if media { return Library.url(path, under: Library.media) }
+        guard let relative = capture?.blobPath, !relative.isEmpty else { return nil }
+        return Library.url(relative, under: Library.kristal)
+    }
+    var isMovie: Bool {
+        kind == .video || UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .movie) == true
+    }
+    var isImage: Bool {
+        kind == .photo || UTType(filenameExtension: (path as NSString).pathExtension)?.conforms(to: .image) == true
+    }
+    var evidence: POEvidence {
+        POEvidence(
+            id: id, title: title,
+            text: capture.map { String(($0.note + "\n" + $0.text + "\n" + $0.url).prefix(3500)) } ?? subtitle,
+            source: source, date: date)
+    }
+    init(_ c: Capture) {
+        self.id = c.id
+        self.kind =
+            switch c.kind {
+            case "conversation": .session
+            case "journal": .journal
+            case "file": .file
+            case "audio": .audio
+            default: .web
+            }
+        self.title = c.title.isEmpty ? String(c.text.prefix(50)) : c.title
+        self.source = c.source
+        let lines = c.text.prefix(300).split(whereSeparator: \.isNewline)
+        if c.id.hasPrefix("video-") && c.kind == "page" {
+            self.subtitle = lines.first.map(String.init) ?? ""
+        } else {
+            self.subtitle = String(
+                (!c.note.isEmpty
+                    ? c.note
+                    : (kind == .journal
+                        ? lines.dropFirst().joined(separator: " ")
+                        : (!c.url.isEmpty ? c.url : String(c.text.prefix(180))))).prefix(170))
+        }
+        self.capture = c
+        self.timeSource = c.timeSource ?? ""
+        let instant = c.occurred ?? (c.timeSource == nil ? c.created : nil)
+        self.stamp = instant.map { Dates.sql.string(from: Date(timeIntervalSince1970: $0)) } ?? ""
+        self.duration = c.duration
+        self.path = c.attachment
+    }
+    init(_ r: DBRow) {
+        id = "media-" + r["id"]
+        kind = r["kind"] == "video" ? .video : .photo
+        path = r["path"]
+        live = r["live_path"]
+        stamp = r["local_time"]
+        source = "iPhone"
+        switch r["po_time_source"] {
+        case "file_created": timeSource = "文件创建"
+        case "file_modified": timeSource = "文件修改"
+        case "exif_local", "exif_with_offset": timeSource = "拍摄时间"
+        case "quicktime_local", "quicktime_with_offset": timeSource = "视频创建"
+        default: timeSource = "原件时间"
+        }
+        title = r["custom_title"].isEmpty ? (path as NSString).lastPathComponent : r["custom_title"]
+        mediaNote = r["custom_note"]
+        let milliseconds = max(0, Int(r["duration_ms"]) ?? 0)
+        let secs = milliseconds / 1000
+        if kind == .video, milliseconds > 0 {
+            if !timeSource.hasPrefix("文件") { duration = TimeInterval(milliseconds) / 1000 }
+            videoTime = String(format: "%d:%02d", secs / 60, secs % 60)
+        }
+        let label =
+            kind == .video ? (videoTime ?? "视频") : (!live.isEmpty ? "实况照片" : "照片")
+        subtitle = mediaNote.isEmpty ? label + "  ·  " + r["width"] + " × " + r["height"] : String(mediaNote.prefix(170))
+    }
+}
+
+actor LocalStore {
+    static let shared = LocalStore()
+    private var local: Archive?
+    private var photos: SQL?
+    private var mediaTime: Date?
+    func archive() throws -> Archive {
+        if let local { try local.refresh(); return local }
+        let fresh = try Archive()
+        local = fresh
+        return fresh
+    }
+    func mediaDB() throws -> SQL? {
+        let file = Library.imported
+        guard FileManager.default.fileExists(atPath: file.path), try archive().allowed("media") else { return nil }
+        let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if photos == nil || mediaTime != modified {
+            // Keep the imported index read-only. Apply local edits before counting, sorting or limiting.
+            let db = try SQL(file, readOnly: true)
+            try db.run("ATTACH DATABASE ? AS library", [Library.database.path])
+            let fields = try db.run("PRAGMA table_info(timeline_media)").map { $0["name"] }
+            let origin = fields.contains("time_source") ? "t.time_source" : "''"
+            try db.run("""
+                CREATE TEMP VIEW visible_media AS
+                SELECT t.*, \(origin) AS po_time_source, coalesce(e.title,'') AS custom_title, coalesce(e.note,'') AS custom_note
+                FROM main.timeline_media t LEFT JOIN library.media_edits e ON t.id=e.media_id
+                WHERE coalesce(e.hidden,0)=0
+                """)
+            photos = db
+            mediaTime = modified
+        }
+        return photos
+    }
+    private let fields = "id,kind,local_time,path,live_path,width,height,duration_ms,custom_title,custom_note,po_time_source"
+
+    /// Pairing shares only the visible timeline metadata, never gallery paths or media bytes.
+    func phoneMedia(scope: String, query: String, limit: Int, offset: Int) throws -> [LinkedItem] {
+        guard ContextTags.filter(query) == nil, let db = try mediaDB() else { return [] }
+        var filters = ["kind IN ('photo','video')"]
+        var parameters = [String]()
+        if scope != "media" {
+            filters.append("kind=?")
+            parameters.append(scope == "movie" ? "video" : "photo")
+        }
+        if !query.isEmpty {
+            filters.append("instr(lower(custom_title||' '||custom_note||' '||coalesce(local_time,'')),lower(?))>0")
+            parameters.append(query)
+        }
+        let rows = try db.run("""
+            SELECT \(fields) FROM temp.visible_media WHERE \(filters.joined(separator: " AND "))
+            ORDER BY local_time DESC,id DESC LIMIT ? OFFSET ?
+            """, parameters + [String(limit), String(offset)])
+        return rows.map { row in
+            let event = Event(row)
+            return LinkedItem(id: event.id, kind: row["kind"], title: String(event.title.prefix(320)),
+                              text: LinkedItem.excerpt(event.mediaNote, matching: query),
+                              source: event.kind == .video ? "视频" : "照片", created: event.date.timeIntervalSince1970,
+                              durationSeconds: event.duration)
+        }
+    }
+
+    func events(month: Date) throws -> [Event] {
+        try events(months: [Dates.month(month)], filter: TimelineFilter())
+    }
+
+    /// Batch the missing pages into one query per source, including widely separated months.
+    func events(months: [Date], filter: TimelineFilter) throws -> [Event] {
+        guard !months.isEmpty else { return [] }
+        let bounds = months.flatMap { [$0, Dates.shift($0, 1, .month)] }
+        func clause(_ column: String, _ predicate: String) -> String {
+            let range = "(\(column) >= ? AND \(column) < ?)"
+            let time = Array(repeating: range, count: months.count).joined(separator: " OR ")
+            return " WHERE (" + time + ")" + (predicate.isEmpty ? "" : " AND " + predicate)
+        }
+        var result = [Event]()
+        if let predicate = filter.capturePredicate {
+            let notes = try archive().db.run(
+                "SELECT " + Archive.summary + " FROM originals" + clause(Archive.eventTime, predicate),
+                bounds.map { String($0.timeIntervalSince1970) })
+            result = notes.map { Event(Archive.decode($0)) }
+        }
+        try Task.checkCancellation()
+        if let predicate = filter.mediaPredicate, let m = try mediaDB() {
+            let images = try m.run("SELECT " + fields + " FROM temp.visible_media" + clause("local_time", predicate),
+                                   bounds.map(Dates.day))
+            result += images.map { Event($0) }
+        }
+        return result.sorted(by: Event.newest)
+    }
+    func one(_ id: String) throws -> Event? {
+        if id.hasPrefix("media-"), let m = try mediaDB(),
+            let row = try m.run(
+                "SELECT " + fields + " FROM temp.visible_media WHERE id=? LIMIT 1", [String(id.dropFirst(6))]
+            ).first
+        {
+            return Event(row)
+        }
+        return try archive().get(id).map(Event.init)
+    }
+    func search(_ query: String, limit: Int = 80, category: Category = .all, liveOnly: Bool = false,
+                forTimeline: Bool = false) throws -> [Event] {
+        try Task.checkCancellation()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tag = ContextTags.filter(q)
+        var result = [Event]()
+        // Apply the same type constraint before each limit, including the web fallback in Event.init.
+        let scope = TimelineFilter(category: category, liveOnly: liveOnly)
+        if let predicate = scope.capturePredicate {
+            var terms = [String]()
+            var values = [String]()
+            if let tag {
+                terms.append(Archive.tagPredicate)
+                values.append(tag.lowercased())
+            } else if !q.isEmpty {
+                terms.append("instr(lower(title||' '||source||' '||body||' '||note||' '||url||' '||tags),lower(?)) > 0")
+                values.append(q)
+            }
+            if !predicate.isEmpty { terms.append(predicate) }
+            let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
+            // Keep the normal summary intact for editing, copying and references. A timeline
+            // result can match far beyond the first 1,200 characters, including an annotation.
+            let snippet = forTimeline && !q.isEmpty && tag == nil
+            let extra = snippet ? """
+                , substr(body,max(1,instr(lower(body),lower(?))-20),200) AS body_hit,
+                  substr(note,max(1,instr(lower(note),lower(?))-20),200) AS note_hit
+                """ : ""
+            let hits = try archive().db.run(
+                "SELECT " + Archive.summary + extra + " FROM originals" + clause
+                    + " ORDER BY \(Archive.eventTime) DESC, id DESC LIMIT \(limit)",
+                (snippet ? [q, q] : []) + values)
+            try Task.checkCancellation()
+            result = hits.map { row in
+                var event = Event(Archive.decode(row))
+                if snippet {
+                    event.searchExcerpt = [row["note_hit"], row["body_hit"]].first {
+                        $0.localizedCaseInsensitiveContains(q)
+                    }
+                } else if forTimeline, tag != nil {
+                    event.searchExcerpt = event.capture?.tags.map { "#" + $0 }.joined(separator: "  ")
+                }
+                return event
+            }
+        }
+        if tag == nil, (forTimeline || !q.isEmpty), let predicate = scope.mediaPredicate, let m = try mediaDB() {
+            var terms = predicate.isEmpty ? [] : [predicate]
+            var values = [String]()
+            if ["图片", "照片", "视频"].contains(q) {
+                terms.append("kind=?")
+                values.append(q == "视频" ? "video" : "photo")
+            } else if !q.isEmpty {
+                terms.append("instr(lower(path||' '||coalesce(local_time,'')||' iPhone '||custom_title||' '||custom_note),lower(?))>0")
+                values.append(q)
+            }
+            let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
+            result += try m.run(
+                "SELECT " + fields + " FROM temp.visible_media" + clause
+                    + " ORDER BY local_time DESC, id DESC LIMIT \(limit)", values
+            ).map { Event($0) }
+        }
+        return Array(result.sorted(by: Event.newest).prefix(limit < 0 ? result.count : limit))
+    }
+    func evidence(_ query: String) -> [POEvidence] {
+        do {
+            var list = try search(query, limit: 25)
+            if list.isEmpty && !query.isEmpty && ContextTags.filter(query) == nil {
+                let terms = query.split(whereSeparator: { $0.isPunctuation || $0.isWhitespace }).map(String.init)
+                let parts = terms.flatMap { t -> [String] in
+                    guard t.count > 3 else { return [t] }
+                    return (0..<min(12, t.count - 1)).map { String(t.dropFirst($0).prefix(2)) }
+                }
+                for item in parts.filter({ $0.count >= 2 }).prefix(12) {
+                    let hits = try archive().db.run(
+                        "SELECT " + Archive.summary
+                            + " FROM originals WHERE instr(lower(title||body||note||tags),lower(?))>0 ORDER BY created DESC LIMIT 8",
+                        [item])
+                    for r in hits where !list.contains(where: { $0.id == r["id"] }) {
+                        list.append(Event(Archive.decode(r)))
+                    }
+                }
+            }
+            return list.prefix(20).map(\.evidence)
+        } catch { return [] }
+    }
+    func save(
+        _ text: String, file: URL?, prior: Capture? = nil, removeAttachment: Bool = false,
+        source: String = "个人手记", channel: String = "manual", originalTime: OriginalTime? = nil, syncJournal: Bool = true
+    ) throws -> Event {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = try archive()
+        guard !body.isEmpty || file != nil || (!removeAttachment && prior?.attachment.isEmpty == false) else {
+            throw LocalFailure("请写点什么或添加附件")
+        }
+        if let prior, try a.get(prior.id) == nil { throw LocalFailure("手记已删除") }
+        var c =
+            prior ?? Capture(id: UUID().uuidString, kind: "journal", url: "", title: "", text: "", source: source)
+        c.title =
+            body.isEmpty
+            ? (file?.lastPathComponent ?? c.title)
+            : String(body.prefix(500).split(whereSeparator: \.isNewline).first?.prefix(75) ?? "")
+        if c.kind == "journal", channel == "manual" {
+            let old = Set(ContextTags.paths(in: c.text).map { $0.lowercased() })
+            let retained = c.tags.filter { !old.contains($0.lowercased()) }
+            c.tags = retained + ContextTags.paths(in: text).filter { !retained.contains($0) }
+        }
+        c.text = text
+        c.updated = Date().timeIntervalSince1970
+        if removeAttachment { c.attachment = "" }
+        if let file {
+            let type = UTType(filenameExtension: file.pathExtension)
+            if channel != "manual" {
+                c.kind = type?.conforms(to: .audio) == true ? "audio" : "file"
+                c.occurred = originalTime?.date.timeIntervalSince1970
+                c.timeSource = originalTime?.label ?? "时间待定"
+                c.duration = originalTime?.duration
+            }
+        }
+        return Event(try a.save(c, channel: channel, file: file, syncJournal: syncJournal))
+    }
+    func annotate(_ id: String, title: String, note: String) throws -> Event {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { throw LocalFailure("请输入标题") }
+        guard let item = try one(id), item.kind != .journal else { throw LocalFailure("找不到这条记录") }
+        let a = try archive()
+        if item.media {
+            try a.db.write {
+                try a.db.run("""
+                    INSERT INTO media_edits(media_id,title,note,hidden) VALUES(?,?,?,0)
+                    ON CONFLICT(media_id) DO UPDATE SET title=excluded.title,note=excluded.note
+                    """, [String(id.dropFirst(6)), title, note])
+                try a.log("media", "更新", id)
+            }
+        } else {
+            guard var record = item.capture,
+                  let channel = try a.db.run("SELECT channel FROM originals WHERE id=?", [id]).first?["channel"]
+            else { throw LocalFailure("记录已移除") }
+            record.title = title
+            let priorTags = Set(ContextTags.paths(in: record.note).map { $0.lowercased() })
+            record.tags.removeAll { priorTags.contains($0.lowercased()) }
+            record.note = note
+            record.updated = Date().timeIntervalSince1970
+            try a.save(record, channel: channel, annotation: true)
+        }
+        guard let saved = try one(id) else { throw LocalFailure("记录已移除") }
+        return saved
+    }
+
+    func remove(_ id: String) throws {
+        let a = try archive()
+        guard id.hasPrefix("media-"), try one(id)?.media == true else {
+            if let journal = try a.get(id), journal.kind == "journal",
+               try !a.db.run("SELECT 1 FROM originals WHERE id=? AND channel='manual'", [id]).isEmpty {
+                try trashJournal(journal, in: a, at: Date().timeIntervalSince1970)
+            } else {
+                try a.remove(id)
+            }
+            return
+        }
+        try a.db.write {
+            try a.db.run("INSERT OR REPLACE INTO media_edits(media_id,title,note,hidden) VALUES(?,'','',1)",
+                         [String(id.dropFirst(6))])
+            try a.log("media", "移除", id)
+        }
+    }
+    func widget() throws {
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil else { return }
+        let rows = try archive().db.run(
+            "SELECT created FROM originals WHERE kind='journal' AND created >= ?",
+            [String(Dates.cal.startOfDay(for: Date()).timeIntervalSince1970)])
+        let dates = rows.compactMap { Double($0["created"]).map(Date.init(timeIntervalSince1970:)) }
+        WidgetBridge.publish(dates: dates)
+    }
+    func access(_ key: String, enable: Bool) throws { try archive().setEnabled(key, enable) }
+    func hiddenSessionIDs() throws -> Set<String> {
+        let rows = try archive().db.run("""
+            SELECT substr(key,9) AS id FROM policy WHERE key LIKE 'restore:%' AND value='off'
+            UNION SELECT id FROM originals WHERE channel='agents' AND occurred IS NOT NULL
+            """)
+        return Set(rows.map { $0["id"] })
+    }
+    func status() throws -> (permissions: [String: Bool], audit: [DBRow]) {
+        let a = try archive()
+        var active = [String: Bool]()
+        for key in ["browser", "media", "agents", "files", "chat"] { active[key] = try a.allowed(key) }
+        return (
+            active,
+            try a.db.run("SELECT stamp,channel,action,item FROM audit ORDER BY stamp DESC LIMIT 150")
+        )
+    }
+    func assistantSearch(_ query: String) -> [POEvidence] {
+        let hits = evidence(query)
+        try? archive().log("chat", "查询 \(hits.count) 条结果", "")
+        return hits
+    }
+}
+
+/// Calendar, hour bars and the feed use the same filtered set of originals.
+final class TimelineRecords: Sendable {
+    let events: [Event]
+    let byDay: [String: [Event]]
+    let activity: [String: DayActivity]
+    let cards: [String: DayCardData]
+    let sources: Int
+
+    init(_ events: [Event]) {
+        self.events = events
+        byDay = Dictionary(grouping: events, by: \.day)
+        cards = byDay.mapValues(DayCardData.init)
+        sources = Set(events.map(\.source)).count
+        activity = byDay.mapValues(DayActivity.init)
+    }
+
+    static let empty = TimelineRecords([])
+
+    func rows(for key: String) -> [TimelineRow] {
+        TimelineRow.rows(byDay[key] ?? [], columns: 5)
+    }
+}
+
+@MainActor
+final class PersonModel: ObservableObject {
+    @Published var setupStage: AgentSetupStage?
+    let agents = AgentSync()
+    let cloud = CloudConnections()
+    let hosted = PersonCloud()
+    let appleSync = PersonAppleSync()
+    lazy var localAccess = LocalAccess()
+    let knowledge = KnowledgeShelf()
+    let timeStories = TimeStories()
+    @Published var questionStory: POReference?
+    let hi = HiConnector()
+    let wechat = HiConnector(.wechat)
+    let redoc = HiConnector(.redoc)
+    @Published var page: SectionID = .timeline
+    lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
+    lazy var answers = POInsightFile<[Discussion]>(transient: [])
+    lazy var desk = PicoDesk()
+    lazy var replies = PASettings()
+    var panelChanged: (() -> Void)?
+    var revealResult: (() -> Void)?
+    @Published var actionPanel: ActionPanelMode = .closed {
+        didSet {
+            guard oldValue != actionPanel else { return }
+            if actionPanel == .closed {
+                desk.endIfFinished(answers)
+            } else if actionPanel != .record {
+                desk.didOpen()
+                if oldValue == .closed || oldValue == .record, canPresent {
+                    timeStories.schedule(self, after: 0)
+                }
+            }
+            panelChanged?()
+        }
+    }
+    @Published var askOriginal: String?
+    @Published var selected = Date()
+    @Published private(set) var dateJump = 0
+    @Published private(set) var expandedDay: String? {
+        didSet {
+            cachedRows = nil
+            cachedItems = nil
+        }
+    }
+    private(set) var jumpHour: Int?
+    private let index = SessionIndex()
+    private var scan: Task<Void, Never>?
+    @Published private(set) var showsSessions = UserDefaults.standard.bool(forKey: "showLocalSessionIndex")
+    private(set) var previewAgents = Set<LocalAgent>()
+    @Published private(set) var sessionPreviews = [Event]() {
+        didSet {
+            previewAgents = Set(sessionPreviews.lazy.compactMap { $0.session?.agent })
+            if category == .all || category == .session { loadTimeline(refresh: true) }
+        }
+    }
+    @Published private(set) var unreadableSessions = 0
+    @Published private(set) var checkingSessions = false
+    @Published private(set) var sessionLastSuccess = UserDefaults.standard.object(forKey: "sessionIndex.lastSuccess") as? Date
+    private var indexStarted = false
+    func showSessions(_ state: Bool) {
+        showsSessions = state
+        UserDefaults.standard.set(state, forKey: "showLocalSessionIndex")
+        refreshSessions()
+    }
+    private func clearSessionPreviews() {
+        if category == .all || category == .session { timeline = .empty }
+        sessionPreviews = []
+    }
+    func refreshSessions() {
+        indexStarted = true
+        scan?.cancel()
+        checkingSessions = showsSessions
+        if !showsSessions {
+            if !sessionPreviews.isEmpty { clearSessionPreviews() }
+            if detail?.session != nil { detail = nil }
+            if showingSearch { lookup() }
+            return
+        }
+        scan = Task {
+            defer { if !Task.isCancelled { checkingSessions = false } }
+            do {
+                guard try await local.agentsAllowed() else {
+                    if !Task.isCancelled {
+                        if !sessionPreviews.isEmpty { clearSessionPreviews() }
+                        if detail?.session != nil { detail = nil }
+                        if showingSearch { lookup() }
+                    }
+                    return
+                }
+                for quick in [true, false] {
+                    let report = try await index.scan(home: Library.agentHome, deferHistory: quick)
+                    try Task.checkCancellation()
+                    let excluded = try await local.hiddenSessionIDs()
+                    guard !Task.isCancelled, showsSessions else { return }
+                    let incoming = report.events.filter { !excluded.contains($0.id) }
+                    if unreadableSessions != report.unavailable { unreadableSessions = report.unavailable }
+                    if !incoming.elementsEqual(sessionPreviews, by: { $0.session == $1.session && $0.stamp == $1.stamp }) {
+                        sessionPreviews = incoming
+                        if showingSearch { lookup() }
+                    }
+                    if !report.pendingHistory {
+                        if report.unavailable == 0 {
+                            sessionLastSuccess = Date()
+                            UserDefaults.standard.set(sessionLastSuccess, forKey: "sessionIndex.lastSuccess")
+                        }
+                        break
+                    }
+                }
+            } catch is CancellationError {} catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+    func browseSessions() {
+        quickFind()
+        category = .session
+        query = ""
+        lookup()
+    }
+    var browsingCategory: Bool { showingSearch && searchTerm.isEmpty }
+    @Published var collapsed = false
+    @Published var query = "" {
+        didSet { if query != oldValue { lookup() } }
+    }
+    var showingSearch: Bool { findFocus > 0 || !query.isEmpty }
+    var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    @Published private(set) var finding = false
+    @Published private(set) var hasMoreSearch = false
+    @Published var category: Category = .all {
+        didSet {
+            guard category != oldValue else { return }
+            if category != .photo && liveOnly { liveOnly = false } else { loadTimeline(refresh: true) }
+            if showingSearch { lookup() }
+        }
+    }
+    @Published var liveOnly = false {
+        didSet {
+            if liveOnly != oldValue {
+                loadTimeline(refresh: true)
+                if showingSearch { lookup() }
+            }
+        }
+    }
+    weak var mainWindow: NSWindow?
+    private var currentFilter: TimelineFilter { TimelineFilter(category: category, liveOnly: liveOnly) }
+    func accepts(_ event: Event) -> Bool { currentFilter.accepts(event) }
+
+    @Published var timeline = TimelineWindow.empty {
+        didSet {
+            if let key = expandedDay, oldValue.page(for: key) !== timeline.page(for: key) {
+                cachedRows = nil
+                cachedItems = nil
+            }
+            if oldValue.keys != timeline.keys { cachedItems = nil }
+        }
+    }
+    var timelineRecords: TimelineRecords { timeline.page(for: Dates.day(selected)) ?? .empty }
+    private var cachedRows: (day: String, rows: [TimelineRow])?
+    var expandedRows: [TimelineRow] {
+        guard let day = expandedDay else { return [] }
+        if let cachedRows, cachedRows.day == day { return cachedRows.rows }
+        let rows = timeline.page(for: day)?.rows(for: day) ?? []
+        cachedRows = (day, rows)
+        return rows
+    }
+    private var cachedItems: [FeedItem]?
+    var feedItems: [FeedItem] {
+        if let cachedItems { return cachedItems }
+        let keys = timeline.keys
+        var items = [FeedItem]()
+        for (i, key) in keys.enumerated() {
+            let boundary = i > 0 && keys[i - 1].prefix(7) != key.prefix(7)
+            items.append(FeedItem(id: .day(key), day: key, monthBoundary: boundary))
+            if expandedDay == key {
+                for (index, row) in expandedRows.enumerated() {
+                    items.append(FeedItem(id: .record(row.id), day: key, row: index))
+                }
+            }
+        }
+        cachedItems = items
+        return items
+    }
+    private var emptyAnchor: String?
+    private var activeRequest: String?
+    private var refreshing = false
+
+    /// A new source or filter invalidates the date index. Moving between days only
+    /// fills missing pages and never clears the records still on screen.
+    private func loadTimeline(refresh: Bool = false) {
+        let day = Dates.day(selected)
+        let month = String(day.prefix(7))
+        if !refresh, activeRequest == month || (activeRequest == nil && timeline.center == month) { return }
+        request?.cancel()
+        let filter = currentFilter
+        refreshing = refresh || refreshing || timeline.center.isEmpty || timeline.index.filter != filter
+        let previous = refreshing ? nil : timeline
+        activeRequest = month
+        if previous == nil || timeline.pages[month] == nil { fetching = true }
+        if refresh { emptyAnchor = day }
+        let anchor = emptyAnchor
+        request = Task {
+            do {
+                try Task.checkCancellation()
+                let page = try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
+                                                    reusing: previous, expanded: expandedDay, anchor: anchor)
+                try Task.checkCancellation()
+                timeline = anchor == emptyAnchor ? page : page.anchored(at: Dates.day(selected))
+                refreshing = false
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.localizedDescription
+            }
+            activeRequest = nil
+            if fetching { fetching = false }
+        }
+    }
+
+    private var pendingFollow: Task<Void, Never>?
+
+    func stopFollowing() {
+        pendingFollow?.cancel()
+        pendingFollow = nil
+    }
+
+    // Keep the page buffer ahead of the reader, but don't redraw the calendar
+    // and histogram for every intermediate row during a fling.
+    func track(_ day: String) {
+        stopFollowing()
+        let current = Dates.day(selected)
+        guard day != current, let date = Dates.sql.date(from: day + "T12:00:00") else { return }
+        if day.prefix(7) != current.prefix(7) {
+            follow(date)
+        } else {
+            pendingFollow = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(80))
+                if !Task.isCancelled { self?.follow(date) }
+            }
+        }
+    }
+
+    private func follow(_ date: Date) {
+        guard !Dates.cal.isDate(date, inSameDayAs: selected) else { return }
+        selected = date
+        loadTimeline()
+    }
+    @Published var found = [Event]() {
+        didSet { cachedSearchRows = nil }
+    }
+    private var cachedSearchRows: (filter: TimelineFilter, columns: Int, rows: [TimelineRow])?
+
+    // A page stays valid through unrelated updates to the window. Keep only the current layout.
+    func searchRows(columns: Int) -> [TimelineRow] {
+        let filter = currentFilter
+        if let cachedSearchRows, cachedSearchRows.filter == filter, cachedSearchRows.columns == columns {
+            return cachedSearchRows.rows
+        }
+        let rows = TimelineRow.grouped(found.filter(filter.accepts), columns: columns)
+        cachedSearchRows = (filter, columns, rows)
+        return rows
+    }
+
+    private var opening: Task<Void, Never>?
+    @Published var detail: Event? {
+        didSet { opening?.cancel(); opening = nil }
+    }
+    @Published var editor: Capture?
+    @Published var composeFocus = 0
+    @Published var error = ""
+    @Published var feedback = ""
+    @Published var findFocus = 0
+    @Published var connectorFindFocus = 0
+    @Published var settingsKey = 0
+    @Published var revision = 0
+    @Published var shortcuts = 0
+    @Published var fetching = false
+    let local = LocalStore.shared
+    weak var appLock: AppLock?
+    var canPresent: Bool { appLock?.unlocked == true }
+    var lockNow: (() -> Void)?
+    var quickAction: (() -> Void)?
+    var setHotKey: ((Int) -> Void)?
+    private var request: Task<Void, Never>?
+    private var find: Task<Void, Never>?
+    private var toast: Task<Void, Never>?
+    func notify(_ msg: String) {
+        feedback = msg
+        toast?.cancel()
+        toast = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            if !Task.isCancelled { feedback = "" }
+        }
+    }
+    func reload() {
+        if canPresent { timeStories.schedule(self) }
+        if !indexStarted && showsSessions { refreshSessions() }
+        revision += 1
+        if let opened = detail, opened.kind == .journal {
+            Task {
+                do {
+                    let current = try await local.one(opened.id)
+                    if detail?.id == opened.id { detail = current }
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        loadTimeline(refresh: true)
+        if showingSearch { lookup() }
+        Task {
+            do { try await local.widget() }
+            catch { self.error = error.localizedDescription }
+        }
+    }
+    func lookup(more: Bool = false) {
+        guard !more || (hasMoreSearch && !finding) else { return }
+        find?.cancel()
+        let term = searchTerm, filter = currentFilter
+        if !more {
+            found = []
+            hasMoreSearch = false
+        }
+        let limit = found.count + 80
+        finding = showingSearch
+        guard finding else { return }
+        find = Task {
+            defer { if !Task.isCancelled { finding = false } }
+            do {
+                if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                try Task.checkCancellation()
+                let rows = try await local.timelineSearch(term, filter: filter, limit: limit + 1,
+                                                          sessions: sessionPreviews)
+                guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
+                hasMoreSearch = rows.count > limit
+                found = Array(rows.prefix(limit))
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+    func toggleDay(_ date: Date) {
+        stopFollowing()
+        follow(date)
+        expandedDay = expandedDay == Dates.day(date) ? nil : Dates.day(date)
+        jumpHour = nil
+    }
+    func choose(_ date: Date, expand: Bool = true, hour: Int? = nil) {
+        stopFollowing()
+        selected = date
+        expandedDay = expand ? Dates.day(date) : nil
+        jumpHour = hour
+        dateJump += 1
+        emptyAnchor = Dates.day(date)
+        if !timeline.keys.contains(Dates.day(date)) || timeline.keys.count != timeline.index.days.count {
+            timeline = timeline.anchored(at: Dates.day(date))
+        }
+        loadTimeline()
+    }
+    func adjacentMedia(_ direction: Int) -> Event? {
+        guard let current = detail, current.inGallery, direction == 1 || direction == -1 else { return nil }
+        let records = showingSearch ? found : timeline.page(for: current.day)?.events ?? []
+        guard var i = records.firstIndex(where: { $0.id == current.id }) else { return nil }
+        i += direction
+        while records.indices.contains(i) {
+            let candidate = records[i]
+            if candidate.inGallery && accepts(candidate) { return candidate }
+            i += direction
+        }
+        return nil
+    }
+    func moveMedia(_ direction: Int) {
+        if let next = adjacentMedia(direction) { detail = next }
+    }
+    func open(_ id: String) {
+        if id.hasPrefix("knowledge:") {
+            knowledge.showCard(String(id.dropFirst("knowledge:".count)))
+            route(.memory)
+        } else {
+            open(id, attachment: false)
+        }
+    }
+
+    func open(_ id: String, attachment: Bool) {
+        opening?.cancel()
+        opening = Task {
+            do {
+                // An indexed session may have been saved or removed since the last source scan.
+                let preview = sessionPreviews.first { $0.id == id }
+                let event = try await local.original(id, fallback: preview)
+                guard !Task.isCancelled, appLock == nil || canPresent else { return }
+                guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
+                    notify("原件已移除或未接入")
+                    return
+                }
+                e.viewingAttachment = attachment && e.isImage
+                detail = e
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+    func openOriginals() {
+        if !NSWorkspace.shared.open(Library.kristal) { error = "无法打开 Kristal 本机原件库。" }
+    }
+    func openMedia() {
+        if !NSWorkspace.shared.open(Library.media) { error = "无法打开照片目录，请检查本机导入位置。" }
+    }
+    func route(_ p: SectionID) {
+        // Menu commands and deep links can navigate while setup covers the workspace.
+        if setupStage != nil { setupStage = nil }
+        stopFollowing()
+        detail = nil
+        editor = nil
+        page = p
+    }
+    func openActions(original: String? = nil) {
+        if let original {
+            detail = nil
+            askOriginal = original
+        }
+        actionPanel = desk.pending == nil && answers.value.isEmpty ? .input : .expanded
+    }
+    func toggleActions() {
+        if actionPanel == .closed { openActions() } else { actionPanel = .closed }
+    }
+    func compose(_ prior: Capture? = nil) {
+        route(.timeline)
+        endSearch()
+        editor = prior
+        composeFocus += 1
+    }
+    func edit(_ c: Capture) { compose(c) }
+    func saved(_ e: Event) {
+        stopFollowing()
+        endSearch()
+        category = .all
+        editor = nil
+        selected = e.date
+        expandedDay = e.day
+        jumpHour = nil
+        dateJump += 1
+        page = .timeline
+        reload()
+        notify("已保存到这台 Mac")
+    }
+    func endSearch() {
+        findFocus = 0
+        query = ""
+        find?.cancel()
+        found = []
+        hasMoreSearch = false
+        finding = false
+    }
+    func quickFind() {
+        route(.timeline)
+        findFocus += 1
+        if browsingCategory { lookup() }
+    }
+    func deepLink(_ url: URL) {
+        guard url.scheme == "personos" else { return }
+        switch url.host {
+        case "record": quickAction?()
+        case "chat": openActions()
+        case "item":
+            route(.timeline)
+            if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
+                $0.name == "id"
+            })?.value {
+                open(id)
+            }
+        default:
+            route(.timeline)
+            endSearch()
+            category = .all
+            let today = Date()
+            let sameMonth = Dates.month(today) == Dates.month(selected)
+            choose(today)
+            if sameMonth { reload() }
+        }
+    }
+}

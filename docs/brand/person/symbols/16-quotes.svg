@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1000 1000">
+<title>PersonOS / 16 quotes</title>
+<rect width="1000" height="1000" fill="#FCDFFF"/>
+<g transform="translate(5 8)" fill="currentColor">
+<path d="M397 162C194 211 119 358 119 535V656H292V459H216C230 361 293 301 397 255Z" fill="#FF3367"/>
+<path d="M603 838C806 789 881 642 881 465V344H708V541H784C770 639 707 699 603 745Z" fill="#FF6633"/>
+<path d="M335 665Q355 515 499 515T663 665Z M499 278A101 101 0 1 0 500 278Z" fill="#AD0656"/>
+</g>
+</svg>

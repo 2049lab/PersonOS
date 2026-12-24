@@ -1,0 +1,5 @@
+{
+  "name":"personos-sync",
+  "version":"1.0.0",
+  "description":"Notify your local PersonOS timeline when a turn finishes. The hook sends no content."
+}

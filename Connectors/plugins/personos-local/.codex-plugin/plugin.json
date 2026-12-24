@@ -1,0 +1,16 @@
+{
+  "name": "personos-local",
+  "version": "0.2.0",
+  "description": "Request owner-approved context from PersonOS on this Mac.",
+  "author": { "name": "PersonOS" },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "PersonOS",
+    "shortDescription": "从本机取回你批准的资料",
+    "developerName": "PersonOS",
+    "category": "Productivity",
+    "capabilities": ["Read"],
+    "defaultPrompt": ["从 PersonOS 找出我最近一次记录的项目决策，注明出处。"]
+  }
+}

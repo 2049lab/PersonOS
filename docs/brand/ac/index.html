@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PersonOS · A / C</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--paper:#fff;--ink:#181a19;--line:#e9eae9;--dim:#666c68}
+body{margin:0;font:14px -apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif;-webkit-font-smoothing:antialiased;color:var(--ink);background:var(--paper)}
+body.dark{color-scheme:dark;--paper:#171817;--ink:#f8f8f6;--line:#323331;--dim:#a8aca6}
+header,footer,nav,.label,.end,.mast,.sizes,.downloads{display:flex;align-items:center}
+header,footer{justify-content:space-between;padding:0 3.2vw;height:73px}
+header{border-bottom:1px solid var(--line)}
+h1{font-size:21px;letter-spacing:-.85px;margin:0}h1 span{color:var(--dim);letter-spacing:0;font-size:14px;font-weight:500;padding-left:10px}
+button,a{color:inherit;font:inherit;cursor:pointer;border:0;background:none;padding:0;text-decoration:none}
+nav{gap:2px;padding:3px;border-radius:20px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+nav button{height:28px;padding:0 14px;border-radius:18px;font-size:13px;color:var(--dim)}
+nav [aria-pressed=true]{color:var(--paper);background:var(--ink);font-weight:550}
+main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.card{display:flex;position:relative;flex-direction:column;justify-content:center;align-items:center;aspect-ratio:1.09;padding-bottom:6%;gap:4%;isolation:isolate;background:var(--bg);color:var(--fg)}
+.dark .card{background:var(--dark);color:#fff}
+.bw .card{background:#fff;color:#101010;box-shadow:inset 0 0 0 .5px #e2e3e4}
+.hero{display:block;width:49%;transition:transform .2s}
+.hero img,.lock img,.menu img,.size img{display:block;width:100%}
+.lock{width:70%}
+.label{position:absolute;bottom:6.2%;left:6%;right:6%;gap:10px;text-align:left;font-size:13px;font-weight:510;opacity:.82}
+.label b,.mast b{font:650 14px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.4px}
+.label small{font:400 15px -apple-system;opacity:0;position:absolute;right:0}
+.label .menu{width:20px;margin-left:auto}
+.dark .menu img{filter:invert(1)}
+.card:focus-visible{outline:3px solid #3a6fed;outline-offset:-4px}
+@media(hover:hover){.card:hover .hero{transform:translateY(-4px)}.card:hover small{opacity:1}.card:hover .menu{opacity:0}}
+.bw .hero img{filter:brightness(0)}.bw .hero{width:39%;margin:5%}
+footer{height:59px;color:var(--dim);border-top:1px solid var(--line);font-size:13px}
+footer a{color:var(--ink)}
+dialog{width:min(650px,94vw);max-height:92dvh;padding:0;overflow:auto;border:0;border-radius:24px;color:inherit;background:var(--paper);box-shadow:0 12px 50px #0002}
+dialog::backdrop{background:rgba(16,20,24,.38);backdrop-filter:blur(10px)}
+body:has(dialog[open]){overflow:hidden}
+.mast{justify-content:space-between;padding:20px 6%;font-weight:550}
+.mast b{margin-right:12px}
+.close{border-radius:50%;width:32px;height:32px;background:color-mix(in srgb,var(--ink) 7%,transparent);font-size:21px;line-height:32px}
+.focus{display:grid;place-items:center;padding:6% 0 3%;gap:25px}
+.focus .lock{width:65%}.focus p{font-size:14px;color:var(--dim);margin:0 20px;text-align:center}
+.sizes{align-items:flex-end;justify-content:center;gap:clamp(14px,5vw,38px);padding:20px 12px 25px}
+.size{display:flex;flex-direction:column;align-items:center;gap:11px;font:12px ui-monospace,monospace;color:var(--dim)}
+.size img{border-radius:23%}
+.size.menu img{border-radius:0}
+.downloads{justify-content:center;flex-wrap:wrap;gap:8px;padding:20px 6%;border-top:1px solid var(--line)}
+.downloads a{font-size:13px;padding:7px 12px;border-radius:8px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.downloads a:hover{background:var(--ink);color:var(--paper)}
+.end{padding:0 6% 20px;justify-content:space-between}.end button{font-size:14px;color:var(--dim);min-height:32px}
+@media(max-width:960px){main{grid-template-columns:repeat(2,minmax(0,1fr))}.card{aspect-ratio:1.04}}
+@media(max-width:620px){header,footer{height:62px;padding:0 5vw}h1{font-size:19px}h1 span{display:none}nav button{padding:0 10px}.label{font-size:12px;gap:6px}.label b{font-size:13px}.label .menu{width:18px}.card{aspect-ratio:1/1.15;gap:6%}.hero{width:59%}.lock{width:82%}.bw .hero{width:44%;margin:7.5%}.focus .lock{width:83%}footer{font-size:11px}footer a{white-space:nowrap}.sizes{gap:12px}.end{padding-bottom:12px}.size:last-child{display:none}}
+@media(max-width:355px){.size:nth-child(4){display:none}nav button{padding:0 7px}}
+.sheet header,.sheet footer{display:none}
+@media(prefers-reduced-motion:reduce){.hero{transition:none}}
+</style></head>
+<body>
+<header><h1>PersonOS <span>A &nbsp; / &nbsp; C</span></h1><nav aria-label="显示方式"><button data-theme="default">原色</button><button data-theme="dark">深色</button><button data-theme="bw">单色</button></nav></header>
+<main></main>
+<footer><span>点选方案查看实际尺寸与下载文件</span><a href="README.md">文件说明 ↗</a></footer>
+<dialog aria-labelledby="detailname"><div class="mast"><span id="detailname"></span><button class="close" aria-label="关闭">×</button></div><section></section><div class="end"><button id="prev">← 上一版</button><button id="next">下一版 →</button></div></dialog>
+<script>
+const list=[{"id":"A4","name":"人像","desc":"给斜孔下方开一道弧，让留白成为人像。","paper":"#EDF9F4","ink":"#0C231C","bg":"#0B211D"},{"id":"A5","name":"叠印","desc":"把弧线收成 P 的竖笔，保留三层错位。","paper":"#F6F8ED","ink":"#151811","bg":"#191D15"},{"id":"A6","name":"相位","desc":"保留原版三层椭圆，拉开间隙，加大内孔。","paper":"#F0F2FF","ink":"#111130","bg":"#191938"},{"id":"C4","name":"四页","desc":"四片纸页围住唯一的实心圆点。","paper":"#FCF9F2","ink":"#23211F","bg":"#242220"},{"id":"C5","name":"书签","desc":"将一页换成圆点，留在翻到的那一处。","paper":"#FFF2EB","ink":"#261A17","bg":"#2A1B17"},{"id":"C6","name":"页轮","desc":"把八片减为六片，用实心圆替换空心。","paper":"#F4F0FE","ink":"#241532","bg":"#261931"}]
+const $=selector=>document.querySelector(selector)
+let mode='default',active=0
+if(location.search.includes('sheet'))document.body.classList.add('sheet')
+const dialog=$('dialog')
+function image(id,file,alt='',px=null){
+ return '<img draggable="false" '+(px?'style="width:'+px+'px" ':'')+'src="'+id+'/'+file+'" alt="'+alt+'">'
+}
+const lock=id=>'<span class="lock">'+image(id,mode==='dark'?'inverse.svg':mode==='bw'?'mono.svg':'lockup.svg','PersonOS')+'</span>'
+function show(theme){
+ mode=theme
+ document.body.classList.toggle('dark',theme==='dark')
+ document.body.classList.toggle('bw',theme==='bw')
+ document.querySelectorAll('[data-theme]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.theme===theme)))
+ $('main').innerHTML=list.map(({id,name,paper,ink,bg},i)=>'<button data-pick="'+i+'" class="card" style="--bg:'+paper+';--fg:'+ink+';--dark:'+bg+'"><span class="hero">'+image(id,theme==='bw'?'mark.svg':'mac.png')+'</span>'+lock(id)+'<span class="label"><b>'+id+'</b>'+name+'<span class="menu">'+image(id,'menu.svg')+'</span><small aria-hidden="true">↗</small></span></button>').join('')
+}
+function view(i){
+ active=(i+list.length)%list.length
+ const {id,name,desc}=list[active]
+ $('#detailname').innerHTML='<b>'+id+'</b>'+name
+ const cell=(file,n,word)=>'<div class="size '+(word?'menu':'')+'">'+image(id,file,'',n)+(word||n)+'</div>'
+ const dl=(f,k)=>'<a download="'+(f.endsWith(".icns")?f:"PersonOS-"+id+"-"+f)+'" href="'+id+'/'+f+'">'+k+' ↓</a>'
+ const files=[['lockup.svg','组合标志'],['mark.svg','图形'],['word.svg','字标'],['mono.svg','单色'],['inverse.svg','反白'],['menu.svg','菜单栏'],['app.png','1024 PNG'],['mac.png','Mac PNG'],['PersonOS-'+id+'.icns','Mac ICNS']]
+ $('section').innerHTML='<div class="focus">'+lock(id)+'<p>'+desc+'</p></div><div class="sizes">'+[16,24,32,48,80].map(n=>cell(n<=32&&id[0]==='A'?'compact.svg':'app.svg',n)).join('')+cell('menu.svg',18,'菜单栏')+'</div><div class="downloads">'+files.map(([f,k])=>dl(f,k)).join('')+'</div>'
+ if(!dialog.open)dialog.showModal()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(b?.dataset.theme)show(b.dataset.theme)
+ if(b?.hasAttribute('data-pick'))view(+b.dataset.pick)
+ if(b?.classList.contains('close'))dialog.close()
+ if(b?.id==='next')view(active+1)
+ if(b?.id==='prev')view(active-1)
+ if(e.target===dialog){
+ const r=dialog.getBoundingClientRect()
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()
+ }
+})
+document.addEventListener('keydown',e=>{if(dialog.open&&['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();view(active+(e.key==='ArrowRight'?1:-1))}})
+show(mode)
+</script></body></html>

@@ -1,0 +1,10 @@
+{$PERSONOS_RELAY_DOMAIN} {
+    request_body {
+        max_size 16MB
+    }
+    @allowed path /v1/relay/* /livez
+    handle @allowed {
+        reverse_proxy 127.0.0.1:{$PERSONOS_RELAY_PORT:8787}
+    }
+    respond 404
+}

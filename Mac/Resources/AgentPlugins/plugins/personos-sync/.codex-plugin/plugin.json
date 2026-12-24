@@ -1,0 +1,7 @@
+{
+  "name":"personos-sync",
+  "version":"1.0.0",
+  "description":"Wake PersonOS on this Mac after a turn. No transcript, network or model access in the hook.",
+  "hooks":"./hooks/hooks.json",
+  "interface":{"displayName":"PersonOS","shortDescription":"Notify your local PersonOS timeline when a turn finishes.","developerName":"PersonOS","category":"Productivity"}
+}

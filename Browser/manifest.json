@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "PersonOS",
+  "version": "0.1.1",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyWrrDAKICUyLaor4df3XfbSVRUGBO69Lu8ckilSLrrW+5SWpkbVmg1fueQaPsDggZO1yE18YmIFUYepbGUwVJ05NnYxjftzvdr6ws3B4A2iTyCe8EL/rP8xenKGmkswsjN7qnU5Cd6GMi4aqk2x0WblGieDSd9Q0D61Aew8kgWTsxvx440so8kn/qvRzdgcaZVW9pDKNdQfIxEJb/zn89uHz8x8grntu/tVTaPDICK6SVu20EVUeNYXLh3hAI5LmD9BKT0h10gOrIucmm1B+yoGChHAaf9xsl8aRZARkxy3khx676xqfS+U9Rp6w5fGqTzg5o9IPtAYmySvejYQs4wIDAQAB",
+  "description": "将网页、选区、截图与 AI 对话保存到这台 Mac 的 PersonOS。按站点选择是否自动保存。",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/personos-16.png",
+    "32": "icons/personos-32.png",
+    "48": "icons/personos-48.png",
+    "128": "icons/personos-128.png"
+  },
+  "action": {
+    "default_title": "剪藏到 PersonOS",
+    "default_icon": {
+      "16": "icons/personos-16.png",
+      "32": "icons/personos-32.png",
+      "48": "icons/personos-48.png",
+      "128": "icons/personos-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "storage",
+    "sidePanel"
+  ],
+  "optional_permissions": [
+    "bookmarks"
+  ],
+  "optional_host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://claude.ai/*",
+    "https://gemini.google.com/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'none'; base-uri 'none'; frame-src 'none'"
+  }
+}

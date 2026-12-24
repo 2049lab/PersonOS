@@ -1,0 +1,287 @@
+--- a/internal/parser/deepseek_harness.go
++++ b/internal/parser/deepseek_harness.go
+@@ -1077,6 +1077,7 @@
+ 	}
+ 	parsed := ParsedMessage{Timestamp: time.UnixMilli(eventTime)}
+ 	visible := make([]string, 0)
++	dialogue := make([]string, 0)
+ 	thinking := make([]string, 0)
+ 	for _, rawBlock := range blocks {
+ 		fields, err := decodeDeepSeekHarnessObject(rawBlock)
+@@ -1094,6 +1095,7 @@
+ 				return ParsedMessage{}, err
+ 			}
+ 			visible = append(visible, text)
++			dialogue = append(dialogue, text)
+ 		case "tool-addition", "tool-removal":
+ 			if !allowToolChanges {
+ 				return ParsedMessage{}, deepSeekHarnessUnsupportedError{message: fmt.Sprintf(
+@@ -1158,6 +1160,7 @@
+ 		}
+ 	}
+ 	parsed.Content = strings.Join(visible, "\n")
++	parsed.DialogueText = new(strings.Join(dialogue, "\n"))
+ 	parsed.ThinkingText = strings.Join(thinking, "\n")
+ 	parsed.HasThinking = parsed.ThinkingText != ""
+ 	parsed.HasToolUse = len(parsed.ToolCalls) > 0
+--- a/internal/parser/hermes.go
++++ b/internal/parser/hermes.go
+@@ -328,6 +328,7 @@
+ 				Ordinal:       ordinal,
+ 				Role:          RoleAssistant,
+ 				Content:       displayContent,
++				DialogueText:  new(content),
+ 				Timestamp:     ts,
+ 				HasThinking:   hasThinking,
+ 				HasToolUse:    hasToolUse,
+@@ -525,6 +526,7 @@
+ 				Ordinal:       ordinal,
+ 				Role:          RoleAssistant,
+ 				Content:       displayContent,
++				DialogueText:  new(content),
+ 				Timestamp:     msgTS,
+ 				HasThinking:   hasThinking,
+ 				HasToolUse:    hasToolUse,
+@@ -1367,6 +1369,7 @@
+ 				Ordinal:       ordinal,
+ 				Role:          RoleAssistant,
+ 				Content:       display,
++				DialogueText:  new(content),
+ 				Timestamp:     hm.timestamp,
+ 				HasThinking:   hasThinking,
+ 				HasToolUse:    len(toolCalls) > 0,
+--- a/internal/parser/chatgpt.go
++++ b/internal/parser/chatgpt.go
+@@ -9,7 +9,7 @@
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
+-	"sort"
++	"regexp"
+ 	"strings"
+ 	"time"
+ )
+@@ -42,6 +42,7 @@
+ 	CreateTime *float64       `json:"create_time"`
+ 	Author     chatGPTAuthor  `json:"author"`
+ 	Content    chatGPTContent `json:"content"`
++	Recipient  string         `json:"recipient"`
+ 	Status     string         `json:"status"`
+ 	Metadata   chatGPTMeta    `json:"metadata"`
+ }
+@@ -66,6 +67,7 @@
+ }
+ 
+ type chatGPTMeta struct {
++	Hidden    bool   `json:"is_visually_hidden_from_conversation"`
+ 	ModelSlug string `json:"model_slug"`
+ }
+ 
+@@ -93,13 +95,17 @@
+ ) error {
+ 	// Support both numbered shards (conversations-000.json)
+ 	// and a single conversations.json file.
+-	matches, err := filepath.Glob(
+-		filepath.Join(dir, "conversations-*.json"),
+-	)
++	entries, err := os.ReadDir(dir)
+ 	if err != nil {
+-		return fmt.Errorf("globbing conversations: %w", err)
+-	}
+-
++		return err
++	}
++	shard := regexp.MustCompile(`^conversations-[0-9]+\.json$`)
++	var matches []string
++	for _, entry := range entries {
++		if shard.MatchString(entry.Name()) {
++			matches = append(matches, filepath.Join(dir, entry.Name()))
++		}
++	}
+ 	single := filepath.Join(dir, "conversations.json")
+ 	if len(matches) == 0 {
+ 		if _, err := os.Stat(single); err == nil {
+@@ -112,8 +118,6 @@
+ 			"no conversation files found in %s", dir,
+ 		)
+ 	}
+-
+-	sort.Strings(matches)
+ 
+ 	for _, path := range matches {
+ 		if err := parseChatGPTFile(
+@@ -131,6 +135,10 @@
+ 	assets AssetResolver,
+ 	onConversation func(ParseResult) error,
+ ) error {
++	info, err := os.Lstat(path)
++	if err != nil || !info.Mode().IsRegular() {
++		return fmt.Errorf("expected a regular export file")
++	}
+ 	data, err := os.ReadFile(path)
+ 	if err != nil {
+ 		return fmt.Errorf("reading file: %w", err)
+@@ -146,7 +154,11 @@
+ 			continue
+ 		}
+ 
+-		result, ok := convertChatGPTConversation(conv, assets)
++		nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
++		if conv.CurrentNode != "" && len(nodes) == 0 {
++			return fmt.Errorf("invalid active branch")
++		}
++		result, ok := convertChatGPTConversation(conv, nodes, assets)
+ 		if !ok {
+ 			continue
+ 		}
+@@ -161,6 +173,7 @@
+ 
+ func convertChatGPTConversation(
+ 	conv chatGPTConversation,
++	nodes []chatGPTNode,
+ 	assets AssetResolver,
+ ) (ParseResult, bool) {
+ 	// Fall back to id when conversation_id is empty.
+@@ -171,8 +184,6 @@
+ 	if convID == "" {
+ 		return ParseResult{}, false
+ 	}
+-
+-	nodes := linearizeDAG(conv.Mapping, conv.CurrentNode)
+ 
+ 	msgs, model := buildChatGPTMessages(nodes, assets)
+ 	if len(msgs) == 0 {
+@@ -232,8 +243,8 @@
+ 	nodeID := currentNode
+ 	for {
+ 		node, ok := mapping[nodeID]
+-		if !ok {
+-			break
++		if !ok || len(chain) >= len(mapping) {
++			return nil
+ 		}
+ 		chain = append(chain, node)
+ 		if node.Parent == nil || *node.Parent == "" {
+@@ -270,6 +281,11 @@
+ 		}
+ 		msg := node.Message
+ 		role := msg.Author.Role
++		if (role != "user" && role != "assistant") || msg.Metadata.Hidden ||
++			(msg.Recipient != "" && msg.Recipient != "all") ||
++			(msg.Content.ContentType != "text" && msg.Content.ContentType != "multimodal_text") {
++			continue
++		}
+ 		content := assembleContent(msg.Content, assets)
+ 
+ 		if msg.Metadata.ModelSlug != "" {
+@@ -443,24 +459,22 @@
+ 		var s string
+ 		if err := json.Unmarshal(raw, &s); err == nil {
+ 			if s != "" {
+-				out = append(out, normalizeUnicode(s))
++				out = append(out, s)
+ 			}
+ 			continue
+ 		}
+ 
+ 		// Try as an object with content_type field.
+ 		var obj struct {
+-			ContentType  string `json:"content_type"`
+-			AssetPointer string `json:"asset_pointer"`
++			ContentType string `json:"content_type"`
++			Text        string `json:"text"`
+ 		}
+ 		if err := json.Unmarshal(raw, &obj); err != nil {
+ 			continue
+ 		}
+ 
+-		if obj.ContentType == "image_asset_pointer" {
+-			out = append(out, resolveImageAsset(
+-				obj.AssetPointer, assets,
+-			))
++		if obj.ContentType == "audio_transcription" && strings.TrimSpace(obj.Text) != "" {
++			out = append(out, "〔语音转写〕"+obj.Text)
+ 		}
+ 	}
+ 
+--- a/internal/parser/codex.go
++++ b/internal/parser/codex.go
+@@ -61,6 +61,7 @@
+ // codexSessionBuilder accumulates state while scanning a Codex
+ // JSONL session file line by line.
+ type codexSessionBuilder struct {
++	previewBytes                int
+ 	codexCursorState
+ 	agent       AgentType
+ 	incremental bool
+@@ -488,6 +489,32 @@
+ 	return false
+ }
+ 
++// CodexPreviewKey is set only while reading the selected local session.
++type CodexPreviewKey struct{}
++
++// Keep one slot per input image, including unavailable previews. Never resolve
++// paths or remote URLs. Bound the extra data held per session and per image.
++func (b *codexSessionBuilder) inputImages(ctx context.Context, payload gjson.Result) []string {
++	var images []string
++	preview, _ := ctx.Value(CodexPreviewKey{}).(bool)
++	payload.Get("content").ForEach(func(_, block gjson.Result) bool {
++		if block.Get("type").Str != "input_image" {
++			return true
++		}
++		var data string
++		if preview {
++			url := block.Get("image_url").Str
++			if strings.HasPrefix(url, "data:image/") && len(url) <= 12<<20 && b.previewBytes+len(url) <= 24<<20 {
++				data = strings.Clone(url)
++				b.previewBytes += len(data)
++			}
++		}
++		images = append(images, data)
++		return true
++	})
++	return images
++}
++
+ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
+ 	payload gjson.Result, ts time.Time,
+ ) {
+@@ -508,6 +535,7 @@
+ 		return
+ 	}
+ 
++	var images []string
+ 	content := extractCodexContent(payload)
+ 	if role == "user" && b.handleSubagentNotification(ctx, content, ts) {
+ 		return
+@@ -518,8 +546,9 @@
+ 			b.markFirstUserReplayPossible()
+ 		}
+ 		content = preprocessCodexUserTextBlocks(extractCodexTextBlocks(payload), !b.firstUserSeen)
+-	}
+-	if strings.TrimSpace(content) == "" {
++		images = b.inputImages(ctx, payload)
++	}
++	if strings.TrimSpace(content) == "" && len(images) == 0 {
+ 		return
+ 	}
+ 
+@@ -545,6 +574,7 @@
+ 	msg := ParsedMessage{
+ 		Role:          RoleType(role),
+ 		Content:       content,
++		InputImages:   images,
+ 		Timestamp:     ts,
+ 		ContentLength: len(content),
+ 		Model:         b.model,
+--- a/internal/parser/types.go
++++ b/internal/parser/types.go
+@@ -1666,6 +1666,7 @@
+ 	Role          RoleType
+ 	Content       string
+ 	DialogueText  *string
++	InputImages   []string `json:"-"`
+ 	ThinkingText  string // concatenated text of all thinking blocks; "" if none
+ 	Timestamp     time.Time
+ 	HasThinking   bool

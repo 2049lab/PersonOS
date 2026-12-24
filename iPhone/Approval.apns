@@ -1,0 +1,14 @@
+{
+  "aps": {
+    "alert": {
+      "title": "PersonOS",
+      "body": "Mac 有一条读取申请，请解锁核对。"
+    },
+    "sound": "default",
+    "category": "PERSONOS_APPROVAL",
+    "content-available": 1,
+    "thread-id": "personos-approvals"
+  },
+  "personos_request": "D53ADE5B-DF2A-41D6-B78B-76336DFBC697",
+  "personos_device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}

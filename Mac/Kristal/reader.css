@@ -1,0 +1,58 @@
+:root {
+  color-scheme: light;
+  --ink:#202128; --muted:#666977; --rule:#e6e7ec; --soft:#f6f7fa; --accent:#5546a2;
+  font:16px/1.86 -apple-system, "PingFang SC", system-ui, sans-serif;
+  color:#33353e; overflow-wrap:anywhere; font-synthesis:none;
+}
+* { box-sizing:border-box }
+body { margin:0 }
+main { max-width:calc(43rem + 96px); margin:auto; padding:32px clamp(28px, 5.2vw, 48px) 72px }
+h1,h2,h3,h4 { color:var(--ink); text-wrap:pretty; line-height:1.48; font-weight:600 }
+h1 { font-size:1.68rem; letter-spacing:-.025em; margin:0 0 .8em }
+h2,h3 { font-size:1.22rem; margin:1.9em 0 .66em }
+h4 { font-size:1.05rem; margin:1.6em 0 .5em }
+p,ul,ol,pre,blockquote { margin:0 0 1em }
+article>p:first-child { color:#474a56 }
+article.plain { white-space:pre-wrap }
+ol,ul { padding-left:1.5em }
+li { margin:.45em 0 }
+li::marker { color:var(--muted) }
+strong { font-weight:600; color:var(--ink) }
+mark { background:#fff2bd; color:inherit }
+.table-scroll { overflow:auto; margin:1.4rem 0; border:1px solid var(--rule); border-radius:10px }
+table { border-spacing:0; border-collapse:collapse; font: .89rem/1.62 -apple-system, "PingFang SC", sans-serif;
+  width:100%; font-variant-numeric:tabular-nums; overflow-wrap:normal }
+th,td { padding:10px 14px; text-align:left; vertical-align:top; border-bottom:1px solid var(--rule); min-width:5em; max-width:27em }
+th { background:var(--soft); color:var(--ink); font-weight:550 }
+tbody tr:last-child td { border:0 }
+tbody tr:hover { background:#fafafd }
+td p:last-child { margin-bottom:0 }
+code { font: .88em/1.6 ui-monospace, monospace; padding:2px 4px; background:var(--soft); border-radius:4px }
+pre { background:var(--soft); border-radius:10px; padding:16px; overflow:auto }
+pre code { padding:0 }
+small,aside { font-size:.88rem; color:var(--muted) }
+blockquote,aside { margin:1.4rem 0; border-left:3px solid #ded9f5; padding-left:16px }
+.katex { font-size:1.09em }
+.katex-display { overflow:auto; padding:8px 4px }
+.katex .katex-base:has(.mathtt) { max-width:100%; overflow:auto; vertical-align:middle; padding-block:3px }
+figure { margin:1.7rem -12px; padding:16px 18px 14px; border:1px solid var(--rule); border-radius:14px; background:#fff }
+figure header,dialog header { display:flex; align-items:center; justify-content:space-between; gap:10px; font:500 15px/1.55 -apple-system, "PingFang SC",sans-serif }
+figure header strong { font-weight:550 }
+button,select,input { font:inherit; color:inherit; accent-color:var(--accent) }
+button { border:0; background:var(--soft); font-size:13px; border-radius:7px; padding:5px 10px; flex:none; color:var(--muted) }
+button:hover { background:#eeeff5; color:var(--ink) }
+.chart { width:100%; margin:14px 0; min-height:240px }
+figcaption { border-top:1px solid var(--rule); padding-top:12px; font-size:13px; line-height:1.72; color:var(--muted) }
+figcaption span { font-weight:500; margin-right:10px; color:#434553 }
+figcaption summary { cursor:default; font-weight:500 }
+figcaption details[open] summary { margin-bottom:8px }
+dialog { width:calc(100% - 24px); max-width:none; max-height:none; height:calc(100% - 24px); padding:18px 24px; border:1px solid var(--rule); border-radius:16px; color:var(--ink) }
+dialog[open] { display:flex; flex-direction:column }
+dialog::backdrop { background:rgba(29,29,34,.24) }
+.full { flex:1; min-height:0; margin-top:16px }
+.inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin:14px 0; font-size:13px }
+.inputs label { display:grid; gap:3px; color:#535662 }
+.inputs select,.inputs input { background:var(--soft); border:1px solid var(--rule); border-radius:7px; padding:6px; width:100%; color:var(--ink) }
+.inputs label:has(select) { min-width:145px; grid-column:span 2 }
+.output { color:#494b58; font-size:14px; font-variant-numeric:tabular-nums }
+@media(max-width:630px){main{padding:24px 24px 54px}figure{margin-inline:-10px;padding:12px}h1{font-size:1.5rem}}

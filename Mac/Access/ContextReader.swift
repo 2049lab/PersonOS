@@ -1,0 +1,316 @@
+import Foundation
+import SQLite3
+
+enum ContextScope: String, CaseIterable {
+    case all, note, web, file, audio, session, memory, library, matter, goal, person, day
+
+    var title: String {
+        switch self {
+        case .all: "所有原件"
+        case .note: "手记"
+        case .web: "网页剪藏"
+        case .file: "文件"
+        case .audio: "录音"
+        case .session: "AI 会话"
+        case .memory: "记忆"
+        case .library: "连接器资料"
+        case .matter: "事项"
+        case .goal: "目标"
+        case .person: "人物"
+        case .day: "按天回顾"
+        }
+    }
+
+    var category: Category {
+        switch self {
+        case .all, .memory, .library, .matter, .goal, .person, .day: .all
+        case .note: .journal
+        case .web: .web
+        case .file: .file
+        case .audio: .audio
+        case .session: .session
+        }
+    }
+}
+
+extension LinkedItem {
+    /// Use the exact same bounded text on the approval screen and on the wire.
+    static func excerpt(_ value: String, matching query: String) -> String {
+        let scalars = value.unicodeScalars
+        guard scalars.count > 8000 else { return value }
+        let match = query.isEmpty ? nil : value.range(of: query, options: .caseInsensitive)
+        let start = match.flatMap { scalars.index($0.lowerBound, offsetBy: -1200, limitedBy: scalars.startIndex) }
+            ?? scalars.startIndex
+        let end = scalars.index(start, offsetBy: 7998, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        return (start == scalars.startIndex ? "" : "…") + String(scalars[start..<end]) +
+            (end == scalars.endIndex ? "" : "…")
+    }
+}
+
+extension LocalStore {
+    private func searchTerm(_ query: String, limit: Int, offset: Int) throws -> String {
+        guard (1...50).contains(limit), (0...1_000_000).contains(offset), query.unicodeScalars.count <= 256,
+              !query.utf8.contains(0) else { throw LinkFailure("请缩短搜索词或缩小范围。") }
+        return query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func linkedItems(scope: ContextScope, query: String, limit: Int, offset: Int = 0) async throws -> [LinkedItem] {
+        let term = try searchTerm(query, limit: limit, offset: offset)
+        if scope == .memory { return try await linkedMemories(term, limit: limit, offset: offset) }
+        let modes: [ContextScope: Int] = [.library: 2, .matter: 1, .goal: 3, .person: 4, .day: 6]
+        if let mode = modes[scope] {
+            let reply = try await StoryWorker.call(scope == .library ? "library" : "facet", mode: mode,
+                                                   query: term, offset: offset)
+            guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
+            return (reply.items ?? []).prefix(limit).map { entry in
+                LinkedItem(id: scope.rawValue + "-" + entry.id, kind: scope.rawValue,
+                           title: String(entry.title.prefix(320)), text: LinkedItem.excerpt(entry.summary ?? "", matching: term),
+                           source: scope == .library ? entry.names : scope.title + " · 自动整理", created: entry.at)
+            }
+        }
+        return try linkedOriginals(scope: scope, term: term, limit: limit, offset: offset)
+    }
+
+    /// Use the same visibility checks and excerpt bounds when verifying an earlier approval.
+    func linkedOriginals(scope: ContextScope, term: String, limit: Int, offset: Int = 0,
+                         originalID: String? = nil) throws -> [LinkedItem] {
+        try originalPage(scope: scope, term: term, limit: limit, offset: offset, originalID: originalID, phone: false)
+    }
+
+    /// Apply the same URL validation to search and display before paging. A rejected URL
+    /// must not be discoverable by searching for credentials, file names or local paths.
+    private func registerPhoneURL(in db: SQL) throws {
+        let status = sqlite3_create_function(db.db, "phone_url", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY,
+                                             nil, { context, _, args in
+            guard let value = args?[0], let text = sqlite3_value_text(value),
+                  (1...2048).contains(sqlite3_value_bytes(value)) else { return }
+            let raw = String(cString: text)
+            guard raw.utf8.count == sqlite3_value_bytes(value),
+                  let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http", url.host?.isEmpty == false,
+                  url.user == nil, url.password == nil else { return }
+            sqlite3_result_value(context, value)
+        }, nil, nil)
+        guard status == SQLITE_OK else { throw LinkFailure("无法核对剪藏链接。") }
+    }
+
+    private func originalPage(scope: ContextScope, term: String, limit: Int, offset: Int,
+                              originalID: String?, phone: Bool) throws -> [LinkedItem] {
+        let archive = try archive()
+        if phone { try registerPhoneURL(in: archive.db) }
+        let predicate = TimelineFilter(category: scope.category, liveOnly: false).capturePredicate ?? "0"
+        var terms = ["NOT EXISTS (SELECT 1 FROM policy WHERE key=originals.channel AND value='off')"]
+        var values = [String]()
+        if phone {
+            terms.append("NOT EXISTS (SELECT 1 FROM policy WHERE key='local-journal:'||originals.id AND value='off')")
+        }
+        if let originalID {
+            terms.append("id=?")
+            values.append(originalID)
+        }
+        if !predicate.isEmpty { terms.append(predicate) }
+        if let tag = ContextTags.filter(term) {
+            terms.append(Archive.tagPredicate)
+            values.append(tag.lowercased())
+        } else if !term.isEmpty {
+            let text = "instr(lower(title||' '||source||' '||body||' '||note),lower(?))>0"
+            if phone && [.all, .web, .session].contains(scope) {
+                let link = "channel='browser' AND instr(lower(url),lower(?))>0 AND phone_url(url) IS NOT NULL"
+                terms.append("(\(text) OR (\(link)))")
+                values += [term, term]
+            } else {
+                terms.append(text)
+                values.append(term)
+            }
+        }
+        let metadata = phone ? ",phone_url(url) AS original_url,tags,duration" : ""
+        let rows = try archive.db.run("""
+            SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
+                   body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
+            FROM originals WHERE \(terms.joined(separator: " AND "))
+            ORDER BY at DESC,id LIMIT ? OFFSET ?
+            """, values + [String(limit), String(offset)])
+        return try rows.map { row in
+            let kind: ContextScope = switch row["kind"] {
+            case "journal": .note
+            case "conversation": .session
+            case "audio": .audio
+            case "file": .file
+            default: .web
+            }
+            let text = [row["note"], row["body"]].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            var item = LinkedItem(id: row["id"], kind: kind.rawValue, title: row["title"],
+                                  text: LinkedItem.excerpt(text, matching: term), source: row["source"],
+                                  created: Double(row["at"]) ?? 0)
+            if phone {
+                item.originalURL = row.values["original_url"]
+                // Archive.index has already combined explicit tags and owner-authored annotations.
+                let tags = try JSONDecoder().decode([String].self, from: Data(row["tags"].utf8))
+                item.ownerTags = Array(tags.lazy.filter { !$0.isEmpty && $0.utf16.count <= 256 }.prefix(16))
+                if let seconds = Double(row["duration"]), seconds.isFinite, seconds > 0 {
+                    item.durationSeconds = seconds
+                }
+            }
+            return item
+        }
+    }
+
+    private func memoryEntries() throws -> [MemoryEntry] {
+        let file = Library.support.appendingPathComponent("Insights/Memory.json")
+        return FileManager.default.fileExists(atPath: file.path)
+            ? try JSONDecoder().decode([MemoryEntry].self, from: Data(contentsOf: file)) : []
+    }
+
+    private func linkedMemories(_ query: String, limit: Int, offset: Int) async throws -> [LinkedItem] {
+        let matches = try memoryEntries().compactMap { entry -> LinkedItem? in
+            let fact = entry.latest
+            let text = [fact.state, fact.summary, fact.focus, fact.context, fact.pending]
+                .filter { !$0.isEmpty }.joined(separator: "\n")
+            guard query.isEmpty || (fact.name + " " + text).localizedCaseInsensitiveContains(query) else { return nil }
+            return LinkedItem(id: "memory-" + entry.id.uuidString, kind: "memory",
+                              title: String(fact.name.prefix(320)), text: LinkedItem.excerpt(text, matching: query),
+                              source: entry.category.name, created: fact.date.timeIntervalSince1970)
+        }.sorted { $0.created > $1.created }
+        var page = Array(matches.dropFirst(offset).prefix(limit))
+        let index = Library.support.appendingPathComponent("TiMem/engine")
+        guard page.count < limit, ["atlas.sqlite3", "index.sqlite3"].contains(where: {
+            FileManager.default.fileExists(atPath: index.appendingPathComponent($0).path)
+        }) else { return page }
+        let reply = try await StoryWorker.call("threads", query: query, offset: max(0, offset - matches.count))
+        if reply.status == "ready" {
+            page += (reply.items ?? []).prefix(limit - page.count).map {
+                LinkedItem(id: "thread-" + $0.id, kind: "memory", title: String($0.title.prefix(320)),
+                           text: LinkedItem.excerpt($0.summary ?? $0.names, matching: query),
+                           source: "主线 · 自动整理", created: $0.at)
+            }
+        }
+        return page
+    }
+
+    /// Phone-only projections must never become new scopes for AgentQuery.
+    private func phoneLibrary(_ term: String, limit: Int, offset: Int) async throws -> [LinkedItem] {
+        var result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset)
+        // The desktop refresh timer pauses while its window is concealed. A paired read may
+        // refresh the same local index, but must recheck visibility before returning any rows.
+        if result.status == "waiting" || result.status == "changed" {
+            let refresh = try await StoryWorker.call("sync")
+            for attempt in 0..<4 {
+                try Task.checkCancellation()
+                if attempt > 0 || refresh.status == "waiting" { try await Task.sleep(for: .seconds(1)) }
+                result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset)
+                if result.status != "waiting" { break }
+            }
+        }
+        guard result.status == "ready" else { throw LinkFailure("Mac 暂未完成索引更新，请稍后重试。") }
+        return (result.items ?? []).prefix(limit).map { row in
+            LinkedItem(id: "library-" + row.id, kind: "library", title: String(row.title.prefix(320)),
+                       text: LinkedItem.excerpt(row.summary ?? "", matching: term), source: row.names,
+                       created: row.at, speakerNames: row.speakerNames)
+        }
+    }
+
+    func phonePage(scope: String, query: String, limit: Int, offset: Int) async throws -> (title: String, items: [LinkedItem]) {
+        let term = try searchTerm(query, limit: limit, offset: offset)
+        if ["media", "photo", "movie"].contains(scope) {
+            return ("图库", try phoneMedia(scope: scope, query: term, limit: limit, offset: offset))
+        }
+        if scope == "library" {
+            return (ContextScope.library.title, try await phoneLibrary(term, limit: limit, offset: offset))
+        }
+        if let shared = ContextScope(rawValue: scope) {
+            if [.all, .note, .web, .file, .audio, .session].contains(shared) {
+                return (shared.title, try originalPage(scope: shared, term: term, limit: limit, offset: offset,
+                                                       originalID: nil, phone: true))
+            }
+            return (shared.title, try await linkedItems(scope: shared, query: query, limit: limit, offset: offset))
+        }
+        if let category = Self.phoneCategories[scope] {
+            let page = try memoryEntries().filter { entry in
+                let f = entry.latest
+                return entry.category.tab == category && (term.isEmpty ||
+                    [f.name, f.summary, f.state, f.focus, f.context, f.pending].contains { $0.localizedCaseInsensitiveContains(term) })
+            }.dropFirst(offset).prefix(limit)
+            return (category.name, page.map { $0.phoneItem(scope: scope, term: term) })
+        }
+        if scope == "knowledge" {
+            return ("知识", try await phoneKnowledge(term, limit: limit, offset: offset))
+        }
+        guard let section = Self.phoneStories[scope] else { throw LinkFailure("请检查记忆分类或更新 Mac 上的 PersonOS。") }
+        let excluded = scope == "storyOriginals" ? try hiddenOriginals() : nil
+        let reply = try await StoryWorker.call(section.action, mode: section.mode, query: term,
+                                               offset: offset, excluded: excluded)
+        guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
+        if let excluded, excluded != (try hiddenOriginals()) { throw LinkFailure("可见资料已变化，请重新读取。") }
+        return (section.title, (reply.items ?? []).prefix(limit).map { row in
+            LinkedItem(id: scope + "-" + row.id, kind: scope, title: String(row.title.prefix(320)),
+                       text: LinkedItem.excerpt(row.summary ?? row.names, matching: term),
+                       source: scope == "storyOriginals" ? row.names : section.title + " · 自动整理", created: row.at)
+        })
+    }
+
+    private static let phoneCategories: [String: Perspective] = [
+        "project": .project, "manualGoal": .goal, "manualPerson": .person, "cognition": .cognition, "profile": .profile
+    ]
+    private static let phoneStories: [String: (title: String, action: String, mode: Int)] = [
+        "thread": ("主线", "phone_threads", 0), "mixed": ("跨来源主线", "phone_threads", 7),
+        "storyOriginals": ("全部原件", "phone_originals", 2),
+        "video": ("视频", "facet", 5), "storySession": ("AI 会话", "facet", 8)
+    ]
+
+    private func hiddenOriginals() throws -> [String] {
+        try archive().db.run("""
+            SELECT id FROM originals WHERE channel IN (SELECT key FROM policy WHERE value='off')
+               OR 'local-journal:'||id IN (SELECT key FROM policy WHERE value='off') ORDER BY id
+            """).map { $0["id"] }
+    }
+
+    private func phoneKnowledge(_ term: String, limit: Int, offset: Int) async throws -> [LinkedItem] {
+        let manifest = Library.support.appendingPathComponent("Kristal/knowledge.json")
+        guard FileManager.default.fileExists(atPath: manifest.path) else { return [] }
+        let input = KristalLibrary.Input(action: "phone_cards", query: term, limit: limit, offset: offset)
+        guard let rows = try await KristalLibrary.read(input).phoneCards else {
+            throw LinkFailure("无法读取知识卡片，请在 Mac 上重新载入。")
+        }
+        return rows.map { row in
+            LinkedItem(id: "knowledge-" + row.id, kind: "knowledge", title: String(row.title.prefix(320)),
+                       text: LinkedItem.excerpt(row.content, matching: term), source: "知识卡片", created: row.created)
+        }
+    }
+
+    func savePhoneNote(id: UUID, text: String, created: Double) throws {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, text.unicodeScalars.count <= 8000, !text.utf8.contains(0),
+              created > 0, created <= Date().timeIntervalSince1970 + 86400 else {
+            throw LinkFailure("请检查手记时间和长度，最多保存 8000 字。")
+        }
+        let a = try archive()
+        let key = "iphone-" + id.uuidString
+        if let existing = try a.get(key) {
+            guard existing.kind == "journal", existing.text == text else {
+                throw LinkFailure("这条手记在 Mac 上有其他版本。")
+            }
+            return
+        }
+        let title = String(body.prefix(500).split(whereSeparator: \.isNewline).first?.prefix(75) ?? "")
+        let capture = Capture(id: key, kind: "journal", url: "", title: title, text: text, source: "iPhone",
+                              tags: ContextTags.paths(in: text), created: created, updated: Date().timeIntervalSince1970)
+        _ = try a.save(capture, channel: "manual")
+    }
+
+    func logDeviceAccess(_ action: String) throws {
+        try archive().log("access", action, "")
+    }
+}
+
+private extension MemoryEntry {
+    func phoneItem(scope: String, term: String) -> LinkedItem {
+        let fields = [(category.focus, latest.focus), (category.context, latest.context), (category.pending, latest.pending)]
+        let lines = [latest.state, latest.summary] + fields.compactMap { label, value in
+            value.isEmpty ? nil : label + "\n" + value
+        }
+        let text = lines.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return LinkedItem(id: "memory-" + id.uuidString, kind: scope, title: String(latest.name.prefix(320)),
+                          text: LinkedItem.excerpt(text, matching: term), source: category.name,
+                          created: latest.date.timeIntervalSince1970)
+    }
+}

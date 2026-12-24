@@ -1,0 +1,174 @@
+<!doctype html><html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PersonOS · 图标提案</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#1b1c20;--muted:#74777e;--line:#191c2417;--paper:#f6f6f6;--control:#fff;--tile:clamp(72px,19vw,182px);--subtle:#ececee;color-scheme:light}
+:root[data-dark]{--ink:#f6f7f8;--muted:#a6a8b0;--line:#f2f5ff21;--paper:#191a1d;--control:#303034;--subtle:#27272c;color-scheme:dark}
+html{background:var(--paper);color:var(--ink);font:15px -apple-system,BlinkMacSystemFont,"Helvetica Neue","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+body{max-width:1056px;margin:auto;padding:28px 46px 32px}
+[hidden]{display:none!important}
+button,a{background:none;border:0;color:inherit;font:inherit;text-decoration:none;cursor:pointer;padding:0;touch-action:manipulation}
+button:focus-visible,a:focus-visible{outline:3px solid #9086e3;outline-offset:5px;border-radius:7px}
+button:hover,a:hover{color:var(--ink)}
+header,.brand,.actions,.switch,nav,.meta,.words,.scale,.banner,.mock-row,.dock,.closing{display:flex;align-items:center}
+header,.words,.closing{justify-content:space-between;gap:12px}
+header{border-bottom:1px solid var(--line);min-height:64px;padding-bottom:20px}
+.brand{gap:17px}.brand b{font-size:26px;font-weight:650;letter-spacing:-.95px}.brand small{font-size:15px;color:var(--muted);font-weight:500}
+.actions{gap:18px}.switch{border-radius:12px;background:var(--subtle);padding:3px;font-size:13px}
+.switch button{padding:7px 14px;border-radius:9px;color:var(--muted)}
+.switch button[aria-pressed=true]{background:var(--control);color:var(--ink);box-shadow:0 1px 3px #10111315}
+#tone{display:grid;place-items:center;width:32px;height:32px}#tone:hover{background:var(--subtle);border-radius:50%}
+#grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:46px 3px 26px;row-gap:43px}
+.option{display:flex;flex-flow:column;align-items:center;gap:17px;justify-self:center}
+.option .tile{width:var(--tile)}
+.tile{display:block;position:relative;width:100%;aspect-ratio:1/1;flex:none;border-radius:22.8%;box-shadow:0 1px 2px #1018270c,0 4px 12px #1018270b;isolation:isolate}
+.tile img{width:100%;height:100%;display:block;object-fit:cover;border-radius:inherit;corner-shape:inherit}
+.tile:after{content:"";position:absolute;inset:0;border-radius:inherit;corner-shape:inherit;box-shadow:inset 0 0 0 .65px #13182618, inset 0 .9px .7px #ffffff52;pointer-events:none}
+[data-dark] .tile:after{box-shadow:inset 0 0 0 .7px #ffffff36}
+@supports (corner-shape:squircle){.tile{border-radius:29.5%;corner-shape:superellipse(1.58)}}
+.option .tile,.strip button{transition:transform .2s}
+@media(hover:hover){.option:hover .tile,.strip button:hover{transform:translateY(-3px)}}
+.meta{gap:10px;height:22px;font-size:16px;font-weight:540;letter-spacing:.03em}
+.meta i{color:var(--muted);font:500 13px ui-monospace,"SF Mono",monospace}
+.closing{border-top:1px solid var(--line);font-size:13px;color:var(--muted);margin-top:20px;padding-top:18px}
+.closing button,.link{color:var(--ink);font-weight:500;border-bottom:1px solid var(--line);padding-bottom:2px}
+#detail{padding-top:24px}
+.strip{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:10px}
+.strip button{display:flex;align-items:center;justify-content:center;flex-direction:column;padding:10px 0 8px;gap:8px;border-radius:17px;font-size:12px;color:var(--muted)}
+.strip button .tile{width:clamp(26px,5vw,48px)}
+.strip .current{background:var(--control);box-shadow:0 1px 3px #0000000b,0 0 0 1px var(--line);color:var(--ink);font-weight:600}
+.feature{display:grid;grid-template-columns:.97fr 1.03fr;gap:clamp(32px,6vw,70px);padding:40px 4px 24px;align-items:center}
+.art{display:flex;flex-direction:column;align-items:center;text-align:center;gap:16px}
+.art .hero{width:clamp(182px,25vw,244px);margin:0 auto 12px}
+.art h1{font-size:23px;font-weight:610;margin:0;letter-spacing:-.03em}
+.art p{text-wrap:balance;margin:-7px auto 0;color:var(--muted);font-size:14px;line-height:1.7;max-width:290px;min-height:46px}
+.scale{align-items:flex-end;gap:24px;margin:12px auto 0;padding:10px 8px}
+.scale span{display:flex;flex-direction:column;align-items:center;gap:10px;color:var(--muted);font:11px ui-monospace,"SF Mono",monospace}
+.scale .tile{box-shadow:0 1px 3px #00000014}
+.words{margin:0 0 11px 2px;color:var(--muted);font-size:13px}.words b{color:var(--ink);font-weight:560;font-size:14px}
+.scene{position:relative;overflow:hidden;border-radius:25px}
+.phone{padding:24px 18px 28px;background:radial-gradient(ellipse at 100% 30%,#c89985 0,transparent 52%),radial-gradient(ellipse at 16% 120%,#86b1ac,transparent 72%),linear-gradient(130deg,#334563,#697ba0 56%,#d5abb2);color:white}
+.phone:before,.wall:before{content:"";position:absolute;inset:57% -30% -90% -20%;background:linear-gradient(176deg,#faf2dc42,transparent 48%);border-radius:45%;transform:rotate(-19deg)}
+[data-dark] .phone{background:radial-gradient(ellipse at 30% 125%,#73507e,transparent 70%),linear-gradient(145deg,#0a1529,#253053 70%,#333464)}
+.banner{position:relative;max-width:376px;margin:0 auto;padding:12px 13px;gap:11px;color:#151519;border-radius:22px;background:#f9f9ffc7;border:1px solid #ffffff4d;box-shadow:0 4px 15px #1424330e;backdrop-filter:blur(18px)}
+[data-dark] .banner{background:#171b2cb3;border-color:#ffffff20;color:#fff}
+.banner .tile{width:40px}
+.banner>div{flex:1;line-height:1.38;font-size:14px;letter-spacing:-.015em}
+.banner b{font-weight:600;font-size:15px}.banner time{float:right;font-size:12px;opacity:.65}
+.mock-row{position:relative;justify-content:space-around;margin-top:40px}
+.sample{text-align:center;width:25%;font-size:12px;text-shadow:0 1px 4px #0c132e7f}
+.sample .tile{width:min(60px,15vw);margin:0 auto 7px;text-shadow:none}
+.sample .tile,.dock .tile{box-shadow:0 2px 5px #0c162822}
+.mail{display:grid;place-items:center;background:linear-gradient(#207bfa,#55cdfc)}.mail svg{width:75%}
+.date{display:flex;flex-direction:column;align-items:center;justify-content:center;background:#fff;color:#17171a;font-size:30px;font-weight:320;line-height:1.03;letter-spacing:-.04em}.date em{font-size:11px;color:#e33e38;font-style:normal;letter-spacing:0;font-weight:500}
+.note{background:linear-gradient(#ffd14c 0%,#ffbf31 27%,transparent 27%),repeating-linear-gradient(#fff 0 15%,#d6d8e1 15.4% 16.5%)}
+.map{background:linear-gradient(115deg,transparent 39%,white 39% 43%,#2b84f8 43% 55%,white 55% 59%,transparent 59%),linear-gradient(28deg,#9dc98c 0 40%,white 40% 46%,#ffdf82 46% 61%,white 61% 69%,#9ed4fb 69%)}
+.wall{padding:43px 14px 16px;background:linear-gradient(159deg,#cbb9dc 0%,#eac8af 40%,#bbe3ee 40.6%,#83afd6 57%,#5880ba 57.3%,#42569f);isolation:isolate}
+[data-dark] .wall{background:linear-gradient(163deg,#181942,#3d3d77 40%,#526393 40.6%,#3c4770 57%,#24355b 57.3%,#1f1d35)}
+.wall:before{background:linear-gradient(160deg,#f2f1ff55,#46519b47);transform:rotate(12deg);z-index:-1}
+.dock{position:relative;border-radius:24px;justify-content:center;gap:clamp(9px,1.5vw,18px);width:max-content;max-width:100%;margin:auto;background:#ffffff49;border:1px solid #ffffff70;padding:9px 14px 14px;backdrop-filter:blur(18px);box-shadow:0 6px 12px #09143817}
+[data-dark] .dock{background:#ffffff18;border-color:#ffffff35}
+.dock .tile{width:clamp(32px,10vw,48px)}
+.dock .date{font-size:23px}.dock .date em{font-size:9px}
+.dock .tile:nth-child(3):before{content:"";position:absolute;bottom:-9px;left:calc(50% - 2px);width:4px;height:4px;background:#213454ad;border-radius:50%}
+[data-dark] .dock .tile:nth-child(3):before{background:#fff}
+.tag{position:absolute;top:9px;left:50%;transform:translateX(-50%);text-align:center;border-radius:9px;background:#ffffffe6;color:#121622;font-size:12px;font-weight:500;padding:5px 11px;box-shadow:0 1px 6px #14162612}
+.mac{margin-top:29px}
+@media(max-width:740px){
+ body{padding:22px 18px}.brand{gap:8px}.brand b{font-size:22px}.brand small{display:none}.actions{gap:10px}
+ .switch button{padding:7px 11px}header{min-height:48px;padding-bottom:16px}
+ #grid{padding:36px 0 14px;row-gap:34px}.option{gap:10px}.meta{font-size:13px;gap:6px}.meta i{font-size:11px}
+ .feature{grid-template-columns:1fr;padding:30px 0 12px;gap:22px}.strip{gap:4px}.strip button{font-size:10px;border-radius:9px}.art .hero{width:166px}
+ .art p{min-height:0}.scale{gap:19px;margin:0 auto}.art{gap:13px}.scene{border-radius:20px}.phone{padding:17px 11px 24px}
+ .closing{font-size:12px}.closing #help{display:none}.date{font-size:24px}.date em{font-size:9px}.sample{font-size:11px}.banner>div{font-size:13px}
+ .dock{gap:10px}.dock .tile{width:clamp(32px,10vw,48px)}.wall{padding-inline:6px}
+}
+@media(max-width:400px){.strip button .tile{width:22px}.strip{gap:1px}.banner .tile{width:32px}.banner b{font-size:14px}#tone{width:24px}.switch button{font-size:12px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.print .actions,.print .closing{display:none}.print .brand{width:100%;justify-content:space-between}.print body{padding:28px 52px}.print header{min-height:52px}.print #grid{padding:40px 0 18px;row-gap:38px}
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="#all"><b>PersonOS</b><small>应用图标提案</small></a>
+  <div class="actions">
+    <div class="switch"><button id="all">总览</button><button id="try">场景预览</button></div>
+    <button id="tone" aria-label="切换深浅背景" title="切换深浅背景"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>
+  </div>
+</header>
+<main>
+  <section id="grid" aria-label="图标总览"></section>
+  <section id="detail" hidden>
+    <nav class="strip" aria-label="切换图标"></nav>
+    <div class="feature">
+      <article class="art" aria-live="polite">
+        <div class="hero"></div>
+        <h1></h1><p></p>
+        <div class="scale" aria-label="小尺寸预览"></div>
+      </article>
+      <div class="contexts">
+        <div class="words"><b>iPhone</b><span>通知与主屏幕</span></div>
+        <div class="phone scene">
+          <div class="banner"><span id="push"></span><div><time>现在</time><b>PersonOS</b><br>Mac 有一条读取申请，请解锁核对。</div></div>
+          <div class="mock-row"></div>
+        </div>
+        <div class="words mac"><b>Mac</b><span>程序坞</span></div>
+        <div class="wall scene"><div class="tag">PersonOS</div><div class="dock"></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="closing"><span id="hint"></span><span id="help">按 A – I 切换方案，按 0 查看现用图标</span><a id="source"></a></footer>
+<script>
+const data=[["A","叠页","masters/A-folio.png","三张半透明的纸页叠在一起，把散落的资料收进同一处。"],["B","侧影","masters/B-profile.png","侧脸后面露出两层轮廓，像不同时刻的自己。"],["C","笔迹","masters/C-thread.png","一笔绕回起点，像写在书页边上的私人记号。"],["D","原点","masters/D-point.png","把 PersonOS 的首字母放大，中心的黄点代表你。"],["E","日阅","masters/E-horizon.png","书页也像两座山，太阳从它们之间升起来。"],["F","年轮","masters/F-rings.png","一圈圈往外生长，记录一个人的时间和经历。"],["G","人像","masters/G-portrait.png","字母 P 的留白里，藏着一张侧脸。"],["H","回环","masters/H-ribbon.png","一束光折成小写 p，从暖白渐变到紫色。"],["I","小纸灵","masters/I-companion.png","一张会抬头看的小纸片，右下角还卷着一角。"],["0","现用图标","original.png","现在 Mac 和 iPhone 上的六边形声波标志。"]]
+const $=s=>document.querySelector(s)
+const sheet=new URLSearchParams(location.search).has('sheet')
+const root=document.documentElement
+if(sheet) root.classList.add('print')
+const icon=(entry,size='100%')=>'<span class="tile" style="width:'+size+'"><img src="'+entry[2]+'" alt="'+entry[1]+'" draggable="false"></span>'
+let now=data[7]
+const glyph=(entry)=>'<span class="tile"><img src="'+entry[2]+'" alt="'+entry[1]+'"></span>'
+const mail='<span class="tile mail"><svg viewBox="0 0 48 38" fill="white"><path d="M1 7Q1 3 5 3H43Q47 3 47 7L26 22Q24 23 22 22ZM1 9L17 21 1 32ZM47 9L31 21 47 32ZM2 34L19 22Q24 26.5 29 22L46 34Q45 35 43 35H5Q3 35 2 34Z"/></svg></span>'
+const note='<span class="tile note"></span>',calendar='<span class="tile date"><em>周日</em>20</span>',map='<span class="tile map"></span>'
+$('#grid').innerHTML=data.slice(0,9).map(e=>'<button class="option" data-id="'+e[0]+'">'+icon(e,'var(--tile)')+'<span class="meta"><i>'+e[0]+'</i>'+e[1]+'</span></button>').join('')
+$('.strip').innerHTML=data.map(e=>'<button data-id="'+e[0]+'" title="'+e[1]+'">'+glyph(e)+(e[0]=='0'?'现用':e[0])+'</button>').join('')
+function render(){
+ const selected=data.find(e=>e[0]===location.hash.slice(1).toUpperCase())
+ const grid=!selected||sheet
+ $('#grid').hidden=!grid;$('#detail').hidden=grid
+ $('#all').setAttribute('aria-pressed',grid);$('#try').setAttribute('aria-pressed',!grid)
+ $('#hint').textContent=grid?'点图标看使用效果':'场景模拟 · 未替换应用图标'
+ $('#source').href=grid?'prompts.md':selected[2]
+ $('#source').target='_blank'
+ $('#source').textContent=grid?'查看设计提示词':'打开原图 ↗'
+ if(grid)return
+ now=selected
+ for(const el of document.querySelectorAll('.strip button')){
+   const active=el.dataset.id===now[0];el.classList.toggle('current',active);el.setAttribute('aria-pressed',active)
+ }
+ $('.hero').innerHTML=glyph(now)
+ $('h1').textContent=now[0]==='0'?now[1]:now[0]+'　'+now[1]
+ $('.art p').textContent=now[3]
+ $('.scale').innerHTML=[16,24,32,48,64].map(s=>'<span>'+icon(now,s+'px')+s+'</span>').join('')
+ $('#push').outerHTML=glyph(now).replace('class="tile"','class="tile" id="push"')
+ $('.mock-row').innerHTML=[[calendar,'日历'],[glyph(now),'PersonOS'],[note,'备忘录'],[mail,'邮件']].map(([g,label])=>'<div class="sample">'+g+label+'</div>').join('')
+ $('.dock').innerHTML=mail+calendar+glyph(now)+map+note
+}
+const select=id=>{location.hash=id}
+document.body.addEventListener('click',ev=>{const el=ev.target.closest('[data-id]');if(el)select(el.dataset.id)})
+$('#tone').onclick=()=>{root.toggleAttribute('data-dark');$('#tone').setAttribute('aria-pressed',root.hasAttribute('data-dark'))}
+$('#all').onclick=()=>select('all')
+$('#try').onclick=()=>select(now[0])
+window.addEventListener('hashchange',render)
+document.addEventListener('keydown',e=>{
+ if(e.metaKey||e.altKey||e.ctrlKey)return
+ if(/^[A-I0]$/i.test(e.key))select(e.key.toUpperCase())
+ if(e.key==='Escape')select('all')
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
+   e.preventDefault();select(data[(data.indexOf(now)+(e.key==='ArrowRight'?1:9))%10][0])
+ }
+})
+render()
+</script>
+</body></html>

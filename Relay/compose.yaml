@@ -1,0 +1,17 @@
+name: personos-relay
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    volumes:
+      - mail:/var/lib/personos
+    ports:
+      - "127.0.0.1:${PERSONOS_RELAY_PORT:-8787}:8787"
+
+volumes:
+  mail:

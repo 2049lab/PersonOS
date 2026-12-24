@@ -1,0 +1,647 @@
+import AppKit
+import SwiftUI
+
+@main @MainActor enum AccessCheck {
+    static func verify(_ ok: Bool, line: Int = #line) throws {
+        if !ok { throw LocalFailure("Access check failed at line \(line)") }
+    }
+
+    static func wait(_ ready: () -> Bool, line: Int = #line) async throws {
+        for _ in 0..<400 {
+            if ready() { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw LocalFailure("Timed out at line \(line)")
+    }
+
+    static func client(query: String = "#设计", directory: URL = Library.support) throws -> (Process, Pipe) {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.environment = ProcessInfo.processInfo.environment.merging(["PERSONOS_HOME": directory.path]) { _, new in new }
+        process.arguments = ["-IB", "Connectors/plugins/personos-local/personos.py", "read",
+                             "--client", "日程助手", "--purpose", "安排下一次评审", "--query", query, "--limit", "5"]
+        process.standardOutput = pipe
+        try process.run()
+        return (process, pipe)
+    }
+
+    static func longSocketCheck() async throws {
+        let root = Library.support.appendingPathComponent(String(repeating: "长", count: 40))
+        let path = root.appendingPathComponent("access.sock").path
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let socket = AgentSocket()
+        socket.received = { [weak socket] id, _, _, _ in socket?.answer(id, AgentAnswer(status: .denied)) }
+        try socket.start(directory: root)
+        defer { socket.stop() }
+        var info = stat()
+        try verify(lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFSOCK &&
+                   info.st_uid == getuid() && (info.st_mode & 0o777) == 0o600)
+        let duplicate = AgentSocket()
+        do {
+            try duplicate.start(directory: root)
+            duplicate.stop()
+            throw LinkFailure()
+        } catch is LocalFailure {}
+        try await answer(client(directory: root), status: .denied)
+        socket.stop()
+        try verify(!fm.fileExists(atPath: path))
+        print("PASS long UTF-8 approval path, unchanged permissions, exclusive lease, CLI reply and cleanup")
+    }
+
+    static func answer(_ client: (Process, Pipe), status: AgentAnswer.Status, ids: [String] = []) async throws {
+        try await wait { !client.0.isRunning }
+        let data = try client.1.fileHandleForReading.readToEnd() ?? Data()
+        let result = try JSONDecoder().decode(AgentAnswer.self, from: data)
+        try verify(result.status == status && result.items.map(\.id) == ids)
+    }
+
+    static func main() async {
+        do { try await run() }
+        catch {
+            FileHandle.standardError.write(Data("FAIL \(error.localizedDescription)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func checkSetup() throws {
+        // The CLI uses Path.resolve(), including when macOS aliases /private/tmp as /tmp.
+        guard let path = realpath("Connectors/plugins/personos-local/personos.py", nil) else {
+            throw LocalFailure("Missing local connector")
+        }
+        defer { free(path) }
+        let script = URL(fileURLWithPath: String(cString: path))
+        for vscode in [false, true] {
+            let cli = Process()
+            let pipe = Pipe()
+            cli.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            cli.arguments = ["-IB", script.path, "config", "--format", vscode ? "vscode" : "json"]
+            cli.standardOutput = pipe
+            try cli.run()
+            let output = try pipe.fileHandleForReading.readToEnd() ?? Data()
+            cli.waitUntilExit()
+            let configuration = try MCPSetup.configuration(script: script, vscode: vscode)
+            let args = try JSONSerialization.jsonObject(with: Data(configuration.utf8)) as? NSDictionary
+            let expected = try JSONSerialization.jsonObject(with: output) as? NSDictionary
+            try verify(cli.terminationStatus == 0 && args != nil && args == expected)
+        }
+        print("PASS Mac copyable MCP configurations match CLI JSON and VS Code output")
+    }
+
+    static func editorCheck() async throws {
+        let model = PersonModel()
+        let host = NSHostingView(rootView: Composer(m: model, quick: true, close: {}).frame(width: 600, height: 300)
+            .background(.white).preferredColorScheme(.light))
+        let window = WorkspaceWindow(contentRect: NSRect(x: -9000, y: -9000, width: 600, height: 300),
+                                     styleMask: .titled, backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func find(_ view: NSView) -> NSTextView? {
+            if let field = view as? NSTextView { return field }
+            for child in view.subviews {
+                if let result = find(child) { return result }
+            }
+            return nil
+        }
+        try await wait { find(host) != nil }
+        let field = find(host)!
+        window.makeFirstResponder(field)
+        try await Task.sleep(for: .milliseconds(300))
+        field.insertText("🌱 周四下午 #设计/评", replacementRange: field.selectedRange())
+        try await Task.sleep(for: .milliseconds(250))
+        if let dir = ProcessInfo.processInfo.environment["ACCESS_SCREENSHOTS"],
+           let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: image)
+            try image.representation(using: .png, properties: [:])!.write(
+                to: URL(fileURLWithPath: dir).appendingPathComponent("editor.png"))
+        }
+        let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t",
+            isARepeat: false, keyCode: 48)!
+        field.keyDown(with: tab)
+        try verify(field.string == "🌱 周四下午 #设计/评审 ")
+        let original = "🌱 周四下午 #设计/评估 下周跟进"
+        field.insertText(original, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+        field.setSelectedRange(NSRange(location: (original as NSString).range(of: "估").location, length: 0))
+        try await Task.sleep(for: .milliseconds(200))
+        field.keyDown(with: tab)
+        try verify(field.string == "🌱 周四下午 #设计/评审 下周跟进")
+        print("PASS actual AppKit editor, Unicode insertion and Tab completion")
+    }
+
+    private static func checkJournalSync(_ mac: LinkedMac) async throws {
+        let key = "iphone-" + UUID().uuidString
+        let original = JournalChange(id: key, version: 0, text: "Offline journal", created: Date().timeIntervalSince1970)
+        let first = try await mac.putJournal(original)
+        let replay = try await mac.putJournal(original)
+        try verify(first == replay && first.version > 0)
+        var update = first
+        update.text = "Revised in place #One"
+        let edited = try await mac.putJournal(update)
+        try verify(edited.id == first.id && edited.version > first.version)
+        let refreshed = try await LocalStore.shared.one(key)
+        try verify(refreshed?.capture?.text == update.text)
+        let desktop = try await LocalStore.shared.save("Edited on Mac", file: nil, prior: refreshed?.capture)
+        let stale = try await mac.putJournal(update)
+        try verify(stale.text == "Edited on Mac" && stale.version > edited.version)
+        let delta = try await mac.journalChanges(after: edited.version)
+        try verify(delta.filter { $0.id == key } == [stale])
+        let privateNote = try await LocalStore.shared.save("Desktop only", file: nil, syncJournal: false)
+        _ = try await LocalStore.shared.save("Still private", file: nil, prior: privateNote.capture)
+        let other = try await LocalStore.shared.save("Mac to iPhone", file: nil)
+        let fresh = try await mac.journalChanges(after: stale.version)
+        try verify(fresh.count == 1 && fresh[0].id == other.id && fresh[0].text == "Mac to iPhone")
+        try await LocalStore.shared.remove(desktop.id)
+        let gone = try await mac.putJournal(update)
+        try verify(gone.removed == true && gone.deletedAt != nil && gone.text == "Edited on Mac")
+        try verify(try await LocalStore.shared.one(key) == nil)
+        let recovered = try await mac.putJournal(gone.restoring())
+        try verify(recovered.id == key && recovered.text == gone.text && recovered.removed != true)
+        let again = try await mac.putJournal(gone.restoring())
+        try verify(again == recovered)
+        let now = Date().timeIntervalSince1970
+        let removed = try await mac.putJournal(recovered.deleting(at: now))
+        try verify(removed.removed == true && removed.deletedAt == now)
+        let repeated = try await mac.putJournal(recovered.deleting(at: now + 10))
+        try verify(repeated.version == removed.version && repeated.deletedAt == now)
+        let bin = try await LocalStore.shared.deletedJournals()
+        try verify(bin.contains { $0.id == key })
+        try await LocalStore.shared.restoreJournal(key, deletedAt: now)
+        let after = try await mac.journalChanges(after: removed.version)
+        try verify(after.count == 1 && after[0].id == key && after[0].removed != true)
+        let late = try await mac.putJournal(recovered.deleting(at: now))
+        try verify(late == after[0])
+        try await checkJournalExpiry()
+        do { _ = try await mac.list(scope: "note"); throw LocalFailure("Unlocked by journal sync") }
+        catch is LinkFailure {}
+        print("PASS paired journals on lock, replay, edits, conflict and deletion")
+    }
+
+    private static func checkJournalExpiry() async throws {
+        let local = LocalStore.shared
+        let file = Library.support.appendingPathComponent("retained.txt")
+        try Data("retained".utf8).write(to: file)
+        let event = try await local.save("Fixture attachment", file: file)
+        try await local.remove(event.id)
+        let row = try await local.deletedJournals().first { $0.id == event.id }!
+        try await local.restoreJournal(event.id, deletedAt: row.deletedAt)
+        let restored = try await local.one(event.id)!
+        try verify(try Data(contentsOf: restored.url!) == Data("retained".utf8))
+        try await local.remove(event.id)
+        let next = try await local.deletedJournals().first { $0.id == event.id }!
+        try await local.purgeDeletedJournals(now: next.deletedAt + JournalChange.retention - 1)
+        try verify(try await local.deletedJournals().contains { $0.id == event.id })
+        try await local.purgeDeletedJournals(now: next.deletedAt + JournalChange.retention)
+        try verify(try await !local.deletedJournals().contains { $0.id == event.id })
+        do { try await local.restoreJournal(event.id, deletedAt: next.deletedAt); throw LocalFailure("Revived expired journal") }
+        catch is LinkFailure {}
+        print("PASS paired trash attachment restore, retention and final purge")
+    }
+
+    /// Exercise the real paired protocol with a throwaway Mac home. No user credentials or records.
+    static func journalRoundTrip(invitation: String, host: String) async throws {
+        let access = LocalAccess()
+        var unlocked = true
+        access.sessionActive = { unlocked }
+        access.start()
+        defer { access.stop() }
+        let local = LocalStore.shared
+        let original = try await local.save("Mac seed", file: nil)
+        try await access.phone.invite(host: host)
+        guard let code = access.phone.code else { throw LocalFailure("Missing journal invitation") }
+        try code.write(toFile: invitation, atomically: true, encoding: .utf8)
+        var locked = false, edited = false
+        var phoneID: String?
+        var restoredOnce = false
+        for _ in 0..<1200 {
+            guard FileManager.default.fileExists(atPath: invitation) else { throw CancellationError() }
+            if access.phone.paired && !locked {
+                unlocked = false
+                access.lock()
+                locked = true
+            }
+            if locked {
+                let matches = try await local.search("Roundtrip")
+                if !edited, let note = matches.first(where: { $0.capture?.text == "Roundtrip offline" }) {
+                    _ = try await local.save("Roundtrip Mac edit", file: nil, prior: note.capture)
+                    edited = true
+                }
+                if edited, phoneID == nil, matches.count == 1, matches[0].capture?.text == "Roundtrip iPhone edit",
+                   let note = try await local.one(original.id), note.capture?.text == "iPhone edited the Mac seed" {
+                    phoneID = matches[0].id
+                    try await local.remove(original.id)
+                    try verify(try await local.one(original.id) == nil)
+                }
+                if let phoneID, let entry = try await local.deletedJournals().first(where: { $0.id == phoneID }) {
+                    try verify(try await local.one(original.id)?.capture?.text == "iPhone edited the Mac seed")
+                    try verify(try await local.one(phoneID) == nil)
+                    try verify(entry.record.text == "Roundtrip iPhone edit")
+                    try await local.restoreJournal(phoneID, deletedAt: entry.deletedAt)
+                    let changes = try await local.pairedJournals(change: nil, after: 0).rows
+                    try verify(changes.count == 2 && Set(changes.map(\.id)) == [phoneID, original.id])
+                    try verify(try await local.deletedJournals().isEmpty)
+                    if !restoredOnce {
+                        restoredOnce = true
+                        continue
+                    }
+                    print("PASS physical paired journals, two stable IDs, locked desktop, bidirectional trash and restore, lost receipt")
+                    // Let the final TLS reply reach the test client.
+                    try await Task.sleep(for: .seconds(3))
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw LocalFailure("Journal test timed out")
+    }
+
+    /// A simulator joins this isolated copy of the actual Mac queue, archive, TLS listener and CLI.
+    static func phoneRoundTrip(invitation: String) async throws {
+        let suite = "PhoneRoundTrip." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let access = LocalAccess(preferences: preferences)
+        var saved = false
+        access.sessionActive = { true }
+        access.saved = { saved = true }
+        access.start()
+        defer { access.stop() }
+        try verify(access.issue.isEmpty)
+        _ = try await LocalStore.shared.save("材料待确认 #设计/原型", file: nil)
+        _ = try await LocalStore.shared.save("不在范围内 #设计师", file: nil)
+        let cardSource = Library.support.appendingPathComponent("garden.jsonl")
+        let garden = ["id": "canopy", "title": "树冠", "content": "树冠由枝叶构成。"]
+        try JSONEncoder().encode(garden).write(to: cardSource)
+        let library = try await KristalLibrary.read(.init(action: "import_cards", path: cardSource.path))
+        try verify(library.count == 1)
+        try await access.phone.invite(host: "127.0.0.1")
+        guard let code = access.phone.code else { throw LocalFailure("Missing invitation") }
+        let url = URL(fileURLWithPath: invitation)
+        try code.write(to: url, atomically: true, encoding: .utf8)
+        let env = ProcessInfo.processInfo.environment
+        var enrolled = false
+        for _ in 0..<1200 {
+            if let server = env["PERSONOS_TEST_RELAY"], access.phone.paired, !enrolled {
+                try await access.phone.enableRemote(server: server, invitation: env["PERSONOS_TEST_RELAY_INVITE"]!)
+                try await wait { access.phone.relay.online }
+                enrolled = true
+            }
+            if saved { break }
+            guard FileManager.default.fileExists(atPath: invitation) else { throw CancellationError() }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try verify(saved && (enrolled || env["PERSONOS_TEST_RELAY"] == nil))
+        let fromPhone = try await LocalStore.shared.search("#设计/评审")
+        try verify(fromPhone.count == 1 && fromPhone[0].id.hasPrefix("iphone-"))
+        let read = try client()
+        try await answer(read, status: .approved, ids: [fromPhone[0].id])
+        let second = try client()
+        try await answer(second, status: .denied)
+        try await wait { !access.phone.paired }
+        if enrolled {
+            try await Task.sleep(for: .milliseconds(600))
+            print("PASS relay enrollment, handoff and remote disconnection")
+        }
+        let events = try AccessHistory.recent()
+        try verify(events.map(\.outcome) == ["已拒绝", "已允许"] && events.allSatisfy { $0.device == "iPhone" })
+        print("PASS iOS simulator to isolated Mac, tagged capture, CLI subset, audit review and rejection")
+    }
+
+    static func checkPhoneOriginals(_ mac: LinkedMac) async throws {
+        let archive = try Archive()
+        let clip = Capture(id: "clip", kind: "page", url: "https://example.org/phone-link-only",
+                           title: "Cedar clipping", text: "Article #imported", source: "Browser",
+                           note: "My note #book/notes", tags: ["book/research"])
+        try archive.save(clip, channel: "browser")
+        let audio = Capture(id: "sound", kind: "audio", url: "", title: "Audio", text: "Speech #imported",
+                            source: "Recorder", duration: 5.75)
+        try archive.save(audio, channel: "files")
+        let paths = (0..<18).map { "folder/item\($0)" }
+        let invalid = ["file:///private/hidden-url.txt", "https:///hidden-url", "https://user:secret@example.org/hidden-url",
+                       "https://example.org/hidden-url" + String(repeating: "a", count: 2049)]
+        for (index, url) in invalid.enumerated() {
+            try archive.save(Capture(id: "limit\(index)", kind: "page", url: url, title: "Rejected",
+                                     text: "Body", source: "Browser", tags: [String(repeating: "x", count: 257)] + paths,
+                                     duration: -1), channel: "browser")
+        }
+        for scope in ["all", "web"] {
+            let clips = try await mac.list(scope: scope, query: "PHONE-link-ONLY")
+            try verify(clips.count == 1 && clips[0].id == clip.id && clips[0].originalURL == clip.url)
+            try verify(clips[0].ownerTags == ["book/research", "book/notes"])
+            try verify(try await mac.list(scope: scope, query: "hidden-url").isEmpty)
+        }
+        let rejected = try await mac.list(scope: "web", query: "Rejected")
+        try verify(rejected.count == invalid.count && rejected.allSatisfy {
+            $0.originalURL == nil && $0.durationSeconds == nil && $0.ownerTags == Array(paths.prefix(16))
+        })
+        let sound = try await mac.list(scope: "audio")
+        try verify(sound.count == 1 && sound[0].durationSeconds == 5.75 && sound[0].ownerTags == [])
+        try verify(try await mac.list(scope: "note", query: "#改期").first?.ownerTags == ["改期"])
+        let local = LocalStore.shared
+        try verify(try await local.linkedItems(scope: .web, query: "phone-link-only", limit: 5).isEmpty)
+        let agent = try await local.linkedItems(scope: .all, query: "", limit: 20)
+        try verify(agent.contains { $0.id == clip.id } && agent.contains { $0.id == audio.id })
+        try verify(agent.allSatisfy { $0.originalURL == nil && $0.ownerTags == nil && $0.durationSeconds == nil })
+        try archive.setEnabled("browser", false)
+        try verify(try await mac.list(query: "phone-link-only").isEmpty)
+        try archive.setEnabled("browser", true)
+        print("PASS paired clip URL search, owner tags, duration, visibility, bounds and agent isolation")
+    }
+
+    static func checkPhoneMedia(_ mac: LinkedMac) async throws {
+        try verify(try await mac.list(scope: "media").isEmpty)
+        let db = try SQL(Library.imported)
+        try db.run("""
+            CREATE TABLE timeline_media (
+                id TEXT PRIMARY KEY, kind TEXT, local_time TEXT, path TEXT,
+                live_path TEXT, width INTEGER, height INTEGER, duration_ms INTEGER)
+            """)
+        for (id, kind, day) in [("hidden", "photo", 3), ("film", "video", 2), ("still", "photo", 1)] {
+            try db.run("INSERT INTO timeline_media VALUES(?,?,?,?,'',240,160,2500)",
+                       [id, kind, "2024-03-0\(day)T12:00:00", "private-gallery/\(id).sample"])
+        }
+        let archive = try Archive()
+        try archive.db.run("INSERT INTO media_edits VALUES('hidden','Cedar','Restricted',1)")
+        try archive.db.run("INSERT INTO media_edits VALUES('still','Cedar','At the lake',0)")
+        let page = try await mac.list(scope: "media")
+        try verify(page.map(\.id) == ["media-film", "media-still"] && page.map(\.kind) == ["video", "photo"])
+        try verify(page[0].durationSeconds == 2.5 && page[1].durationSeconds == nil)
+        try verify(!String(decoding: try JSONEncoder().encode(page), as: UTF8.self).contains("private-gallery"))
+        try verify(try await mac.list(scope: "media", limit: 1, offset: 1) == [page[1]])
+        try verify(try await mac.list(scope: "photo") == [page[1]])
+        try verify(try await mac.list(scope: "photo", query: "cedar") == [page[1]])
+        try verify(try await mac.list(scope: "movie") == [page[0]])
+        try verify(try await mac.list(scope: "media", query: "private-gallery").isEmpty)
+        try archive.setEnabled("media", false)
+        for scope in ["media", "photo", "movie"] {
+            try verify(try await mac.list(scope: scope).isEmpty)
+            try verify(!AgentQuery(client: "Example", purpose: "test", query: "", scope: scope, limit: 1).valid)
+        }
+        try archive.setEnabled("media", true)
+        print("PASS paired gallery metadata, media filters, paging, hidden assets, paths and disabled source")
+    }
+
+    static func checkPhoneMemory(_ mac: LinkedMac) async throws {
+        for scope in ["project", "manualGoal", "manualPerson", "cognition", "profile",
+                      "thread", "knowledge", "mixed", "video", "storySession", "storyOriginals"] {
+            try verify(!AgentQuery(client: "Example", purpose: "test", query: "", scope: scope, limit: 1).valid)
+        }
+        let file = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
+        let rows = Perspective.allCases.enumerated().map { index, perspective in
+            var entry = MemoryEntry(perspective)
+            entry.latest.date = Date(timeIntervalSince1970: Double(index + 1))
+            entry.latest.name = perspective.name
+            entry.latest.focus = "Cedar"
+            return entry
+        }
+        try verify(file.save(rows))
+        for (scope, kind) in [("project", Perspective.project), ("manualGoal", .goal),
+                              ("manualPerson", .person), ("profile", .profile)] {
+            let page = try await mac.list(scope: scope, query: "cedar")
+            try verify(page.count == 1 && page.first?.title == kind.name && page.first?.kind == scope)
+        }
+        let cognitive = try await mac.list(scope: "cognition")
+        try verify(Set(cognitive.map(\.title)) == ["认知", "想法", "我的变化"])
+        try verify(try await mac.list(scope: "cognition", limit: 1, offset: 1) == [cognitive[1]])
+        try verify(try await mac.list(scope: "memory").count == rows.count)
+        try verify(try await mac.list(scope: "knowledge").isEmpty)
+        let emptyShelf = try await mac.knowledgeShelf(limit: 40)
+        try verify(emptyShelf.cardJSON == nil && emptyShelf.items == [])
+        let source = Library.support.appendingPathComponent("cards.jsonl")
+        let card = ["id": "cedar", "title": "Cedar", "content": String(repeating: "Tree ", count: 2000) + "Canopy"]
+        try JSONEncoder().encode(card).write(to: source)
+        let imported = try await KristalLibrary.read(.init(action: "import_cards", path: source.path))
+        try verify(imported.count == 1)
+        let reader = try await mac.knowledgeShelf(limit: 40)
+        try verify(reader.cardJSON == imported.cardJSON && reader.cardJSON != nil && reader.items == nil)
+        let cards = try await mac.list(scope: "knowledge", query: "canopy")
+        try verify(cards.count == 1 && cards[0].id == "knowledge-cedar" && cards[0].title == "Cedar")
+        try verify(cards[0].text.hasSuffix("Canopy") && cards[0].text.unicodeScalars.count <= 8_000)
+        try verify(try await mac.list(scope: "knowledge", offset: 1).isEmpty)
+        for (scope, length) in [("invalid", 1), ("project", 51), ("knowledge", 0)] {
+            do {
+                _ = try await mac.list(scope: scope, limit: length)
+                throw LocalFailure("Invalid phone page")
+            } catch is LinkFailure {}
+        }
+        print("PASS paired phone memory categories, legacy perspectives, Kristal card excerpts, paging and agent isolation")
+    }
+
+    static func run() async throws {
+        let root = Bundle.main.executableURL!.deletingLastPathComponent()
+        try verify(root.lastPathComponent.hasPrefix("smoke.") &&
+                    Library.support.path == root.appendingPathComponent("library").path)
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        if let path = ProcessInfo.processInfo.environment["PERSONOS_JOURNAL_FILE"],
+           let host = ProcessInfo.processInfo.environment["PERSONOS_JOURNAL_HOST"] {
+            try await journalRoundTrip(invitation: path, host: host)
+            return
+        }
+        if let path = ProcessInfo.processInfo.environment["PERSONOS_ROUNDTRIP_FILE"] {
+            try await phoneRoundTrip(invitation: path)
+            return
+        }
+        try checkSetup()
+        try await longSocketCheck()
+        try verify(ContextTags.paths(in: "🌱 #设计/原型/交互 #设计/原型/交互 ＃产品 #demo #Demo #design-1 #A/B_C") ==
+            ["设计/原型/交互", "产品", "demo", "design-1", "A/B_C"])
+        try verify(ContextTags.paths(in: "C#dev # 标题 https://example.org/#tag #foo//bad #bad/").isEmpty)
+        try verify(ContextTags.suggestions(for: "评", paths: ["设计/评审", "评论", "设计/评论", "设计/评审"]) ==
+                   ["评论", "设计/评审", "设计/评论"])
+        try verify(ContextTags.directoryTerm(" ＃设计/评 ") == "设计/评")
+        try verify(ContextTags.fragment(in: "今天 #设计/") == "设计/")
+        try verify(ContextTags.fragment(in: "今天 #") == "")
+        try verify(!ContextTags.matches("原型", in: "#原型图"))
+        try verify(!AgentQuery(client: "A\u{202e}", purpose: "x", query: "", scope: "all", limit: 1).valid)
+        let local = LocalStore.shared
+        let note = try await local.save("设计评审\n周四下午两点 #设计/评审/日程 #设计/项目", file: nil)
+        _ = try await local.save("材料待确认 #设计/原型", file: nil)
+        _ = try await local.save("不在范围内 #设计师", file: nil)
+        let dirs = try await local.tagDirectory()
+        try verify(dirs.first(where: { $0.path == "设计" })?.count == 2)
+        try verify(try await local.search("#设计/评审").map(\.id) == [note.id])
+        try verify(try await local.search("#设计").count == 2)
+        try verify(try await LocalStore().tagDirectory().count == dirs.count)
+        print("PASS parent paths, counts, duplicates, malformed input, search and archive refresh")
+
+        let suite = "AccessCheck." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let access = LocalAccess(local: local, preferences: preferences, lifetime: 4)
+        var active = false
+        var woke = 0
+        access.sessionActive = { active }
+        access.wake = { woke += 1 }
+        access.start()
+        defer { access.stop() }
+        try verify(access.issue.isEmpty && access.enabled)
+        let cold = try client()
+        try await wait { access.waitingCount == 1 }
+        try verify(access.pending.isEmpty)
+        access.declineWaiting()
+        try await answer(cold, status: .denied)
+        try verify(access.waitingCount == 0)
+        woke = 0
+        let waiting = try client()
+        try await wait { woke == 1 || !waiting.0.isRunning }
+        if woke == 0 {
+            let reply = try waiting.1.fileHandleForReading.readToEnd() ?? Data()
+            throw LocalFailure("Unexpected CLI result " + String(decoding: reply, as: UTF8.self))
+        }
+        try verify(access.pending.isEmpty)
+        active = true
+        access.resume()
+        try await wait { access.first != nil }
+        guard let request = access.first else { throw LinkFailure() }
+        try verify(request.items.count == 2)
+        let choice = request.items.first { $0.id == note.id }!
+        try verify(choice.ownerTags == nil && choice.originalURL == nil && choice.durationSeconds == nil)
+        try verify(choice.preview == "周四下午两点 #设计/评审/日程 #设计/项目")
+        try verify(request.items.first { $0.id != note.id }?.preview == "")
+        try verify(request.selectionSummary([note.id]).contains("1/2"))
+        let queued = try client()
+        try await wait { access.pending.count == 2 }
+        try await capture(AgentApprovalView(access: access, ticket: request, pid: 1234)
+            .frame(width: 504, height: 548).background(.white), "approval")
+        try verify(access.first?.id == request.id)
+        queued.0.terminate()
+        try await wait { access.waitingCount == 1 }
+        try await access.phone.invite(host: "127.0.0.1")
+        let code = access.phone.code!
+        let mac = try await LinkedMac.pair(code: code)
+        try verify(access.phone.paired && access.phone.code == nil)
+        do { _ = try await LinkedMac.pair(code: code); throw LocalFailure("Pairing code replay") }
+        catch is LinkFailure {}
+        let pending = try await mac.pending()
+        try verify(pending.first?.id == request.id)
+        do { try await mac.decide(id: request.id, allowed: ["unrelated"]); throw LocalFailure("Overshared") }
+        catch is LinkFailure {}
+        do { try await mac.reportEmpty(id: request.id); throw LocalFailure("Invalid empty report") }
+        catch is LinkFailure {}
+        try await mac.decide(id: request.id, allowed: [note.id])
+        try await answer(waiting, status: .approved, ids: [note.id])
+        do { try await mac.decide(id: request.id, allowed: [note.id]); throw LocalFailure("Reused approval") }
+        catch is LinkFailure {}
+        let audit = try await mac.history()
+        try verify(audit.first?.titles == [note.title] && audit.first?.device == "iPhone")
+        print("PASS real CLI, locked start, one-use pairing, TLS, subset approval, receipt and replay")
+
+        let storage = try SQL(Library.database)
+        let entry = audit[0]
+        try verify(entry.resultLabel == "已允许 1/2 条" && entry.characters == choice.text.count)
+        try verify(entry.canReview == true)
+        try verify(try await mac.review(receipt: entry.id, position: 0) == choice)
+        for index in [-1, 1] {
+            do { _ = try await mac.review(receipt: entry.id, position: index); throw LocalFailure("Unapproved index") }
+            catch is LinkFailure {}
+        }
+        let raw = try storage.run("SELECT receipt FROM access_history WHERE id=?", [entry.id])[0]["receipt"]
+        try verify(!raw.contains("周四下午") && !raw.contains("材料待确认"))
+        try verify(!String(decoding: try JSONEncoder().encode(entry), as: UTF8.self).contains("proofs"))
+        try storage.run("INSERT OR REPLACE INTO policy VALUES('manual','off')")
+        do { _ = try await mac.review(receipt: entry.id, position: 0); throw LocalFailure("Hidden original") }
+        catch is LinkFailure {}
+        try storage.run("DELETE FROM policy WHERE key='manual'")
+        try await capture(AuditReceiptDetail(entry: entry).padding(20)
+            .frame(width: 760).background(.white), "receipt")
+        print("PASS approved excerpt, visibility, bounds and metadata-only journal")
+        try storage.run("CREATE TRIGGER simulate_failure BEFORE INSERT ON access_history BEGIN SELECT RAISE(ABORT, 'full'); END")
+        let failed = try client()
+        try await wait { access.first != nil }
+        do {
+            try await mac.decide(id: access.first!.id, allowed: [note.id])
+            throw LocalFailure("Phone received success after a failed audit write")
+        } catch let error as LinkFailure {
+            try verify(error.reason.contains("授权记录"))
+        }
+        try await answer(failed, status: .unavailable)
+        try storage.run("DROP TRIGGER simulate_failure")
+        try verify(try await mac.history().count == audit.count)
+        print("PASS audit failure stops delivery and reports failure to phone")
+
+        let noMatches = try client(query: "#暂缺")
+        try await wait { access.first != nil }
+        try await mac.reportEmpty(id: access.first!.id)
+        try await answer(noMatches, status: .approved)
+        try verify(try await mac.history().first?.outcome == "已告知无结果")
+        let staleEmpty = try client(query: "#工具")
+        try await wait { access.first != nil }
+        try verify(access.first?.items.isEmpty == true)
+        let id = UUID(), text = "加入清单 #工具/园艺"
+        for _ in 0..<2 { try await mac.save(id: id, text: text, created: Date().timeIntervalSince1970) }
+        do { try await mac.reportEmpty(id: access.first!.id); throw LocalFailure("Stale empty report") }
+        catch is LinkFailure {}
+        try await answer(staleEmpty, status: .unavailable)
+        print("PASS explicit empty report and change while deciding")
+        try verify(try await mac.tags().contains("工具"))
+        try verify(try await mac.list(query: "#工具").map(\.id) == ["iphone-" + id.uuidString])
+        let outdated = try client()
+        try await wait { access.first != nil }
+        _ = try await local.save("重新安排时间 #改期", file: nil, prior: note.capture)
+        do { try await mac.decide(id: access.first!.id, allowed: [note.id]); throw LocalFailure("Stale approval") }
+        catch is LinkFailure {}
+        try await answer(outdated, status: .unavailable)
+        do { _ = try await mac.review(receipt: entry.id, position: 0); throw LocalFailure("Replayed edited content") }
+        catch let error as LinkFailure { try verify(error.reason.contains("变化")) }
+        try verify(try await local.search("#设计").count == 1)
+        try verify(try await mac.list(query: "#改期").count == 1)
+        try await checkPhoneOriginals(mac)
+        try await checkPhoneMedia(mac)
+        try await checkPhoneMemory(mac)
+        let rejected = try client()
+        try await wait { access.first != nil }
+        try await access.respond(id: access.first!.id, allowed: [])
+        try await answer(rejected, status: .denied)
+        let disconnected = try client()
+        try await wait { access.first != nil }
+        disconnected.0.terminate()
+        try await wait { access.pending.isEmpty }
+        let locked = try client()
+        try await wait { access.first != nil }
+        active = false
+        access.lock()
+        try await answer(locked, status: .denied)
+        do { _ = try await mac.pending(); throw LocalFailure("Locked phone read") } catch is LinkFailure {}
+        do { _ = try await mac.list(scope: "project"); throw LocalFailure("Locked memory read") } catch is LinkFailure {}
+        try await checkJournalSync(mac)
+        active = true
+        try access.phone.revoke()
+        try await access.phone.invite(host: "127.0.0.1")
+        let second = try await LinkedMac.pair(code: access.phone.code!)
+        try await second.disconnect()
+        try verify(!access.phone.paired)
+        do { _ = try await second.list(); throw LocalFailure("Revoked phone read") } catch is LinkFailure {}
+        let cloud = PersonCloud()
+        try await capture(AccessHistoryView(access: access, cloud: cloud).padding(20)
+            .frame(width: 840, height: 816).background(.white), "history")
+        try await capture(AccessSettings(access: access, cloud: cloud, apple: PersonAppleSync()).padding(20)
+            .frame(width: 840, height: 630).background(.white), "settings")
+        print("PASS idempotent capture, tag edit, stale preview, denial, disconnect, lock, revocation")
+        let timeout = try client()
+        try await answer(timeout, status: .expired)
+        access.setEnabled(false)
+        try await answer(client(), status: .denied)
+        let receipts = try await local.auditHistory()
+        try verify(Set(receipts.map(\.outcome)).isSuperset(of: ["已允许", "已拒绝", "已断开", "已超时", "未交付", "已取消"]))
+        print("PASS expiry, disabled requests and audit")
+        _ = try await local.save("新评审 #设计/评审", file: nil)
+        try await editorCheck()
+    }
+
+    static func capture<V: View>(_ view: V, _ name: String) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["ACCESS_SCREENSHOTS"] else { return }
+        let host = NSHostingView(rootView: view.environment(\.locale, Locale(identifier: "zh_CN")).preferredColorScheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+        window.contentView = host
+        window.orderBack(nil)
+        try await Task.sleep(for: .milliseconds(400))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw LocalFailure("capture") }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        window.orderOut(nil)
+    }
+}

@@ -1,0 +1,392 @@
+import CryptoKit
+import Foundation
+import SQLite3
+
+enum Library {
+    static let support =
+        ProcessInfo.processInfo.environment["PERSONOS_HOME"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+            "Library/Application Support/PersonOS")
+    static let media =
+        ProcessInfo.processInfo.environment["PERSONOS_MEDIA"].map { URL(fileURLWithPath: $0) }
+        ?? (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
+            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/PersonOS")
+            : support.appendingPathComponent("Media"))
+    // An isolated app home must never read or write the user's default Kristal library.
+    static let kristal = (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
+        ? FileManager.default.homeDirectoryForCurrentUser : support).appendingPathComponent(".kristal")
+    static let agentHome = (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
+        ? FileManager.default.homeDirectoryForCurrentUser : support.appendingPathComponent("fixture")).resolvingSymlinksInPath()
+    static let database = support.appendingPathComponent("PersonOS.sqlite3")
+    static let imported = media.appendingPathComponent("Photos.sqlite3")
+    static let attachments = support.appendingPathComponent("Attachments")
+    static let bus = NSNotification.Name("com.personos.local.didChange")
+    static func prepare() throws {
+        try FileManager.default.createDirectory(
+            at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+    static func url(_ relative: String, under root: URL) -> URL? {
+        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.split(separator: "/").contains("..") else {
+            return nil
+        }
+        let u = root.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
+        return u.path.hasPrefix(root.standardizedFileURL.resolvingSymlinksInPath().path + "/") ? u : nil
+    }
+    static func hash(_ string: String) -> String {
+        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+struct LocalFailure: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+struct DBRow {
+    let values: [String: String]
+    subscript(_ name: String) -> String { values[name] ?? "" }
+}
+
+final class SQL {
+    let db: OpaquePointer
+    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false) throws {
+        var ptr: OpaquePointer?
+        let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE
+        let frozen = immutable && readOnly
+        let path = frozen ? file.absoluteString + "?immutable=1" : file.path
+        guard sqlite3_open_v2(path, &ptr, flags | SQLITE_OPEN_FULLMUTEX | (frozen ? SQLITE_OPEN_URI : 0), nil) == SQLITE_OK, let ptr else {
+            sqlite3_close(ptr)
+            throw LocalFailure("无法打开本地资料，请检查文件权限")
+        }
+        db = ptr
+        sqlite3_busy_timeout(db, 4000)
+    }
+    deinit { sqlite3_close(db) }
+    @discardableResult func run(_ sql: String, _ args: [String] = []) throws -> [DBRow] {
+        var q: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK, let q else { throw failure() }
+        defer { sqlite3_finalize(q) }
+        guard sqlite3_bind_parameter_count(q) == args.count else { throw LocalFailure("查询参数不完整") }
+        for (i, arg) in args.enumerated() {
+            guard
+                sqlite3_bind_text(
+                    q, Int32(i + 1), arg, Int32(arg.utf8.count),
+                    unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK
+            else { throw failure() }
+        }
+        var out = [DBRow]()
+        let cols = (0..<sqlite3_column_count(q)).map { String(cString: sqlite3_column_name(q, $0)) }
+        while true {
+            let status = sqlite3_step(q)
+            if status == SQLITE_DONE { return out }
+            guard status == SQLITE_ROW else { throw failure() }
+            var values = [String: String](minimumCapacity: cols.count)
+            for (i, col) in cols.enumerated() {
+                if let raw = sqlite3_column_text(q, Int32(i)) { values[col] = String(cString: raw) }
+            }
+            out.append(DBRow(values: values))
+        }
+    }
+    private func failure() -> LocalFailure { LocalFailure("本地数据库错误（\(sqlite3_errcode(db))）") }
+    func write<T>(_ block: () throws -> T) throws -> T {
+        try run("BEGIN IMMEDIATE")
+        do {
+            let v = try block()
+            try run("COMMIT")
+            return v
+        } catch {
+            _ = try? run("ROLLBACK")
+            throw error
+        }
+    }
+}
+
+struct SessionTurn: Codable, Sendable {
+    let role, text: String
+    let at: Double?
+    var imageCount: Int?
+    // Images travel only from the selected local log to the reader, never into an archive request.
+    var images: [String]?
+
+    enum CodingKeys: String, CodingKey { case role, text, at, imageCount, images }
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(role, forKey: .role)
+        try box.encode(text, forKey: .text)
+        try box.encodeIfPresent(at, forKey: .at)
+        try box.encodeIfPresent(imageCount, forKey: .imageCount)
+    }
+}
+
+struct Capture: Codable, Sendable {
+    var id: String
+    var kind: String
+    var url: String
+    var title: String
+    var text: String
+    var source: String
+    var note: String = ""
+    var tags: [String] = []
+    var anchor: String = ""
+    var html: String = ""
+    var attachment: String = ""
+    var created: Double = Date().timeIntervalSince1970
+    var updated: Double = Date().timeIntervalSince1970
+    var savedAt: Double { created }
+    var occurred: Double?
+    var timeSource: String?
+    var duration: Double?
+    var turns: [SessionTurn]?
+    var userTimes: [Double]?
+    // This relative path exists only in the current process. It is resolved by the SDK from the Blob ID.
+    var blobPath: String?
+    var mimeType: String?
+    var itemID: String?
+    var itemVersion: Int?
+}
+
+final class Archive {
+    let db: SQL
+    private let originals = KristalArchive()
+    private(set) var revision: String?
+    private let browserOnly: Bool
+    init(browserOnly: Bool = false) throws {
+        self.browserOnly = browserOnly
+        try Library.prepare()
+        db = try SQL(Library.database)
+        try db.run("PRAGMA journal_mode=WAL")
+        try db.run("PRAGMA synchronous=FULL")
+        // Reuse existing search and calendar queries without retaining a second archive.
+        try db.run("PRAGMA temp_store=MEMORY")
+        try db.run("""
+            CREATE TEMP TABLE originals(
+                id TEXT PRIMARY KEY, channel TEXT, kind TEXT, url TEXT, title TEXT, body TEXT, source TEXT,
+                note TEXT, tags TEXT, anchor TEXT, html TEXT, attachment TEXT, created REAL, updated REAL,
+                occurred REAL, time_source TEXT, duration REAL, blob_path TEXT, mime_type TEXT, item_id TEXT UNIQUE, version INTEGER, user_times TEXT)
+            """)
+        try db.run("CREATE TEMP TABLE original_tags(item TEXT, path TEXT, folded TEXT, PRIMARY KEY(item,folded))")
+        try db.run("CREATE INDEX temp.tag_match ON original_tags(folded,item)")
+        try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
+        try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ")")
+        try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
+        try db.run("""
+            CREATE TABLE IF NOT EXISTS media_edits (
+            media_id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0)
+            """)
+        try db.run("CREATE TABLE IF NOT EXISTS agent_files(source TEXT, path_hash TEXT, stamp TEXT NOT NULL, PRIMARY KEY(source,path_hash))")
+        try db.run("CREATE TABLE IF NOT EXISTS policy(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        try db.run(
+            "CREATE TABLE IF NOT EXISTS audit(stamp REAL NOT NULL, channel TEXT NOT NULL, action TEXT NOT NULL, item TEXT NOT NULL)"
+        )
+        try db.run("CREATE INDEX IF NOT EXISTS audit_time ON audit(stamp DESC)")
+        // Coalesced change log for paired hand notes. Text and attachments stay in Kristal.
+        try db.run("""
+            CREATE TABLE IF NOT EXISTS paired_journals(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT UNIQUE NOT NULL, removed INTEGER NOT NULL)
+            """)
+        try db.run("CREATE TABLE IF NOT EXISTS journal_bin(item TEXT PRIMARY KEY, deleted TEXT NOT NULL, folder TEXT NOT NULL)")
+        try migrate()
+        try refresh()
+    }
+    func allowed(_ key: String) throws -> Bool {
+        try db.run("SELECT value FROM policy WHERE key=?", [key]).first?["value"] != "off"
+    }
+    func setEnabled(_ key: String, _ value: Bool) throws {
+        try db.write {
+            try db.run("INSERT OR REPLACE INTO policy VALUES(?,?)", [key, value ? "on" : "off"])
+            try log(key, value ? "开启" : "暂停", "")
+        }
+    }
+    func log(_ channel: String, _ action: String, _ id: String) throws {
+        try db.run(
+            "INSERT INTO audit VALUES(?,?,?,?)", [String(Date().timeIntervalSince1970), channel, action, id])
+    }
+    // Only the original release had a durable captures table. Keep it untouched for rollback.
+    // The marker commits after verified SDK readbacks. Interrupted attempts reuse each external ID.
+    private func migrate() throws {
+        try db.write {
+            guard try db.run("SELECT value FROM policy WHERE key='archive-v1'").isEmpty else { return }
+            if try !db.run("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captures'").isEmpty {
+                var cursor = ""
+                while true {
+                    let batch = try db.run("SELECT * FROM main.captures WHERE id>? ORDER BY id LIMIT 32", [cursor])
+                    guard !batch.isEmpty else { break }
+                    for row in batch {
+                        let original = Self.decode(row)
+                        var source: URL?
+                        if !original.attachment.isEmpty {
+                            guard let file = Library.url(original.attachment, under: Library.attachments) else {
+                                throw LocalFailure("旧附件位置无效，原资料保留，迁移已暂停。")
+                            }
+                            source = file
+                        }
+                        let reply = try originals.call(.init(op: "migrate", channel: row["channel"],
+                                                              capture: original, path: source?.path))
+                        guard reply.rows.first?.capture.id == original.id else { throw LocalFailure("旧资料迁移校验失败") }
+                        cursor = original.id
+                    }
+                }
+            }
+            try db.run("INSERT INTO policy VALUES('archive-v1','ready')")
+        }
+    }
+
+    func refresh() throws {
+        guard try originals.currentRevision() != revision else { return }
+        var readRevision: String?
+        try db.write {
+            try db.run("DELETE FROM originals")
+            var page = 1, count = 0
+            while true {
+                let result = try originals.call(.init(op: "page", revision: readRevision, page: page,
+                                                       channel: browserOnly ? "browser" : nil))
+                readRevision = result.revision
+                for entry in result.rows { try index(entry) }
+                count += result.rows.count
+                if result.more != true {
+                    guard result.total == count else { throw LocalFailure("原件索引不完整，请重试。") }
+                    break
+                }
+                guard let next = result.nextPage, next > page else { throw LocalFailure("原件分页异常，请重新安装 PersonOS。") }
+                page = next
+            }
+        }
+        revision = readRevision
+    }
+
+    private func index(_ entry: StoredOriginal) throws {
+        guard !browserOnly || entry.channel == "browser" else { throw LocalFailure("剪藏来源异常") }
+        var c = entry.capture
+        if entry.channel == "agents", c.source == "Codex" {
+            if let legacy = c.turns, legacy.first?.role != "unknown" {
+                c.text = AgentsView.transcript(legacy.map(CodexPrompt.clean), speaker: c.source)
+            }
+            c.title = CodexPrompt.title(c.title)
+        }
+        // Reproject older notes without altering their saved versions. Never interpret
+        // code, imported transcripts or page bodies as owner-authored tags.
+        let inline = ContextTags.paths(in: (c.kind == "journal" ? c.text : "") + "\n" + c.note)
+        var seen = Set<String>()
+        c.tags = (c.tags + inline).filter { seen.insert($0.lowercased()).inserted }
+        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
+        var relative = ""
+        if let path = entry.blobPath {
+            let root = Library.kristal.standardizedFileURL.resolvingSymlinksInPath().path + "/"
+            let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+            guard let blobID = entry.blobID, resolved == root + "files/blobs/" + blobID else { throw LocalFailure("附件位置异常") }
+            relative = String(resolved.dropFirst(root.count))
+        }
+        try db.run("""
+            INSERT INTO originals(id,channel,kind,url,title,body,source,note,tags,anchor,html,attachment,created,
+                updated,occurred,time_source,duration,blob_path,mime_type,item_id,version,user_times)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,?,?,?,nullif(?,''))
+            """, [
+                c.id, entry.channel, c.kind, c.url, c.title, c.text, c.source, c.note, tags, c.anchor, c.html,
+                c.attachment, String(c.created), String(c.updated), c.occurred.map { String($0) } ?? "",
+                c.timeSource ?? "", c.duration.map { String($0) } ?? "", relative, c.mimeType ?? "", entry.itemID, String(entry.version),
+                try c.userTimes.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? "",
+            ])
+        for tag in c.tags where tag.utf16.count <= 256 {
+            for path in ContextTags.lineage(tag) {
+                try db.run("INSERT OR IGNORE INTO original_tags VALUES(?,?,?)", [c.id, path, path.lowercased()])
+            }
+        }
+    }
+
+    static let tagPredicate = "id IN (SELECT item FROM original_tags WHERE folded=?)"
+
+    @discardableResult
+    func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
+              annotation: Bool = false, syncJournal: Bool = true) throws -> Capture {
+        guard !browserOnly || channel == "browser" else { throw LocalFailure("只允许写入剪藏") }
+        guard c.id.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
+            throw LocalFailure("标识无效")
+        }
+        try refresh()
+        do {
+            let result: ArchiveReply = try db.write {
+                if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
+                let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
+                if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure("记录标识冲突") }
+                if let expected = c.itemVersion, old?["version"] != String(expected) {
+                    throw LocalFailure("原件已变化，请重新打开后编辑。")
+                }
+                if annotation && old == nil { throw LocalFailure("记录已移除") }
+                let result = try originals.call(.init(op: "put", revision: revision, channel: channel,
+                                                       capture: c, path: file?.path, image: image, annotation: annotation))
+                guard let stored = result.rows.first, stored.capture.id == c.id else { throw LocalFailure("原件保存校验失败") }
+                try db.run("DELETE FROM originals WHERE id=?", [c.id])
+                try index(stored)
+                if annotation && channel == "agents" && old?["title"] != c.title {
+                    try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["custom-title:" + c.id])
+                }
+                if channel == "manual", c.kind == "journal" {
+                    let policy = "local-journal:" + c.id
+                    if !syncJournal, old == nil {
+                        try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", [policy])
+                    }
+                    let paired = UserDefaults.standard.bool(forKey: "personos.phone.paired")
+                        || ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil
+                    if paired, try allowed(policy) {
+                        try db.run("INSERT OR REPLACE INTO paired_journals(item,removed) VALUES(?,0)", [c.id])
+                    }
+                }
+                try log(channel, old == nil ? "保存" : "更新", c.id)
+                return result
+            }
+            revision = result.revision
+            guard let saved = try get(c.id) else { throw LocalFailure("无法读回新原件。") }
+            return saved
+        } catch {
+            revision = nil
+            throw error
+        }
+    }
+
+    func remove(_ id: String, keepingJournal: Bool = false) throws {
+        try refresh()
+        let next: String? = try db.write {
+            guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
+            if old["channel"] == "agents" {
+                try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
+            }
+            let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))
+            if !keepingJournal {
+                try db.run("DELETE FROM policy WHERE key IN (?,?)", ["custom-title:" + id, "local-journal:" + id])
+            }
+            try db.run("DELETE FROM originals WHERE id=?", [id])
+            try db.run("INSERT OR REPLACE INTO paired_journals(item,removed) SELECT item,1 FROM paired_journals WHERE item=?", [id])
+            try log(old["channel"], "移除", id)
+            return result.revision
+        }
+        revision = next
+    }
+    static func decode(_ r: DBRow) -> Capture {
+        Capture(
+            id: r["id"], kind: r["kind"], url: r["url"], title: r["title"], text: r["body"], source: r["source"],
+            note: r["note"], tags: (try? JSONDecoder().decode([String].self, from: Data(r["tags"].utf8))) ?? [],
+            anchor: r["anchor"], html: r["html"], attachment: r["attachment"], created: Double(r["created"]) ?? 0,
+            updated: Double(r["updated"]) ?? 0, occurred: Double(r["occurred"]),
+            timeSource: r["time_source"].isEmpty ? (["files","agents"].contains(r["channel"]) ? "时间待定" : nil) : r["time_source"],
+            duration: Double(r["duration"]), blobPath: r.values["blob_path"], mimeType: r.values["mime_type"], itemID: r.values["item_id"],
+            itemVersion: Int(r["version"]))
+    }
+    static let eventTime = "CAST(CASE WHEN channel IN ('agents','files') THEN occurred ELSE created END AS REAL)"
+    static let summary =
+        "id,channel,kind,url,title,substr(body,1,1200) AS body,source,substr(note,1,500) AS note,tags,attachment,created,updated,occurred,time_source,duration,blob_path,mime_type,item_id,version"
+    // Fetch roles and times only for the open item, outside the flattened search index.
+    func dialogue(_ id: String) throws -> [SessionTurn] {
+        try refresh()
+        guard let row = try db.run("SELECT channel,source FROM originals WHERE id=? AND kind='conversation'", [id]).first,
+              !browserOnly || row["channel"] == "browser" else { throw LocalFailure("找不到这段会话。") }
+        let turns = try originals.call(.init(op: "dialogue", revision: revision, id: id, channel: row["channel"])).turns ?? []
+        return row["channel"] == "agents" && row["source"] == "Codex" ? turns.map(CodexPrompt.clean) : turns
+    }
+
+    func get(_ id: String, browserOnly: Bool = false) throws -> Capture? {
+        try refresh()
+        let clause = browserOnly ? " AND channel='browser'" : ""
+        return try db.run("SELECT * FROM originals WHERE id=?" + clause, [id]).first.map(Self.decode)
+    }
+}
