@@ -6,48 +6,68 @@
 </p>
 
 <p align="center">
-  <strong>一条留在自己 Mac 上的时间线。</strong><br>
+  <strong>留在自己 Mac 上的个人时间线</strong><br>
   把手记、录音、网页摘录和 AI 对话放回发生的那一天。
 </p>
 
 <p align="center">
   <a href="README.md">English</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.1">下载 Mac 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.2">下载 Mac 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">短片</a> &nbsp;·&nbsp;
   <a href="#从源码构建">从源码构建</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">参与贡献</a> &nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/stargazing.jpg" alt="母女在夜空下看星星" width="49%"></a>
+  <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/classroom.jpg" alt="举手的孩子和教室里的星光" width="49%"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><strong>▶ 迟到的光 &nbsp;·&nbsp; 1 分 20 秒</strong></a> &nbsp;·&nbsp; <a href="docs/film.md">关于短片</a>
+</p>
+
+“老师，星星也会迟到吗？”
+
+为了回答这个问题，一位老师翻出一条群聊摘记、剪藏的天文文章和陪女儿看星星的照片。她把一句开场白交给课堂应用，照片留在自己手里。
+
+PersonOS 把不同来源的记录按时间放在一起。你可以搜索原文、回到当天，也能逐条决定其他应用能读什么。换一个 AI 助手，原来的资料还在。写手记、浏览和搜索都不需要账号或模型。
+
 ![PersonOS 的一天，同一条时间线上的田野录音、手记和对话。图中资料均为虚构。](docs/images/timeline.png)
-
-你记得渡轮靠岸时的声音，却想不起录音叫什么。搜到在码头写的那篇手记，回到那一天，就能听到同一个下午的录音。
-
-每条记录都能回到原文件或原对话。换一个助手，过去的记录还在。不用注册 PersonOS 账号，也不用配置模型，就可以在本机写手记、浏览和搜索。
 
 ## 体验 Mac 预览版
 
 **需要 Apple 芯片、macOS 26 或更高版本，开启文件保险箱（FileVault）并录入触控 ID。** 当前界面为简体中文。
 
-1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.1/PersonOS-0.2.0-7-macOS-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.1/PersonOS-0.2.0-7-macOS-arm64.dmg.sha256)。把 PersonOS 拖到「应用程序」。
+1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg.sha256)。核对后把 PersonOS 拖到「应用程序」。
 2. 打开应用，用触控 ID 解锁。点「进入时间线」，可以先跳过连接本机 Agent。
 3. 按 **⌥ 空格** 写一句手记，加上 `#田野/海岸` 这样的标签。按 **⌘ Return** 保存，再回到主窗口按 **⌘ F** 搜索。
+
+如果快捷键被占用，按 **⌘ N** 在主窗口记录，或在「设置 → 快捷键」查看当前组合。在下载目录运行以下命令校验安装包。
+
+```sh
+shasum -a 256 -c PersonOS-0.2.0-8-macOS-arm64.dmg.sha256
+```
 
 本版使用临时签名，**尚未通过 Apple 公证**。如果系统拦截，请先核对下载来源和校验值，确认可信后再参照 [Apple 的说明](https://support.apple.com/zh-cn/102445) 操作。已有开发版的用户请先备份资料、退出应用，再原位替换。两个版本共用资料目录。此版本提供小组件快捷入口，iCloud 和小组件共享数据需要单独签名的构建。
 
 ## 自己决定接入什么
 
+**第一次提问前**，在「设置 → 模型与回复」核对当前服务。未配置模型时，PersonOS 可能沿用检测到的 Codex CLI 登录。提问和资料摘录可能随请求发给云端，不会逐次确认。
+
 | 操作 | 数据去向 |
 | --- | --- |
 | 记录或导入 | 手记和导入的文件保存在[本地资料库](docs/context-store.md)。只读会话索引可以指向原位置的文件。 |
 | 连接本机 Agent | 开启同步后，所选来源的历史和新增对话都会被导入。断开连接会停止后续导入。 |
-| 提问 | 按 **⌘ K** 提问。在「设置 → 模型与回复」切换模型或本机 Agent。相关资料摘录可能发给所选服务。[模型设置](docs/local-mac.md#浮窗与模型) |
-| 供其他应用使用 | [MCP、A2A 和命令行客户端](Connectors/README.md) 通过 Mac 申请访问。你可以检查范围、限时授权、查看访问记录。 |
+| 提问 | 按 **⌘ K** 提问。选择知识库可限定自动检索范围，手动附加的引用仍随问题发送。[模型设置](docs/local-mac.md#浮窗与模型) |
+| 供其他应用使用 | [MCP、A2A 和命令行客户端](Connectors/README.md) 通过 Mac 申请访问。你可以逐条勾选要交出的摘录，再从[授权审计](docs/access-and-devices.md#一次读取)核对决定。撤销会停止后续访问，已交付的副本无法收回。 |
 
 应用锁保护界面。有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
 
 ## 从源码构建
 
-在 macOS 26 上安装完整版 Xcode、Python 3.11、Go 1.27.3 或更高版本、Node.js 24 和 npm。首次构建会下载固定版本的依赖并准备本地 Python 环境。
+在 macOS 26 上安装完整版 Xcode、Python 3.11、Go 1.27.3 或更高版本、Node.js 24 和 npm。首次构建需要联网访问 GitHub、npm、PyPI 和 Go 模块源。请确认终端能找到 `python3.11`、`go`、`node` 和 `npm`。脚本会自动获取 AgentsView，无需额外检出仓库或配置 API 密钥。
 
 ```sh
 git clone https://github.com/2049lab/PersonOS.git
