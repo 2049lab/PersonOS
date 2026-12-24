@@ -48,6 +48,7 @@ def build():
         sys.exit("Install Go 1.27.3 or newer, or set GO to its executable path.")
     binary = cache / "agentsview-reader"
     digest = hashlib.sha256(Path(__file__).read_bytes())
+    digest.update(subprocess.check_output([go, "version"], timeout=20))
     for path in sorted(source.iterdir()):
         if path.is_file():
             digest.update(path.name.encode())
@@ -70,6 +71,12 @@ def build():
         (dest / "Resources").mkdir(exist_ok=True, parents=True)
         shutil.copy(binary, dest / "Helpers/agentsview-reader")
         shutil.copyfile(source / "LICENSE", dest / "Resources/AgentsView-LICENSE.txt")
+        if os.environ.get("PERSONOS_DISTRIBUTION") == "1":
+            subprocess.run(
+                [sys.executable, "-IB", project / "Scripts/go-notices.py", binary,
+                 dest / "Resources/AgentsView-Notices.txt"],
+                env=dict(os.environ, GO=go), check=True, timeout=90,
+            )
 
 
 cache.mkdir(parents=True, exist_ok=True)

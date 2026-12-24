@@ -36,7 +36,10 @@ def check_bundle():
                     raise ValueError(f"Build machine path in {path.relative_to(contents)}")
     for name in ("manifest.json", "panel.js", "worker.js", "native.mjs"):
         assert (resources / "Browser" / name).is_file(), name
-    print("PASS  Bundle paths, development metadata and browser resources")
+    notices = (resources / "AgentsView-Notices.txt").read_text(encoding="utf-8")
+    for marker in ("AgentsView reader (upstream ", "=== Go ", "@v"):
+        assert marker in notices, f"Incomplete Go notices, missing {marker}"
+    print("PASS  Bundle paths, development metadata, browser resources and Go notices")
 
 
 check_bundle()
