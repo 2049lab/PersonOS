@@ -6,13 +6,13 @@
 </p>
 
 <p align="center">
-  <strong>A personal timeline for your Mac.</strong><br>
+  <strong>Your personal context, on your Mac.</strong><br>
   Keep notes, recordings, web clips and AI conversations together, on your own device.
 </p>
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.2">Download for Mac</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.3">Download for Mac</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">Film</a> &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contribute</a> &nbsp;·&nbsp;
@@ -34,23 +34,33 @@ A teacher looks back through a class message, an astronomy clipping and a photo 
 
 PersonOS puts your records in time order. Find a passage, revisit the day it came from and choose which excerpts another app can read. You can switch assistants and keep your history. Writing, browsing and searching work without a model or a PersonOS account.
 
-![PersonOS showing a field recording, a note and a conversation on the same day. All entries are fictional.](docs/images/timeline.png)
+![Notes, a web clip and a conversation about photographing birds on the same day. All entries are fictional.](docs/images/timeline.png)
 
 ## Try the Mac preview
 
 **Apple silicon · macOS 26 or later · FileVault on · Touch ID enrolled.** The interface is currently in Simplified Chinese.
 
-1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
+1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
 2. Open the app and unlock with Touch ID. Choose **进入时间线** to skip connecting an agent.
 3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then find it with **⌘ F** in the main window.
 
 If another app owns the shortcut, use **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
 
 ```sh
-shasum -a 256 -c PersonOS-0.2.0-8-macOS-arm64.dmg.sha256
+shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
 ```
 
 The preview is ad-hoc signed and **not notarized**. Gatekeeper may block it. Review [Apple’s guidance](https://support.apple.com/102445) and verify the download before making an exception. If you already use the development build, back up your library, quit the app and replace it in its current location. Both builds use the same data directories. The preview includes widget shortcuts. iCloud and shared widget data require a separately signed build.
+
+## What was I trying to do then?
+
+A family album can be part of two plans. Learn the birds along the river. Make something together every month. Zoom into a week and you can see which photographs you picked. Zoom out and both plans are still there.
+
+![One December goal connected to two yearly goals and a week of work. Fictional entries.](docs/images/memory.png)
+
+Open **记忆** and pinch the time axis or choose a year, month, week or day. **最新状态** shows the current version. **截至当时** shows what you had saved by the end of that period. [How time and relationships work](docs/personal-context.md)
+
+Press **⌘ 2** to explore recurring subjects in **记忆 → 洞察**. Local discovery works without a model. A supported on-device model can interpret passages. Sending passages to another model requires your selection and confirmation.
 
 ## Choose what to connect
 

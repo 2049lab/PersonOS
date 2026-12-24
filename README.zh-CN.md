@@ -6,13 +6,13 @@
 </p>
 
 <p align="center">
-  <strong>留在自己 Mac 上的个人时间线</strong><br>
+  <strong>个人记忆，留在自己的 Mac 上。</strong><br>
   把手记、录音、网页摘录和 AI 对话放回发生的那一天。
 </p>
 
 <p align="center">
   <a href="README.md">English</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.2">下载 Mac 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.3">下载 Mac 版</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">短片</a> &nbsp;·&nbsp;
   <a href="#从源码构建">从源码构建</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">参与贡献</a> &nbsp;·&nbsp;
@@ -34,23 +34,33 @@
 
 PersonOS 把不同来源的记录按时间放在一起。你可以搜索原文、回到当天，也能逐条决定其他应用能读什么。换一个 AI 助手，原来的资料还在。写手记、浏览和搜索都不需要账号或模型。
 
-![PersonOS 的一天，同一条时间线上的田野录音、手记和对话。图中资料均为虚构。](docs/images/timeline.png)
+![同一天的观鸟手记、网页剪藏和对话。图中资料均为虚构。](docs/images/timeline.png)
 
 ## 体验 Mac 预览版
 
 **需要 Apple 芯片、macOS 26 或更高版本，开启文件保险箱（FileVault）并录入触控 ID。** 当前界面为简体中文。
 
-1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-0.2.0-8-macOS-arm64.dmg.sha256)。核对后把 PersonOS 拖到「应用程序」。
+1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256)。核对后把 PersonOS 拖到「应用程序」。
 2. 打开应用，用触控 ID 解锁。点「进入时间线」，可以先跳过连接本机 Agent。
 3. 按 **⌥ 空格** 写一句手记，加上 `#田野/海岸` 这样的标签。按 **⌘ Return** 保存，再回到主窗口按 **⌘ F** 搜索。
 
 如果快捷键被占用，按 **⌘ N** 在主窗口记录，或在「设置 → 快捷键」查看当前组合。在下载目录运行以下命令校验安装包。
 
 ```sh
-shasum -a 256 -c PersonOS-0.2.0-8-macOS-arm64.dmg.sha256
+shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
 ```
 
 本版使用临时签名，**尚未通过 Apple 公证**。如果系统拦截，请先核对下载来源和校验值，确认可信后再参照 [Apple 的说明](https://support.apple.com/zh-cn/102445) 操作。已有开发版的用户请先备份资料、退出应用，再原位替换。两个版本共用资料目录。此版本提供小组件快捷入口，iCloud 和小组件共享数据需要单独签名的构建。
+
+## 当时，我想做成什么？
+
+和小满做一本候鸟相册，背后有两个约定。一个是认清河口的四季，另一个是每个月一起做成一件东西。放大到这一周，能看见挑过的照片。缩回一年，两个约定还在。
+
+![同一个月目标关联两个年目标和一项周目标，图中资料均为虚构。](docs/images/memory.png)
+
+在「记忆」的时间轴上双指缩放，或切换年、月、周、日。用「最新状态」看今天的进展，用「截至当时」看那时已经保存的判断。[时间与关联](docs/local-mac.md#沿时间查看记忆)
+
+按 **⌘ 2** 打开「记忆 → 洞察」。本机能从不同来源找出反复出现的主题。支持中文的系统模型可在设备上解读。使用其他模型时，勾选摘录并确认后才会发送。
 
 ## 自己决定接入什么
 
