@@ -28,6 +28,8 @@ struct StoryReply: Decodable, Sendable {
     var linked: [Entry]? = nil
     var axis: [ContextSpan]? = nil
     var density: [ContextDay]? = nil
+    var groups: [EvolutionGroup]? = nil
+    var reflections: [MemoryReflection]? = nil
     let more: Bool?
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
@@ -47,7 +49,8 @@ enum StoryWorker {
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
                      newest: Bool = false) async throws -> StoryReply {
-        try await Task.detached(priority: action == "sync" ? .background : .userInitiated) {
+        let background = action == "sync" || action == "reflect"
+        return try await Task.detached(priority: background ? .background : .userInitiated) {
             let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
             let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
             let script = Bundle.main.url(forResource: "stories", withExtension: "py", subdirectory: "Kristal")
@@ -55,14 +58,14 @@ enum StoryWorker {
                     binary.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/stories.py"))
             let helper = binary.deletingLastPathComponent().appendingPathComponent("Helpers/PersonOSVision")
             let job = Process(), input = Pipe(), output = Pipe()
-            job.executableURL = WorkerRuntime.stories.python(for: script)
+            job.executableURL = WorkerRuntime.python(for: script)
             job.arguments = ["-IB", script.path, Library.support.path, Library.kristal.path, Library.media.path, helper.path]
             job.currentDirectoryURL = script.deletingLastPathComponent()
             job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
             job.standardInput = input
             job.standardOutput = output
             job.standardError = FileHandle.nullDevice
-            job.qualityOfService = action == "sync" ? .utility : .userInitiated
+            job.qualityOfService = background ? .utility : .userInitiated
             let data = try JSONEncoder().encode(Request(action: action, mode: mode, query: query,
                                                         id: id, offset: offset, excluded: excluded,
                                                         start: interval?.start.timeIntervalSince1970,
@@ -94,8 +97,95 @@ final class TimeStories: ObservableObject {
     private var pending = false
     private var scheduled: Task<Void, Never>?
     private weak var model: PersonModel?
+    @Published private(set) var reflectionRevision = 0
+    @Published private(set) var reflectionProgress: String?
+    @Published private(set) var reflectionFailed = false
+    private var reflecting: Task<Void, Never>?
+    private var reflectionStamp: String?
+
+    private func clearReflection() {
+        reflecting?.cancel()
+        reflecting = nil
+        reflectionStamp = nil
+        reflectionProgress = nil
+        reflectionFailed = false
+    }
+
+    /// A model can take much longer than an index refresh. Keep the source check
+    /// independent so the app can withdraw a stale view while inference runs.
+    private func startReflection() {
+        guard let stamp, stamp != reflectionStamp, model?.canPresent == true else { return }
+        clearReflection()
+        reflectionStamp = stamp
+        reflecting = Task { [weak self] in
+            // Skip the indicator on quick cache hits and machines without a model.
+            let notice = Task { [weak self] in
+                try await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.stamp == stamp,
+                      self.model?.canPresent == true, self.reflectionProgress == nil else { return }
+                self.reflectionProgress = "本机推演中"
+            }
+            defer { notice.cancel() }
+            var busy = 0
+            do {
+                while !Task.isCancelled, self?.stamp == stamp, self?.model?.canPresent == true {
+                    let reply = try await StoryWorker.call("reflect", id: stamp)
+                    guard let self, !Task.isCancelled, self.stamp == stamp,
+                          self.model?.canPresent == true else { return }
+                    switch reply.status {
+                    case "busy", "waiting":
+                        busy += 1
+                        if busy >= 8 {
+                            reflectionStamp = nil  // Yield until the next source check.
+                            reflectionProgress = nil
+                            return
+                        }
+                        try await Task.sleep(for: .seconds(4))
+                    case "unavailable":
+                        reflectionProgress = nil
+                        return
+                    case "ready" where reply.stamp == stamp, "partial" where reply.stamp == stamp:
+                        busy = 0
+                        if reply.stats?["total"] != 0 { reflectionRevision += 1 }
+                        if reply.status == "ready" {
+                            reflectionProgress = nil
+                            return
+                        }
+                        if let done = reply.stats?["completed"], let total = reply.stats?["total"], total > 0 {
+                            reflectionProgress = "本机推演中 · \(done)/\(total)"
+                        } else {
+                            reflectionProgress = "本机推演中"
+                        }
+                        try await Task.sleep(for: .seconds(1))
+                    case "changed":
+                        clearReflection()
+                        self.stamp = nil
+                        refresh()
+                        return
+                    default:
+                        if reply.stamp == stamp, (reply.stats?["completed"] ?? 0) > 0 {
+                            reflectionRevision += 1
+                        }
+                        reflectionProgress = nil
+                        reflectionFailed = true
+                        return
+                    }
+                }
+            } catch {
+                guard let self, !Task.isCancelled, self.stamp == stamp else { return }
+                self.reflectionProgress = nil
+                self.reflectionFailed = true
+            }
+        }
+    }
+
+    func retryReflection() {
+        clearReflection()
+        refresh()
+    }
 
     func schedule(_ owner: PersonModel, after seconds: Int = 2) {
+        if owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing { return }
         model = owner
         scheduled?.cancel()
         scheduled = Task { [weak self] in
@@ -106,13 +196,14 @@ final class TimeStories: ObservableObject {
     }
     func conceal() {
         scheduled?.cancel()
+        clearReflection()
         stamp = nil
         reviewSelection = ""
         reviewLens = 0
         stats = [:]
     }
     func refresh() {
-        guard let model, model.canPresent else { return }
+        guard let model, model.canPresent, !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else { return }
         if running { pending = true; return }
         running = true
         pending = false
@@ -125,6 +216,7 @@ final class TimeStories: ObservableObject {
                 let state = try await StoryWorker.call("status")
                 guard model.canPresent else { return }
                 if state.status != "ready" {
+                    clearReflection()
                     stamp = nil
                     failed = false
                 }
@@ -132,11 +224,12 @@ final class TimeStories: ObservableObject {
                 guard model.canPresent else { return }
                 if reply.status == "ready" {
                     if stamp != reply.stamp { stats = reply.stats ?? [:]; stamp = reply.stamp }
+                    startReflection()
                     failed = false
                 } else if reply.status == "changed" || reply.status == "waiting" {
                     pending = true
                 } else { failed = true }
-            } catch { stamp = nil; failed = true }
+            } catch { clearReflection(); stamp = nil; failed = true }
         }
     }
 }
@@ -187,12 +280,16 @@ struct TimeStoriesView: View {
     let connect: () -> Void
     let prepare: (MemoryEntry) -> Void
     var facet: MemoryFacet?
-    var saved: (() -> Void)?
+    var scopeSelection: Binding<MemoryScope>?
     var findFocus: Int?
     var lens = MemoryLens()
     @State private var choice: String?
     @State private var query = ""
     @State private var rows: [StoryReply.Entry] = []
+    @State private var groups: [EvolutionGroup] = []
+    @State private var reflections: [MemoryReflection] = []
+    @State private var loadedRevision = 0
+    @State private var loadedScope = ""
     @State private var selections: [String: String] = [:]
     @State private var more = false
     @State private var loading = true
@@ -202,6 +299,8 @@ struct TimeStoriesView: View {
     @State private var retry = 0
 
     private var formal: Bool { model.stats["formal"] == 1 }
+    private var intentions: Bool { facet?.category == .goal && scopeSelection?.wrappedValue == .discovered }
+    private var evolution: Bool { intentions || (facet == nil && choice == nil) }
     // Keep the order aligned with story_atlas.KINDS and the legacy index.
     private var sections: [(title: String, key: String)] {
         formal ? [("主线", "thread"), ("事项", "matter"), ("全部原件", "total"), ("目标", "goal"),
@@ -217,7 +316,7 @@ struct TimeStoriesView: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func choose(_ value: Int) {
-        guard value != mode, sections.indices.contains(value) else { return }
+        guard evolution || value != mode, sections.indices.contains(value) else { return }
         choice = sections[value].key
         reset()
     }
@@ -226,13 +325,26 @@ struct TimeStoriesView: View {
         let selected = selections[sections[mode].key]
         return rows.first { $0.id == selected } ?? rows.first
     }
-    private var request: String { "\(lens.key)/\(model.stamp ?? "")/\(mode)/\(page)/\(retry)/\(term)" }
+    private var scope: String {
+        let section = intentions ? "intentions" : evolution ? "evolution" : sections[mode].key
+        return "\(lens.key)/\(model.stamp ?? "")/\(section)/\(term)"
+    }
+    private var reviewing: Bool { evolution && !intentions }
+    private var request: String { "\(scope)/\(page)/\(retry)/\(reviewing ? model.reflectionRevision : 0)" }
+    private var currentReflections: [MemoryReflection] { reviewing && scope == loadedScope ? reflections : [] }
+    private var showingReflection: Bool {
+        !currentReflections.isEmpty && !currentGroups.contains { $0.id == selections["evolution"] }
+    }
+    private var currentGroups: [EvolutionGroup] { scope == loadedScope ? groups : [] }
+    private var activeGroup: EvolutionGroup? {
+        currentGroups.first { $0.id == selections["evolution"] } ?? currentGroups.first
+    }
     var body: some View {
         let id = request
         POSSplitView(showsDirectory: model.stamp != nil) {
             directory
         } detail: {
-            if model.failed || (issue && rows.isEmpty) {
+            if model.failed || (issue && rows.isEmpty && currentGroups.isEmpty && currentReflections.isEmpty) {
                 ContentUnavailableView {
                     Label("暂时无法读取主线", systemImage: "exclamationmark.circle")
                 } actions: {
@@ -244,7 +356,14 @@ struct TimeStoriesView: View {
                     Text("正在本机整理时间线").font(.posSection)
                     Text("整理期间可以继续使用其他页面").font(.posBody).foregroundStyle(Palette.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let entry = active {
+            } else if showingReflection, let stamp = model.stamp {
+                ReflectionDetail(stages: currentReflections, stamp: stamp, lens: lens, open: open, refresh: model.refresh)
+                    .id(scope)
+            } else if evolution, let group = activeGroup, let stamp = model.stamp {
+                EvolutionDetail(group: group, stamp: stamp, lens: lens, open: open, refresh: model.refresh,
+                                prepareGoal: intentions ? prepare : nil)
+                    .id(scope + "/" + group.id)
+            } else if !evolution, let entry = active {
                 StoryTimeline(entry: entry, mode: mode, stamp: model.stamp ?? "", open: open,
                               invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")")
             } else if loading {
@@ -268,6 +387,24 @@ struct TimeStoriesView: View {
                 Text("换个关键词，或切换左侧的查看范围。")
             } actions: {
                 Button("清除搜索") { query = "" }.buttonStyle(POSChoice())
+            }
+        } else if intentions {
+            ContentUnavailableView {
+                Label("还没有发现明确的意向", systemImage: "scope")
+            } description: {
+                Text("可以换个时间范围，或在手记中写下你打算做的事。")
+            } actions: {
+                Button("写手记", action: compose).buttonStyle(POSChoice())
+                Button("查看我保存的目标") { scopeSelection?.wrappedValue = .saved }.buttonStyle(POSChoice())
+            }
+        } else if evolution && model.stats["total", default: 0] > 0 {
+            ContentUnavailableView {
+                Label("暂时没有可梳理的方向", systemImage: "point.3.connected.trianglepath.dotted")
+            } description: {
+                Text("这段时间的记录还不足以串起你的想法和行动。")
+            } actions: {
+                Button("查看主线") { choose(formal ? 0 : 1) }.buttonStyle(POSChoice())
+                Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
             }
         } else if lens.scale != .all {
             ContentUnavailableView("这段时间没有" + sections[mode].title,
@@ -295,6 +432,9 @@ struct TimeStoriesView: View {
     private func reset() {
         page = 0
         rows = []
+        groups = []
+        reflections = []
+        loadedScope = ""
         more = false
         issue = false
         loading = true
@@ -307,36 +447,84 @@ struct TimeStoriesView: View {
         do {
             if !term.isEmpty && page == 0 { try await Task.sleep(for: .milliseconds(180)) }
             guard !Task.isCancelled, id == request else { return }
-            let offset = page * 50
-            let reply = try await StoryWorker.call("list", mode: mode, query: term, offset: offset, interval: lens.interval)
-            guard !Task.isCancelled, id == request else { return }
-            guard reply.status == "ready", reply.stamp == stamp, let items = reply.items else {
-                if reply.status != "failed" {
-                    rows = []
-                    more = false
+            let offset = page * (evolution ? 30 : 50)
+            // Only page zero carries the model's reading. A completed batch must not
+            // discard directions already loaded on subsequent pages.
+            if reviewing, offset > 0, loadedRevision != model.reflectionRevision {
+                let first = try await StoryWorker.call("evolution", query: term, interval: lens.interval)
+                guard !Task.isCancelled, id == request else { return }
+                guard first.status == "ready", first.stamp == stamp else {
+                    reset()
+                    issue = true
                     model.refresh()
+                    return
                 }
+                updateReflections(first)
+                if groups.count > offset { return }
+            }
+            let reply = try await StoryWorker.call(evolution ? "evolution" : "list", mode: intentions ? 3 : mode,
+                                                   query: term, offset: offset, interval: lens.interval)
+            guard !Task.isCancelled, id == request else { return }
+            guard reply.status == "ready", reply.stamp == stamp else {
+                rows = []
+                groups = []
+                reflections = []
+                more = false
+                if reply.status != "failed" { model.refresh() }
                 issue = true
                 return
             }
-            rows = Array(rows.prefix(offset)) + items
+            if evolution {
+                guard let results = reply.groups, results.allSatisfy({
+                    $0.belongs(to: lens.interval) && (!intentions || $0.intention != nil)
+                }) else {
+                    groups = []
+                    reflections = []
+                    issue = true
+                    return
+                }
+                if reviewing, offset == 0 { updateReflections(reply) }
+                groups = Array(groups.prefix(offset)) + results
+                loadedScope = scope
+            } else if let items = reply.items {
+                rows = Array(rows.prefix(offset)) + items
+            } else {
+                issue = true
+                return
+            }
             more = reply.more ?? false
             issue = false
         } catch { if !Task.isCancelled, id == request { issue = true } }
     }
 
+    private func updateReflections(_ reply: StoryReply) {
+        var seen = Set<String>()
+        reflections = (reply.reflections ?? []).filter { $0.belongs(to: lens.interval) && seen.insert($0.id).inserted }
+        loadedRevision = model.reflectionRevision
+    }
+
     private var scopeBar: some View {
         let primary = formal ? [0, 1, 6] : [1, 0, 2]
         let extra = [2, 5, 7, 8]
-        let other = !primary.contains(mode)
+        let other = !evolution && !primary.contains(mode)
         return HStack(spacing: POS.posSpace4) {
+            Button {
+                guard !evolution else { return }
+                choice = nil
+                reset()
+            } label: {
+                Text("自动梳理").fixedSize().frame(maxWidth: .infinity)
+                    .frame(height: POS.posSizeButton)
+                    .foregroundStyle(evolution ? Palette.violet : Palette.muted)
+                    .posSelection(evolution)
+            }.buttonStyle(.plain).accessibilityAddTraits(evolution ? .isSelected : [])
             ForEach(primary, id: \.self) { i in
                 Button { choose(i) } label: {
                     Text(sections[i].title).fixedSize().frame(maxWidth: .infinity)
                         .frame(height: POS.posSizeButton)
-                        .foregroundStyle(mode == i ? Palette.violet : Palette.muted)
-                        .posSelection(mode == i)
-                }.buttonStyle(.plain).accessibilityAddTraits(mode == i ? .isSelected : [])
+                        .foregroundStyle(!evolution && mode == i ? Palette.violet : Palette.muted)
+                        .posSelection(!evolution && mode == i)
+                }.buttonStyle(.plain).accessibilityAddTraits(!evolution && mode == i ? .isSelected : [])
             }
             if formal {
                 Menu {
@@ -366,14 +554,35 @@ struct TimeStoriesView: View {
     private var directory: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             let section = sections[mode]
-            if let saved {
-                MemoryScopePicker(discovered: true) { if !$0 { saved() } }
+            if let facet, let scopeSelection {
+                MemoryScopePicker(facet: facet, selection: scopeSelection)
             } else {
                 scopeBar
             }
-            MemorySearchField(title: "查找内容或来源", query: $query, findFocus: findFocus ?? model.findFocus)
-            let chosen = active?.id
+            MemorySearchField(title: intentions ? "查找意向或原话" : evolution ? "查找阶段、方向或原话" : "查找内容或来源",
+                              query: $query, findFocus: findFocus ?? model.findFocus)
+            let chosen = showingReflection ? nil : evolution ? activeGroup?.id : active?.id
+            if reviewing, model.reflectionFailed {
+                Button("阶段推演未完成，重试") { model.retryReflection() }
+                    .buttonStyle(.plain).font(.posMeta).foregroundStyle(POS.posTextAccent)
+            } else if reviewing, let progress = model.reflectionProgress {
+                HStack(spacing: POS.posSpace8) {
+                    ProgressView().controlSize(.mini)
+                    Text(verbatim: progress).font(.posMeta).foregroundStyle(POS.posTextMuted)
+                }.padding(.horizontal, POS.posSpace8)
+            }
             POSDirectoryRows {
+                if !currentReflections.isEmpty {
+                    ReflectionRow(count: currentReflections.count, selected: showingReflection) {
+                        selections.removeValue(forKey: "evolution")
+                    }
+                    Rule()
+                }
+                ForEach(currentGroups) { group in
+                    EvolutionRow(group: group, selected: group.id == chosen, goal: intentions) {
+                        selections["evolution"] = group.id
+                    }
+                }
                 ForEach(rows) { item in
                     Button { selections[section.key] = item.id } label: {
                         VStack(alignment: .leading, spacing: POS.posSpace4) {
@@ -400,12 +609,14 @@ struct TimeStoriesView: View {
                     }
                 }
             }
-            .id("\(mode)/\(term)")
+            .id(scope)
             Rule()
             Button { inventory.toggle() } label: {
                 HStack {
                     if !term.isEmpty && loading {
                         ProgressView().controlSize(.small)
+                    } else if evolution && (!issue || !currentGroups.isEmpty) {
+                        Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
                     } else if !issue || !rows.isEmpty {
                         let count = term.isEmpty && lens.scale == .all ? model.stats[section.key, default: 0] : rows.count
                         Text("\(count.formatted())\((!term.isEmpty || lens.scale != .all) && more ? "+" : "") 条").font(.posTime)

@@ -14,6 +14,7 @@ if [[ "${1:-}" == --cloud ]]; then
     "$run/Contents/Helpers/pico-node" Tests/CloudConnectors.mjs "$run/Contents/Resources"
     exit
 fi
+if [[ "${1:-}" == --studio-provider ]]; then Scripts/prepare-pico.sh "$run/Contents"; fi
 if [[ "${1:-}" == --pico ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
     "$run/Contents/Helpers/pico-node" Tests/PicoEvents.mjs
@@ -39,6 +40,14 @@ if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
     cp Mac/Resources/Pico.png "$run/Resources/"
 fi
 entry=Tests/LocalSmoke.swift
+if [[ "${1:-}" == --imports ]]; then
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ImportFormat*.swift Tests/ImportFormatCheck.swift -o "$run/formats"
+    "$run/formats"
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/FolderConnector{Files,}.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
+    "$run/folders"
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift Mac/App/WeChatImport.swift Tests/WeChatImportCheck.swift -o "$run/wechat"
+    "$run/wechat"
+fi
 optimization=-Onone
 if [[ "${1:-}" == --benchmark-search ]]; then
     entry=Tests/SearchRowsBenchmark.swift
@@ -49,7 +58,9 @@ else
     mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
     ln -s "$runtime" "$run/home/Library/Application Support/PersonOS/Runtime"
     ditto Mac/Resources/CloudApps "$run/Resources/CloudApps"
-    cp Mac/Kristal/{stories.py,decision_reviews.py,story_atlas.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json,sync_catalog.py,hi_sync.py,redoc_sync.py,wechat_reader.py,wechat_sync.py} "$run/Resources/Kristal/"
+    cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json,sync_catalog.py,hi_sync.py,redoc_sync.py,wechat_reader.py,wechat_sync.py} "$run/Resources/Kristal/"
+    mkdir -p "$run/Resources/Kristal/timem_kristal"
+    cp Mac/Kristal/timem_kristal/{__init__,production}.py "$run/Resources/Kristal/timem_kristal/"
     # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
     if [[ -d "$run/Contents/Resources" ]]; then
         ditto "$run/Resources/" "$run/Contents/Resources/"
@@ -61,18 +72,25 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
-    "$runtime/timem-0.1.2/bin/python" -IB Tests/StoryMedia.py
-    "$runtime/timem-0.1.2/bin/python" -IB Tests/StoryAtlas.py
-    "$runtime/timem-0.1.2/bin/python" -IB Tests/DecisionReviews.py
+    python="$runtime/kristal-0.2.0rc1/bin/python"
+    for check in test_vertical_context test_memory_publication StoryMedia test_story_authorship \
+        test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
+        test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
+        "$python" -IB "Tests/$check.py"
+    done
     entry=Tests/TiMemSmoke.swift
 fi
 if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
+if [[ "${1:-}" == --studio || "${1:-}" == --studio-provider ]]; then entry=Tests/StudioCheck.swift; fi
+if [[ "${1:-}" == --node-folders ]]; then entry=Tests/NodeFolderCheck.swift; fi
 if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
 if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
+if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
 sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
+if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift); fi
 for source in Mac/App/*.swift; do
     if [[ "$source" == Mac/App/Lifecycle.swift ]]; then
@@ -84,4 +102,8 @@ for source in Mac/App/*.swift; do
 done
 xcrun --sdk macosx swiftc "$optimization" -swift-version 5 -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library -module-cache-path "$run/modules" \
     -target "$(uname -m)-apple-macosx26.0" "${sources[@]}" -o "$run/smoke"
-"$run/smoke"
+if [[ "${1:-}" == --studio-provider ]]; then
+    python3 Tests/StudioProvider.py "$run/smoke"
+else
+    "$run/smoke"
+fi

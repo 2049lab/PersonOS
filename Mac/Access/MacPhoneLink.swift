@@ -50,6 +50,11 @@ import SystemConfiguration
     }
 }
 
+extension LinkCall.Action {
+    // The direct health reply contains only a library generation and fragment receipt.
+    var allowsLockedSync: Bool { self == .journal || self == .health }
+}
+
 @MainActor final class MacPhoneLink: ObservableObject {
     private let store = MacPairStore()
     let relay = RelayHost()
@@ -68,6 +73,7 @@ import SystemConfiguration
     private(set) var generation = UUID()
     @Published private(set) var paired = false
     @Published private(set) var online = false
+    private(set) var lastDirectContact: Date?
     @Published private(set) var busy = false
     @Published private(set) var code: String?
     @Published private(set) var issue = ""
@@ -98,9 +104,8 @@ import SystemConfiguration
         } catch { issue = error.localizedDescription }
     }
 
-    /// Invalidate outstanding general reads and approvals, keeping the
-    /// authenticated journal operation available to the established pair.
-    func restrictToJournals() {
+    /// Invalidate outstanding reads and approvals while preserving paired sync.
+    func restrictToSync() {
         generation = UUID()
         activating = nil
         cancelPairing()
@@ -195,7 +200,7 @@ import SystemConfiguration
     }
 
     private func authorize(_ action: LinkCall.Action) throws {
-        guard action == .journal || sessionActive() else {
+        guard action.allowsLockedSync || sessionActive() else {
             throw LinkFailure("Mac 已锁定，解锁后可浏览其他资料。")
         }
     }
@@ -219,7 +224,8 @@ import SystemConfiguration
                     return LinkReply()
                 }
                 var reply = try await self.handle(call)
-                guard self.device === listener, self.paired, call.action == .journal || self.sessionActive() else { throw LinkFailure() }
+                guard self.device === listener, self.paired, call.action.allowsLockedSync || self.sessionActive() else { throw LinkFailure() }
+                if call.action == .pending || call.action == .health { self.lastDirectContact = .now }
                 if call.action == .pending { reply.relay = self.linked?.relay }
                 return reply
             }
@@ -238,12 +244,13 @@ import SystemConfiguration
         if graceful { device?.retire() } else { device?.stop() }
         device = nil
         online = false
+        lastDirectContact = nil
     }
 
     private func startRelay(_ link: LinkedMac) {
         guard let endpoint = link.relay, paired else { return }
         relay.start(RelayClient(endpoint, key: link.key)) { [weak self] call in
-            guard let self, self.linked?.relay == endpoint, self.paired else {
+            guard call.action != .health, let self, self.linked?.relay == endpoint, self.paired else {
                 throw LinkFailure()
             }
             try self.authorize(call.action)

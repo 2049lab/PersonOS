@@ -15,6 +15,12 @@ struct PersonPhoneApp: App {
     }
 }
 
+private struct HealthRun: Equatable {
+    let peer: String?
+    let privateHost: String?
+    let wake: UUID
+}
+
 /// Only backgrounding ends a session. System authentication can briefly make the scene inactive.
 private struct PhoneGate: View {
     @Environment(\.scenePhase) private var phase
@@ -41,6 +47,9 @@ private struct PhoneGate: View {
             } else if let session {
                 PhoneWorkspace(shortcut: $shortcut, draft: $draft, lock: lock)
                     .environment(session)
+                    .task(id: HealthRun(peer: session.journalPeer, privateHost: session.mac?.privateHost, wake: session.health.wake)) {
+                        if let mac = session.mac { await session.health.run(mac) }
+                    }
             } else {
                 VStack(spacing: 24) {
                     PersonMark().frame(width: 70)
@@ -225,6 +234,16 @@ struct PhoneWorkspace: View {
         .sheet(item: $route.sheet, onDismiss: routeReview) { sheet in
             switch sheet {
             case .settings: DeviceSettings(lock: lock)
+            case .health:
+                NavigationStack {
+                    HealthSettings(connection: session.health)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { navigation.sheet = nil }
+                            }
+                        }
+                }
             case .tags: TagBrowser { path in navigation.open(.search("#" + path)) }
             case .editor: NoteComposer(draft: $draft, saved: { navigation.savedEntry += 1 })
             case .attachment: JournalCapture(draft: $draft, saved: { navigation.savedEntry += 1 })
@@ -244,7 +263,9 @@ struct PhoneWorkspace: View {
         }
         .onChange(of: shortcut, initial: true) { _, route in
             guard let route else { return }
-            if route == .record && navigation.sheet == nil {
+            if route == .health && !navigation.composing && navigation.sheet == nil {
+                navigation.present(.health)
+            } else if route == .record && navigation.sheet == nil {
                 navigation.timelineID = UUID()
                 navigation.open(.write)
             } else if !navigation.composing && navigation.sheet == nil {

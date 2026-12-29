@@ -34,11 +34,38 @@ enum ContextScope: String, CaseIterable {
 }
 
 extension LinkedItem {
+    // Bound the number of text scans. Tags have their own exact-path semantics.
+    static func searchWords(_ term: String) -> [String] {
+        let words = term.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard (2...6).contains(words.count), !term.hasPrefix("#"), !term.hasPrefix("＃") else { return [term] }
+        return words
+    }
+
+    private static func match(_ value: String, query: String) -> Range<String.Index>? {
+        guard !query.isEmpty else { return nil }
+        if let hit = value.range(of: query, options: .caseInsensitive) { return hit }
+        let words = searchWords(query)
+        guard words.count > 1 else { return nil }
+        // The project or source is often in the title. Anchor on a word actually in the text.
+        for word in words.reversed() {
+            if let hit = value.range(of: word, options: .caseInsensitive) { return hit }
+        }
+        return nil
+    }
+
+    func preview(matching query: String) -> String {
+        let body = preview
+        guard let hit = Self.match(body, query: query) else { return body }
+        let start = body.index(hit.lowerBound, offsetBy: -24, limitedBy: body.startIndex) ?? body.startIndex
+        return (start == body.startIndex ? "" : "…") +
+            body[start...].prefix(180).split(whereSeparator: \.isNewline).joined(separator: " ")
+    }
+
     /// Use the exact same bounded text on the approval screen and on the wire.
     static func excerpt(_ value: String, matching query: String) -> String {
         let scalars = value.unicodeScalars
         guard scalars.count > 8000 else { return value }
-        let match = query.isEmpty ? nil : value.range(of: query, options: .caseInsensitive)
+        let match = Self.match(value, query: query)
         let start = match.flatMap { scalars.index($0.lowerBound, offsetBy: -1200, limitedBy: scalars.startIndex) }
             ?? scalars.startIndex
         let end = scalars.index(start, offsetBy: 7998, limitedBy: scalars.endIndex) ?? scalars.endIndex
@@ -101,6 +128,7 @@ extension LocalStore {
         let predicate = TimelineFilter(category: scope.category, liveOnly: false).capturePredicate ?? "0"
         var terms = ["NOT EXISTS (SELECT 1 FROM policy WHERE key=originals.channel AND value='off')"]
         var values = [String]()
+        var order = ""
         if phone {
             terms.append("NOT EXISTS (SELECT 1 FROM policy WHERE key='local-journal:'||originals.id AND value='off')")
         }
@@ -118,6 +146,15 @@ extension LocalStore {
                 let link = "channel='browser' AND instr(lower(url),lower(?))>0 AND phone_url(url) IS NOT NULL"
                 terms.append("(\(text) OR (\(link)))")
                 values += [term, term]
+            } else if !phone {
+                // Every word must be present in the same visible original. No wider fallback.
+                let words = LinkedItem.searchWords(term)
+                terms += Array(repeating: text, count: words.count)
+                values += words
+                if words.count > 1 {
+                    order = "(\(text)) DESC, "
+                    values.append(term)
+                }
             } else {
                 terms.append(text)
                 values.append(term)
@@ -128,7 +165,7 @@ extension LocalStore {
             SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
                    body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
             FROM originals WHERE \(terms.joined(separator: " AND "))
-            ORDER BY at DESC,id LIMIT ? OFFSET ?
+            ORDER BY \(order)at DESC,id LIMIT ? OFFSET ?
             """, values + [String(limit), String(offset)])
         return try rows.map { row in
             let kind: ContextScope = switch row["kind"] {

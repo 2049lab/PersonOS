@@ -36,7 +36,7 @@ struct AgentSetupView: View {
       return ""
     }
     if noSources { return "你可以先写手记，之后在「连接器」中添加来源。" }
-    return "连接后，所选 Agent 的历史和新增对话正文会同步到这台 Mac。"
+    return "历史和新增对话会同步到这台 Mac。插件读取资料需另行授权。"
   }
 
   private func choices(compact: Bool) -> some View {
@@ -137,6 +137,7 @@ struct AgentSetupView: View {
       } else if stage == .welcome || noSources {
         Spacer()
         if stage == .welcome {
+          Button("连接个人主机") { m.localAccess.studio.presenting = true }.buttonStyle(POSChoice())
           Button("查找本机 Agent") { m.setupStage = .select }.buttonStyle(POSChoice())
         }
         Button("进入时间线") { finish(.timeline) }.buttonStyle(POSChoice(primary: true))
@@ -197,19 +198,19 @@ struct AgentSetupView: View {
         if let state = sync.progress[agent], !state.issue.isEmpty {
           Button("重试导入") { sync.enqueue(agent) }.font(.posMeta).foregroundStyle(Color.iris)
         }
-        let label = sync.plugins[agent] ?? "目录同步"
-        if label == "仅目录同步" {
-          Button("重试插件") { sync.configure(agent, install: true) }.font(.posMeta).foregroundStyle(
-            Color.iris)
+        let plugin = sync.plugins[agent]
+        if let plugin, let action = plugin.installLabel {
+          Button(action) { sync.configure(agent, action: plugin.checkOnly ? .status : .install) }
+            .font(.posMeta).foregroundStyle(Color.iris).disabled(sync.paused)
         }
-        Text(label).font(.posMeta).foregroundStyle(
-          label == "仅目录同步" ? POS.posTextWarning : POS.posTextSuccess)
+        Text(plugin?.label ?? "目录同步").font(.posMeta).foregroundStyle(
+          plugin?.installLabel != nil ? POS.posTextWarning : POS.posTextSuccess)
         if stage == .select {
           Button("断开") { Task { await sync.disconnect(agent) } }.font(.posMeta).disabled(
             sync.configuring.contains(agent))
         }
-      } else if sync.plugins[agent] == "插件未卸载" {
-        Button("重试卸载") { sync.configure(agent, install: false) }.font(.posMeta)
+      } else if sync.plugins[agent] == .removalFailed {
+        Button("重试卸载") { sync.configure(agent, action: .remove) }.font(.posMeta)
       } else if sync.configuring.contains(agent) || sync.discoveries[agent] == nil {
         ProgressView().controlSize(.small)
       }

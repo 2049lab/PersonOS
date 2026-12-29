@@ -5,6 +5,7 @@ struct AgentQuery: Codable, Sendable {
     let client, purpose, query, scope: String
     let limit: Int
     var authentication: AgentProof?
+    var plugin: LocalAgent?
 
     var valid: Bool {
         func line(_ value: String, maximum: Int) -> Bool {
@@ -17,6 +18,7 @@ struct AgentQuery: Codable, Sendable {
                 }
             }
         }
+        if let plugin, !plugin.hasPlugin || client != plugin.name { return false }
         return line(client, maximum: 80) && line(purpose, maximum: 300) &&
             (query.isEmpty || line(query, maximum: 256)) &&
             ContextScope(rawValue: scope) != nil && (1...20).contains(limit)
@@ -145,7 +147,10 @@ struct AgentAnswer: Codable, Sendable {
             if sent != data.count { peers.removeValue(forKey: id)?.source.cancel() }
             return
         }
-        guard end + 1 == peer.bytes.count, let query = try? JSONDecoder().decode(AgentQuery.self, from: peer.bytes),
+        guard end + 1 == peer.bytes.count,
+              let fields = try? JSONSerialization.jsonObject(with: peer.bytes) as? [String: Any],
+              fields["operation"] == nil, fields["text"] == nil, fields["requestID"] == nil,
+              let query = try? JSONDecoder().decode(AgentQuery.self, from: peer.bytes),
               query.valid, (query.authentication == nil) == (peer.challenge == nil) else {
             answer(id, AgentAnswer(status: .invalid))
             return

@@ -67,8 +67,32 @@ struct LinkedAudit: Codable, Identifiable, Sendable {
     }
 }
 
+/// A two-minute request shown by the joining Mac. Never contains the permanent credential.
+struct ComputerRequest: Codable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let expires: Date
+    let secret: Data
+    let port: UInt16
+    static let prefix = "personos-mac:1:"
+
+    var code: String { Self.prefix + ((try? JSONEncoder().encode(self).base64EncodedString()) ?? "") }
+
+    static func parse(_ raw: String) throws -> ComputerRequest {
+        let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.utf8.count <= 1024, code.hasPrefix(prefix),
+              let data = Data(base64Encoded: String(code.dropFirst(prefix.count))),
+              let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.secret.count == 32, value.port >= 49152, value.expires > Date(),
+              value.expires.timeIntervalSinceNow <= 150, (1...100).contains(value.name.utf8.count),
+              value.name.unicodeScalars.allSatisfy({ !$0.properties.isBidiControl && !CharacterSet.controlCharacters.contains($0) })
+        else { throw LinkFailure("配对请求无效或已过期，请在新 Mac 上重新生成。") }
+        return value
+    }
+}
+
 struct LinkCall: Codable, Sendable {
-    enum Action: String, Codable, Sendable { case pair, list, pending, decide, save, journal, disconnect, tags, history, reportEmpty, review, grants, revokeGrant, requestIDs }
+    enum Action: String, Codable, Sendable { case pair, linkComputer, health, list, pending, decide, save, journal, disconnect, tags, history, reportEmpty, review, grants, revokeGrant, requestIDs }
     let action: Action
     var scope: String?
     var query: String?
@@ -80,6 +104,8 @@ struct LinkCall: Codable, Sendable {
     var created: Double?
     var position: Int?
     var includeReader: Bool?
+    var health: HealthPiece?
+    var healthProgress: HealthSyncProgress?
     var journal: JournalChange?
     var afterVersion: Int64?
 }
@@ -94,6 +120,8 @@ struct LinkReply: Codable, Sendable {
     var error: String?
     var grants: [LinkedGrant]?
     var requestIDs: [String]?
+    var healthGeneration: UUID?
+    var received: Int?
     var journals: [JournalChange]?
     var relay: LinkRelay?
 }
@@ -161,6 +189,10 @@ struct LinkedMac: Codable, Sendable {
             (label == "127.0.0.1" || label.wholeMatch(of: #/[a-z0-9][a-z0-9-]{0,62}\.local/#) != nil)
     }
 
+    func linkComputer(_ code: String, rights: [String]) async throws {
+        _ = try await call(.init(action: .linkComputer, allowed: rights, text: code))
+    }
+
     func list(scope: String = "all", query: String = "", limit: Int = 40, offset: Int = 0) async throws -> [LinkedItem] {
         guard let items = try await call(.init(action: .list, scope: scope, query: query, limit: limit, offset: offset)).items
         else { throw LinkFailure() }
@@ -196,6 +228,21 @@ struct LinkedMac: Codable, Sendable {
         guard let items = reply.items, items.count == 1 else { throw LinkFailure("无法核对这份摘录。") }
         return items[0]
     }
+    func healthDestination(progress: HealthSyncProgress? = nil) async throws -> UUID {
+        guard let id = try await call(.init(action: .health, healthProgress: progress)).healthGeneration else { throw LinkFailure() }
+        return id
+    }
+
+    func sendHealth(_ delta: HealthDelta, generation: UUID, progress: HealthSyncProgress? = nil) async throws {
+        for piece in try HealthPiece.encode(delta, generation: generation) {
+            try Task.checkCancellation()
+            let reply = try await call(.init(action: .health, health: piece, healthProgress: progress))
+            guard reply.healthGeneration == generation, reply.received == piece.offset + piece.bytes.count else {
+                throw LinkFailure("Mac 未确认健康记录。")
+            }
+        }
+    }
+
     func journalChanges(after version: Int64) async throws -> [JournalChange] {
         guard let page = try await call(.init(action: .journal, afterVersion: version)).journals,
               page.count <= JournalChange.pageSize else { throw LinkFailure() }
@@ -245,17 +292,17 @@ struct LinkedMac: Codable, Sendable {
     private func route(_ request: LinkCall) async throws -> (LinkReply, Route) {
         guard valid, let port = NWEndpoint.Port(rawValue: port) else { throw LinkFailure() }
         let fastFallback = privateHost != nil || relay != nil
-        if !fastFallback || retry.shouldTry(host),
-           let result = try await direct(request, host: host, port: port, timeout: fastFallback ? 1.2 : 15) {
+        if request.action == .health || !fastFallback || retry.shouldTry(host),
+           let result = try await direct(request, host: host, port: port, timeout: fastFallback ? 1.2 : request.action == .health ? 5 : 15) {
             return (result, .local)
         }
-        if let privateHost, relay == nil || retry.shouldTry(privateHost),
+        if let privateHost, request.action == .health || relay == nil || retry.shouldTry(privateHost),
            let result = try await direct(request, host: privateHost, port: port,
                                                            timeout: relay == nil ? 6 : 2) {
             return (result, .privateNetwork)
         }
         try Task.checkCancellation()
-        guard let relay, request.action != .pair else { throw LinkFailure() }
+        guard let relay, request.action != .pair, request.action != .health else { throw LinkFailure() }
         let reply = try await RelayClient(relay, key: key).call(request)
         if let message = reply.error { throw LinkFailure(message) }
         return (reply, .relay)
@@ -275,6 +322,12 @@ struct LinkedMac: Codable, Sendable {
                 return nil
             }
             retry.record(host, connected: true)
+            // A lost network path after TLS setup must not strand the health worker.
+            let deadline = request.action == .health ? Task<Void, Never> {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                connection.cancel()
+            } : nil
+            defer { deadline?.cancel() }
             try Task.checkCancellation()
             do {
                 try await LinkWire.send(request, over: connection)
@@ -316,7 +369,7 @@ enum LinkWire {
         init(_ waiting: CheckedContinuation<Void, Error>) { self.waiting = waiting }
     }
 
-    static func start(_ connection: NWConnection, timeout interval: TimeInterval = 15) async throws {
+    static func start(_ connection: NWConnection, timeout interval: TimeInterval = 15, lifetime: TimeInterval = 15) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let handshake = Handshake(continuation)
             let timeout = DispatchWorkItem {
@@ -334,7 +387,7 @@ enum LinkWire {
                     if case .ready = state, let connection, let tls = connection.metadata(definition: NWProtocolTLS.definition)
                         as? NWProtocolTLS.Metadata,
                        sec_protocol_metadata_get_negotiated_tls_ciphersuite(tls.securityProtocolMetadata) == pskGCM {
-                        queue.asyncAfter(deadline: .now() + 15) { [weak connection] in connection?.cancel() }
+                        queue.asyncAfter(deadline: .now() + lifetime) { [weak connection] in connection?.cancel() }
                         continuation.resume()
                     } else {
                         continuation.resume(throwing: LinkFailure())

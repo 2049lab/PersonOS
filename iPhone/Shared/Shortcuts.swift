@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Widgets can open a screen. Parameters or external URLs must never submit a decision.
 enum Shortcut: String, Identifiable {
-    case timeline, record, approvals
+    case timeline, record, approvals, health
     var id: String { rawValue }
     var url: URL { URL(string: "personos://\(rawValue)")! }
 

@@ -58,11 +58,14 @@ struct POShell: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var hoverBrand = false
   @ObservedObject private var pa: PASettings
+  @ObservedObject private var studio: StudioGateway
   private var desk: PicoDesk { m.desk }
+  private var remote: Bool { studio.remoteView && (studio.browsing || studio.config.hosting) && (m.page == .timeline || m.page == .memory) }
 
   init(m: PersonModel) {
     self.m = m
     self.pa = m.replies
+    self.studio = m.localAccess.studio
   }
 
   var body: some View {
@@ -73,6 +76,18 @@ struct POShell: View {
         workspace
       }
     }.scrollIndicators(.never).task { m.agents.start(m) }
+      .onChange(of: studio.remoteView) { _, remote in
+        if remote && studio.browsing { m.timeStories.conceal() }
+        else if !remote && m.canPresent { m.reload() }
+      }
+      .sheet(isPresented: $studio.presenting) {
+        StudioSettings(studio: studio, pa: pa, sync: m.agents) {
+          if m.setupStage != nil {
+            UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
+          }
+          m.route(.timeline)
+        }
+      }
       .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
       .preferredColorScheme(.light).ignoresSafeArea(.container, edges: .top)
   }
@@ -91,14 +106,16 @@ struct POShell: View {
         if m.page == .settings {
           POSPageHeader(m.page.rawValue, actions: {}).padding(.bottom, POS.posSpace12)
         }
-        if m.page == .timeline || m.page == .memory {
+        if remote {
+          StudioReader(studio: studio, memory: m.page == .memory).id(m.page)
+        } else if m.page == .timeline || m.page == .memory {
           page
         } else {
           page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
       }
       .overlay(alignment: .bottomTrailing) {
-        WorkspaceActions(m: m)
+        if !remote { WorkspaceActions(m: m) }
       }
       .padding(.bottom, POS.posSpace16)
     }
@@ -146,6 +163,7 @@ struct POShell: View {
       if e.kind == .session { SessionOriginal(m: m, event: e).preferredColorScheme(.light) }
       else { OriginalView(m: m, e: e).preferredColorScheme(.light) }
     }
+    .sheet(isPresented: $m.showImport) { ImportCenter(m: m).preferredColorScheme(.light) }
     .sheet(item: $m.questionStory) { ref in
       QuestionStoryView(reference: ref, model: m)
     }
@@ -199,6 +217,12 @@ struct POShell: View {
           .onHover { hoverBrand = $0 }
         nav(.timeline, help: "时间线  ⌘ 1")
         nav(.memory, help: "记忆  ⌘ 2 打开洞察")
+        if studio.browsing || studio.config.hosting {
+          SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
+            if remote { studio.presenting = true }
+            else { studio.remoteView = true; m.route(.timeline) }
+          }.help(remote ? "管理个人主机" : "查看主机资料与模型")
+        }
         nav(.sources)
         nav(.access)
         nav(.audit)
@@ -219,7 +243,7 @@ struct POShell: View {
   }
 
   private func nav(_ id: SectionID, help: String? = nil) -> some View {
-    SidebarItem(title: id.rawValue, icon: id.icon, compact: compact, selected: m.page == id) {
+    SidebarItem(title: id.rawValue, icon: id.icon, compact: compact, selected: m.page == id && !remote) {
       if id == .settings { m.settingsKey = 0 }
       m.route(id)
     }.help(help ?? id.rawValue)

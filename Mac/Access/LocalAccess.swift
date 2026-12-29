@@ -38,17 +38,35 @@ import LocalAuthentication
     private var tickets = [Ticket]()
     private var prompt: LAContext?
     private var promptID: String?
+    enum ReminderStyle: String, CaseIterable {
+        case island, notification
+        static let key = "personos.agent.reminder"
+    }
+    @Published private(set) var reminderStyle: ReminderStyle
     @Published private(set) var enabled: Bool
     @Published private(set) var issue = ""
     @Published private(set) var revision = 0
     @Published private(set) var waitingCount = 0
     let phone = MacPhoneLink()
+    lazy var studio: StudioGateway = {
+        let gateway = StudioGateway(local: local)
+        gateway.available = { [weak self] in self?.sessionActive() == true }
+        gateway.resetGrants = { [weak self] in self?.cancelAll() }
+        gateway.changed = { [weak self] in self?.saved() }
+        return gateway
+    }()
     var sessionActive: () -> Bool = { false }
     var wake: () -> Void = {}
     var changed: () -> Void = {}
+    var decisionCompleted: (String, Bool) -> Void = { _, _ in }
     var saved: () -> Void = {}
     var reportFailure: (String) -> Void = { _ in }
     var first: LinkedRequest? { tickets.first?.preview }
+    // The inactive app can indicate a manual request without exposing any of its contents.
+    var attention: (id: String, expires: Date)? {
+        guard let ticket = tickets.first, ticket.autoID == nil else { return nil }
+        return (ticket.id, ticket.expires)
+    }
     var process: Int32? { tickets.first?.pid }
     var pending: [LinkedRequest] { tickets.compactMap(\.preview) }
 
@@ -60,6 +78,7 @@ import LocalAuthentication
         self.local = local
         self.preferences = preferences
         self.lifetime = lifetime
+        reminderStyle = preferences.string(forKey: ReminderStyle.key).flatMap(ReminderStyle.init(rawValue:)) ?? .island
         enabled = !preferences.bool(forKey: "personos.agent.disabled")
     }
 
@@ -84,6 +103,13 @@ import LocalAuthentication
         } catch { issue = (error as? LinkFailure)?.reason ?? error.localizedDescription }
     }
 
+    func setReminderStyle(_ style: ReminderStyle) {
+        guard style != reminderStyle else { return }
+        preferences.set(style.rawValue, forKey: ReminderStyle.key)
+        reminderStyle = style
+        changed()
+    }
+
     func setEnabled(_ value: Bool) {
         preferences.set(!value, forKey: "personos.agent.disabled")
         enabled = value
@@ -95,12 +121,15 @@ import LocalAuthentication
         for ticket in tickets { load(ticket) }
     }
 
-    func lock() {
-        phone.restrictToJournals()
+    func lock(forDevice: Bool = false) {
+        studio.lock(forDevice: forDevice)
+        phone.restrictToSync()
+        Task { await MacHealthStore.shared.lock() }
         cancelAll()
     }
 
     func stop() {
+        studio.lock(stopping: true)
         phone.suspend()
         cancelAll()
         socket.stop()
@@ -112,6 +141,11 @@ import LocalAuthentication
         }
     }
 
+    func declineLockedRequest(id: String) {
+        guard !sessionActive(), let ticket = tickets.first, ticket.id == id, ticket.preview == nil else { return }
+        finish(ticket, .denied, device: "Mac")
+    }
+
     private func cancelAll() {
         permissions.removeAll()
         prompt?.invalidate()
@@ -121,8 +155,27 @@ import LocalAuthentication
         for ticket in tickets { finish(ticket, .denied, outcome: "已取消") }
     }
 
+    func disconnect(_ plugin: LocalAgent) {
+        for ticket in tickets where ticket.query.plugin == plugin {
+            finish(ticket, .denied, outcome: "已断开")
+        }
+        for grant in permissions where grant.plugin == plugin { logRevocation(grant, device: "Mac") }
+        permissions.removeAll { $0.plugin == plugin }
+    }
+
+    // A standalone install need not enable transcript import. Explicit disconnect also
+    // stops already-running plugin processes, including after the Mac app restarts.
+    private func accepts(_ plugin: LocalAgent?) -> Bool {
+        guard enabled else { return false }
+        guard let plugin else { return true }
+        do {
+            let db = try SQL(Library.database, readOnly: true)
+            return try db.run("SELECT value FROM policy WHERE key=?", [plugin.key]).first?["value"] != "off"
+        } catch { return false }
+    }
+
     private func receive(_ id: String, _ query: AgentQuery, _ pid: Int32, _ challenge: String?) {
-        guard enabled else { socket.answer(id, AgentAnswer(status: .denied)); return }
+        guard accepts(query.plugin) else { socket.answer(id, AgentAnswer(status: .denied)); return }
         guard tickets.count < 5 else { socket.answer(id, AgentAnswer(status: .busy)); return }
         var identity: AgentIdentity?
         if let challenge {
@@ -178,6 +231,15 @@ import LocalAuthentication
 
     private func candidates(_ query: AgentQuery) async throws -> [LinkedItem] {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
+        if studio.config.upstream?.mcp == true {
+            let reply = try await studio.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
+                                                       limit: min(24, query.limit)))
+            guard let items = reply.items else { throw LinkFailure() }
+            return items.map {
+                LinkedItem(id: "studio-" + Library.hash($0.id), kind: $0.kind, title: $0.title, text: $0.text,
+                           source: "个人主机 · " + $0.source, created: $0.created)
+            }
+        }
         return try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
     }
 
@@ -227,12 +289,16 @@ import LocalAuthentication
         // A contended audit database can delay delivery across an expiry.
         if result == .approved {
             if ticket.expires <= Date() { result = .expired }
-            else if !enabled || !sessionActive() { result = .denied }
+            else if !accepts(ticket.query.plugin) || !sessionActive() { result = .denied }
             else if let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
                 result = .expired
             }
         }
         socket.answer(ticket.id, AgentAnswer(status: result, items: result == .approved ? items : []))
+        if ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
+           result == .approved || result == .denied {
+            decisionCompleted(ticket.id, result == .approved)
+        }
         changed()
         return result == status
     }
@@ -293,11 +359,12 @@ import LocalAuthentication
     func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0) async throws {
         if !allowed.isEmpty || reportEmpty {
             guard first?.id == id else { throw LinkFailure("申请已结束。") }
-            var reason = reportEmpty ? "告知申请方没有匹配的资料" : "允许本次申请读取选中的 \(allowed.count) 条资料"
+            let recipient = first?.identity ?? "自称「\(first?.client ?? "")」的本机应用"
+            var reason = reportEmpty ? "告知\(recipient)没有匹配的资料" : "仅这一次向\(recipient)发送 \(allowed.count) 条摘录"
             if duration != 0 {
-                guard [5, 15].contains(duration), !allowed.isEmpty, let identity = first?.identity,
+                guard let period = RepeatDuration(rawValue: duration), !allowed.isEmpty, let identity = first?.identity,
                       tickets.first?.query.eligibleForGrant == true else { throw LinkFailure("本次申请仅支持单次授权。") }
-                reason = "允许 \(identity) 在 \(duration) 分钟内按相同请求重复读取选中的 \(allowed.count) 条摘录"
+                reason = "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(allowed.count) 条摘录"
             }
             try await confirm(reason, id: id)
         }
@@ -354,8 +421,16 @@ import LocalAuthentication
     }
 
     private func handle(_ call: LinkCall) async throws -> LinkReply {
-        guard sessionActive() || call.action == .journal else { throw LinkFailure() }
+        guard sessionActive() || call.action.allowsLockedSync else { throw LinkFailure() }
         switch call.action {
+        case .linkComputer:
+            guard let raw = call.text, let scopes = call.allowed else { throw LinkFailure() }
+            let rights = Set(scopes.compactMap(StudioRight.init(rawValue:)))
+            guard rights.count == scopes.count, !rights.contains(.provider) else { throw LinkFailure() }
+            try await studio.approve(code: raw, rights: rights, viaPhone: true)
+        case .health:
+            return try await MacHealthStore.shared.receive(call.health, peer: phone.generation,
+                                                            progress: call.healthProgress, writeOnly: !sessionActive())
         case .journal:
             let result = try await local.pairedJournals(change: call.journal, after: call.afterVersion)
             if result.changed && sessionActive() { saved() }

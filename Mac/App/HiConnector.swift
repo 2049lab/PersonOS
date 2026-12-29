@@ -64,6 +64,7 @@ enum HiSource: String, Sendable {
         connected = true
         if let data = try? Data(contentsOf: summary), let saved = try? JSONDecoder().decode(Report.self, from: data) {
             report = saved
+            issue = saved.issue ?? ""
         }
         if source == .wechat {
             paused = !FileManager.default.fileExists(atPath: enabled.path)
@@ -259,7 +260,7 @@ enum HiSource: String, Sendable {
         }
         var payload = input
         let p = Process(), output = Pipe()
-        p.executableURL = WorkerRuntime.archive.python(for: script)
+        p.executableURL = WorkerRuntime.python(for: script)
         if source == .wechat {
             if payload == nil { payload = try vault.read() }
             guard payload != nil else { throw LocalFailure("应用凭据不可用，请断开后重新连接。") }

@@ -193,16 +193,10 @@ struct Timeline: View {
             if m.showingSearch {
                 Button("完成") { m.endSearch() }.buttonStyle(POSChoice())
             } else {
-                Menu {
-                    ForEach(LocalImportSource.allCases, id: \.self) { source in
-                        if source == .chatgpt { Divider() }
-                        Button(source.name + "…") { chooseLocalSource(source, model: m) }
-                    }
-                } label: {
+                Button { m.showImport = true } label: {
                     Label("导入", systemImage: "square.and.arrow.down")
                 }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(POSChoice()).fixedSize()
-                .accessibilityLabel("导入").help("导入文件、录音或历史会话")
+                .buttonStyle(POSChoice()).fixedSize().help("导入资料或查看导入记录")
                 POSIconButton(symbol: "square.and.pencil", label: "写记录  ⌘ N") { m.compose() }
                 POSIconButton(symbol: "magnifyingglass", label: "查找原件  ⌘ F") { m.quickFind() }
             }

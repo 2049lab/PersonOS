@@ -32,7 +32,9 @@ struct ConnectorDetail: View {
             switch item {
             case .cloud(let app): CloudDetail(app: app, cloud: m.cloud)
             case .agent(let agent): connection(agent)
-            case .wechat: WeChatDetail(link: m.wechat)
+            case .health: HealthConnectorDetail(m: m, phone: m.localAccess.phone)
+            case .folder: FolderConnectorView(connector: m.folders)
+            case .wechat: WeChatDetail(m: m, link: m.wechat)
             case .hi: HiConnectionDetail(hi: m.hi)
             case .redoc: HiConnectionDetail(hi: m.redoc)
             case .browser: browser
@@ -52,15 +54,15 @@ struct ConnectorDetail: View {
 
     private var scope: String {
         switch item {
-        case .cloud: return ""
+        case .cloud, .folder, .health: return ""
         case .wechat:
-            return "同步微信会话需要在这台 Mac 上运行 WeFlow Lite。原文仅在本机明文保存，不发送给模型。"
+            return "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。原文仅在本机明文保存，不发送给模型。"
         case .hi:
             return "会话同步到本机。提问时，模型可按需收到 Hi 显示名和记忆摘要。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
         case .redoc:
             return "按空间或文档所有者同步你能读取的普通文档。正文同步到本机，不含表格、评论和附件。在洞察中，勾选并确认的摘录可发给所选模型。"
         case .agent(let agent):
-            let plugin = agent.hasPlugin ? "连接时会尝试安装本机同步插件，可能需要在 \(agent.name) 中确认。" : ""
+            let plugin = agent.hasPlugin ? "同一个 PersonOS 插件还可申请读取资料，经 Mac 或 iPhone 批准后取回摘录。" : ""
             let preview = enabled && !sync.connected.contains(agent) && m.previewAgents.contains(agent)
                 ? "只读预览从原文件读取对话。" : ""
             return "\(preview)开启同步后，历史和新增对话会保存到本机 Kristal 库，可按正文搜索。\(plugin)"
@@ -105,22 +107,30 @@ struct ConnectorDetail: View {
                 let paused = !enabled || sync.paused
                 let notice = paused ? "同步已暂停" : state.issue
                 ConnectorSyncRows(
-                    frequency: SyncCadence.standard.agentLabel(plugin: sync.plugins[agent] == "插件已安装"),
+                    frequency: SyncCadence.standard.agentLabel(plugin: sync.plugins[agent]?.hasHook == true, minutes: sync.minutes),
                     lastSuccess: sync.lastSuccess(agent), notice: notice, running: active && !paused,
                     queued: sync.again.contains(agent), disabled: paused || busy
                 ) { sync.enqueue(agent) }
+                AgentIntervalRow(sync: sync)
             } else {
                 POSFormRow(title: enabled ? sync.detail(agent) : "本机 AI 会话访问已暂停", icon: "clock") {}
             }
             if let pluginState = sync.plugins[agent] {
-                POSFormRow(title: pluginState, icon: "puzzlepiece.extension") {
-                    if pluginState == "仅目录同步" && linked {
-                        Button("重试安装") { sync.configure(agent, install: true) }
+                POSFormRow(title: pluginState.label, icon: "puzzlepiece.extension") {
+                    if linked, let action = pluginState.installLabel {
+                        Button(action) { sync.configure(agent, action: pluginState.checkOnly ? .status : .install) }
                             .buttonStyle(POSChoice()).disabled(!enabled || busy)
-                    } else if pluginState == "插件未卸载" && !linked {
-                        Button("重试卸载") { sync.configure(agent, install: false) }
+                    } else if pluginState == .removalFailed && !linked {
+                        Button("重试卸载") { sync.configure(agent, action: .remove) }
                             .buttonStyle(POSChoice()).disabled(busy)
                     }
+                }
+                if pluginState == .conflict || pluginState == .foreign {
+                    Text("请先在 \(agent.name) 核对已有的 PersonOS 插件或 MCP，保留一个入口。目录同步不受影响。")
+                        .font(.posMeta).foregroundStyle(Color.hint).padding(.bottom, POS.posSpace12)
+                } else if pluginState == .current {
+                    Text("在 \(agent.name) 中确认插件并重新打开会话后生效。")
+                        .font(.posMeta).foregroundStyle(Color.hint).padding(.bottom, POS.posSpace12)
                 }
             }
         }

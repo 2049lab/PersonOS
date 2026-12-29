@@ -7,64 +7,62 @@ enum AgentSetupStage {
 }
 
 enum AgentPlugin {
-  static let id = "personos-sync@personos-local"
   static let wake = "com.personos.local.agent-turn"
-  static func cached(_ agent: LocalAgent, home: URL) -> Bool {
-    let hooks = home.appendingPathComponent(
-      ".\(agent.id)/plugins/cache/personos-local/personos-sync/1.0.0/hooks/hooks.json")
-    guard let root = Bundle.main.resourceURL, let file = try? Data(contentsOf: hooks) else {
-      return false
+  enum Action: String { case status, install, remove }
+  enum State: String {
+    case current, legacy, missing, disabled, conflict, foreign, failed
+    case checking, installing, removing, retained, removalFailed
+
+    var label: String {
+      switch self {
+      case .current: "插件已安装"
+      case .legacy: "仅同步插件"
+      case .missing: "仅目录同步"
+      case .disabled: "插件已停用"
+      case .conflict: "已有其他入口"
+      case .foreign: "插件来源或版本不同"
+      case .failed: "未能确认插件状态"
+      case .checking: "正在检查插件"
+      case .installing: "正在安装插件"
+      case .removing: "正在卸载插件"
+      case .retained: "已保留原插件"
+      case .removalFailed: "插件未卸载"
+      }
     }
-    return file
-      == (try? Data(
-        contentsOf: root.appendingPathComponent(
-          "AgentPlugins/plugins/personos-sync/hooks/hooks.json")))
+    var installLabel: String? {
+      switch self {
+      case .legacy: "升级插件"
+      case .missing, .failed: "重试安装"
+      case .conflict, .foreign, .disabled: "重新检查"
+      default: nil
+      }
+    }
+    var checkOnly: Bool { self == .conflict || self == .foreign || self == .disabled }
+    var hasHook: Bool { self == .current || self == .legacy }
   }
 
-  // The host owns its plugin registry and trust prompts. Never edit the host's configuration.
-  static func change(_ agent: LocalAgent, install: Bool, home: URL) -> Bool {
+  // Both the settings command and one-click setup use the same host-owned registry.
+  static func run(_ agent: LocalAgent, _ action: Action, home: URL) -> State {
     guard agent.hasPlugin, ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil,
-      let root = Bundle.main.resourceURL?.appendingPathComponent("AgentPlugins"),
-      let cli = [home.path + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        .map({ $0 + "/" + agent.id }).first(where: FileManager.default.isExecutableFile(atPath:))
-    else { return false }
-    func run(_ args: [String]) -> Data? {
-      let process = Process()
-      process.executableURL = URL(fileURLWithPath: cli)
-      process.arguments = ["plugin"] + args
-      process.currentDirectoryURL = Library.support
-      var env = ProcessInfo.processInfo.environment
-      env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + home.path + "/.local/bin"
-      env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-      env["DISABLE_TELEMETRY"] = "1"
-      process.environment = env
-      let out = Pipe()
-      process.standardOutput = out
-      process.standardInput = FileHandle.nullDevice
-      process.standardError = FileHandle.nullDevice
-      do { try process.run() } catch { return nil }
-      let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-      DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timeout)
-      defer { timeout.cancel() }
-      let data = out.fileHandleForReading.readDataToEndOfFile()
-      process.waitUntilExit()
-      return process.terminationStatus == 0 ? data : nil
-    }
-    if !install {
-      guard run([agent == .codex ? "remove" : "uninstall", id]) != nil else { return false }
-      return run(["marketplace", "remove", "personos-local"]) != nil
-    }
-    guard run(["marketplace", "add", root.path]) != nil,
-      let data = run(["marketplace", "list", "--json"]),
-      let parsed = try? JSONSerialization.jsonObject(with: data)
-    else { return false }
-    typealias Record = [String: Any]
-    let list = (parsed as? Record)?["marketplaces"] as? [Record] ?? parsed as? [Record] ?? []
-    guard let market = list.first(where: { $0["name"] as? String == "personos-local" }),
-      let path = market[agent == .codex ? "root" : "path"] as? String,
-      URL(fileURLWithPath: path).standardizedFileURL.path == root.standardizedFileURL.path
-    else { return false }
-    return run([agent == .codex ? "add" : "install", id]) != nil && cached(agent, home: home)
+          let script = Bundle.main.resourceURL?.appendingPathComponent("AgentPlugins/plugin.py")
+    else { return .missing }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    process.arguments = ["-IB", script.path, agent.id, action.rawValue]
+    process.currentDirectoryURL = Library.support
+    process.environment = [
+      "HOME": home.path, "LANG": "en_US.UTF-8",
+      "PATH": home.path + "/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    ]
+    let out = Pipe()
+    process.standardOutput = out
+    process.standardInput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    do { try process.run() } catch { return .failed }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let result = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return State(rawValue: result) ?? .failed
   }
 }
 
@@ -78,10 +76,23 @@ struct AgentProgress {
 
 @MainActor
 final class AgentSync: ObservableObject {
+  static let intervals = [5, 15, 30, 60, 120]
+  @Published private(set) var minutes: Int = {
+    let saved = UserDefaults.standard.integer(forKey: "agentScanMinutes")
+    return AgentSync.intervals.contains(saved) ? saved : SyncCadence.standard.agent / 60
+  }()
+
+  func setInterval(_ value: Int) {
+    guard Self.intervals.contains(value), value != minutes else { return }
+    minutes = value
+    UserDefaults.standard.set(value, forKey: "agentScanMinutes")
+    if model != nil { scheduleScan() }
+  }
+
   @Published var discoveries = [LocalAgent: LocalAgent.Discovery]()
   @Published var connected = Set<LocalAgent>()
   @Published var progress = [LocalAgent: AgentProgress]()
-  @Published var plugins = [LocalAgent: String]()
+  @Published var plugins = [LocalAgent: AgentPlugin.State]()
   @Published var paused = false
   @Published var issue = ""
   @Published var scanning = false
@@ -114,11 +125,16 @@ final class AgentSync: ObservableObject {
         let sync = Unmanaged<AgentSync>.fromOpaque(observer).takeUnretainedValue()
         Task { @MainActor in sync.refresh(pluginsOnly: true) }
       }, AgentPlugin.wake as CFString, nil, .deliverImmediately)
-    timer = Task { [weak self] in
-      await self?.resume()
+    Task { [weak self] in await self?.resume() }
+    scheduleScan()
+  }
+
+  private func scheduleScan() {
+    timer?.cancel()
+    timer = Task { [weak self, minutes] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(SyncCadence.standard.agent))
-        if !Task.isCancelled { self?.refresh() }
+        do { try await Task.sleep(for: .seconds(minutes * 60)) } catch { return }
+        self?.refresh()
       }
     }
   }
@@ -132,7 +148,7 @@ final class AgentSync: ObservableObject {
         return
       }
       for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
-        plugins[agent] = AgentPlugin.cached(agent, home: home) ? "插件已安装" : "仅目录同步"
+        configure(agent, action: .status)
       }
       refresh()
     } catch { issue = error.localizedDescription }
@@ -180,7 +196,7 @@ final class AgentSync: ObservableObject {
       discoveries[agent] = result
     }
   }
-  func connect(_ agents: Set<LocalAgent>) async {
+  func connect(_ agents: Set<LocalAgent>, installPlugins: Bool = true) async {
     guard let store = model?.local, !paused else { return }
     issue = ""
     for agent in agents where !connected.contains(agent) {
@@ -188,7 +204,7 @@ final class AgentSync: ObservableObject {
         try await store.checkImport("agents")
         try await store.access(agent.key, enable: true)
         connected.insert(agent)
-        if agent.hasPlugin { configure(agent, install: true) }
+        if installPlugins && agent.hasPlugin { configure(agent, action: .install) }
         enqueue(agent)
       } catch { issue = error.localizedDescription }
     }
@@ -203,28 +219,34 @@ final class AgentSync: ObservableObject {
       again.remove(agent)
       work[agent]?.cancel()
       progress[agent] = nil
-      if agent.hasPlugin && AgentPlugin.cached(agent, home: home) {
-        configure(agent, install: false)
+      if agent.hasPlugin {
+        model?.localAccess.disconnect(agent)
+        configure(agent, action: .remove)
       } else {
         plugins[agent] = nil
       }
       model?.reload()
     } catch { issue = error.localizedDescription }
   }
-  func configure(_ agent: LocalAgent, install: Bool) {
-    guard configuring.insert(agent).inserted else { return }
-    plugins[agent] = install ? "正在安装插件" : "正在卸载插件"
+  func configure(_ agent: LocalAgent, action: AgentPlugin.Action) {
+    guard agent.hasPlugin, configuring.insert(agent).inserted else { return }
+    plugins[agent] = action == .status ? .checking : action == .install ? .installing : .removing
     Task {
-      let ok = await Task.detached(priority: .utility) { [home] in
-        AgentPlugin.change(agent, install: install, home: home)
+      let state = await Task.detached(priority: .utility) { [home] in
+        AgentPlugin.run(agent, action, home: home)
       }.value
       configuring.remove(agent)
-      if install {
-        plugins[agent] = ok ? "插件已安装" : "仅目录同步"
+      if action == .remove {
+        plugins[agent] = state == .missing ? nil : state.checkOnly ? .retained : .removalFailed
       } else {
-        plugins[agent] = ok ? nil : "插件未卸载"
+        plugins[agent] = state
       }
     }
+  }
+
+  func reroute() {
+    for job in work.values { job.cancel() }
+    for agent in connected { enqueue(agent) }
   }
 
   func refresh(pluginsOnly: Bool = false) {
@@ -237,13 +259,21 @@ final class AgentSync: ObservableObject {
       again.insert(agent)
       return
     }
+    let studio = model?.localAccess.studio
+    let remote = studio?.config.upstream?.sources.contains(agent) == true
+    let queue = remote ? studio?.client.box : nil
+    if remote && queue == nil { return }
     progress[agent] = AgentProgress(scanning: true)
     work[agent] = Task.detached(priority: .utility) { [weak self, home] in
       let found = agent.discover(home: home)
       var state = AgentProgress()
       if found.unreadable || !found.present { state.issue = "请检查来源目录与读取权限" }
       do {
-        let files = try await store.pendingFiles(found.files, for: agent)
+        let candidates: [AgentFile]
+        if let queue {
+          candidates = try await queue.pending(found.files, agent: agent)
+        } else { candidates = found.files }
+        let files = try await store.pendingFiles(candidates, for: agent, remote: queue != nil)
         state.pending = files.count
         await self?.report(agent, state, done: false)
         var lastUpdate = Date()
@@ -252,7 +282,14 @@ final class AgentSync: ObservableObject {
           do {
             let captures = try file.captures(from: agent)
             try Task.checkCancellation()
-            state.saved += try await store.commitAgentFile(file, captures: captures, for: agent)
+            if let queue {
+              let permitted = try await store.allowedForSync(agent, entries: captures)
+              try Task.checkCancellation()
+              try await queue.stage(permitted, file: file, agent: agent)
+              state.saved += permitted.count
+            } else {
+              state.saved += try await store.commitAgentFile(file, captures: captures, for: agent)
+            }
           } catch is CancellationError { break } catch {
             state.failed += 1
             state.issue = (error as? LocalFailure)?.message ?? "记录暂时无法读取"
@@ -276,7 +313,9 @@ final class AgentSync: ObservableObject {
       }
       progress[agent] = state
       if state.saved > 0 && (done || Date().timeIntervalSince(lastRefresh) > 4) {
-        model?.reload()
+        if let studio = model?.localAccess.studio, studio.config.upstream?.sources.contains(agent) == true {
+          studio.client.flush()
+        } else { model?.reload() }
         lastRefresh = Date()
       }
     }

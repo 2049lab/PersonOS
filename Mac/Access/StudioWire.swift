@@ -1,0 +1,142 @@
+import CryptoKit
+import Foundation
+import Network
+
+enum StudioRight: String, Codable, CaseIterable, Sendable {
+    case browse, collect, provider
+    var title: String {
+        switch self {
+        case .browse: "浏览资料与提问"
+        case .collect: "同步 AI 会话"
+        case .provider: "向主机提供模型"
+        }
+    }
+}
+
+struct StudioPeer: Codable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let port: UInt16
+    let key: Data
+    let rights: Set<StudioRight>
+    var address = ""
+    var sources = Set<LocalAgent>()
+    var offer: String?
+    var mcp = false
+    // The receiver grants uploads separately from session collection. Only the
+    // sender keeps approved root identities, in its local configuration vault.
+    var acceptsFiles: Bool?
+    var folderApprovals: [String: String]?
+    var newSessionsOnly: Set<LocalAgent>?
+    var acceptsConnections: Bool?
+    var connectionApprovals: [String: String]?
+
+    func call(_ request: StudioCall) async throws -> StudioReply {
+        try await StudioWire.call(request, address: address, port: port, key: key)
+    }
+}
+
+struct StudioModel: Codable, Identifiable, Equatable, Sendable {
+    let device: UUID
+    let computer: String
+    let route: String
+    let name: String
+    var id: String { device.uuidString + "/" + route }
+}
+
+struct StudioPrompt: Codable, Identifiable, Sendable {
+    var id = UUID()
+    let route: String
+    let question: String
+    let excerpts: [String]
+}
+
+enum StudioCall: Codable, Sendable {
+    case join(UUID)
+    case status
+    case page(scope: String, term: String, offset: Int, limit: Int)
+    case upload(StudioTranscript)
+    case folder(StudioFolderPacket)
+    case connection(StudioConnectionPacket)
+    case ask(model: String, question: String, scope: String, term: String, offset: Int, references: [String])
+    case offer(route: String, name: String)
+    case answer(id: UUID, route: String, text: String?)
+    case leave
+
+    var timeout: TimeInterval {
+        switch self {
+        case .ask: 100
+        case .upload, .folder, .connection: 45
+        case .offer: 30
+        default: 18
+        }
+    }
+}
+
+struct StudioReply: Codable, Sendable {
+    var wire = 1
+    var joined: StudioPeer?
+    var name: String?
+    var models: [StudioModel]?
+    var items: [LinkedItem]?
+    var receipt: StudioReceipt?
+    var acceptsFiles: Bool?
+    var acceptsConnections: Bool?
+    var fileReceipt: StudioFolderReceipt?
+    var prompt: StudioPrompt?
+    var answer: String?
+    var error: String?
+}
+
+enum StudioWire {
+    static func secret() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
+
+    static func accepts(_ address: String) -> Bool {
+        guard address.utf8.count <= 253 else { return false }
+        if address.lowercased().hasSuffix(".ts.net") {
+            let labels = address.split(separator: ".", omittingEmptySubsequences: false)
+            return labels.count >= 4 && labels.allSatisfy { label in
+                label.wholeMatch(of: #/[A-Za-z0-9][A-Za-z0-9-]{0,62}/#) != nil && !label.hasSuffix("-")
+            }
+        }
+        return address == "127.0.0.1" || LinkedMac.acceptsPrivateHost(address)
+            || address.wholeMatch(of: #/[A-Za-z0-9][A-Za-z0-9-]{0,62}\.local/#) != nil
+    }
+
+    static func call(_ request: StudioCall, address: String, port: UInt16, key: Data) async throws -> StudioReply {
+        guard accepts(address), key.count == 32, port > 1023, let port = NWEndpoint.Port(rawValue: port)
+        else { throw LinkFailure("请使用主机的局域网名称或专网 IPv4 地址。") }
+        let parameters = LinkWire.parameters(key)
+        // Direct private-network RPC. A system HTTP proxy cannot negotiate the device PSK.
+        parameters.preferNoProxies = true
+        let connection = NWConnection(host: .init(address), port: port, using: parameters)
+        let reply: StudioReply
+        do {
+            reply = try await withTaskCancellationHandler {
+                defer { connection.cancel() }
+                try Task.checkCancellation()
+                try await LinkWire.start(connection, timeout: 4, lifetime: request.timeout)
+                try await LinkWire.send(request, over: connection)
+                return try await LinkWire.receive(over: connection, limit: LinkWire.maxReply)
+            } onCancel: { connection.cancel() }
+        } catch {
+            try Task.checkCancellation()
+            throw LinkFailure("未连上主机，请检查地址、网络和主机上的授权。")
+        }
+        guard reply.wire == 1 else { throw LinkFailure("请更新两端的 PersonOS。") }
+        if let error = reply.error { throw LinkFailure(error) }
+        return reply
+    }
+}
+
+extension LinkListener {
+    @MainActor func startStudio(_ body: @escaping @MainActor (StudioCall) async throws -> StudioReply) async throws -> UInt16 {
+        let endpoint = try await serve(host: "127.0.0.1", name: "PersonOS", limit: LinkWire.maxReply,
+                                       lifetime: 105) { (request: StudioCall) -> StudioReply in
+            do { return try await body(request) }
+            catch let error as LinkFailure { return StudioReply(error: error.reason) }
+            catch { return StudioReply(error: "主机未能完成本次操作，请在主机查看同步状态。") }
+        }
+        return endpoint.port
+    }
+}

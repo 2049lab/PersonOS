@@ -35,6 +35,7 @@ struct ControlCenterView: View {
                 try await m.local.access(key, enable: value)
                 permissions[key] = value
                 if key == "chat" && !value { pa.setExcerpts(false) }
+                if key == "files" { m.folders.resume() }
                 if key == "agents" { m.refreshSessions(); await m.agents.resume() }
                 m.reload()
             } catch { m.error = error.localizedDescription }
@@ -45,7 +46,7 @@ struct ControlCenterView: View {
             if m.page == .access || m.page == .audit {
                 accessAndAudit
             } else if m.page == .sources {
-                ConnectorGallery(m: m, sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc, permissions: $permissions, allow: allow)
+                ConnectorGallery(m: m, folders: m.folders, sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc, permissions: $permissions, allow: allow)
             } else {
                 POSSplitView {
                     side
@@ -163,6 +164,7 @@ struct ControlCenterView: View {
                     Toggle("登录时启动", isOn: Binding(get: { login }, set: setLogin))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
+                ApprovalStyleRow(access: m.localAccess)
             }
             POSFormGroup {
                 POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
@@ -209,24 +211,19 @@ struct ControlCenterView: View {
                 accessLinks
             }
         case 3:
+            if let lock = m.appLock {
+                MacLockSettings(timeout: lock.timeout)
+            }
             POSFormGroup {
                 POSFormRow(title: "应用锁", icon: "lock") {
                     Button("立即锁定") { m.lockNow?() }.buttonStyle(POSChoice())
                 }
                 POSFormRow(title: "触控 ID", icon: "touchid") {
-                    Text("每次解锁时验证").foregroundStyle(Color.hint)
+                    Text("首次打开及手动锁定后验证").foregroundStyle(Color.hint)
                 }
                 POSFormRow(title: "文件保险箱 (FileVault)", icon: "internaldrive") {
                     Label("本次解锁时已开启", systemImage: "checkmark.circle")
                         .foregroundStyle(POS.posTextSuccess)
-                }
-            }
-            POSFormGroup {
-                if let lock = m.appLock {
-                    MacIdleLockRow(timeout: lock.timeout)
-                }
-                POSFormRow(title: "锁屏或休眠时锁定", icon: "moon") {
-                    Text("始终").foregroundStyle(Color.hint)
                 }
             }
             POSFormGroup {
@@ -291,15 +288,124 @@ struct ControlCenterView: View {
     }
 }
 
-private struct MacIdleLockRow: View {
+struct MacLockSettings: View {
     @ObservedObject var timeout: AutoLock
+    @State private var editing = false
 
     var body: some View {
-        POSFormRow(title: "Mac 闲置后锁定", icon: "timer") {
-            let choices = LockInterval.allCases
-            POSValueMenu(label: "Mac 闲置后锁定", choices: choices.map(\.title), current: timeout.interval.title) {
-                timeout.set(choices[$0])
+        POSFormGroup {
+            POSFormRow(title: "本机解锁预设", icon: "lock.open") {
+                Text(timeout.policy.preset).foregroundStyle(Color.hint)
+                Button("选择预设") { editing = true }.buttonStyle(POSChoice())
             }
-        }.help("按整台 Mac 的键盘、鼠标和触控板活动计时。切换应用时保持当前页面可见。")
+            POSFormRow(title: "随 Mac 解锁", icon: "laptopcomputer") {
+                let choices = DeviceUnlock.allCases
+                POSValueMenu(label: "随 Mac 解锁", choices: choices.map(\.title), current: timeout.policy.device.title) {
+                    update(.init(device: choices[$0], idle: timeout.interval))
+                }
+            }.help("8 小时从上次使用触控 ID 解锁 PersonOS 时开始计算。")
+            POSFormRow(title: "Mac 闲置后锁定", icon: "timer") {
+                let choices = LockInterval.allCases
+                POSValueMenu(label: "Mac 闲置后锁定", choices: choices.map(\.title), current: timeout.interval.title) {
+                    update(.init(device: timeout.policy.device, idle: choices[$0]))
+                }
+            }
+            POSFormRow(title: "锁屏或休眠时锁定", icon: "moon") {
+                Text("始终").foregroundStyle(Color.hint)
+            }
+        }.sheet(isPresented: $editing) {
+            LockPolicyEditor(current: timeout.policy) { choice in
+                editing = false
+                update(choice)
+            }
+        }
+    }
+
+    private func update(_ policy: MacLockPolicy) {
+        guard timeout.check() else { return }
+        timeout.apply(policy)
+    }
+}
+
+struct LockPolicyEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let current: MacLockPolicy
+    let apply: (MacLockPolicy) -> Void
+    @State private var choice: MacLockPolicy
+
+    init(current: MacLockPolicy, selection: MacLockPolicy? = nil, apply: @escaping (MacLockPolicy) -> Void) {
+        self.current = current
+        self.apply = apply
+        _choice = State(initialValue: selection ?? current)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("本机解锁预设").font(.system(size: 20, weight: .semibold))
+            HStack(spacing: 10) {
+                ForEach(MacLockPolicy.presets, id: \.self) { policy in
+                    let selected = choice == policy
+                    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    Button { choice = policy } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(policy.preset).font(.system(size: 15, weight: .semibold))
+                                Spacer()
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 16)).foregroundStyle(selected ? Color.iris : Color.muted)
+                            }
+                            Text(summary(policy.device)).foregroundStyle(Color.hint)
+                            Text("闲置 \(policy.idle.title) 后锁定").foregroundStyle(Color.hint)
+                        }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(selected ? Color.iris.opacity(0.08) : Color.white, in: shape)
+                            .overlay(shape.strokeBorder(selected ? Color.iris : POS.posLineLight))
+                            .contentShape(shape)
+                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            VStack(spacing: 10) {
+                HStack {
+                    Text("随 Mac 解锁")
+                    Spacer()
+                    previous(current.device.title, choice.device.title)
+                    let modes = DeviceUnlock.allCases
+                    POSValueMenu(label: "随 Mac 解锁", choices: modes.map(\.title), current: choice.device.title) {
+                        choice.device = modes[$0]
+                    }
+                }
+                Rule()
+                HStack {
+                    Text("Mac 闲置后锁定")
+                    Spacer()
+                    previous(current.idle.title, choice.idle.title)
+                    let times = LockInterval.allCases
+                    POSValueMenu(label: "Mac 闲置后锁定", choices: times.map(\.title), current: choice.idle.title) {
+                        choice.idle = times[$0]
+                    }
+                }
+            }
+            HStack {
+                if choice.preset == "自定义" { Text("自定义").foregroundStyle(Color.hint) }
+                Spacer()
+                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button("应用更改") { apply(choice) }.buttonStyle(POSChoice(primary: true))
+                    .disabled(choice == current)
+            }
+        }.font(.posControl).foregroundStyle(Color.ink).padding(26).frame(width: 576).background(.white)
+    }
+
+    private func summary(_ device: DeviceUnlock) -> String {
+        switch device {
+        case .always: "始终随 Mac 解锁"
+        case .eightHours: "8 小时内随 Mac 解锁"
+        case .off: "每次用触控 ID 解锁"
+        }
+    }
+
+    @ViewBuilder private func previous(_ from: String, _ to: String) -> some View {
+        if from != to {
+            Text(from).foregroundStyle(Color.hint)
+            Image(systemName: "arrow.right").foregroundStyle(Color.hint)
+        }
     }
 }

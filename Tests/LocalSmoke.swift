@@ -240,8 +240,16 @@ enum LocalSmoke {
         print("PASS  journal, search, restart, browser isolation, chat revocation and audit")
     }
 
+    private static func runImport(_ choice: ImportChoice, _ url: URL, into store: LocalStore) async throws -> Int {
+        let batch = try await ImportPlan.prepare(choice, [url], store: store)
+        if batch.total == 0 { return 0 }
+        let result = try await batch.commit(store: store)
+        try check(result.failed == 0, "Import failed: " + result.issue)
+        return result.added + result.updated
+    }
+
     private static func chatGPTExport(_ store: LocalStore) async throws {
-        let folder = Library.support.appendingPathComponent("export")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("export")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let path = folder.appendingPathComponent("conversations.json")
         let record = """
@@ -253,8 +261,7 @@ enum LocalSmoke {
             }}]
             """
         try record.write(to: path, atomically: true, encoding: .utf8)
-        let source = LocalImportSource.chatgpt
-        _ = try await source.load([folder], into: store)
+        _ = try await runImport(.chatgpt, folder, into: store)
         let initial = try await store.search("紫薯面包")
         guard initial.count == 1, let clip = initial.first?.capture else { throw LocalFailure("Missing exported conversation") }
         try check(clip.text == "我\n紫薯面包\n\nChatGPT\n烤好了" && clip.occurred == 1700000000 &&
@@ -265,11 +272,11 @@ enum LocalSmoke {
                   dialogue.last?.text == "烤好了", "Imported conversation lost its speakers or timestamps")
         try check(try KristalArchive().currentRevision() == revision, "Reading a conversation changed the archive")
         _ = try await store.annotate(clip.id, title: "Food", note: "Bread")
-        _ = try await source.load([folder], into: store)
+        _ = try await runImport(.chatgpt, folder, into: store)
         let again = try await store.search("紫薯面包")
         try check(again.count == 1 && again.first?.capture?.note == "Bread" && again.first?.title == "Food", "Lost local edits")
         try await store.access("agents", enable: false)
-        let paused = try? await source.load([folder], into: store)
+        let paused = try? await runImport(.chatgpt, folder, into: store)
         try await store.access("agents", enable: true)
         try check(paused == nil, "Paused ChatGPT import")
         print("PASS  ChatGPT export, role attribution, source time, filtering, pause and reimport")
@@ -328,7 +335,7 @@ enum LocalSmoke {
     }
 
     private static func sessions(_ store: LocalStore) async throws {
-        let file = Library.support.appendingPathComponent("synthetic.jsonl")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("synthetic.jsonl")
         let text = """
             {"type":"session_meta","timestamp":"2020-02-02T05:30:00Z","payload":{"id":"fixture"}}
             {"type":"response_item","timestamp":"2020-02-02T05:30:02Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"茶叶笔记"}]}}
@@ -337,24 +344,24 @@ enum LocalSmoke {
             {"type":"event_msg","payload":{"type":"user_message","message":"API_KEY=hidden-fixture"}}
             """
         try text.write(to: file, atomically: true, encoding: .utf8)
-        _ = try await LocalImportSource.codex.load([file], into: store)
+        _ = try await runImport(.log(.codex), file, into: store)
         let updated = text + "\n" + #"{"type":"event_msg","timestamp":"2020-02-02T05:30:05Z","payload":{"type":"agent_message","message":"试试乌龙茶"}}"#
         try updated.write(to: file, atomically: true, encoding: .utf8)
-        _ = try await LocalImportSource.codex.load([file], into: store)
+        _ = try await runImport(.log(.codex), file, into: store)
         let matches = try await store.search("茶叶笔记")
         try check(matches.count == 1 && matches[0].day == "2020-02-02", "Duplicate or misdated session")
         try check(try await store.events(month: matches[0].date).contains { $0.id == matches[0].id }, "Original month query")
         try check(matches[0].clock == "13:30", "Session did not use source timezone")
         try check(matches[0].capture?.text == "我\n茶叶笔记\n\nCodex\n试试乌龙茶", "Mirror or tool data leaked")
         _ = try await store.annotate(matches[0].id, title: "Drinks", note: "Taste")
-        _ = try await LocalImportSource.codex.load([file], into: store)
+        _ = try await runImport(.log(.codex), file, into: store)
         let renamed = try await store.one(matches[0].id)
         try check(renamed?.title == "Drinks" && renamed?.capture?.note == "Taste", "Sync erased a local edit")
-        let wrapperFile = Library.support.appendingPathComponent("wrapper.jsonl")
+        let wrapperFile = FileManager.default.temporaryDirectory.appendingPathComponent("wrapper.jsonl")
         let wrapped =
             ##"{"type":"event_msg","payload":{"type":"user_message","message":"# Files mentioned by the user:\n\n## example.png: /tmp/example.png\n\n## My request:\n日落的照片"}} "##
         try wrapped.write(to: wrapperFile, atomically: true, encoding: .utf8)
-        _ = try await LocalImportSource.codex.load([wrapperFile], into: store)
+        _ = try await runImport(.log(.codex), wrapperFile, into: store)
         let match = try await store.search("日落的照片").first
         try check(
             match?.title == "日落的照片" && match?.capture?.text.contains("example.png") == true,
@@ -363,27 +370,27 @@ enum LocalSmoke {
         let wrappedLines = try await store.dialogue(match.id)
         try check(wrappedLines.first?.text == "日落的照片\n[文件：example.png]",
                   "Conversation showed the Codex file wrapper")
-        let claude = Library.support.appendingPathComponent("claude.jsonl")
+        let claude = FileManager.default.temporaryDirectory.appendingPathComponent("claude.jsonl")
         let messages = """
             {"type":"user","sessionId":"fixture","message":{"role":"user","content":"午后茶点"}}
             {"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden-fixture"},{"type":"text","text":"杏仁酥"}]}}
             {"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"hidden-fixture"}]}}
             """
         try messages.write(to: claude, atomically: true, encoding: .utf8)
-        _ = try await LocalImportSource.claude.load([claude], into: store)
+        _ = try await runImport(.log(.claude), claude, into: store)
         let answer = try await store.search("杏仁酥")
         try check(answer.count == 1 && answer[0].id != matches[0].id, "Providers shared a session ID")
         try check(!answer[0].dated, "File modification or import time became session time")
         let origin = #"{"type":"session_meta","timestamp":"2024-07-01T08:00:00Z","payload":{"id":"fixture","timestamp":"2020-02-01T15:01:00Z"}}"#
         let corrected = origin + "\n" + updated.split(separator: "\n").dropFirst().joined(separator: "\n")
         try corrected.write(to: file, atomically: true, encoding: .utf8)
-        _ = try await LocalImportSource.codex.load([file], into: store)
+        _ = try await runImport(.log(.codex), file, into: store)
         let revised = try await store.one(matches[0].id)
         try check(revised?.day == "2020-02-01" && revised?.clock == "23:01" && revised?.title == "Drinks",
                   "Correction of session start lost local edits or reused file time")
         try check(try await store.search("hidden-fixture").isEmpty, "Internal data was indexed")
         try await store.access("agents", enable: false)
-        let paused = try? await LocalImportSource.codex.load([file], into: store)
+        let paused = try? await runImport(.log(.codex), file, into: store)
         try check(paused == nil, "Agent pause did not block import")
         print("PASS  session identity, deduplication, source pause and text-only import")
     }
@@ -695,7 +702,7 @@ enum LocalSmoke {
         }
         let server = Process(), pipe = Pipe()
         server.executableURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python")
+            .appendingPathComponent("Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python")
         server.arguments = ["-IB", "Tests/test_wechat_sync.py", "serve"]
         server.standardOutput = pipe
         try server.run()
@@ -779,7 +786,7 @@ enum LocalSmoke {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
         let cadence = SyncCadence.standard
         try check(cadence.label(.hi) == "每 5 分钟 · 星标每 1 分钟" &&
-                  cadence.label(.redoc) == "每 15 分钟" && cadence.agent == 90, "Sync labels")
+                  cadence.label(.redoc) == "每 15 分钟" && cadence.agent == 300 && cadence.agentLabel(minutes: 30) == "每 30 分钟", "Sync labels")
         try check(cadence.delay(for: .hi, report: .init(nextCheck: 1060), now: 1010) == 50 &&
                   cadence.delay(for: .redoc, report: .init(busy: true), now: 1100) == 30,
                   "Worker runtime must count towards the interval")
@@ -936,21 +943,26 @@ enum LocalSmoke {
             try check(decoded.category == original && decoded.category.tab == (original == .profile ? .profile : .cognition), "Lost old memory group")
             if original != .idea { try check(decoded.followUp == nil, "Reason became a task") }
         }
+        model.deepLink(URL(string: "personos://health")!)
+        try check(model.page == .sources && model.requestedConnector == .health, "Health must open its connector")
         let catalog = Connector.all
         try check(Set(catalog).count == catalog.count, "Repeated connector")
-        let connections = LocalAgent.allCases.map(Connector.agent) + [.hi, .wechat, .redoc, .browser] + CloudApp.catalog.map(Connector.cloud)
+        let connections = LocalAgent.allCases.map(Connector.agent) + [.hi, .wechat, .redoc, .browser, .folder, .health] + CloudApp.catalog.map(Connector.cloud)
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
-        try check(Set(LocalImportSource.allCases) == [.codex, .claude, .chatgpt, .files, .audio],
-                  "Unexpected manual import")
+        let imports = ImportChoice.general + ImportChoice.conversations + ImportChoice.documents
+        try check(imports.count == Set(imports).count && ImportFormat.allCases.allSatisfy { imports.contains(.format($0)) },
+                  "Duplicated or missing import choices")
         try check(SectionID(storedTitle: "智能硬件") == .sources && SectionID(rawValue: "智能硬件") == nil,
                   "Hardware must live inside connectors")
         try check(Connector.Filter.choices.map(\.title) == ["全部", "Agent", "应用", "智能硬件"],
                   "Connections are states, not categories")
         let apps = Connector.Filter.apps
         let groups = AppCategory.allCases.map { apps.items(matching: "", category: $0) }
-        try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == CloudApp.catalog.count + 4 &&
+        try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == CloudApp.catalog.count + 6 &&
                   Set(groups.flatMap { $0 }) == Set(apps.items(matching: "")), "Missing or repeated applications")
+        try check(apps.items(matching: "Apple 健康", category: .lifestyle) == [.health] &&
+                  apps.items(matching: "HealthKit") == [.health] && Connector.health.channel == nil, "Apple Health connector")
         try check(apps.items(matching: "微信", category: .communication) == [.wechat] &&
                   apps.items(matching: "WeFlow 群聊") == [.wechat] && Connector.wechat.name == "WeFlow" &&
                   apps.items(matching: "TraceMemo").isEmpty, "Missing WeChat")
@@ -972,7 +984,7 @@ enum LocalSmoke {
         try check(Connector.Filter.agents.items(matching: "chrome").isEmpty, "Category leaked")
         let paused = ["agents": false, "browser": true, "files": false, "media": true]
         try check(!Connector.agent(.claude).enabled(paused) && Connector.browser.enabled(paused) &&
-                  LocalImportSource.allCases.allSatisfy { paused[$0.channel] == false }, "Shared permissions")
+                  imports.compactMap(\.channel).allSatisfy { paused[$0] == false }, "Shared permissions")
         print("PASS  connector groups, discovery vs sync, hardware boundary, aliases and shared permissions")
     }
 

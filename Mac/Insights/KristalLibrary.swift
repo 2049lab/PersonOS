@@ -74,7 +74,7 @@ enum KristalLibrary {
         guard let script = Bundle.main.url(forResource: "bridge", withExtension: "py", subdirectory: "Kristal") else {
             throw LocalFailure("缺少本机知识卡片组件，请重新安装 PersonOS。")
         }
-        let python = WorkerRuntime.archive.python(for: script)
+        let python = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: python.path) else {
             throw LocalFailure("知识卡片运行环境不完整，请重新安装 PersonOS。")
         }

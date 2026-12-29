@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -eu
 cd "${0:A:h}"
-runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python"
+runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
 if [[ ! -x "$runtime" ]]; then
     for candidate in "/Applications/PersonOS.app" "$HOME/Applications/PersonOS.app"; do
         runtime="$candidate/Contents/Resources/Runtime/Archive/bin/python3.11"

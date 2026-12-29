@@ -1,0 +1,373 @@
+import Combine
+import Foundation
+import LocalAuthentication
+import SystemConfiguration
+
+struct StudioConfiguration: Codable {
+    var owner = UUID()
+    var hosting = false
+    var bindAddress: String?
+    var background = false
+    var phoneAdmin = false
+    var localRoute: String?
+    var peers = [StudioPeer]()
+    var upstream: StudioPeer?
+    var consumed = [UUID: Date]()
+}
+
+/// The UI owns one coordinator. Device rights are always resolved on this Mac from
+/// the authenticated listener, never from a name or role in a client request.
+@MainActor final class StudioGateway: ObservableObject {
+    @Published private(set) var config = StudioConfiguration()
+    @Published private(set) var joining: ComputerRequest?
+    @Published private(set) var pairingName: String?
+    @Published private(set) var active = Set<UUID>()
+    @Published private(set) var seen = [UUID: Date]()
+    @Published var issue = ""
+    @Published var presenting = false
+    @Published var remoteView = false
+    @Published private(set) var unlocked = false
+    let models = StudioModels()
+    let client = StudioClient()
+    let local: LocalStore
+    let name: String
+    var changed: () -> Void = {}
+    var refreshSources: () -> Void = {}
+    var resetGrants: () -> Void = {}
+    var resolve: (String) -> PAModel? = { _ in nil }
+    var available: () -> Bool = { true }
+    var current: Bool { unlocked && available() }
+    var serving: Bool { config.hosting && (current || servingLocked) }
+    private var servingLocked = false
+    private var indexing: Task<Void, Never>?
+    var browsing: Bool { config.upstream?.rights.contains(.browse) == true }
+    static var hostname: String {
+        (SCDynamicStoreCopyLocalHostName(nil) as String?).map { $0 + ".local" } ?? ""
+    }
+    private let vault: any PAConfigurationStore
+    private var listeners = [UUID: LinkListener]()
+    private var generation = UUID()
+    private var loaded = false
+    private var pairing: LinkListener?
+    private var expiry: Task<Void, Never>?
+    private var joinTask: Task<Void, Never>?
+    private var authentication: LAContext?
+    private var maintenance: Task<Void, Never>?
+
+    init(vault: (any PAConfigurationStore)? = nil, local: LocalStore = .shared, name: String? = nil) {
+        self.vault = vault ?? PAKeychain(account: ProcessInfo.processInfo.environment["PERSONOS_HOME"]
+            ?? Bundle.main.bundleIdentifier ?? "local", service: "com.personos.local.studio.v1",
+            label: "PersonOS · 个人主机")
+        self.local = local
+        self.name = String((name ?? Host.current().localizedName ?? "Mac").prefix(30))
+        client.gateway = self
+        models.localModel = { [weak self] in
+            guard let self, let key = self.config.localRoute, let model = self.resolve(key) else { return nil }
+            return StudioModel(device: self.config.owner, computer: self.name, route: key, name: model.name)
+        }
+        models.localRun = { [weak self] request in
+            guard let self, self.config.localRoute == request.route, let model = self.resolve(request.route),
+                  await self.local.allowsExternalAnalysis(), self.serving else { throw LinkFailure("主机未允许模型请求。") }
+            return try await PicoHarness.studio(model, request: request)
+        }
+    }
+
+    func resume() {
+        servingLocked = false
+        indexing?.cancel()
+        indexing = nil
+        unlocked = true
+        if !loaded {
+            do {
+                if let data = try vault.read() { config = try JSONDecoder().decode(StudioConfiguration.self, from: data) }
+                loaded = true
+                remoteView = browsing
+            } catch { issue = "无法打开主机配置，请检查钥匙串后重试。"; return }
+        }
+        startServices()
+    }
+
+    private func startServices() {
+        if serving, maintenance == nil {
+            maintenance = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.restoreListeners()
+                    let missing = self.map { $0.active.count < $0.config.peers.count } ?? false
+                    do { try await Task.sleep(for: .seconds(missing ? 2 : 45)) } catch { return }
+                }
+            }
+        }
+        if current { client.start(config.upstream) }
+    }
+
+    private func restoreListeners() async {
+        for peer in config.peers where serving && listeners[peer.id] == nil {
+            guard !Task.isCancelled else { return }
+            do { try await listen(peer) }
+            catch { if serving { issue = "无法恢复 \(peer.name) 的连接，将自动重试。" } }
+        }
+    }
+
+    func lock(stopping: Bool = false, forDevice: Bool = false) {
+        servingLocked = !stopping && forDevice && config.background && config.hosting && (unlocked || servingLocked)
+        unlocked = false
+        presenting = false
+        authentication?.invalidate()
+        cancelPairing()
+        client.stop()
+        if !servingLocked {
+            stopServing()
+        } else if indexing == nil {
+            indexing = Task { [weak self] in
+                var lastStamp: String?
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(90))
+                        guard self?.servingLocked == true else { return }
+                        let state = try await StoryWorker.call("status")
+                        try Task.checkCancellation()
+                        let ready = state.status == "ready" ? state : try await StoryWorker.call("sync")
+                        try Task.checkCancellation()
+                        guard ready.status == "ready", let stamp = ready.stamp, lastStamp != stamp else { continue }
+                        // The normal on-device worker owns checkpoints and model selection.
+                        // Never delegate background work to another computer.
+                        for _ in 0..<8 {
+                            try Task.checkCancellation()
+                            let result = try await StoryWorker.call("reflect", id: stamp)
+                            if result.status == "ready" || result.status == "unavailable" { lastStamp = stamp }
+                            if result.status != "partial" { break }
+                            try await Task.sleep(for: .seconds(2))
+                        }
+                    } catch is CancellationError { return }
+                    catch {
+                        if !Task.isCancelled { self?.issue = "后台记忆整理未完成，将自动重试。" }
+                    }
+                }
+            }
+        }
+    }
+
+    private func stopServing() {
+        servingLocked = false
+        indexing?.cancel()
+        indexing = nil
+        generation = UUID()
+        maintenance?.cancel()
+        maintenance = nil
+        models.cancel()
+        for listener in listeners.values { listener.stop() }
+        listeners.removeAll()
+        active.removeAll()
+    }
+
+    func authenticate(_ reason: String) async throws {
+        guard current, authentication == nil else { throw LinkFailure("请先解锁。") }
+        let context = LAContext()
+        context.localizedFallbackTitle = ""
+        authentication = context
+        defer { context.invalidate(); authentication = nil }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason),
+              current, !Task.isCancelled else { throw LinkFailure("未通过验证。") }
+    }
+
+    private func persist(_ next: StudioConfiguration) throws {
+        guard loaded else { throw LinkFailure("请先恢复钥匙串访问。") }
+        try vault.replace(JSONEncoder().encode(next))
+        config = next
+    }
+
+    func host(enabled: Bool, background: Bool, phone: Bool, route: String?, bindAddress: String? = nil) throws {
+        guard current, config.upstream == nil, joining == nil else { throw LinkFailure() }
+        var next = config
+        if let bindAddress, !StudioNetwork.isTailIP(bindAddress) { throw LinkFailure("请重新选择 Tailscale 地址。") }
+        next.bindAddress = enabled ? bindAddress : nil
+        next.hosting = enabled
+        next.background = enabled && background
+        next.phoneAdmin = enabled && phone
+        next.localRoute = route
+        let restart = !enabled || next.bindAddress != config.bindAddress
+        let modelChanged = next.localRoute != config.localRoute
+        try persist(next)
+        cancelPairing()
+        if restart { stopServing() }
+        else if modelChanged { models.cancelLocal() }
+        startServices()
+    }
+
+    func configure(_ peer: StudioPeer) throws {
+        guard current, peer.id == config.upstream?.id, peer.key == config.upstream?.key,
+              StudioWire.accepts(peer.address), peer.rights == config.upstream?.rights,
+              peer.sources.isEmpty || peer.rights.contains(.collect),
+              peer.offer == nil || peer.rights.contains(.provider),
+              !peer.mcp || peer.rights.contains(.browse) else { throw LinkFailure() }
+        try setUpstream(peer)
+    }
+
+    private func setUpstream(_ peer: StudioPeer?) throws {
+        var next = config
+        next.upstream = peer
+        try persist(next)
+        resetGrants()
+        client.stop()
+        remoteView = browsing
+        startServices()
+        refreshSources()
+    }
+
+    func disconnect() throws {
+        guard current, let upstream = config.upstream else { return }
+        try setUpstream(nil)
+        Task { _ = try? await upstream.call(.leave) }
+    }
+
+    func revoke(_ id: UUID, graceful: Bool = false) throws {
+        var next = config
+        next.peers.removeAll { $0.id == id }
+        try persist(next)
+        models.cancel(id)
+        let listener = listeners.removeValue(forKey: id)
+        if graceful { listener?.retire() } else { listener?.stop() }
+        active.remove(id)
+        seen[id] = nil
+    }
+
+    func cancelPairing() {
+        expiry?.cancel()
+        joinTask?.cancel()
+        pairing?.stop()
+        pairing = nil
+        joining = nil
+        pairingName = nil
+    }
+
+    /// The joining computer initiates every connection, including redeeming its own
+    /// one-time request. The trusted phone never receives a standing Mac credential.
+    func join(address: String) throws {
+        guard current, !config.hosting, config.peers.isEmpty, config.upstream == nil,
+              StudioWire.accepts(address) else { throw LinkFailure("请输入主机的 .local 名称、专网 IPv4 或完整的 .ts.net 名称。") }
+        cancelPairing()
+        let request = ComputerRequest(id: UUID(), name: name, expires: Date().addingTimeInterval(120),
+                                      secret: StudioWire.secret(), port: UInt16.random(in: 49152...65535))
+        joining = request
+        issue = ""
+        joinTask = Task { [weak self] in
+            while !Task.isCancelled && Date() < request.expires {
+                do {
+                    let response = try await StudioWire.call(.join(request.id), address: address,
+                                                             port: request.port, key: request.secret)
+                    guard let self, self.current, self.joining?.id == request.id, Date() < request.expires,
+                          var peer = response.joined, peer.id == request.id, peer.key.count == 32,
+                          peer.key != request.secret, peer.port > 1023, !peer.rights.isEmpty else { return }
+                    peer.address = address
+                    peer.sources = []
+                    peer.folderApprovals = nil
+                    peer.newSessionsOnly = nil
+                    peer.acceptsFiles = nil
+                    peer.connectionApprovals = nil
+                    peer.acceptsConnections = nil
+                    peer.offer = nil
+                    peer.mcp = false
+                    self.joining = nil
+                    do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }
+                    return
+                } catch {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
+            if let self, self.joining?.id == request.id {
+                self.issue = "配对已超时，请检查主机地址并重新生成。"
+                self.joining = nil
+            }
+        }
+    }
+
+    func approve(code: String, rights: Set<StudioRight>, viaPhone: Bool = false) async throws {
+        let request = try ComputerRequest.parse(code)
+        guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty,
+              config.peers.count < 12, config.consumed[request.id] == nil,
+              !config.peers.contains(where: { $0.id == request.id }), pairing == nil
+        else { throw LinkFailure("请在已解锁的主机上检查接入权限或等待上次配对结束。") }
+        let temporary = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1",
+                                                       port: request.port, key: request.secret), bindAddress: config.bindAddress)
+        pairing = temporary
+        pairingName = request.name
+        do {
+            let bound = try await temporary.startStudio { [weak self, weak temporary] call in
+                guard let self, let temporary, self.pairing === temporary, self.current, self.serving,
+                      case .join(request.id) = call, request.expires > Date(), self.config.consumed[request.id] == nil
+                else { throw LinkFailure("配对已结束。") }
+                var next = self.config
+                next.consumed = next.consumed.filter { $0.value > Date() }
+                next.consumed[request.id] = request.expires
+                try self.persist(next)
+                var peer = StudioPeer(id: request.id, name: request.name, port: 0,
+                                      key: StudioWire.secret(), rights: rights)
+                do {
+                    let port = try await self.open(peer)
+                    guard self.pairing === temporary, self.current, self.serving, request.expires > Date(),
+                          self.listeners[request.id] != nil else { throw LinkFailure() }
+                    peer = StudioPeer(id: request.id, name: request.name, port: port, key: peer.key, rights: rights)
+                    var state = self.config
+                    state.peers.append(peer)
+                    try self.persist(state)
+                    self.expiry?.cancel()
+                    self.pairing = nil
+                    self.pairingName = nil
+                    temporary.retire()
+                    let client = StudioPeer(id: peer.id, name: self.name, port: port, key: peer.key, rights: rights)
+                    return StudioReply(joined: client)
+                } catch {
+                    self.listeners.removeValue(forKey: request.id)?.stop()
+                    self.active.remove(request.id)
+                    self.issue = "未能保存新设备，请重新配对。"
+                    throw error
+                }
+            }
+            guard pairing === temporary, bound == request.port else { throw LinkFailure() }
+            expiry = Task { [weak self, weak temporary] in
+                do { try await Task.sleep(for: .seconds(max(0, request.expires.timeIntervalSinceNow))) } catch { return }
+                if let self, self.pairing === temporary { self.cancelPairing() }
+            }
+        } catch {
+            if pairing === temporary { cancelPairing() }
+            throw error
+        }
+    }
+
+    private func listen(_ peer: StudioPeer) async throws {
+        let port = try await open(peer)
+        guard port == peer.port else { listeners.removeValue(forKey: peer.id)?.stop(); throw LinkFailure() }
+    }
+
+    private func open(_ peer: StudioPeer) async throws -> UInt16 {
+        let id = peer.id
+        let token = generation
+        let listener = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1", port: peer.port, key: peer.key),
+                                        bindAddress: config.bindAddress)
+        listeners[id] = listener
+        listener.failed = { [weak listener, weak self] in
+            guard let self, self.listeners[id] === listener else { return }
+            self.active.remove(id)
+            self.listeners[id] = nil
+            self.models.cancel(id)
+        }
+        do {
+            let port = try await listener.startStudio { [weak self, weak listener] call in
+                guard let self, self.serving, self.generation == token, self.listeners[id] === listener,
+                      let device = self.config.peers.first(where: { $0.id == id }) else { throw LinkFailure() }
+                if self.seen[id].map({ $0.timeIntervalSinceNow < -25 }) ?? true { self.seen[id] = Date() }
+                if case .leave = call { try self.revoke(id, graceful: true); return StudioReply() }
+                let reply = try await self.handle(call, peer: device)
+                guard self.serving, self.generation == token, self.listeners[id] === listener else { throw LinkFailure() }
+                return reply
+            }
+            guard serving, token == generation, listeners[id] === listener else { throw LinkFailure() }
+            active.insert(id)
+            return port
+        } catch {
+            if listeners[id] === listener { listeners[id] = nil }
+            listener.stop()
+            throw error
+        }
+    }
+}

@@ -11,6 +11,7 @@ struct DeviceSettings: View {
     @State private var showingAppleSync = false
     let lock: () -> Void
     @State private var pairing = false
+    @State private var addingMac = false
     @State private var showingCloud = false
     @State private var removing = false
     @State private var busy = false
@@ -62,7 +63,23 @@ struct DeviceSettings: View {
                 } header: {
                     PhoneSectionTitle(text: "Mac")
                 }
+                Section {
+                    NavigationLink {
+                        HealthSettings(connection: session.health)
+                    } label: {
+                        LabeledContent {
+                            Text(session.health.progress.enabled.isEmpty ? "未连接" : "已连接")
+                        } label: { Label("Apple 健康", systemImage: "heart") }
+                    }
+                }
                 if let mac = session.mac {
+                    Section {
+                        Button { addingMac = true } label: {
+                            Label("批准新 Mac 接入", systemImage: "qrcode.viewfinder")
+                        }.tint(.primary)
+                    } footer: {
+                        Text("需要在已连接的 Mac 上开启个人主机和手机审批。")
+                    }
                     PushSettings(mac: mac)
                     PhoneRouteSettings()
                     PhoneGrantSettings()
@@ -106,6 +123,7 @@ struct DeviceSettings: View {
                 }
             }
             .sheet(isPresented: $pairing) { PairingSheet() }
+            .sheet(isPresented: $addingMac) { PairingSheet(addingMac: true) }
             .sheet(isPresented: $showingAppleSync) { PersonAppleSyncView(sync: appleSync) }
             .sheet(isPresented: $showingCloud) { PersonCloudView(cloud: cloud) }
             .confirmationDialog("解除与 Mac 的配对？本机手记会保留。", isPresented: $removing, titleVisibility: .visible) {
@@ -126,6 +144,10 @@ struct DeviceSettings: View {
 }
 
 struct PairingSheet: View {
+    var addingMac = false
+    @State private var request: ComputerRequest?
+    @State private var browse = true
+    @State private var collect = false
     @Environment(PhoneSession.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
@@ -136,6 +158,29 @@ struct PairingSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let request {
+                    Section {
+                        Toggle("浏览资料与提问", isOn: $browse)
+                        Toggle("同步本机 AI 会话", isOn: $collect)
+                    } header: {
+                        Text("允许 \(request.name) 连接个人主机？")
+                    } footer: {
+                        Text("AI 读取仍需单独批准。同步来源需在新 Mac 上选择。")
+                    }
+                    Section {
+                        Button("允许") {
+                            busy = true
+                            Task {
+                                defer { busy = false }
+                                do {
+                                    try await session.allowComputer(request, browse: browse, collect: collect)
+                                    dismiss()
+                                } catch { self.error = error.localizedDescription }
+                            }
+                        }.disabled(!browse && !collect)
+                        Button("拒绝", role: .destructive) { dismiss() }
+                    }
+                } else {
                 Section {
                     if scanning {
                         CodeScanner(onCode: connect) { message in
@@ -149,19 +194,20 @@ struct PairingSheet: View {
                         }
                     }
                 } header: {
-                    Text("让两台设备连接同一网络，在 Mac 的 PersonOS 中打开配对二维码。")
+                    Text(addingMac ? "扫描新 Mac 上的配对请求。仅批准你自己的电脑。" : "让两台设备连接同一网络，在 Mac 的 PersonOS 中打开配对二维码。")
                         .font(.subheadline).textCase(nil).padding(.bottom, 10)
                 }
                 Section("手动连接") {
                     SecureField("粘贴配对码", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("连接") { connect(code) }.disabled(code.isEmpty)
                 }
+                }
                 if busy { ProgressView("正在配对…") }
                 if let error { Text(error).foregroundStyle(.secondary).font(.subheadline) }
             }
             .disabled(busy)
             .interactiveDismissDisabled(busy)
-            .navigationTitle("连接 Mac").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(addingMac ? "批准新 Mac" : "连接 Mac").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", systemImage: "xmark") { dismiss() }.disabled(busy) }
             }
@@ -182,6 +228,11 @@ struct PairingSheet: View {
         guard !busy else { return }
         scanning = false
         code = ""
+        if addingMac {
+            do { request = try ComputerRequest.parse(value); error = nil }
+            catch { self.error = error.localizedDescription }
+            return
+        }
         busy = true
         error = nil
         Task {

@@ -13,15 +13,33 @@ import Network
     private var waiting: CheckedContinuation<UInt16, Error>?
     var failed: (() -> Void)?
 
-    init(link: LinkedMac? = nil) throws {
+    init(link: LinkedMac? = nil, bindAddress: String? = nil) throws {
         let secret = link?.key ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         key = secret
         let parameters = LinkWire.parameters(secret)
         parameters.allowLocalEndpointReuse = true
-        server = try NWListener(using: parameters, on: link.flatMap { NWEndpoint.Port(rawValue: $0.port) } ?? .any)
+        let port = link.flatMap { NWEndpoint.Port(rawValue: $0.port) } ?? .any
+        if let bindAddress {
+            guard let ip = IPv4Address(bindAddress) else { throw LinkFailure("主机地址无效。") }
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: port)
+            server = try NWListener(using: parameters)
+        } else {
+            server = try NWListener(using: parameters, on: port)
+        }
     }
 
     func start(host: String, name: String, handler: @escaping Handler) async throws -> LinkedMac {
+        try await serve(host: host, name: name, limit: LinkWire.maxRequest, lifetime: 15) { (call: LinkCall) -> LinkReply in
+            do { return try await handler(call) }
+            catch let error as LinkFailure { return LinkReply(error: error.reason) }
+            catch { return LinkReply(error: "Mac 未能完成操作，请稍后重试。") }
+        }
+    }
+
+    func serve<Request: Decodable & Sendable, Response: Encodable & Sendable>(
+        host: String, name: String, limit: Int, lifetime: TimeInterval,
+        handler: @escaping @MainActor (Request) async throws -> Response
+    ) async throws -> LinkedMac {
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
             waiting = continuation
             server.stateUpdateHandler = { [weak self] state in
@@ -55,13 +73,10 @@ import Network
                         connection.cancel()
                     }
                     do {
-                        try await LinkWire.start(connection)
-                        let call: LinkCall = try await LinkWire.receive(over: connection, limit: LinkWire.maxRequest)
+                        try await LinkWire.start(connection, lifetime: lifetime)
+                        let call: Request = try await LinkWire.receive(over: connection, limit: limit)
                         guard self.clients[id] != nil else { return }
-                        let reply: LinkReply
-                        do { reply = try await handler(call) }
-                        catch let error as LinkFailure { reply = LinkReply(error: error.reason) }
-                        catch { reply = LinkReply(error: "Mac 未能完成操作，请稍后重试。") }
+                        let reply = try await handler(call)
                         guard self.clients[id] != nil else { return }
                         try await LinkWire.send(reply, over: connection)
                     } catch {

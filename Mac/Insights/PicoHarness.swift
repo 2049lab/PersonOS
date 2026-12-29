@@ -78,9 +78,9 @@ enum PicoHarness {
     return last.picoSession
   }
 
-  static func activity(_ model: PAModel, instructions: String, prompt: String) async throws -> String {
+  static func activity(_ model: PAModel, instructions: String, prompt: String, studio: Bool = false) async throws -> String {
     let payload: [String: Any] = [
-      "engine": "activity", "model": try model.openCodeModel(),
+      "engine": "activity", "model": try model.openCodeModel(), "studio": studio,
       "instructions": instructions, "prompt": prompt,
     ]
     let result = try await run(try JSONSerialization.data(withJSONObject: payload),

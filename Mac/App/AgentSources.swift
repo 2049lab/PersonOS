@@ -1,6 +1,6 @@
 import Foundation
 
-enum LocalAgent: String, CaseIterable, Identifiable, Sendable {
+enum LocalAgent: String, CaseIterable, Identifiable, Sendable, Codable {
   case claude, codex, dsh, hermes, openclaw
   var id: String { rawValue }
   var name: String {
@@ -42,8 +42,8 @@ enum LocalAgent: String, CaseIterable, Identifiable, Sendable {
   private func inspect(_ root: URL) -> Discovery {
     let fm = FileManager.default
     let parent = root.deletingLastPathComponent()
-    guard parent.resolvingSymlinksInPath().path == parent.path, fm.fileExists(atPath: parent.path)
-    else { return Discovery() }
+    guard fm.fileExists(atPath: parent.path) else { return Discovery() }
+    guard parent.resolvingSymlinksInPath().path == parent.path else { return Discovery(unreadable: true) }
     var found = Discovery(present: true)
     guard fm.fileExists(atPath: root.path) else { return found }
     guard root.resolvingSymlinksInPath().path == root.path, fm.isReadableFile(atPath: root.path)
@@ -53,6 +53,7 @@ enum LocalAgent: String, CaseIterable, Identifiable, Sendable {
     }
     if self == .hermes {
       if let file = AgentFile(root) { found.files = [file] }
+      else { found.unreadable = true }
       return found
     }
     guard
@@ -110,15 +111,25 @@ struct AgentFile: Sendable {
     guard let info = try? file.resourceValues(forKeys: Set(Self.keys)), info.isRegularFile == true,
       info.isSymbolicLink != true, let modified = info.contentModificationDate
     else { return nil }
-    url = file
+    // DirectoryEnumerator expands /var to /private/var on macOS, whereas
+    // Foundation's canonical path omits /private. Only normalize that alias.
+    if file.path.hasPrefix("/private/"), "/private" + file.resolvingSymlinksInPath().path == file.path {
+      url = file.resolvingSymlinksInPath()
+    } else { url = file }
     changed = modified
     var value = "\(info.fileSize ?? 0)/\(modified.timeIntervalSince1970)"
     if file.pathExtension == "db" {
-      let wal = URL(fileURLWithPath: file.path + "-wal")
-      if let side = try? wal.resourceValues(forKeys: Set(Self.keys)) {
-        guard side.isSymbolicLink != true else { return nil }
-        value +=
-          "/\(side.fileSize ?? 0)/\(side.contentModificationDate?.timeIntervalSince1970 ?? 0)"
+      for suffix in ["-wal", "-shm", "-journal"] {
+        let side = URL(fileURLWithPath: file.path + suffix)
+        var stat = Darwin.stat()
+        if lstat(side.path, &stat) != 0 {
+          guard errno == ENOENT else { return nil }
+          continue
+        }
+        guard stat.st_mode & S_IFMT == S_IFREG else { return nil }
+        if suffix == "-wal" {
+          value += "/\(stat.st_size)/\(stat.st_mtimespec.tv_sec).\(stat.st_mtimespec.tv_nsec)"
+        }
       }
     }
     stamp = value
@@ -130,6 +141,7 @@ struct AgentFile: Sendable {
       let capture = try SessionText.readLog(url, from: agent, preview: preview)
       return capture.map { [$0] } ?? []
     }
+    guard AgentFile(url) != nil else { throw LocalFailure("会话数据库路径已变更") }
     let db = try SQL.sessionDatabase(url)
     let selected = sessionID.map { [$0] } ?? []
     let sessions = try db.run("SELECT id,started_at FROM sessions WHERE parent_session_id IS NULL"
@@ -211,10 +223,15 @@ extension LocalStore {
     let rows = try archive().db.run("SELECT key FROM policy WHERE value='on' AND key LIKE 'sync:%'")
     return Set(rows.compactMap { LocalAgent(rawValue: String($0["key"].dropFirst(5))) })
   }
-  func pendingFiles(_ candidates: [AgentFile], for agent: LocalAgent) throws -> [AgentFile] {
+  func allowedForSync(_ agent: LocalAgent, entries: [Capture]) throws -> [Capture] {
+    let a = try archive()
+    guard try a.allowed("agents"), try activeAgents().contains(agent) else { throw CancellationError() }
+    return try entries.filter { try a.allowed("restore:" + $0.id) }
+  }
+  func pendingFiles(_ candidates: [AgentFile], for agent: LocalAgent, remote: Bool = false) throws -> [AgentFile] {
     try checkImport("agents")
     guard try activeAgents().contains(agent) else { throw CancellationError() }
-    let rows = try archive().db.run(
+    let rows: [DBRow] = remote ? [] : try archive().db.run(
       "SELECT path_hash,stamp FROM agent_files WHERE source=?", [agent.rawValue])
     let stamps = Dictionary(uniqueKeysWithValues: rows.map { ($0["path_hash"], $0["stamp"]) })
     let changed = candidates.filter { stamps[$0.key] != $0.stamp }

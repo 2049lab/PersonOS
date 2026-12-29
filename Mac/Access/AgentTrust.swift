@@ -80,8 +80,7 @@ struct AgentIdentity: Codable, Identifiable, Equatable, Sendable {
     func verify(_ query: AgentQuery, challenge: String, pid: Int32) -> AgentIdentity? {
         guard pid > 0, let proof = query.authentication, proof.signature.count == 32,
               let credential = entries.first(where: { $0.identity.id == proof.id }) else { return nil }
-        let message = ["PERSONOS-AUTH-1", challenge, String(pid), proof.id, query.client,
-                       query.purpose, query.query, query.scope, String(query.limit)].joined(separator: "\n")
+        let message = (["PERSONOS-AUTH-1", challenge, String(pid), proof.id] + query.fields).joined(separator: "\n")
         guard HMAC<SHA256>.isValidAuthenticationCode(proof.signature, authenticating: Data(message.utf8),
                                                      using: SymmetricKey(data: credential.key)) else { return nil }
         return credential.identity
@@ -96,7 +95,14 @@ extension AgentQuery {
     }
 
     /// Bind all parameters byte-for-byte, including the purpose and the result limit.
-    var binding: Data { Data([client, purpose, query, scope, String(limit)].joined(separator: "\n").utf8) }
+    var fields: [String] { [client, purpose, query, scope, String(limit)] + (plugin.map { [$0.id] } ?? []) }
+    var binding: Data { Data(fields.joined(separator: "\n").utf8) }
+}
+
+/// Minutes allowed for an explicit, verified Mac approval. One-time reads do not create a grant.
+enum RepeatDuration: Int, CaseIterable {
+    case five = 5, fifteen = 15, thirty = 30, hour = 60
+    var title: String { self == .hour ? "1 小时" : "\(rawValue) 分钟" }
 }
 
 /// Fixed excerpts only, including tag queries. Current visibility and content
@@ -104,17 +110,19 @@ extension AgentQuery {
 struct AgentGrant {
     let summary: LinkedGrant
     let owner, client: String
+    let plugin: LocalAgent?
     private let binding: Data
     private let digests: [String: String]
     private let deadline: ContinuousClock.Instant
 
     init(identity: AgentIdentity, query: AgentQuery, selected: [LinkedItem], duration: Int) throws {
-        guard query.eligibleForGrant, [5, 15].contains(duration), !selected.isEmpty, selected.count <= query.limit,
+        guard query.eligibleForGrant, RepeatDuration(rawValue: duration) != nil, !selected.isEmpty, selected.count <= query.limit,
               Set(selected.map(\.id)).count == selected.count else {
             throw LinkFailure("请选择原件并指定搜索词或标签路径，再设置限时授权。")
         }
         owner = identity.id
         client = query.client
+        plugin = query.plugin
         binding = query.binding
         digests = try Dictionary(uniqueKeysWithValues: selected.map { ($0.id, try AccessHistory.digest($0)) })
         let seconds = duration * 60

@@ -50,11 +50,11 @@ struct DBRow {
 
 final class SQL {
     let db: OpaquePointer
-    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false) throws {
+    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false) throws {
         var ptr: OpaquePointer?
         let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE
         let frozen = immutable && readOnly
-        let path = frozen ? file.absoluteString + "?immutable=1" : file.path
+        let path = inMemory ? ":memory:" : frozen ? file.absoluteString + "?immutable=1" : file.path
         guard sqlite3_open_v2(path, &ptr, flags | SQLITE_OPEN_FULLMUTEX | (frozen ? SQLITE_OPEN_URI : 0), nil) == SQLITE_OK, let ptr else {
             sqlite3_close(ptr)
             throw LocalFailure("无法打开本地资料，请检查文件权限")
@@ -146,6 +146,11 @@ struct Capture: Codable, Sendable {
     var itemVersion: Int?
 }
 
+struct ImportMark: Sendable {
+    let digest: String
+    let batch: String?
+}
+
 final class Archive {
     let db: SQL
     private let originals = KristalArchive()
@@ -176,6 +181,18 @@ final class Archive {
             """)
         try db.run("CREATE TABLE IF NOT EXISTS agent_files(source TEXT, path_hash TEXT, stamp TEXT NOT NULL, PRIMARY KEY(source,path_hash))")
         try db.run("CREATE TABLE IF NOT EXISTS policy(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        try db.run("CREATE TABLE IF NOT EXISTS import_marks(item TEXT PRIMARY KEY,digest TEXT NOT NULL)")
+        try db.run("CREATE INDEX IF NOT EXISTS import_digest ON import_marks(digest)")
+        try db.run("""
+            CREATE TABLE IF NOT EXISTS import_batches(
+                id TEXT PRIMARY KEY, source TEXT NOT NULL, started REAL NOT NULL, state TEXT NOT NULL,
+                added INTEGER DEFAULT 0, updated INTEGER DEFAULT 0, duplicates INTEGER DEFAULT 0,
+                skipped INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, issue TEXT DEFAULT '')
+            """)
+        try db.run("""
+            CREATE TABLE IF NOT EXISTS import_items(
+                batch TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(batch,item))
+            """)
         try db.run(
             "CREATE TABLE IF NOT EXISTS audit(stamp REAL NOT NULL, channel TEXT NOT NULL, action TEXT NOT NULL, item TEXT NOT NULL)"
         )
@@ -298,7 +315,7 @@ final class Archive {
 
     @discardableResult
     func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
-              annotation: Bool = false, syncJournal: Bool = true) throws -> Capture {
+              annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil) throws -> Capture {
         guard !browserOnly || channel == "browser" else { throw LocalFailure("只允许写入剪藏") }
         guard c.id.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
             throw LocalFailure("标识无效")
@@ -307,7 +324,13 @@ final class Archive {
         do {
             let result: ArchiveReply = try db.write {
                 if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
+                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-"), !annotation, try !allowed("restore:" + c.id) {
+                    throw LocalFailure("该原件已移除。")
+                }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
+                if imported?.batch != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
+                    throw LocalFailure("预览后资料有变化，请重新预览。")
+                }
                 if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure("记录标识冲突") }
                 if let expected = c.itemVersion, old?["version"] != String(expected) {
                     throw LocalFailure("原件已变化，请重新打开后编辑。")
@@ -318,7 +341,17 @@ final class Archive {
                 guard let stored = result.rows.first, stored.capture.id == c.id else { throw LocalFailure("原件保存校验失败") }
                 try db.run("DELETE FROM originals WHERE id=?", [c.id])
                 try index(stored)
-                if annotation && channel == "agents" && old?["title"] != c.title {
+                if let imported {
+                    try db.run("INSERT OR REPLACE INTO import_marks VALUES(?,?)", [c.id, imported.digest])
+                    if let batch = imported.batch {
+                        try db.run("INSERT INTO import_items VALUES(?,?)", [batch, c.id])
+                        let field = old == nil ? "added" : "updated"
+                        try db.run("UPDATE import_batches SET \(field)=\(field)+1 WHERE id=?", [batch])
+                    }
+                } else if !annotation {
+                    try db.run("DELETE FROM import_marks WHERE item=?", [c.id])
+                }
+                if annotation && (channel == "agents" || channel == "files") && old?["title"] != c.title {
                     try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["custom-title:" + c.id])
                 }
                 if channel == "manual", c.kind == "journal" {
@@ -348,7 +381,7 @@ final class Archive {
         try refresh()
         let next: String? = try db.write {
             guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" {
+            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))
@@ -356,6 +389,8 @@ final class Archive {
                 try db.run("DELETE FROM policy WHERE key IN (?,?)", ["custom-title:" + id, "local-journal:" + id])
             }
             try db.run("DELETE FROM originals WHERE id=?", [id])
+            try db.run("DELETE FROM import_marks WHERE item=?", [id])
+            try db.run("DELETE FROM import_items WHERE item=?", [id])
             try db.run("INSERT OR REPLACE INTO paired_journals(item,removed) SELECT item,1 FROM paired_journals WHERE item=?", [id])
             try log(old["channel"], "移除", id)
             return result.revision

@@ -71,6 +71,19 @@ import CryptoKit
         try check(!grant.active(at: Date(timeIntervalSince1970: grant.summary.expires), instant: .now))
         try check(!grant.active(at: .distantPast, instant: .now.advanced(by: .seconds(300))))
         try check(!grant.matches(other, identity: identity))
+        for period in RepeatDuration.allCases {
+            let timed = try AgentGrant(identity: identity, query: query, selected: [sample], duration: period.rawValue)
+            let deadline = Date(timeIntervalSince1970: timed.summary.expires)
+            try check(timed.active(at: deadline.addingTimeInterval(-1), instant: .now))
+            try check(!timed.active(at: deadline, instant: .now))
+            try check(!timed.active(at: .distantPast, instant: .now.advanced(by: .seconds(period.rawValue * 60))))
+        }
+        for duration in [-1, 0, 45, 61, 240, Int.max] {
+            do {
+                _ = try AgentGrant(identity: identity, query: query, selected: [sample], duration: duration)
+                throw LocalFailure("Unsupported duration")
+            } catch is LinkFailure {}
+        }
         for (term, scope) in [("", "note"), (" #植物//", "all"), ("植物", "memory"), ("#植物", "library")] {
             try check(!AgentQuery(client: "X", purpose: "整理", query: term, scope: scope, limit: 1).eligibleForGrant)
         }
@@ -131,15 +144,16 @@ import CryptoKit
         try check(try await mac.pending().first?.identity == identity.label)
         biometrics = false
         do {
-            try await access.respond(id: request.id, allowed: [note.id], duration: 5)
+            try await access.respond(id: request.id, allowed: [note.id], duration: 60)
             throw LocalFailure("Unverified grant")
         } catch is LinkFailure {}
         try check(access.grants.isEmpty)
         biometrics = true
-        try await access.respond(id: request.id, allowed: [note.id], duration: 5)
+        try await access.respond(id: request.id, allowed: [note.id], duration: 60)
         try await answer(first, .approved, [note.id])
         let grants = try await mac.grants()
         try check(grants == access.grants && grants.count == 1 && grants[0].tag == "花园/花期" && grants[0].count == 1)
+        try check((3580...3600).contains(grants[0].expires - Date().timeIntervalSince1970))
         _ = try await local.save("后来加入 #花园/花期/春", file: nil)
         try await answer(client(token), .approved, [note.id])
         try check(wakes == 1 && access.pending.isEmpty)
@@ -182,7 +196,7 @@ import CryptoKit
         func issue() async throws {
             let caller = try client(token)
             try await wait { access.first != nil }
-            try await access.respond(id: access.first!.id, allowed: [note.id], duration: 15)
+            try await access.respond(id: access.first!.id, allowed: [note.id], duration: 30)
             try await answer(caller, .approved, [note.id])
             try check(access.grants.count == 1)
         }

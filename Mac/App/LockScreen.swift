@@ -136,7 +136,7 @@ struct LockScreen: View {
 
     private func fingerDetail(_ state: FingerprintState) -> String {
         switch state {
-        case .ready: return "每次解锁都需要验证指纹。"
+        case .ready: return "已设置触控 ID。"
         case .needsEnrollment: return "在「触控 ID 与密码」中添加指纹。"
         case .unavailable: return "触控 ID 不可用，请检查设置或连接支持触控 ID 的妙控键盘。"
         case .lockedOut: return "触控 ID 已锁定。请先用密码解锁 Mac，再回来重试。"

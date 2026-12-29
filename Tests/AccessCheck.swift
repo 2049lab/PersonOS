@@ -429,10 +429,73 @@ import SwiftUI
         print("PASS paired phone memory categories, legacy perspectives, Kristal card excerpts, paging and agent isolation")
     }
 
+    static func backgroundCheck() async throws {
+        try Library.prepare()
+        let db = try SQL(Library.database)
+        try db.run("CREATE TABLE IF NOT EXISTS policy(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'on')", [LocalAgent.codex.key])
+        defer { _ = try? db.run("DELETE FROM policy WHERE key=?", [LocalAgent.codex.key]) }
+        let lock = AppLock(device: MacSecurity())
+        let suite = "ApprovalStyle." + UUID().uuidString
+        let display = CGRect(x: 40, y: 20, width: 1512, height: 982)
+        for notch in [CGSize.zero, CGSize(width: 185, height: 32)] {
+            let geometry = AccessIsland.Geometry(screen: display, notch: notch)
+            let peek = geometry.frame(.peek, reviewing: false)
+            try verify(peek.width == 316 && peek.height == notch.height + 68)
+            for stage in [AccessIsland.Stage.compact, .peek, .expanded, .receipt] {
+                let frame = geometry.frame(stage, reviewing: true)
+                try verify(display.contains(frame) && abs(frame.midX - display.midX) <= 0.5)
+                try verify(frame.maxY == display.maxY - (notch == .zero ? 8 : 0))
+            }
+        }
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let local = LocalAccess(preferences: prefs)
+        let desktop = Desktop(lock: lock, access: local)
+        let event = Notification(name: NSApplication.didFinishLaunchingNotification)
+        desktop.applicationDidFinishLaunching(event)
+        defer { desktop.applicationWillTerminate(event) }
+        try verify(local.issue.isEmpty && local.reminderStyle == .island)
+        try verify(!desktop.window.isVisible && !NSApp.isActive && !lock.busy)
+        let reader = try Plugin(.codex)
+        defer { if reader.client.isRunning { reader.client.terminate() } }
+        try reader.call("context_read", ["purpose": "测试后台提醒", "query": "虚构记录", "scope": "session", "limit": 1])
+        try await wait { local.waitingCount == 1 }
+        guard let panel = desktop.reminderWindow else { throw LocalFailure("No reminder") }
+        try verify(panel.title == "PersonOS · 上下文审批" && panel.isVisible)
+        try verify(local.first == nil && local.attention != nil)
+        try verify(panel.styleMask.contains(.nonactivatingPanel) && !panel.hidesOnDeactivate)
+        try verify(!panel.isKeyWindow && !NSApp.isActive && !desktop.window.isVisible)
+        try verify(!lock.busy && !lock.unlocked && desktop.model == nil)
+        let oldID = local.attention?.id
+        local.setReminderStyle(.notification)
+        try verify(LocalAccess(preferences: prefs).reminderStyle == .notification)
+        try verify(!panel.isVisible && desktop.reminderWindow?.title == "PersonOS · 待审批")
+        try verify(desktop.reminderWindow?.isVisible == true && desktop.reminderWindow?.isKeyWindow == false)
+        try verify(local.attention?.id == oldID && local.waitingCount == 1)
+        local.declineLockedRequest(id: "stale")
+        try verify(local.waitingCount == 1)
+        local.declineLockedRequest(id: oldID!)
+        try await reader.expect("denied")
+        try verify(!lock.unlocked && local.waitingCount == 0)
+        local.setReminderStyle(.island)
+        try reader.call("context_read", ["purpose": "验证撤回", "query": "虚构记录", "scope": "session", "limit": 1])
+        try await wait { desktop.reminderWindow != nil }
+        reader.client.terminate()
+        try await wait { desktop.reminderWindow == nil }
+        try verify(!desktop.window.isVisible && !NSApp.isActive)
+        print("PASS background plugin request shows only a nonactivating reminder and clears on cancellation")
+    }
+
     static func run() async throws {
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         try verify(root.lastPathComponent.hasPrefix("smoke.") &&
                     Library.support.path == root.appendingPathComponent("library").path)
+        if CommandLine.arguments.contains("--personos-background") {
+            NSApplication.shared.setActivationPolicy(.accessory)
+            try await backgroundCheck()
+            return
+        }
         NSApplication.shared.setActivationPolicy(.prohibited)
         if let path = ProcessInfo.processInfo.environment["PERSONOS_JOURNAL_FILE"],
            let host = ProcessInfo.processInfo.environment["PERSONOS_JOURNAL_HOST"] {
@@ -443,7 +506,14 @@ import SwiftUI
             try await phoneRoundTrip(invitation: path)
             return
         }
+        try await approvalExamples()
         try checkSetup()
+        let launch = Process()
+        launch.executableURL = Bundle.main.executableURL!
+        launch.arguments = ["--personos-background"]
+        try launch.run()
+        await Task.detached { launch.waitUntilExit() }.value
+        try verify(launch.terminationStatus == 0)
         try await longSocketCheck()
         try verify(ContextTags.paths(in: "🌱 #设计/原型/交互 #设计/原型/交互 ＃产品 #demo #Demo #design-1 #A/B_C") ==
             ["设计/原型/交互", "产品", "demo", "design-1", "A/B_C"])
@@ -505,6 +575,9 @@ import SwiftUI
         try await wait { access.pending.count == 2 }
         try await capture(AgentApprovalView(access: access, ticket: request, pid: 1234)
             .frame(width: 504, height: 548).background(.white), "approval")
+        try await capture(AgentApprovalView(access: access, ticket: request, pid: 1234, island: true)
+            .frame(width: 470, height: 548).background(.black).colorScheme(.dark), "island-card")
+        try await capture(ApprovalStyleRow(access: access).padding().frame(width: 440).background(.white), "reminder-settings")
         try verify(access.first?.id == request.id)
         queued.0.terminate()
         try await wait { access.waitingCount == 1 }
@@ -605,6 +678,20 @@ import SwiftUI
         try await answer(locked, status: .denied)
         do { _ = try await mac.pending(); throw LocalFailure("Locked phone read") } catch is LinkFailure {}
         do { _ = try await mac.list(scope: "project"); throw LocalFailure("Locked memory read") } catch is LinkFailure {}
+        let healthDestination = try await mac.healthDestination()
+        let fixture = HealthReading(id: "fixture-sleep", start: 1000, end: 1100, source: "fixture", value: "example")
+        let change = HealthDelta(type: "demo", title: "Example", added: [fixture])
+        let batch = HealthSyncProgress(completed: 2, total: 7, changes: 1)
+        try await mac.sendHealth(change, generation: healthDestination, progress: batch)
+        try await mac.sendHealth(change, generation: healthDestination, progress: batch)
+        let latest = try await MacHealthStore.shared.summary()
+        try verify(latest.batch == batch)
+        let received = try await MacHealthStore.shared.groups()
+        try verify(received.count == 1 && received.first?.count == 1)
+        do { _ = try await mac.history(); throw LocalFailure("Health upload unlocked history") } catch is LinkFailure {}
+        do { _ = try await mac.list(); throw LocalFailure("Health upload unlocked browsing") } catch is LinkFailure {}
+        try await MacHealthStore.shared.clear()
+        print("PASS paired write-only health sync on a locked desktop, replay and read isolation")
         try await checkJournalSync(mac)
         active = true
         try access.phone.revoke()
@@ -613,6 +700,7 @@ import SwiftUI
         try await second.disconnect()
         try verify(!access.phone.paired)
         do { _ = try await second.list(); throw LocalFailure("Revoked phone read") } catch is LinkFailure {}
+        do { _ = try await second.healthDestination(); throw LocalFailure("Revoked health upload") } catch is LinkFailure {}
         let cloud = PersonCloud()
         try await capture(AccessHistoryView(access: access, cloud: cloud, findFocus: 0).padding(20)
             .frame(width: 840, height: 816).background(.white), "history")
@@ -628,6 +716,305 @@ import SwiftUI
         print("PASS expiry, disabled requests and audit")
         _ = try await local.save("新评审 #设计/评审", file: nil)
         try await editorCheck()
+        access.stop()
+        try await batchInteraction()
+        try await pluginCheck(preferences)
+    }
+
+    /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
+    /// a stubbed Touch ID callback and the real CLI transport and ID verification.
+    private static func batchInteraction() async throws {
+        let suite = "BatchApproval." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        var prompts = 0
+        let access = LocalAccess(preferences: prefs, lifetime: 12) { _, _ in prompts += 1; return true }
+        access.sessionActive = { true }
+        access.start()
+        defer { access.stop() }
+        let caller = try client(query: "#设计")
+        try await wait { access.first != nil }
+        guard let ticket = access.first, ticket.items.count >= 2,
+              ApprovalBatch.group(ticket.items).count == 1 else { throw LocalFailure("Missing batch") }
+        let window = NSPanel(contentRect: NSRect(x: -9000, y: -9000, width: 470, height: 548),
+                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        var interactions = 0
+        let host = NSHostingView(rootView: AgentApprovalView(access: access, ticket: ticket, pid: 1,
+            island: true, interacted: { interactions += 1 }).frame(width: 470, height: 548)
+            .background(.black).colorScheme(.dark).environment(\.locale, Locale(identifier: "zh_CN")))
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(350))
+        func click(_ x: CGFloat, _ y: CGFloat) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: .init(x: x, y: 548 - y),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        func snapshot(_ name: String) throws {
+            if let dir = ProcessInfo.processInfo.environment["ACCESS_SCREENSHOTS"],
+               let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                host.cacheDisplay(in: host.bounds, to: image)
+                try image.representation(using: .png, properties: [:])!.write(
+                    to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+            }
+        }
+        try await click(388, 514) // Disabled before any selection.
+        try verify(interactions == 0 && prompts == 0)
+        try await click(91, 136) // Batch name.
+        try verify(interactions == 1)
+        try await click(414, 136) // Expand without changing selection.
+        try snapshot("batch-open")
+        try verify(interactions == 2 && prompts == 0)
+        try await click(54, 196) // Exclude just the first item.
+        try snapshot("batch-selected")
+        try verify(interactions == 3 && prompts == 0)
+        try await click(388, 514)
+        try verify(prompts == 1 && !NSApp.isActive)
+        try await answer(caller, status: .approved, ids: ticket.items.dropFirst().map(\.id))
+        try verify(access.grants.isEmpty)
+        print("PASS offscreen clicks select batch, exclude one, deliver exactly the rest once")
+    }
+
+    private struct ReviewSnapshot: View {
+        let access: LocalAccess
+        let ticket: LinkedRequest
+        @State private var height: CGFloat = 356
+
+        var body: some View {
+            AgentApprovalView(access: access, ticket: ticket, pid: 231, island: true,
+                              measured: { height = min(580, $0) })
+                .frame(width: 470, height: height).padding(.horizontal, 18).padding(.top, 32)
+                .background(.black).clipShape(IslandSilhouette(attached: true, compact: false))
+                .colorScheme(.dark).frame(width: 570, height: 625, alignment: .top).background(Color(po: 0xE4EAF2))
+        }
+    }
+
+    static func approvalExamples() async throws {
+        let now = Date().timeIntervalSince1970
+        let first = LinkedItem(id: "1", kind: "session", title: "海岬灯塔 · 周末集合安排",
+            text: "周六下午 4 点 25 分，南侧红色信箱旁。遇到大雨就改到游客中心。", source: "Codex", created: now)
+        let second = LinkedItem(id: "2", kind: "session", title: "灯塔步行路线", text: "从港口步行约二十分钟。",
+                                source: "Codex", created: now - 86400)
+        let third = LinkedItem(id: "3", kind: "note", title: "海边散步", text: "带上望远镜，看日落。",
+                               source: "个人手记", created: now)
+        func sample(_ items: [LinkedItem], verified: Bool = false) -> LinkedRequest {
+            LinkedRequest(id: "review", client: "Codex", purpose: "核对海岬灯塔的集合时间和地点",
+                          query: "海岬灯塔", scope: items.count == 1 ? "session" : "all", expires: now + 78,
+                          items: items, identity: verified ? "行程助手 · 2346AEFC" : nil, limit: 6)
+        }
+        let one = sample([first]), many = sample([first, third, second], verified: true), none = sample([])
+        let groups = ApprovalBatch.group(many.items)
+        try verify(one.readSummary == "申请读取 1 条 AI 会话摘录" && many.readSummary == "申请读取 3 条摘录")
+        try verify(sample([third]).readSummary == "申请读取 1 条手记")
+        try verify(groups.count == 2 && groups[0].ids == ["1", "2"] && groups[1].ids == ["3"])
+        try verify(!one.mayRepeat && many.mayRepeat && !none.mayRepeat)
+        var selection = ApprovalSelection()
+        try verify(selection.ids.isEmpty && selection.contents(for: many).isEmpty)
+        try verify(selection.contents(for: one) == [first] && selection.contents(for: none).isEmpty)
+        selection.toggle(groups[0].ids)
+        try verify(selection.contents(for: many) == [first, second])
+        selection.period = .hour
+        selection.toggle([first.id])
+        try verify(selection.contents(for: many) == [second])
+        selection.toggle(groups[0].ids)
+        selection.toggle(groups[0].ids)
+        try verify(selection.ids.isEmpty && selection.period == nil)
+        let access = LocalAccess()
+        try await capture(ReviewSnapshot(access: access, ticket: one), "island-single")
+        try await capture(ReviewSnapshot(access: access, ticket: many), "island-groups")
+        try await capture(ReviewSnapshot(access: access, ticket: none), "island-empty")
+        try await capture(IslandPeek(request: one, waiting: 1, locked: false)
+            .frame(width: 280, height: 68).background(.black), "island-peek")
+        try await capture(IslandPeek(request: one, waiting: 1, locked: true)
+            .frame(width: 280, height: 68).background(.black), "island-locked")
+        print("PASS source and type batches, selective removal, default single-use and no cross-batch selection")
+    }
+
+    private struct Plugin {
+        let client = Process()
+        let input = Pipe(), output = Pipe()
+        init(_ host: LocalAgent, token: String? = nil) throws {
+            client.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            client.arguments = ["-IB", "Connectors/plugins/personos-local/personos.py", "mcp", "--plugin", host.id]
+            client.environment = ["PERSONOS_HOME": Library.support.path, "HOME": Library.support.path]
+            if let token { client.environment?["PERSONOS_CODEX_TOKEN"] = token }
+            client.standardInput = input
+            client.standardOutput = output
+            try client.run()
+        }
+        func call(_ name: String, _ args: [String: Any]) throws {
+            let meta: [String: Any] = ["io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                                       "io.modelcontextprotocol/clientCapabilities": [:]]
+            let request: [String: Any] = ["jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                "params": ["name": name, "arguments": args, "_meta": meta]]
+            try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
+        }
+        @MainActor func expect(_ status: String, excerpt: String? = nil, line: Int = #line) async throws {
+            let raw = await Task.detached { [output] in output.fileHandleForReading.availableData }.value
+            let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
+            let result = reply?["result"] as? [String: Any]
+            let data = result?["structuredContent"] as? [String: Any]
+            try verify(data?["status"] as? String == status, line: line)
+            let items = data?["items"] as? [[String: Any]] ?? []
+            if status != "approved" { try verify(items.isEmpty, line: line) }
+            if let excerpt {
+                try verify(items.count == 1 && (items[0]["text"] as? String)?.contains(excerpt) == true, line: line)
+            }
+        }
+    }
+
+    static func pluginCheck(_ preferences: UserDefaults) async throws {
+        let local = LocalStore.shared
+        var confirmations = 0
+        let access = LocalAccess(preferences: preferences, lifetime: 3) { _, _ in confirmations += 1; return true }
+        access.sessionActive = { true }
+        access.start()
+        defer { access.stop() }
+        let plugin = try Plugin(.codex)
+        defer { plugin.client.terminate() }
+        let query = ["purpose": "核对开馆日", "scope": "note", "query": "蓝鲸展虚构样例 开放"]
+        try plugin.call("context_read", query)
+        try await plugin.expect("denied")
+        access.setEnabled(true)
+        // A stale 2.0.x process must not be able to propose a write, even with a valid read envelope.
+        for mixed in [false, true] {
+            var payload = ["operation": "save", "plugin": "codex", "text": "不应保存", "requestID": "old_plugin"]
+            if mixed { payload.merge(["client": "Codex", "purpose": "旧版", "scope": "note", "query": "蓝鲸展"]) { _, new in new } }
+            let process = Process(), output = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            process.currentDirectoryURL = Library.support
+            process.arguments = ["-IB", "-c", """
+                import json, socket, sys
+                r = json.loads(sys.argv[1])
+                if 'client' in r: r['limit'] = 1
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.settimeout(2)
+                    s.connect('access.sock')
+                    s.sendall(json.dumps(r).encode() + bytes([10]))
+                    print(s.makefile().readline())
+                """, String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)]
+            process.standardOutput = output
+            try process.run()
+            try await answer((process, output), status: .invalid)
+            try verify(access.waitingCount == 0 && confirmations == 0)
+        }
+        try verify(try await local.search("不应保存").isEmpty)
+        print("PASS obsolete save commands rejected without prompts or writes")
+        try await access.phone.invite(host: "127.0.0.1")
+        let phone = try await LinkedMac.pair(code: access.phone.code!)
+        let entry = try await local.save("蓝鲸展虚构样例\n周六开放 #海洋", file: nil, syncJournal: false)
+        try verify(try await local.linkedItems(scope: .note, query: "蓝鲸展虚构样例 不存在", limit: 3).isEmpty)
+        try verify(try await local.linkedItems(scope: .session, query: "蓝鲸展虚构样例 开放", limit: 3).isEmpty)
+        let long = String(repeating: "纸", count: 10500) + "周六开放"
+        let excerpt = LinkedItem.excerpt(long, matching: "蓝鲸展 开放")
+        try verify(excerpt.contains("周六开放") && excerpt.unicodeScalars.count <= 8000)
+        let hit = LinkedItem(id: "example", kind: "note", title: "蓝鲸展", text: excerpt, source: "示例", created: 0)
+        try verify(hit.preview(matching: "蓝鲸展 开放").contains("周六开放"))
+        try plugin.call("context_read", query)
+        try await wait { access.first != nil }
+        try verify(access.first?.items.map(\.id) == [entry.id])
+        let island = AccessIsland()
+        access.decisionCompleted = { id, allowed in
+            island.showDecision(id: id, allowed: allowed) {}
+        }
+        island.present(access) {}
+        try await wait { island.stage == .peek }
+        try verify(!NSApp.isActive && island.ticket?.id == access.first?.id)
+        island.toggle()
+        try verify(island.stage == .expanded)
+        try await wait { island.contentHeight != 356 }
+        try verify(island.contentHeight < 520 && island.contentHeight > 210 && !NSApp.isActive)
+        print("PASS measured single approval height \(island.contentHeight)")
+        do {
+            try await access.respond(id: access.first!.id, allowed: [entry.id], duration: 60)
+            throw LocalFailure("Unsigned grant")
+        } catch is LinkFailure {}
+        try verify(access.grants.isEmpty && confirmations == 0)
+        try await access.respond(id: access.first!.id, allowed: [])
+        try await plugin.expect("denied")
+        try verify(island.decision == .denied && island.ticket == nil)
+        try await wait { island.window == nil }
+        try plugin.call("context_read", query)
+        try await wait { access.first != nil }
+        island.present(access) {}
+        try await phone.decide(id: access.first!.id, allowed: [entry.id])
+        try await plugin.expect("approved", excerpt: "周六开放")
+        try verify(island.decision == .allowed && island.ticket == nil)
+        try await wait { island.window == nil }
+        access.decisionCompleted = { _, _ in }
+        print("PASS island expansion, private decision receipts and collapse after Mac / phone decisions")
+        try verify(access.grants.isEmpty)
+        // A second host has to make its own request, even after an iPhone-approved read.
+        let claude = try Plugin(.claude)
+        defer { claude.client.terminate() }
+        try claude.call("context_read", query)
+        try await wait { access.first?.client == "Claude Code" }
+        try verify(access.first?.items.map(\.id) == [entry.id])
+        try await access.respond(id: access.first!.id, allowed: [entry.id])
+        try await claude.expect("approved", excerpt: "周六开放")
+        print("PASS approved excerpt delivered to Codex and separately approved for Claude Code")
+        try await syncedLookup(local, access, plugin, claude)
+        let signed = try Plugin(.codex, token: try await access.createIdentity(name: "插件测试"))
+        defer { signed.client.terminate() }
+        try signed.call("context_read", query)
+        try await wait { access.first?.identity != nil }
+        try await access.respond(id: access.first!.id, allowed: [entry.id], duration: 60)
+        try await signed.expect("approved")
+        try verify(try await phone.grants().count == 1)
+        try signed.call("context_read", query)
+        try await signed.expect("approved")
+        access.disconnect(.codex)
+        try verify(try await phone.grants().isEmpty)
+        try await phone.disconnect()
+        print("PASS plugin phone approval, signed plugin grant and scoped revocation")
+        try plugin.call("context_read", query)
+        try await wait { access.first != nil }
+        try await local.access(LocalAgent.codex.key, enable: false)
+        access.disconnect(.codex)
+        try await plugin.expect("denied")
+        try plugin.call("context_read", query)
+        try await plugin.expect("denied")
+        try verify(access.waitingCount == 0)
+        try claude.call("context_read", query)
+        try await wait { access.first?.client == "Claude Code" }
+        access.disconnect(.claude)
+        try await claude.expect("denied")
+        print("PASS disconnect rejects running and future plugin reads and preserves other hosts")
+    }
+
+    private static func syncedLookup(_ local: LocalStore, _ access: LocalAccess, _ codex: Plugin, _ claude: Plugin) async throws {
+        let samples: [(LocalAgent, String, String, Plugin)] = [
+            (.codex, "灯塔", """
+            {"type":"session_meta","payload":{"id":"trip-demo"}}
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"海岬灯塔 · 联调样例 F47K。本周六的参观集合时间改到下午四点二十五分，集合地点是南侧红色信箱旁。"}]}}
+            """, claude),
+            (.claude, "书店", """
+            {"type":"user","sessionId":"trip-demo","message":{"role":"user","content":"海岬书店 · 联调样例 F47K。周日中午在北门集合。"}}
+            """, codex)
+        ]
+        for (host, place, transcript, _) in samples {
+            let url = Library.support.appendingPathComponent("rollout-" + place + ".jsonl").resolvingSymlinksInPath()
+            try Data(transcript.utf8).write(to: url)
+            guard let file = AgentFile(url) else { throw LocalFailure("Missing sample") }
+            let records = try file.captures(from: host)
+            try await local.access(host.key, enable: true)
+            try verify(try await local.commitAgentFile(file, captures: records, for: host) == 1)
+            try verify(try await local.commitAgentFile(file, captures: records, for: host) == 0)
+        }
+        for (host, place, _, reader) in samples {
+            try reader.call("context_read", ["purpose": "核对集合地点", "scope": "session",
+                                             "query": "海岬" + place + " F47K", "limit": 1])
+            try await wait { access.first != nil }
+            try verify(access.first?.items.count == 1 && access.first?.items.first?.source == host.name)
+            guard let ticket = access.first, let item = ticket.items.first else { throw LocalFailure("No result") }
+            try await access.respond(id: ticket.id, allowed: [item.id])
+            try await reader.expect("approved", excerpt: host == .codex ? "下午四点二十五分，集合地点是南侧红色信箱旁" : "周日中午在北门")
+        }
+        print("PASS Codex and Claude Code transcript import, duplicate suppression, two-term retrieval and exact answers")
     }
 
     static func capture<V: View>(_ view: V, _ name: String) async throws {

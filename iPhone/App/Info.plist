@@ -14,6 +14,7 @@
 <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).shortcuts</string>
 <key>CFBundleURLSchemes</key><array><string>personos</string></array>
 </dict></array>
+<key>NSHealthShareUsageDescription</key><string>查看你选择的睡眠、运动、生命体征等健康记录及变化。只有另行开启同步，才会加密传到你配对的 Mac。</string>
 <key>NSCameraUsageDescription</key><string>扫描 PersonOS 在 Mac 上显示的配对二维码。</string>
 <key>NSLocalNetworkUsageDescription</key><string>连接你配对的 Mac，查看资料、保存手记和处理授权请求。</string>
 <key>NSFaceIDUsageDescription</key><string>解锁你的资料并确认本次读取授权。</string>

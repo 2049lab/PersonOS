@@ -32,6 +32,7 @@ struct ReviewUtterance: Identifiable {
 struct DecisionOriginal: View {
     let citation: DecisionCitation
     let stamp: String
+    var period: String? = nil
     let open: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var page = 0
@@ -46,8 +47,9 @@ struct DecisionOriginal: View {
     @State private var more = false
     @State private var loading = true
     @State private var unavailable = false
+    @State private var joined = false
 
-    private var offset: Int { max(0,citation.offset + page) }
+    private var offset: Int { max(0, citation.offset + page + (joined && page > 0 ? 1 : 0)) }
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
@@ -65,6 +67,10 @@ struct DecisionOriginal: View {
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                if let period {
+                    Text("选中时段为 \(period)。原件上下文可能包含此时段以外的内容。")
+                        .font(.posMeta).foregroundStyle(POS.posTextMuted)
+                }
                 if !formatted && !citation.anchor.isEmpty && page == 0 && !bodyText.contains(citation.anchor) {
                     ScrollView {
                         Text(verbatim: citation.excerpt).font(.posReading).lineSpacing(4)
@@ -80,7 +86,8 @@ struct DecisionOriginal: View {
                     Spacer()
                     if offset > 0 || more {
                         POSIconButton(symbol: "chevron.left", label: "上一段") { page -= 1 }.disabled(offset == 0)
-                        Text("第 \(offset + 1) 段").font(.posMeta)
+                        Text(joined && page == 0 ? "第 \(offset + 1)–\(offset + 2) 段" : "第 \(offset + 1) 段")
+                            .font(.posMeta)
                         POSIconButton(symbol: "chevron.right", label: "下一段") { page += 1 }.disabled(!more)
                     }
                 }
@@ -98,11 +105,11 @@ struct DecisionOriginal: View {
                                 passage(String(bodyText[range.upperBound...]))
                             } else { passage(bodyText) }
                         }.textSelection(.enabled).padding(.trailing, 9)
-                    }.id("\(offset)/\(raw)").task {
-                        await Task.yield()
-                        if formatted, let highlight { scroll.scrollTo(highlight, anchor: .center) }
-                        else if !formatted { scroll.scrollTo("anchor", anchor: .center) }
-                    }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                                if formatted, let highlight { scroll.scrollTo(highlight, anchor: .center) }
+                                else if !formatted { scroll.scrollTo("anchor", anchor: .center) }
+                            }
+                    }.id("\(offset)/\(raw)")
                 }
             }
         }.frame(width: 660,height: 526).padding(24).background(Color.white)
@@ -116,9 +123,27 @@ struct DecisionOriginal: View {
                         unavailable = true
                         return
                     }
-                    bodyText = row.body
-                    messages = citation.source == "REDoc" ? [] : ReviewUtterance.read(row.body)
-                    more = result.more == true
+                    var text = row.body
+                    var hasNext = result.more == true
+                    // An exact quote can straddle the 8,000-character display boundary.
+                    if page == 0, hasNext, !citation.anchor.isEmpty, !text.contains(citation.anchor) {
+                        let next = try await StoryWorker.call("detail", mode: 2, id: citation.id, offset: offset + 1)
+                        guard !Task.isCancelled else { return }
+                        guard next.stamp == stamp, next.status == "ready",
+                              let tail = next.steps?.first, tail.source == citation.id else {
+                            unavailable = true
+                            return
+                        }
+                        let combined = text + tail.body
+                        if combined.contains(citation.anchor) {
+                            text = combined
+                            hasNext = next.more == true
+                            joined = true
+                        }
+                    }
+                    bodyText = text
+                    messages = citation.source == "REDoc" ? [] : ReviewUtterance.read(text)
+                    more = hasNext
                     loading = false
                 } catch { if !Task.isCancelled { unavailable = true } }
             }

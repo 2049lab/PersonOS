@@ -214,7 +214,7 @@ struct InsightsMemoryView: View {
     @State private var compactActions = false
     @State private var insightReload = 0
     @State private var removing: MemoryEntry?
-    @State private var showingDiscovered = [Perspective: Bool]()
+    @State private var scopes = [Perspective: MemoryScope]()
     @State private var importing = false
     @State private var query = ""
 
@@ -256,14 +256,19 @@ struct InsightsMemoryView: View {
         return facet
     }
 
-    private var discovering: Bool {
-        guard facet != nil else { return false }
-        return showingDiscovered[category] ?? !file.value.contains { $0.category.tab == category }
+    private var scope: MemoryScope {
+        guard let facet else { return .saved }
+        if let chosen = scopes[category], chosen != .history || facet.hasHistory { return chosen }
+        if category == .goal { return .discovered }
+        return file.value.contains { $0.category.tab == category } ? .saved : .discovered
     }
 
-    private func switchScope(_ value: Bool) {
-        query = ""
-        showingDiscovered[category] = value
+    private var discovering: Bool { scope != .saved }
+    private var scopeSelection: Binding<MemoryScope> {
+        Binding(get: { scope }, set: { value in
+            query = ""
+            scopes[category] = value
+        })
     }
 
     private func add(_ kind: Perspective, parent: MemoryEntry? = nil, scale: MemoryScale? = nil) {
@@ -281,7 +286,7 @@ struct InsightsMemoryView: View {
 
     private func select(_ entry: MemoryEntry) {
         query = ""
-        showingDiscovered[entry.category.tab] = false
+        scopes[entry.category.tab] = .saved
         selections[entry.category.tab] = entry.id
         owner.memoryTab = .manual(entry.category.tab)
         if !owner.memoryLens.matches(entry) {
@@ -316,8 +321,8 @@ struct InsightsMemoryView: View {
                 if let facet, discovering {
                     TimeStoriesView(model: timeStories, open: open, compose: { owner.compose() },
                                     connect: { owner.route(.sources) }, prepare: prepare,
-                                    facet: facet, saved: { switchScope(false) }, findFocus: manualSearchFocus, lens: owner.memoryLens)
-                        .id(kind)
+                                    facet: facet, scopeSelection: scopeSelection, findFocus: manualSearchFocus, lens: owner.memoryLens)
+                        .id(kind.rawValue + "/" + scope.rawValue)
                 } else {
                     POSSplitView(showsDirectory: showsDirectory) {
                         directory(entries: matches, active: active)
@@ -414,7 +419,7 @@ struct InsightsMemoryView: View {
 
     private func directory(entries: [MemoryEntry], active: MemoryEntry?) -> some View {
         VStack(spacing: POS.posSpace12) {
-            if facet != nil { MemoryScopePicker(discovered: false, change: switchScope) }
+            if let facet { MemoryScopePicker(facet: facet, selection: scopeSelection) }
             if owner.memoryLens.scale != .all {
                 Picker("显示版本", selection: $pastOnly) {
                     Text("最新状态").tag(false)

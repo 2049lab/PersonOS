@@ -11,7 +11,7 @@ struct SyncCadence: Decodable {
             return value
         }
         // Keep local indexing available if the optional importer bundle is damaged.
-        return Self(hi: 300, starred: 60, redoc: 900, agent: 90, backfill: 12, redocBackfill: 30)
+        return Self(hi: 300, starred: 60, redoc: 900, agent: 300, backfill: 12, redocBackfill: 30)
     }()
 
     func interval(_ source: HiSource) -> Int { source.isChat ? hi : redoc }
@@ -21,8 +21,9 @@ struct SyncCadence: Decodable {
         return source.isChat ? base + " · 星标每 \(starred / 60) 分钟" : base
     }
 
-    func agentLabel(plugin: Bool = false) -> String {
-        plugin ? "每轮对话结束时 · 每 \(agent) 秒复查" : "每 \(agent) 秒"
+    func agentLabel(plugin: Bool = false, minutes: Int? = nil) -> String {
+        let label = "每 \(minutes ?? agent / 60) 分钟"
+        return plugin ? "每轮对话结束时 · " + label + "复查" : label
     }
 
     func delay(for source: HiSource, report: HiConnector.Report, now: TimeInterval) -> Int {
@@ -84,4 +85,18 @@ struct ConnectorSyncRows: View {
         formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return formatter
     }()
+}
+
+struct AgentIntervalRow: View {
+    @ObservedObject var sync: AgentSync
+
+    var body: some View {
+        POSFormRow(title: "所有 Agent 的复查间隔", icon: "timer") {
+            Menu {
+                ForEach(AgentSync.intervals, id: \.self) { value in
+                    Button("每 \(value) 分钟") { sync.setInterval(value) }
+                }
+            } label: { Text("每 \(sync.minutes) 分钟") }.frame(width: 132, alignment: .trailing)
+        }
+    }
 }

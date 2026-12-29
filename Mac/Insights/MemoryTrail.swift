@@ -1,29 +1,39 @@
 import SwiftUI
 
-/// Only surface a discovery lens for facets the current TiMem projection actually contains.
+/// The current originals support goal discovery even without a historical projection.
 struct MemoryFacet {
     let category: Perspective
     let mode: Int
+    let hasHistory: Bool
 
     init?(_ category: Perspective, stats: [String: Int]) {
-        guard stats["formal"] == 1 else { return nil }
+        let formal = stats["formal"] == 1
+        hasHistory = category == .goal && formal && stats["goal", default: 0] > 0
         switch category {
-        case .goal where stats["goal", default: 0] > 0: mode = 3
-        case .person where stats["person", default: 0] > 0: mode = 4
+        case .goal: mode = 3
+        case .person where formal && stats["person", default: 0] > 0: mode = 4
         default: return nil
         }
         self.category = category
     }
 }
 
+enum MemoryScope: String { case saved, discovered, history }
+
 struct MemoryScopePicker: View {
-    let discovered: Bool
-    let change: (Bool) -> Void
+    let facet: MemoryFacet
+    @Binding var selection: MemoryScope
 
     var body: some View {
-        Picker("来源", selection: Binding(get: { discovered }, set: change)) {
-            Text("我保存的").tag(false)
-            Text("从原件发现").tag(true)
+        Picker("来源", selection: $selection) {
+            if facet.category == .goal {
+                Text("自动发现").tag(MemoryScope.discovered)
+                Text("我保存的").tag(MemoryScope.saved)
+                if facet.hasHistory { Text("历史整理").tag(MemoryScope.history) }
+            } else {
+                Text("我保存的").tag(MemoryScope.saved)
+                Text("从原件发现").tag(MemoryScope.discovered)
+            }
         }.labelsHidden().pickerStyle(.segmented)
     }
 }

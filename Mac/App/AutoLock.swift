@@ -3,20 +3,63 @@ import CoreGraphics
 import Foundation
 
 enum LockInterval: Int, CaseIterable {
-    case minute = 60, fiveMinutes = 300, fifteenMinutes = 900
-    var title: String { "\(rawValue / 60) 分钟" }
+    case minute = 60, fiveMinutes = 300, tenMinutes = 600, fifteenMinutes = 900
+    case halfHour = 1800, hour = 3600, twoHours = 7200, fourHours = 14400
+    var title: String { rawValue < 3600 ? "\(rawValue / 60) 分钟" : "\(rawValue / 3600) 小时" }
+}
+
+enum DeviceUnlock: String, CaseIterable, Hashable {
+    case always, eightHours, off
+    var title: String {
+        switch self {
+        case .always: "始终"
+        case .eightHours: "8 小时"
+        case .off: "关"
+        }
+    }
+
+    func permits(elapsed: Duration) -> Bool {
+        guard elapsed >= .zero else { return false }
+        switch self {
+        case .always: return true
+        case .eightHours: return elapsed < .seconds(8 * 3600)
+        case .off: return false
+        }
+    }
+}
+
+/// Presets fill in two independent choices. Saving one never changes the other.
+struct MacLockPolicy: Hashable {
+    var device: DeviceUnlock
+    var idle: LockInterval
+
+    static let convenient = Self(device: .always, idle: .hour)
+    static let balanced = Self(device: .eightHours, idle: .hour)
+    static let strict = Self(device: .off, idle: .tenMinutes)
+    static let presets = [convenient, balanced, strict]
+
+    var preset: String {
+        switch self {
+        case .convenient: "方便"
+        case .balanced: "平衡"
+        case .strict: "严格"
+        default: "自定义"
+        }
+    }
 }
 
 /// Read the age of the last hardware input across macOS, never its contents.
 /// Only a successful authentication starts a session. Focus changes never reset it.
 @MainActor final class AutoLock: ObservableObject {
     private static let preference = "security.lockAfterIdle"
+    private static let devicePreference = "security.unlockWithMac"
     private let now: () -> TimeInterval
     private let idleTime: () -> TimeInterval
     private let defaults: UserDefaults
     private var lastActivity: TimeInterval?
     private var timer: Task<Void, Never>?
-    @Published private(set) var interval: LockInterval
+    @Published private(set) var policy: MacLockPolicy
+    var interval: LockInterval { policy.idle }
     var expired: (() -> Void)?
 
     init(defaults: UserDefaults = .standard,
@@ -28,14 +71,20 @@ enum LockInterval: Int, CaseIterable {
         self.defaults = defaults
         self.now = now
         self.idleTime = idleTime
-        interval = LockInterval(rawValue: defaults.integer(forKey: Self.preference)) ?? .fiveMinutes
+        let device = defaults.string(forKey: Self.devicePreference).flatMap(DeviceUnlock.init(rawValue:)) ?? .off
+        policy = MacLockPolicy(device: device, idle: LockInterval(rawValue: defaults.integer(forKey: Self.preference)) ?? .fiveMinutes)
         defaults.removeObject(forKey: "security.lockAfterLeaving")
     }
 
     func set(_ value: LockInterval) {
+        apply(MacLockPolicy(device: policy.device, idle: value))
+    }
+
+    func apply(_ value: MacLockPolicy) {
         guard lastActivity == nil || check() else { return }
-        interval = value
-        defaults.set(value.rawValue, forKey: Self.preference)
+        policy = value
+        defaults.set(value.idle.rawValue, forKey: Self.preference)
+        defaults.set(value.device.rawValue, forKey: Self.devicePreference)
         if lastActivity != nil, check() { schedule() }
     }
 

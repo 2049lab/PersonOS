@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConnectorGallery: View {
     @ObservedObject var m: PersonModel
+    @ObservedObject var folders: FolderConnector
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
     @ObservedObject var hi: HiConnector
@@ -13,6 +14,7 @@ struct ConnectorGallery: View {
     @State private var filter: Connector.Filter = .all
     @State private var purpose: AppCategory?
     @State private var selected: Connector?
+    @State private var health = MacHealthStore.Summary()
     @State private var logout = false
     @State private var directOnly = false
     @FocusState private var searching: Bool
@@ -57,13 +59,23 @@ struct ConnectorGallery: View {
         } message: {
             Text("将清除本机的 Composio 登录信息和关联列表，直连应用不受影响。可在来源应用中撤销授权。")
         }
+        .onChange(of: m.requestedConnector, initial: true) { _, target in
+            guard let target else { return }
+            browse(.apps, search: target.name)
+            selected = target
+            m.requestedConnector = nil
+        }
         .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
         .task(id: permissions["agents"]) {
             if permissions["agents"] == true { await sync.discover() }
         }
         .sheet(item: $selected) { item in
-            ConnectorDetail(item: item, m: m, sync: sync, permissions: $permissions, allow: allow)
-                .preferredColorScheme(.light)
+            if item == .folder {
+                FolderConnectorView(connector: folders).preferredColorScheme(.light)
+            } else {
+                ConnectorDetail(item: item, m: m, sync: sync, permissions: $permissions, allow: allow)
+                    .preferredColorScheme(.light)
+            }
         }
     }
 
@@ -241,7 +253,14 @@ struct ConnectorGallery: View {
             }
             LazyVGrid(columns: columns, spacing: POS.posSpace12) {
                 ForEach(items.prefix(sample ? 6 : items.count)) { item in
-                    tile(item)
+                    if item == .health {
+                        tile(item).task {
+                            while !Task.isCancelled {
+                                if let snapshot = try? await MacHealthStore.shared.summary() { health = snapshot }
+                                do { try await Task.sleep(for: .seconds(3)) } catch { break }
+                            }
+                        }
+                    } else { tile(item) }
                 }
             }
         }
@@ -280,7 +299,9 @@ struct ConnectorGallery: View {
             active && sync.available(agent) && !sync.connected.contains(agent) && !sync.configuring.contains(agent)
         } else if case .cloud(let app) = item {
             !cloud.connected.contains(app.slug) && !cloud.pending.contains(app.slug)
-        } else { (item == .wechat && !wechat.connected) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
+        } else if item == .health { health.lastContact == nil && health.lastReceived == nil }
+        else if item == .folder { folders.folders.isEmpty && active }
+        else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
         return Button { cloud.clearIssue(); selected = item } label: {
             HStack(spacing: POS.posSpace12) {
                 item.icon(size: POS.posSizeTile)
@@ -326,7 +347,7 @@ struct ConnectorGallery: View {
             }
             return ((app.direct == nil ? "" : "直连 · ") + (app.preview ?? "账号授权"), nil)
         case .agent(let agent):
-            if sync.configuring.contains(agent) { return (sync.plugins[agent] ?? "正在配置", nil) }
+            if sync.configuring.contains(agent) { return (sync.plugins[agent]?.label ?? "正在配置", nil) }
             if sync.connected.contains(agent) {
                 let progress = sync.progress[agent] ?? AgentProgress()
                 if !progress.issue.isEmpty { return ("同步异常", POS.posTextWarning) }
@@ -338,13 +359,21 @@ struct ConnectorGallery: View {
             return (discovery.present ? "在这台 Mac 上发现" : "未在本机发现", nil)
         case .wechat:
             if !wechat.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
-            if !wechat.connected { return ("微信聊天记录", nil) }
+            if !wechat.connected { return (WeChatImport.available ? "已导入本机" : "微信聊天记录", nil) }
             return wechat.paused ? ("已连接 · 未同步", nil) : ("已连接", POS.posTextSuccess)
         case .hi, .redoc:
             let link = item == .hi ? hi : redoc
             if !link.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
             if link.connected { return ("已连接", POS.posTextSuccess) }
             return (item == .hi ? "自动同步聊天消息" : "按空间同步文档", nil)
+        case .health:
+            if health.batch != nil { return ("正在同步", POS.posTextSuccess) }
+            if health.receiving { return ("刚刚收到更新", POS.posTextSuccess) }
+            if let date = health.lastReceived {
+                return ("上次接收 " + date.formatted(date: .numeric, time: .shortened), nil)
+            }
+            return (health.lastContact == nil ? "从 iPhone 同步" : "等待健康记录", nil)
+        case .folder: return (folders.status, folders.folders.isEmpty ? nil : (folders.issue.isEmpty ? POS.posTextSuccess : POS.posTextWarning))
         case .browser: return ("Chrome、Dia 扩展", nil)
         }
     }

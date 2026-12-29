@@ -562,6 +562,8 @@ final class TimelineRecords: Sendable {
 final class PersonModel: ObservableObject {
     @Published var setupStage: AgentSetupStage?
     let agents = AgentSync()
+    let folders = FolderConnector()
+    @Published var showImport = false
     let cloud = CloudConnections()
     let hosted = PersonCloud()
     let appleSync = PersonAppleSync()
@@ -831,6 +833,7 @@ final class PersonModel: ObservableObject {
     @Published var feedback = ""
     @Published var findFocus = 0
     @Published var connectorFindFocus = 0
+    @Published var requestedConnector: Connector?
     @Published var auditFindFocus = 0
     @Published var settingsKey = 0
     @Published var revision = 0
@@ -1019,6 +1022,9 @@ final class PersonModel: ObservableObject {
         switch url.host {
         case "record": quickAction?()
         case "chat": openActions()
+        case "health" where url.absoluteString == "personos://health":
+            route(.sources)
+            requestedConnector = .health
         case "item":
             route(.timeline)
             if let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {

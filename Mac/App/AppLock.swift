@@ -1,6 +1,25 @@
 import AppKit
 import LocalAuthentication
 import Combine
+import IOKit
+
+/// Distributed notifications are only hints. Require an affirmative, unlocked hardware console
+/// for this login before restoring an existing session. Missing system state fails closed.
+enum MacConsole {
+    static func isUnlocked() -> Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
+              session[kCGSessionUserIDKey] as? uid_t == getuid(),
+              session[kCGSessionOnConsoleKey] as? Bool == true,
+              session[kCGSessionLoginDoneKey] as? Bool == true,
+              session["CGSSessionScreenIsLocked"] as? Bool != true,
+              CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return false }
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(root) }
+        let value = IORegistryEntryCreateCFProperty(root, "IOConsoleLocked" as CFString, kCFAllocatorDefault, 0)
+        return value?.takeRetainedValue() as? Bool == false
+    }
+}
 
 enum FileVaultState: Equatable {
     case enabled, disabled, unknown
@@ -110,13 +129,21 @@ struct SecurityRequirements: Equatable {
     var busy: Bool { phase != .locked && phase != .unlocked }
     private let device: DeviceSecurity
     private var operation: Task<Void, Never>?
+    private let now: () -> ContinuousClock.Instant
+    private let consoleUnlocked: () -> Bool
+    private var authenticatedAt: ContinuousClock.Instant?
+    private(set) var suspendedForDevice = false
     weak var presentationWindow: NSWindow?
     var canReveal: () -> Bool = { false }
     var didUnlock: (() -> Void)?
 
-    init(device: DeviceSecurity, timeout: AutoLock? = nil) {
+    init(device: DeviceSecurity, timeout: AutoLock? = nil,
+         now: @escaping () -> ContinuousClock.Instant = { .now },
+         consoleUnlocked: @escaping () -> Bool = MacConsole.isUnlocked) {
         self.device = device
         self.timeout = timeout ?? AutoLock()
+        self.now = now
+        self.consoleUnlocked = consoleUnlocked
     }
 
     /// Revalidate the existing session without rebuilding the workspace or restarting its timer.
@@ -140,7 +167,15 @@ struct SecurityRequirements: Equatable {
         return true
     }
 
-    func lock() {
+    private var eligibleForReturn: Bool {
+        guard let authenticatedAt else { return false }
+        return timeout.policy.device.permits(elapsed: authenticatedAt.duration(to: now()))
+    }
+
+    func lock(forDevice: Bool = false) {
+        // Sleep, screen lock and a session change can all describe the same transition.
+        suspendedForDevice = forDevice && (unlocked || suspendedForDevice) && eligibleForReturn
+        if !suspendedForDevice { authenticatedAt = nil }
         timeout.stop()
         operation?.cancel()
         operation = nil
@@ -149,8 +184,36 @@ struct SecurityRequirements: Equatable {
         message = ""
     }
 
+    /// The original Touch ID time survives a device cycle, never a manual lock or an app restart.
+    /// A successful return does not extend the eight-hour window or restore any AI grants.
+    @discardableResult func resumeWithDevice() -> Bool {
+        guard phase == .locked, suspendedForDevice else { return false }
+        guard eligibleForReturn else { lock(); return false }
+        guard operation == nil else { return true }
+        operation = Task {
+            defer { if !Task.isCancelled { operation = nil } }
+            // The display and console can lag a wake notification briefly.
+            for _ in 0..<8 {
+                guard !Task.isCancelled, suspendedForDevice else { return }
+                if consoleUnlocked() { break }
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+            guard !Task.isCancelled, consoleUnlocked() else { return }
+            let current = await device.inspect()
+            guard !Task.isCancelled, phase == .locked, suspendedForDevice, consoleUnlocked() else { return }
+            requirements = current
+            guard current.ready, eligibleForReturn else { lock(); return }
+            suspendedForDevice = false
+            timeout.start()
+            phase = .unlocked
+            didUnlock?()
+        }
+        return true
+    }
+
     func unlock() {
         guard phase == .locked else { return }
+        if suspendedForDevice { lock() }
         phase = .checking
         message = ""
         operation = Task {
@@ -186,6 +249,7 @@ struct SecurityRequirements: Equatable {
             }
             // A successful response can precede AppKit activation. The idle deadline
             // already applies, and changing apps or locking still cancels this result.
+            authenticatedAt = now()
             timeout.start()
             phase = .waitingForFocus
             revealIfActive()

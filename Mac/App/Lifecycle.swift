@@ -58,8 +58,11 @@ private final class QuickPanel: NSPanel {
 
 @MainActor final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let lock: AppLock
-    private let access = LocalAccess()
+    private let access: LocalAccess
     private let approvals = AccessPanel()
+    private let reminder = AccessReminder()
+    private let island = AccessIsland()
+    var reminderWindow: NSPanel? { island.window ?? reminder.window }
     private(set) var model: PersonModel?
     private var workspace: NSView?
     private var lockScreen: NSView!
@@ -79,8 +82,9 @@ private final class QuickPanel: NSPanel {
     private var shortcutNotice: String?
     private var isTest: Bool { ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil }
 
-    init(lock: AppLock) {
+    init(lock: AppLock, access: LocalAccess? = nil) {
         self.lock = lock
+        self.access = access ?? LocalAccess()
         super.init()
     }
 
@@ -162,11 +166,15 @@ private final class QuickPanel: NSPanel {
             suspensionBehavior: .deliverImmediately)
         center.addObserver(self, selector: #selector(sessionReturned),
                            name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(displayReturned),
+                           name: NSWorkspace.screensDidWakeNotification, object: nil)
         access.sessionActive = { [weak lock] in lock?.unlocked == true }
-        access.wake = { [weak self] in
-            if self?.lock.busy != true { self?.showWindow() }
-        }
+        access.wake = { [weak self] in self?.updateApprovals() }
         access.changed = { [weak self] in self?.updateApprovals() }
+        access.decisionCompleted = { [weak self] id, allowed in
+            guard let self, self.access.waitingCount == 0, self.lock.unlocked else { return }
+            self.island.showDecision(id: id, allowed: allowed) { [weak self] in self?.updateApprovals() }
+        }
         access.saved = { [weak self] in self?.markChanged() }
         access.reportFailure = { [weak self] message in self?.model?.notify(message) }
         access.start()
@@ -179,10 +187,36 @@ private final class QuickPanel: NSPanel {
                 do { try await Task.sleep(for: .seconds(3600)) } catch { return }
             }
         }
-        showWindow()
+        if !CommandLine.arguments.contains("--personos-background") { showWindow() }
     }
 
     private func updateApprovals() {
+        let visible = NSApp.isActive && !NSApp.isHidden && window?.isVisible == true && window?.isMiniaturized == false
+        if access.reminderStyle == .island, let key = access.attention {
+            approvals.conceal()
+            reminder.dismiss()
+            island.present(access) { [weak self] in
+                guard let self, self.access.attention?.id == key.id, key.expires > Date() else { return }
+                self.island.pin()
+                self.showWindow()
+            }
+            return
+        }
+        if island.decision != nil && lock.unlocked && access.waitingCount == 0 && access.reminderStyle == .island {
+            return
+        }
+        island.dismiss()
+        if !visible, access.waitingCount > 0 {
+            approvals.conceal()
+            guard let key = access.attention else { reminder.dismiss(); return }
+            reminder.show(until: key.expires) { [weak self] in
+                guard let self, self.access.attention?.id == key.id, key.expires > Date() else { return }
+                self.showWindow()
+                self.updateApprovals()
+            }
+            return
+        }
+        reminder.dismiss()
         guard let model, lock.unlocked else { approvals.conceal(); return }
         approvals.show(access, model.hosted)
     }
@@ -191,6 +225,8 @@ private final class QuickPanel: NSPanel {
         let m = PersonModel()
         model = m
         m.localAccess = access
+        access.studio.resolve = { [weak m] route in m?.replies.models.first { $0.historyID == route } }
+        access.studio.refreshSources = { [weak m] in m?.agents.reroute() }
         m.hosted.pendingChanged = { [weak self] request in
             guard let self else { return }
             if request != nil && self.access.sessionActive() { self.showWindow() }
@@ -219,6 +255,8 @@ private final class QuickPanel: NSPanel {
         let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
         hosting.sizingOptions = []
         workspace = hosting
+        m.folders.onChanged = { [weak m] in m?.reload() }
+        m.folders.start()
         m.hi.start()
         m.wechat.start()
         m.redoc.start()
@@ -243,6 +281,7 @@ private final class QuickPanel: NSPanel {
         guard lock.unlocked else { return }
         if model == nil { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
+        access.studio.resume()
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
         m.reload()
@@ -250,6 +289,7 @@ private final class QuickPanel: NSPanel {
         pending = nil
         action?(m)
         access.resume()
+        m.agents.refresh()
         m.hosted.start()
         m.appleSync.start()
         updateApprovals()
@@ -258,6 +298,7 @@ private final class QuickPanel: NSPanel {
     // Consume the request before LocalAuthentication can take and return focus.
     private func promptIfNeeded() {
         guard promptOnEntry, lock.phase == .locked, lock.canReveal() else { return }
+        if lock.resumeWithDevice() { return }
         promptOnEntry = false
         lock.unlock()
     }
@@ -281,15 +322,27 @@ private final class QuickPanel: NSPanel {
         }
     }
 
-    @objc private func secureSession(_ notification: Notification) { lockUntilReturn() }
-    @objc private func sessionReturned(_ notification: Notification) { promptIfNeeded() }
+    @objc private func secureSession(_ notification: Notification) {
+        concealWorkspace(forDevice: true)
+        promptOnEntry = true
+    }
+
+    @objc private func sessionReturned(_ notification: Notification) {
+        if !lock.resumeWithDevice() { promptIfNeeded() }
+    }
+
+    @objc private func displayReturned(_ notification: Notification) {
+        lock.resumeWithDevice()
+    }
 
     private func lockUntilReturn() {
         lockNow()
         promptOnEntry = true
     }
 
-    @objc func lockNow() {
+    @objc func lockNow() { concealWorkspace(forDevice: false) }
+
+    private func concealWorkspace(forDevice: Bool) {
         promptOnEntry = false
         if let desk = model?.desk {
             if let question = desk.pending {
@@ -299,9 +352,11 @@ private final class QuickPanel: NSPanel {
             desk.resetReads()
         }
         hideQuickPanel()
-        lock.lock()
+        lock.lock(forDevice: forDevice)
         approvals.reset()
-        access.lock()
+        access.lock(forDevice: forDevice)
+        reminder.dismiss()
+        island.dismiss()
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.timeStories.conceal()
@@ -315,6 +370,7 @@ private final class QuickPanel: NSPanel {
         }
         window.makeFirstResponder(nil)
         dismissSheets(window)
+        model?.showImport = false
         model?.detail = nil
         window.contentView = lockScreen
         window.displayIfNeeded()
@@ -330,8 +386,11 @@ private final class QuickPanel: NSPanel {
     }
 
     @objc private func didWake(_ notification: Notification) {
-        lockUntilReturn()
+        secureSession(notification)
+        lock.resumeWithDevice()
         model?.agents.refresh()
+        model?.localAccess.studio.client.flush()
+        model?.folders.refresh()
         checkConnectedSources()
     }
     private func checkConnectedSources() {
@@ -345,8 +404,11 @@ private final class QuickPanel: NSPanel {
         approvals.reset()
         journalCleanup?.cancel()
         access.stop()
+        reminder.dismiss()
+        island.dismiss()
         model?.hosted.stop()
         model?.appleSync.stop()
+        model?.folders.stop()
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         let center = DistributedNotificationCenter.default()
@@ -375,8 +437,15 @@ private final class QuickPanel: NSPanel {
     }
 
     func applicationWillHide(_ notification: Notification) { hideWindow() }
+    func applicationDidResignActive(_ notification: Notification) { updateApprovals() }
+    func applicationDidHide(_ notification: Notification) { updateApprovals() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        reminder.dismiss()
+        updateApprovals()
+    }
     func applicationDidBecomeActive(_ notification: Notification) {
         returnToWorkspace()
+        updateApprovals()
     }
     func applicationDidUnhide(_ notification: Notification) { returnToWorkspace() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -405,6 +474,8 @@ private final class QuickPanel: NSPanel {
     @objc func showWindow() {
         if lock.phase == .locked { promptOnEntry = true }
         hideQuickPanel()
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         returnToWorkspace(recheck: false)
@@ -495,8 +566,9 @@ private final class QuickPanel: NSPanel {
         }
     }
     func windowDidDeminiaturize(_ notification: Notification) {
-        if let w = notification.object as? NSWindow, w === window { returnToWorkspace() }
+        if let w = notification.object as? NSWindow, w === window { returnToWorkspace(); updateApprovals() }
     }
+    func windowDidMiniaturize(_ notification: Notification) { updateApprovals() }
     func windowWillClose(_ notification: Notification) {
         if let w = notification.object as? NSWindow, w === window { lockUntilReturn() }
     }
@@ -509,10 +581,7 @@ private final class QuickPanel: NSPanel {
         if let w = notification.object as? NSPanel, w === panel, w.attachedSheet == nil { hideQuickPanel() }
     }
     @objc func newNote() { enter { $0.compose() } }
-    @objc func importOriginals(_ sender: NSMenuItem) {
-        guard let source = sender.representedObject as? LocalImportSource else { return }
-        enter { chooseLocalSource(source, model: $0) }
-    }
+    @objc func importOriginals() { enter { $0.showImport = true } }
     @objc func showInsights() { enter { $0.openMemoryInsights() } }
     @objc func showChat() { enter { $0.openActions() } }
     @objc func toggleActions() {
@@ -571,14 +640,7 @@ private final class QuickPanel: NSPanel {
         app.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), "q", target: NSApp))
         let file = top("文件")
         file.addItem(menuEntry("写记录", #selector(newNote), "n"))
-        let imports = NSMenu(title: "导入")
-        for source in LocalImportSource.allCases {
-            if source == .chatgpt { imports.addItem(.separator()) }
-            let item = menuEntry(source.name + "…", #selector(importOriginals(_:)))
-            item.representedObject = source
-            imports.addItem(item)
-        }
-        file.addItem(withTitle: "导入", action: nil, keyEquivalent: "").submenu = imports
+        file.addItem(menuEntry("导入资料…", #selector(importOriginals), "i"))
         file.addItem(menuEntry("查找", #selector(search), "f"))
         file.addItem(menuEntry("打开或收起提问", #selector(toggleActions), "k"))
         file.addItem(menuEntry("打开提问", #selector(showChat), "j"))
@@ -613,6 +675,7 @@ private final class QuickPanel: NSPanel {
         status = item
     }
 }
+#if !PERSONOS_NODE
 @main enum PersonOSApp {
     @MainActor static func main() {
         umask(0o077)
@@ -623,3 +686,4 @@ private final class QuickPanel: NSPanel {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
+#endif

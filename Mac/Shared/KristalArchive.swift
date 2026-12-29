@@ -32,20 +32,15 @@ struct ArchiveReply: Decodable {
 }
 
 /// Resolve beside the trusted worker so the app and the browser helper can both be relocated.
-enum WorkerRuntime: String {
-    case archive = "Archive"
-    case stories = "Stories"
-
-    func python(for script: URL) -> URL {
+enum WorkerRuntime {
+    static func python(for script: URL) -> URL {
         let resources = script.deletingLastPathComponent().deletingLastPathComponent()
         let runtimes = resources.appendingPathComponent("Runtime")
         if FileManager.default.fileExists(atPath: runtimes.path) {
-            return runtimes.appendingPathComponent(rawValue + "/bin/python3.11")
+            return runtimes.appendingPathComponent("Archive/bin/python3.11")
         }
-        // Source builds and command-line tests use the developer's isolated virtual environments.
-        let name = self == .archive ? "kristal-0.1.14rc1" : "timem-0.1.2"
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-            "Library/Application Support/PersonOS/Runtime/" + name + "/bin/python")
+            "Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python")
     }
 }
 
@@ -73,7 +68,7 @@ final class KristalArchive {
         let bundled = executable.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/archive.py")
         let script = Bundle.main.url(forResource: "archive", withExtension: "py", subdirectory: "Kristal")
             ?? (FileManager.default.fileExists(atPath: bundled.path) ? bundled : resources.appendingPathComponent("archive.py"))
-        let runtime = WorkerRuntime.archive.python(for: script)
+        let runtime = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               FileManager.default.isReadableFile(atPath: script.path) else {
             throw LocalFailure("找不到 Kristal 本机原件组件，请重新安装 PersonOS。")

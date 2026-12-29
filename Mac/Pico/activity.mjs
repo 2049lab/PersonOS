@@ -1,8 +1,8 @@
 // Bounded, stateless classification on the same provider. No MCP, tools, files,
 // persistent model thread, or provider fallback is available for this request.
-export async function activityText({ model, instructions, prompt }, signal, transport = fetch) {
+export async function activityText({ model, instructions, prompt, studio = false }, signal, transport = fetch) {
   const { id, api, base, headers } = model
-  const limit = Math.min(768, model.limit)
+  const limit = Math.min(studio ? 2048 : 768, model.limit)
   let path, body
   const messages = [{ role: 'system', content: instructions }, { role: 'user', content: prompt }]
   switch (api) {
@@ -27,7 +27,7 @@ export async function activityText({ model, instructions, prompt }, signal, tran
   }
   const response = await transport(base + path, {
     method: 'POST', headers, body: JSON.stringify(body), redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(studio ? 65000 : 12000)]),
   })
   if (!response.ok) throw Error('Activity model unavailable')
   const data = await response.json()
@@ -35,6 +35,6 @@ export async function activityText({ model, instructions, prompt }, signal, tran
     data.output?.find(item => item.type === 'message')?.content?.find(p => p.type === 'output_text')?.text ??
     data.content?.find(p => p.type === 'text')?.text ??
     data.candidates?.[0]?.content?.parts?.find(p => !p.thought && p.text)?.text
-  if (typeof text !== 'string' || text.length > 4096) throw Error('Invalid activity output')
+  if (typeof text !== 'string' || text.length > (studio ? 16000 : 4096)) throw Error('Invalid activity output')
   return text.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i, '$1')
 }

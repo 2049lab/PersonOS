@@ -24,6 +24,17 @@ enum MCPSetup {
     }
 }
 
+struct ApprovalStyleRow: View {
+    @ObservedObject var access: LocalAccess
+
+    var body: some View {
+        POSFormRow(title: "读取申请提醒", icon: "bell") {
+            POSSegments(labels: ["灵动岛", "通知"], selected: access.reminderStyle == .island ? 0 : 1,
+                        width: 82, onPaper: true) { access.setReminderStyle($0 == 0 ? .island : .notification) }
+        }
+    }
+}
+
 struct AccessSettings: View {
     @ObservedObject var access: LocalAccess
     @ObservedObject var cloud: PersonCloud
@@ -31,7 +42,8 @@ struct AccessSettings: View {
     @State private var showingApple = false
     @State private var showingCloud = false
     @State private var copied = ""
-    @State private var protocolName = 0
+    @State private var protocolName = 1
+    @State private var pluginHost = 0
     @State private var format = 0
     @State private var credentialID: String?
     private var credential: AgentIdentity? { access.identities.first { $0.id == credentialID } }
@@ -50,7 +62,9 @@ struct AccessSettings: View {
 
     private var setup: String? {
         switch protocolName {
-        case 1: return "/bin/bash " + quote(folder.appendingPathComponent("install-codex.sh").path)
+        case 1:
+            let installer = folder.deletingLastPathComponent().appendingPathComponent("AgentPlugins/plugin.py")
+            return "/usr/bin/python3 -IB " + quote(installer.path) + (pluginHost == 0 ? " codex" : " claude") + " install"
         case 2: return "export PERSONOS_A2A_TOKEN=\"$(/usr/bin/openssl rand -hex 32)\"\n" + launcher + " a2a"
         default: return try? MCPSetup.configuration(script: script, vscode: format == 1, identity: credential)
         }
@@ -80,8 +94,8 @@ struct AccessSettings: View {
                     Text(verbatim: "仅复制变量名。请向该 MCP 进程单独注入 \(credential.variable)，值为已保存的专用凭据。")
                         .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
                 }
-            } else if protocolName == 1, !access.identities.isEmpty {
-                Text("可向插件单独注入 PERSONOS_CODEX_TOKEN。没有凭据时，每次读取都需审批。")
+            } else if protocolName == 1, pluginHost == 0, !access.identities.isEmpty {
+                Text("可向 Codex 插件单独注入 PERSONOS_CODEX_TOKEN。没有凭据时，每次读取都需审批。")
                     .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
             }
             HStack {
@@ -89,6 +103,12 @@ struct AccessSettings: View {
                     let options = ["通用 JSON", "VS Code"]
                     POSValueMenu(label: "配置格式", choices: options, current: options[format]) {
                         format = $0
+                        copyFailed = false
+                    }
+                } else if protocolName == 1 {
+                    let hosts = ["Codex", "Claude Code"]
+                    POSValueMenu(label: "客户端", choices: hosts, current: hosts[pluginHost]) {
+                        pluginHost = $0
                         copyFailed = false
                     }
                 }
@@ -126,9 +146,10 @@ struct AccessSettings: View {
                     Toggle("允许本机 AI 申请读取", isOn: Binding(get: { access.enabled }, set: access.setEnabled))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
+                ApprovalStyleRow(access: access)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        POSSegments(labels: ["MCP", "Codex 插件", "A2A"], selected: protocolName, width: 92) {
+                        POSSegments(labels: ["MCP", "插件", "A2A"], selected: protocolName, width: 92) {
                             protocolName = $0
                             preview = false
                             copyFailed = false
@@ -139,7 +160,7 @@ struct AccessSettings: View {
                         }.buttonStyle(POSChoice())
                     }
                     Text(["将配置合并到 AI 客户端的 MCP 设置，保留已有服务。",
-                          "在终端运行安装命令，然后重新打开 Codex 会话。",
+                          "在「连接器」安装插件并同步后，无需重复配置。只需授权读取时，可单独运行安装命令并重新打开会话。",
                           "在终端运行命令以启动本机服务。客户端需使用相同的访问令牌。"][protocolName])
                         .font(.posControl).foregroundStyle(Color.hint)
                     setupControls
@@ -152,6 +173,7 @@ struct AccessSettings: View {
                 }
             }
             AgentTrustSettings(access: access)
+            StudioRow(studio: access.studio)
             PhoneSettings(phone: access.phone)
             RemoteSettings(phone: access.phone, relay: access.phone.relay)
             POSFormGroup {

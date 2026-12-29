@@ -21,12 +21,24 @@ struct WeChatSettings: Codable, Sendable {
 }
 
 struct WeChatDetail: View {
+    let m: PersonModel
     @ObservedObject var link: HiConnector
     @State private var managing = false
     @State private var reading = false
     @State private var confirm = false
+    @State private var mode: Int?
 
     var body: some View {
+        let selected = mode ?? (WeChatImport.available && !link.connected ? 0 : 1)
+        POSSegments(labels: ["本机导入", "自动同步"], selected: selected, width: 102) { mode = $0 }
+        if selected == 0 {
+            WeChatImportPanel(m: m, link: link)
+        } else {
+            subscription
+        }
+    }
+
+    @ViewBuilder private var subscription: some View {
         if link.connected {
             if link.paused && link.report.lastSuccess == nil {
                 Text(link.report.chats == 0
@@ -142,7 +154,7 @@ private struct WeFlowSetup: View {
     }
 
     private var service: some View {
-        step(2, ready ? "本机服务已就绪" : "开启本机服务", complete: ready) {
+        step(2, ready ? "已检测到本机端口" : "开启本机服务", complete: ready) {
             HStack(spacing: POS.posSpace8) {
                 Text("端口").foregroundStyle(Color.hint)
                 TextField("17870", text: $port).frame(width: 68).multilineTextAlignment(.center)
@@ -159,7 +171,7 @@ private struct WeFlowSetup: View {
             if endpoint == nil {
                 hint("请输入 1024 到 65535 之间的端口。", warning: true)
             } else if ready {
-                hint("同步期间请保持 WeFlow 运行，并选中授权账号。")
+                hint("端口可访问。连接时会验证凭据和读取权限。若 WeFlow 暂时无法创建授权，可切换到「本机导入」。")
             } else {
                 hint("在 WeFlow「数据集成中心」点「开启服务」。返回此页会自动检测。")
                 if let issue = result?.issue, !checking {
@@ -219,14 +231,25 @@ struct WeChatMessage: Identifiable, Sendable {
     let sent: Int64
     var id: String { "\(chat.utf8.count):\(chat)\(mid)" }
 
-    static func page(_ query: String, chat: SourceDirectory.Entry?, before: Self?) throws -> [Self] {
+    static func page(_ query: String, chat: SourceDirectory.Entry?, before: Self?, imported: Bool = false) throws -> [Self] {
+        if imported {
+            guard chat == nil else { throw LocalFailure("请重新打开本机导入记录。") }
+            return try read(SQL(WeChatImport.database, readOnly: true), query, chat: nil, before: before, imported: true)
+        }
         let directory = SourceDirectory(source: .wechat)
         let pin = try directory.account()
         guard chat == nil || chat?.account == pin else { throw LocalFailure("请重新打开会话。") }
         let db = try SQL(directory.database(pin), readOnly: true)
+        let page = try read(db, query, chat: chat, before: before, imported: false)
+        guard try directory.account() == pin else { throw LocalFailure("请重新打开会话。") }
+        return page
+    }
+
+    private static func read(_ db: SQL, _ query: String, chat: SourceDirectory.Entry?, before: Self?, imported: Bool) throws -> [Self] {
+        let relation = imported ? "chats" : "eligible"
         var sql = """
             SELECT m.chat,c.title,m.mid,m.sent,m.sender,m.body
-            FROM messages m JOIN eligible c ON m.chat=c.id WHERE 1
+            FROM messages m JOIN \(relation) c ON m.chat=c.id WHERE 1
             """
         var args = [String]()
         if let chat { sql += " AND m.chat=?"; args.append(chat.id) }
@@ -240,7 +263,6 @@ struct WeChatMessage: Identifiable, Sendable {
         }
         sql += " ORDER BY m.sent DESC,m.chat DESC,m.mid DESC LIMIT 51"
         let rows = try db.run(sql, args)
-        guard try directory.account() == pin else { throw LocalFailure("请重新打开会话。") }
         return rows.map { Self(chat: $0["chat"], title: $0["title"], mid: $0["mid"],
                                sender: $0["sender"], body: $0["body"], sent: Int64($0["sent"]) ?? 0) }
     }
@@ -249,6 +271,7 @@ struct WeChatMessage: Identifiable, Sendable {
 struct WeChatMessages: View {
     @ObservedObject var link: HiConnector
     var chat: SourceDirectory.Entry?
+    var imported = false
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var rows = [WeChatMessage]()
@@ -260,7 +283,7 @@ struct WeChatMessages: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack {
-                Text(chat?.title ?? "微信消息").font(.posPage).lineLimit(1)
+                Text(imported ? "微信消息 · 本机导入" : chat?.title ?? "微信消息").font(.posPage).lineLimit(1)
                 Spacer()
                 POSIconButton(symbol: "arrow.clockwise", label: "刷新本机记录") { request = UUID() }
                 POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -277,7 +300,8 @@ struct WeChatMessages: View {
                 VStack {
                     if busy { ProgressView().controlSize(.small) }
                     else if issue.isEmpty {
-                        Text(query.isEmpty ? (link.paused ? "开启同步后可在这里查看原文" : "暂无已同步的消息") : "没有匹配的消息")
+                        let empty = imported ? "暂无导入消息" : (link.paused ? "开启同步后可在这里查看原文" : "暂无已同步的消息")
+                        Text(query.isEmpty ? empty : "没有匹配的消息")
                             .foregroundStyle(Color.hint)
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -315,14 +339,14 @@ struct WeChatMessages: View {
 
     private func load(append: Bool) async {
         let identity = request, term = query.trimmingCharacters(in: .whitespacesAndNewlines), scope = chat
-        let cursor = append ? rows.last : nil
+        let cursor = append ? rows.last : nil, local = imported
         busy = true
         issue = ""
         defer { if identity == request { busy = false } }
         do {
             if !term.isEmpty && !append { try await Task.sleep(for: .milliseconds(220)) }
             let result = try await Task.detached(priority: .utility) {
-                try WeChatMessage.page(term, chat: scope, before: cursor)
+                try WeChatMessage.page(term, chat: scope, before: cursor, imported: local)
             }.value
             guard identity == request && !Task.isCancelled else { return }
             if !append { rows.removeAll() }
@@ -332,4 +356,47 @@ struct WeChatMessages: View {
             if identity == request && !Task.isCancelled { issue = "未能读取本机微信记录。" }
         }
     }
+}
+
+private struct WeChatImportPanel: View {
+    let m: PersonModel
+    @State private var importing = false
+    @ObservedObject var link: HiConnector
+    @State private var summary: WeChatImport.Summary?
+    @State private var reading = false
+    @State private var issue = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
+            POSFormGroup {
+                POSFormRow(title: "WeFlow JSON", icon: "folder") {
+                    Button(summary == nil ? "选择导出文件夹" : "继续导入") { importing = true }
+                        .buttonStyle(POSChoice(primary: summary == nil))
+                }
+                if let summary {
+                    POSNavigationRow(title: "查看消息", icon: "text.bubble",
+                                     value: "\(summary.chats) 个会话 · \(summary.messages.formatted()) 条") { reading = true }
+                }
+            }
+            if let first = summary?.first, let last = summary?.last {
+                Text("\(first.formatted(date: .numeric, time: .omitted)) – \(last.formatted(date: .numeric, time: .omitted)) · 仅本机，新增消息需再次导入。")
+            } else {
+                Text("在 WeFlow 选择私聊和群聊，导出「JSON 数据」，然后选择本次导出的文件夹。无需应用凭据。")
+            }
+            if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
+        }
+        .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+        .sheet(isPresented: $reading) {
+            WeChatMessages(link: link, imported: true).preferredColorScheme(.light)
+        }
+        .sheet(isPresented: $importing) {
+            ImportCenter(m: m, initial: .wechat).preferredColorScheme(.light)
+        }
+        .task(id: importing) {
+            guard !importing else { return }
+            do { summary = try await Task.detached(priority: .utility) { try WeChatImport.summary() }.value }
+            catch { issue = "未能打开本机导入记录。" }
+        }
+    }
+
 }

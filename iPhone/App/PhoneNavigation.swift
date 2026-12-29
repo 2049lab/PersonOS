@@ -23,7 +23,7 @@ enum PhoneTab: Int, CaseIterable, Identifiable {
 @Observable @MainActor
 final class PhoneNavigation {
     enum Sheet: String, Identifiable {
-        case settings, tags, editor, attachment
+        case settings, health, tags, editor, attachment
         var id: String { rawValue }
     }
 

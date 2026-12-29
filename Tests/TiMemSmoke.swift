@@ -2,7 +2,70 @@ import Foundation
 
 @main
 struct TiMemSmoke {
+    private static func reflectionBoundary() throws {
+        let data = Data("""
+        {"status":"ready","stamp":"fixture","reflections":[{
+            "id":"march","title":"湖畔散步","what":"在试走路线","why":"可能想让家人同行",
+            "change":"从选点到实地查看","uncertainty":"是否成行尚未确定",
+            "start":11,"end":18,"basisStart":10,"basisEnd":20,
+            "events":[{"id":"e","source":"page","name":"手记","kind":"本人发言","at":12,
+                       "quote":"先走到码头","offset":1,"horizon":"","original":"note"}]
+        }]}
+        """.utf8)
+        let response = try JSONDecoder().decode(StoryReply.self, from: data)
+        guard let stage = response.reflections?.first, let event = stage.events.first else {
+            fatalError("Missing reflection")
+        }
+        func window(_ start: Double, _ end: Double) -> DateInterval {
+            DateInterval(start: Date(timeIntervalSince1970: start), end: Date(timeIntervalSince1970: end))
+        }
+        precondition(stage.belongs(to: window(10, 21)))
+        // The cited words are in both slices. Other inference inputs are not.
+        precondition(!stage.belongs(to: window(10, 20)))
+        precondition(!stage.belongs(to: window(11, 21)))
+        let citation = event.citation
+        precondition(citation.id == "page" && citation.original == "note")
+        precondition(citation.offset == 1 && citation.anchor == "先走到码头")
+        precondition(stage.track == nil && stage.question == nil && stage.relation == nil && stage.predecessor == nil)
+        try reflectionHistory(stage)
+    }
+
+    private static func reflectionHistory(_ legacy: MemoryReflection) throws {
+        let data = Data("""
+        {"id":"april","track":"walk","question":"怎样让全家都能走到湖边？","relation":"反证",
+         "predecessor":"february","title":"西岸有台阶","what":"现场看到了台阶。","why":"",
+         "change":"西岸不能全程推车。","uncertainty":"北岸待核实。",
+         "start":30,"end":40,"basisStart":1,"basisEnd":40,
+         "events":[{"id":"a","source":"note","name":"手记","kind":"本人发言","at":32,
+                    "quote":"西岸有三节台阶","offset":0,"horizon":""}]}
+        """.utf8)
+        let revision = try JSONDecoder().decode(MemoryReflection.self, from: data)
+        precondition(revision.relation == "反证" && revision.track == "walk")
+        func record(_ id: String, track: String?, at: Double) -> MemoryReflection {
+            let event = EvolutionGroup.Event(id: id, source: id, name: "手记", kind: "本人发言", quote: "打算试走",
+                                             horizon: "", at: at, offset: 0, original: id)
+            var step = MemoryReflection(id: id, title: "路线", what: "打算试走", why: "", change: "", uncertainty: "",
+                                        start: at, end: at, basisStart: at, basisEnd: at, events: [event])
+            step.track = track
+            step.question = revision.question
+            return step
+        }
+        let prior = record("february", track: "walk", at: 5)
+        let middle = record("march-trial", track: "walk", at: 14)
+        let unrelated = record("may", track: "birds", at: 55)
+        let input = [unrelated, middle, legacy, prior, revision]
+        precondition(input.allSatisfy { $0.belongs(to: nil) })
+        let result = ReflectionTrack.grouped(input, newest: true)
+        precondition(result.count == 3 && result[0].question == revision.question)
+        precondition(result[0].stages.map(\.id) == ["april", "march-trial", "february"])
+        precondition(result[0].previous(for: revision)?.id == prior.id)
+        precondition(ReflectionTrack.grouped(input, newest: false)[0].stages.first?.id == prior.id)
+        let subset = ReflectionTrack.grouped([revision, middle, unrelated], newest: true)
+        precondition(subset[0].previous(for: revision) == nil)
+    }
+
     static func main() async throws {
+        try reflectionBoundary()
         guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { fatalError("Needs isolated home") }
         let transcript = """
         2026-04-01T15:25:16.100+08:00 user 先走到码头
@@ -34,6 +97,8 @@ struct TiMemSmoke {
         precondition(!result.isError && result.text.contains("Cedar"))
         let search = try await sources.search(["query": "Cedar"])
         precondition(search.text.contains("自动整理") && search.text.contains("[1]"))
+        let related = try await StoryWorker.call("question", query: "Cedar Z17")
+        precondition(related.items?.first?.id == list.items?.first?.id)
         let threads = try await LocalStore.shared.phonePage(scope: "thread", query: "Cedar", limit: 20, offset: 0)
         precondition(threads.items.count == 1 && threads.items.first?.kind == "thread")
         let mixed = try await LocalStore.shared.phonePage(scope: "mixed", query: "Cedar", limit: 20, offset: 0)
@@ -84,6 +149,21 @@ struct TiMemSmoke {
         precondition(after.stats?["total"] == 1 && after.stamp != first.stamp)
         let last = try await StoryWorker.call("list",mode: 1)
         precondition(last.items?.isEmpty == true)
+        let journal = Capture(id: "new-goal", kind: "journal", url: "", title: "Aurora",
+                              text: "本周我想为 Aurora 画一张地图，为了方便家人找到湖边。", source: "test",
+                              created: base + 60, updated: base + 60)
+        try archive.save(journal, channel: "manual")
+        let synced = try await StoryWorker.call("sync")
+        let goals = try await StoryWorker.call("evolution", mode: 3, query: "Aurora")
+        precondition(goals.stamp == synced.stamp && goals.groups?.count == 1)
+        precondition(goals.groups?.first?.intention?.horizon == "本周")
+        precondition(goals.groups?.first?.intention?.original == "new-goal")
+        try archive.remove("new-goal")
+        let staleGoals = try await StoryWorker.call("evolution", mode: 3)
+        precondition(staleGoals.status == "changed" && staleGoals.groups == nil)
+        _ = try await StoryWorker.call("sync")
+        let newGoals = try await StoryWorker.call("evolution", mode: 3)
+        precondition(newGoals.groups?.isEmpty == true)
         print("TiMem OK: native production, evidence, replay, withdrawal")
     }
 }

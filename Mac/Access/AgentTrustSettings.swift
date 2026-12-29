@@ -37,7 +37,7 @@ struct AgentTrustSettings: View {
                 Button("新建凭据") { adding = true }.buttonStyle(POSChoice()).disabled(!access.enabled)
             }
             VStack(alignment: .leading, spacing: 12) {
-                Text("每个 AI 使用独立凭据。可授权 5 或 15 分钟，仅能重读选中的摘录。锁定即失效。")
+                Text("每个 AI 使用独立凭据。默认仅允许一次。你可以在 Mac 上允许同一请求重读已选摘录，最长 1 小时，锁定即失效。")
                     .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
                 if copied { Text("已复制凭据，请在 60 秒内存入密码管理器。").foregroundStyle(Color.iris) }
                 if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }

@@ -22,10 +22,10 @@ final class PhoneTests: XCTestCase {
     }
 
     func testShortcutOnlyOpensScreens() {
-        for route in [Shortcut.timeline, .record, .approvals] {
+        for route in [Shortcut.timeline, .record, .approvals, .health] {
             XCTAssertEqual(Shortcut(url: route.url), route)
         }
-        for path in ["personos://approvals?allow=all", "personos://record/body", "personos://allow", "https://timeline"] {
+        for path in ["personos://health?sync=all", "personos://approvals?allow=all", "personos://record/body", "personos://allow", "https://timeline"] {
             XCTAssertNil(Shortcut(url: URL(string: path)!))
         }
     }

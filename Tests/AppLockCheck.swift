@@ -46,7 +46,7 @@ import WebKit
             precondition(FileVaultState.parse(exit: Int32(code), output: output) == .unknown)
         }
         let actual = await MacSecurity().inspect()
-        print("Read-only system check:", actual.fileVault, actual.touchID)
+        print("Read-only system check:", actual.fileVault, actual.touchID, "unlocked console", MacConsole.isUnlocked())
         let device = TestDevice()
         var time: TimeInterval = 10
         let suite = "AppLockCheck." + UUID().uuidString
@@ -55,11 +55,13 @@ import WebKit
         UserDefaults.standard.set(false, forKey: AgentSetupStage.preference)
         defer { UserDefaults.standard.removeObject(forKey: AgentSetupStage.preference) }
         precondition(AutoLock(defaults: prefs).interval == .fiveMinutes)
+        verifyPolicies()
+        try await verifyDeviceUnlock()
         prefs.set(900, forKey: "security.lockAfterIdle")
         prefs.set(60, forKey: "security.lockAfterLeaving")
         var lastHardwareInput = time
         let timeout = AutoLock(defaults: prefs, now: { time }, idleTime: { time - lastHardwareInput })
-        let lock = AppLock(device: device, timeout: timeout)
+        let lock = AppLock(device: device, timeout: timeout, consoleUnlocked: { true })
         precondition(timeout.interval == .fifteenMinutes && prefs.object(forKey: "security.lockAfterLeaving") == nil)
         try await verifyTimer()
         var reveals = 0
@@ -235,6 +237,18 @@ import WebKit
         desktop.settings()
         desktop.model?.settingsKey = 3
         try await capture(shell, name: "privacy")
+        if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
+            let preview = NSHostingView(rootView: LockPolicyEditor(current: timeout.policy, selection: .convenient) { _ in
+                preconditionFailure("A preview must not change the policy")
+            }.environment(\.locale, Locale(identifier: "zh_CN")))
+            let offscreen = NSWindow(contentRect: NSRect(origin: .init(x: -9000, y: -9000), size: preview.fittingSize),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+            offscreen.contentView = preview
+            offscreen.orderBack(nil)
+            try await capture(preview, name: "lock-policy")
+            offscreen.orderOut(nil)
+            precondition(timeout.interval == .fifteenMinutes)
+        }
         timeout.set(.minute)
         precondition(AutoLock(defaults: prefs).interval == .minute)
         // 2 seconds have already elapsed. Neither returning, leaving nor hiding resets the clock.
@@ -315,6 +329,17 @@ import WebKit
         }
         lock.unlock()
         try await wait { lock.unlocked }
+        timeout.apply(.convenient)
+        let beforeSleep = device.prompts
+        lock.canReveal = { false }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        precondition(!lock.unlocked && window.contentView === screen)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try await wait { lock.unlocked }
+        precondition(device.prompts == beforeSleep && window.contentView === shell)
+        print("PASS  device return restores workspace without activation or a second prompt")
+        lock.canReveal = { true }
+        timeout.apply(.init(device: .off, idle: .fourHours))
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
         precondition(!lock.unlocked && window.contentView === screen)
         device.delay = true
@@ -332,6 +357,98 @@ import WebKit
         desktop.applicationWillTerminate(notification)
         window.orderOut(nil)
         print("PASS  deferred model, menu, URL, hotkey, panel, sheet, deactivation, minimize, close and hide")
+    }
+
+    private static func verifyPolicies() {
+        let suite = "LockPolicies." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        precondition(MacLockPolicy.presets.map(\.device) == [.always, .eightHours, .off])
+        precondition(MacLockPolicy.presets.map(\.idle) == [.hour, .hour, .tenMinutes])
+        prefs.set(3600, forKey: "security.lockAfterIdle")
+        let old = AutoLock(defaults: prefs)
+        precondition(old.interval == .hour && old.policy.device == .off)
+        old.apply(.convenient)
+        old.set(.twoHours)
+        precondition(old.policy.preset == "自定义" && old.policy.device == .always)
+        precondition(AutoLock(defaults: prefs).policy == old.policy)
+        prefs.set("invalid", forKey: "security.unlockWithMac")
+        precondition(AutoLock(defaults: prefs).policy.device == .off)
+        for interval in LockInterval.allCases {
+            var clock: TimeInterval = 0
+            let timeout = AutoLock(defaults: prefs, now: { clock }, idleTime: { clock })
+            timeout.set(interval)
+            precondition(AutoLock(defaults: prefs).interval == interval)
+            timeout.start()
+            clock = Double(interval.rawValue) - 1
+            precondition(timeout.valid && timeout.check())
+            clock += 1
+            timeout.set(.fourHours)
+            precondition(!timeout.valid && timeout.interval == interval)
+        }
+        var time: TimeInterval = 0
+        let timeout = AutoLock(defaults: prefs, now: { time }, idleTime: { time })
+        timeout.set(.hour)
+        timeout.start()
+        time += 901
+        timeout.set(.fifteenMinutes)
+        precondition(!timeout.valid)
+        prefs.set(0, forKey: "security.lockAfterIdle")
+        precondition(AutoLock(defaults: prefs).interval == .fiveMinutes)
+        print("PASS  idle presets, persistence, shorter intervals and no revival after expiry")
+    }
+
+    private static func verifyDeviceUnlock() async throws {
+        let suite = "ReturnCheck." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let timeout = AutoLock(defaults: prefs, now: { 0 }, idleTime: { 0 })
+        timeout.apply(.balanced)
+        let device = TestDevice()
+        let start = ContinuousClock.now
+        var elapsed = 0
+        var available = true
+        let lock = AppLock(device: device, timeout: timeout, now: { start.advanced(by: .seconds(elapsed)) },
+                           consoleUnlocked: { available })
+        lock.canReveal = { true }
+        precondition(!lock.resumeWithDevice())
+        lock.unlock()
+        try await wait { lock.unlocked }
+        lock.lock(forDevice: true)
+        lock.lock(forDevice: true)
+        available = false
+        elapsed = 7 * 3600
+        precondition(lock.resumeWithDevice())
+        try await Task.sleep(for: .milliseconds(180))
+        precondition(!lock.unlocked && lock.suspendedForDevice)
+        available = true
+        try await wait { lock.unlocked }
+        precondition(device.prompts == 1)
+        lock.lock(forDevice: true)
+        elapsed = 8 * 3600
+        precondition(!lock.resumeWithDevice() && !lock.unlocked)
+        timeout.apply(.convenient)
+        lock.unlock()
+        try await wait { lock.unlocked }
+        elapsed += 9 * 24 * 3600
+        lock.lock(forDevice: true)
+        precondition(lock.resumeWithDevice())
+        try await wait { lock.unlocked }
+        precondition(device.prompts == 2)
+        lock.lock(forDevice: true)
+        precondition(lock.resumeWithDevice())
+        lock.lock()
+        lock.lock(forDevice: true)
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(!lock.unlocked && !lock.resumeWithDevice())
+        lock.unlock()
+        try await wait { lock.unlocked }
+        lock.lock(forDevice: true)
+        device.disk = .disabled
+        precondition(lock.resumeWithDevice())
+        try await wait { !lock.suspendedForDevice }
+        precondition(!lock.unlocked && !lock.resumeWithDevice())
+        print("PASS  same device, delayed unlock, repeated sleep, 8-hour boundary, always, manual override and FileVault recheck")
     }
 
     private static func verifyTimer() async throws {

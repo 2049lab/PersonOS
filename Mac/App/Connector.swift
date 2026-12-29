@@ -41,7 +41,7 @@ enum AppCategory: String, CaseIterable, Decodable {
 
 /// Only active integrations can open a detail sheet. Upcoming devices are display-only.
 enum Connector: Hashable, Identifiable {
-    case agent(LocalAgent), cloud(CloudApp), hi, wechat, redoc, browser
+    case agent(LocalAgent), cloud(CloudApp), hi, wechat, redoc, browser, folder, health
 
     enum Filter: String, CaseIterable {
         case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
@@ -69,15 +69,16 @@ enum Connector: Hashable, Identifiable {
     }
 
     static let all: [Connector] = LocalAgent.allCases.map(Connector.agent)
-        + [.hi, .wechat, .redoc, .browser] + CloudApp.catalog.map(Connector.cloud)
+        + [.hi, .wechat, .redoc, .browser, .folder, .health] + CloudApp.catalog.map(Connector.cloud)
 
     var id: Self { self }
     var category: AppCategory? {
         switch self {
         case .agent: nil
+        case .health: .lifestyle
         case .cloud(let app): app.category
         case .hi, .wechat: .communication
-        case .redoc, .browser: .documents
+        case .redoc, .browser, .folder: .documents
         }
     }
 
@@ -89,6 +90,8 @@ enum Connector: Hashable, Identifiable {
         case .hi: "Hi"
         case .redoc: "REDoc"
         case .browser: "浏览器剪藏"
+        case .folder: "本地文件夹"
+        case .health: "Apple 健康"
         }
     }
 
@@ -96,7 +99,8 @@ enum Connector: Hashable, Identifiable {
         switch self {
         case .agent: "agents"
         case .browser: "browser"
-        case .hi, .wechat, .redoc, .cloud: nil
+        case .folder: "files"
+        case .hi, .wechat, .redoc, .cloud, .health: nil
         }
     }
 
@@ -106,6 +110,8 @@ enum Connector: Hashable, Identifiable {
         case .redoc: "doc.richtext"
         case .cloud: "cloud"
         case .browser: "globe"
+        case .folder: "folder"
+        case .health: "heart.fill"
         }
     }
 
@@ -118,7 +124,7 @@ enum Connector: Hashable, Identifiable {
             return NSWorkspace.shared.icon(forFile: url.path)
         case .cloud(let app): path = "CloudApps/Icons/\(app.slug).png"
         case .agent(let agent): path = "AgentIcons/\(agent.id)." + (agent == .claude ? "svg" : "png")
-        case .redoc, .browser: return nil
+        case .redoc, .browser, .folder, .health: return nil
         }
         return AppIcon.image(at: path)
     }
@@ -126,7 +132,8 @@ enum Connector: Hashable, Identifiable {
     private var tint: Color {
         switch self {
         case .wechat: .green
-        case .redoc: .indigo
+        case .health: .pink
+        case .redoc, .folder: .indigo
         case .hi, .browser: .teal
         case .agent, .cloud: .ink
         }
@@ -148,6 +155,8 @@ enum Connector: Hashable, Identifiable {
         case .wechat: "WeChat 微信 WeFlow 本机 私聊 群聊 公众号 聊天 消息 会话 自动同步"
         case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步"
         case .redoc: "本机 Hi 文档 笔记 空间 同步 REDoc"
+        case .health: "HealthKit Apple Health 睡眠 心率 活动 步数 运动 手机 自动同步"
+        case .folder: "本机 目录 文件夹 资料 自动同步 监控 folder local"
         case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini"
         }
     }

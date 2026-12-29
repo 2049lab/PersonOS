@@ -288,6 +288,7 @@ struct TimelineViewPhone: View {
             Section {
                 Button("浏览标签", systemImage: "tag") { navigation.present(.tags) }
                 Button("最近删除", systemImage: "trash") { showTrash = true }
+                Button("Apple 健康", systemImage: "heart") { navigation.present(.health) }
                 Button("设备与设置", systemImage: "gearshape") { navigation.present(.settings) }
                 Button("立即锁定", systemImage: "lock", action: lock)
             }

@@ -5,6 +5,7 @@ import Foundation
 /// Scoped to one unlock. A late network reply must not affect the next device or session.
 @MainActor @Observable
 final class PhoneSession {
+    let health = HealthConnection()
     private let library: NoteLibrary
     private let key: PairingKey
     private(set) var notes: [HandNote] = []
@@ -154,6 +155,7 @@ final class PhoneSession {
 
     func close() {
         closed = true
+        health.close()
         auth?.invalidate()
         clearDevice()
         notes.removeAll()
@@ -177,6 +179,22 @@ final class PhoneSession {
         macTags = []
         tagError = nil
         updateTags()
+    }
+
+    func allowComputer(_ request: ComputerRequest, browse: Bool, collect: Bool) async throws {
+        let identity = device
+        guard let mac, auth == nil, !closed, browse || collect else { throw LinkFailure() }
+        let context = LAContext()
+        auth = context
+        defer { context.invalidate(); auth = nil }
+        context.localizedFallbackTitle = ""
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                    localizedReason: "允许这台 Mac 连接个人主机"),
+              !closed, device == identity, !Task.isCancelled, request.expires > Date()
+        else { throw LinkFailure("配对请求已过期或取消。") }
+        try await mac.linkComputer(request.code, rights: (browse ? ["browse"] : []) + (collect ? ["collect"] : []))
+        guard !closed, device == identity else { throw CancellationError() }
     }
 
     func pair(_ code: String) async throws {
