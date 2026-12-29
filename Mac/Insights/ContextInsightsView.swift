@@ -126,7 +126,9 @@ struct ContextInsightsView: View {
                 return
             }
             let rows = result.steps ?? []
-            let found = await Task.detached(priority: .userInitiated) { InsightTopic.discover(rows) }.value
+            let discovery = Task.detached(priority: .userInitiated) { InsightTopic.discover(rows) }
+            let found = await withTaskCancellationHandler(operation: { await discovery.value },
+                                                           onCancel: { discovery.cancel() })
             guard !Task.isCancelled, request == token else { return }
             topics = found
             count = rows.count

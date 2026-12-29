@@ -70,15 +70,21 @@ struct MemoryLens: Equatable, Sendable {
         return interval.start <= date && date < interval.end
     }
 
-    func matches(_ entry: MemoryEntry) -> Bool {
-        guard let interval else { return true }
-        if let horizon = entry.latest.horizon, entry.category == .goal {
-            guard horizon.scale == scale || scale.narrower.contains(horizon.scale) else { return false }
-            return horizon.overlaps(interval)
+    func matches(_ entry: MemoryEntry) -> Bool { matcher()(entry) }
+
+    /// Resolve calendar boundaries once per directory pass, including all links and revisions.
+    func matcher() -> (MemoryEntry) -> Bool {
+        guard let interval else { return { _ in true } }
+        let allowed = [scale] + scale.narrower
+        func includes(_ date: Date) -> Bool { interval.start <= date && date < interval.end }
+        return { entry in
+            if let horizon = entry.latest.horizon, entry.category == .goal {
+                return allowed.contains(horizon.scale) && horizon.overlaps(interval)
+            }
+            // Legacy goals have no declared horizon. Show activity without inferring a period.
+            return includes(entry.latest.date) || entry.latest.links.contains { includes($0.date) }
+                || entry.prior.contains { includes($0.date) }
         }
-        // Legacy goals have no declared horizon. Show activity as such without inferring a period.
-        return includes(entry.latest.date) || entry.latest.links.contains { includes($0.date) }
-            || entry.prior.contains { includes($0.date) }
     }
 }
 

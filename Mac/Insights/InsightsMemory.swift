@@ -241,9 +241,10 @@ struct InsightsMemoryView: View {
     private func matching(_ context: PersonalContext) -> [MemoryEntry] {
         guard case .manual(let category) = tab else { return [] }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let inScope = owner.memoryLens.matcher()
         return context.entries.filter {
             let f = $0.latest
-            return $0.category.tab == category && owner.memoryLens.matches($0) && (term.isEmpty ||
+            return $0.category.tab == category && inScope($0) && (term.isEmpty ||
                 [f.name, f.summary, f.state, f.focus, f.context, f.pending].contains { $0.localizedStandardContains(term) }
                 || f.links.contains { $0.title.localizedStandardContains(term) })
         }

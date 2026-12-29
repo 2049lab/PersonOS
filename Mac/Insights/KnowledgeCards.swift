@@ -129,10 +129,12 @@ struct KnowledgeCardCollection: View {
                         "请选择其他日期或切换到「全部」。")
                 }
             } else if let window, window.visible < (shelf.library?.cardIDs.count ?? shelf.catalog.count) {
-                FilteredCardReader(json: data, window: window, initialID: shelf.targetCard ?? "", findFocus: readerFindFocus)
+                FilteredCardReader(json: data, window: window, initialID: shelf.targetCard ?? "",
+                                   cardRequest: shelf.cardRequest, findFocus: readerFindFocus)
                     .id(shelf.cardsRevision).id(lens.key)
             } else {
-                CardWebReader(json: data, initialID: shelf.targetCard ?? "", findFocus: readerFindFocus)
+                CardWebReader(json: data, initialID: shelf.targetCard ?? "",
+                              cardRequest: shelf.cardRequest, findFocus: readerFindFocus)
                     .id(shelf.cardsRevision)
             }
         } else if shelf.cardsLoading {
@@ -173,21 +175,25 @@ private struct FilteredCardReader: View {
     let json: String
     let window: KnowledgeCardWindow
     let initialID: String
+    let cardRequest: Int
     let findFocus: Int
     @State private var filtered: String?
     @State private var failed = false
 
     var body: some View {
         if let filtered {
-            CardWebReader(json: filtered, initialID: window.ids.contains(initialID) ? initialID : "", findFocus: findFocus)
+            CardWebReader(json: filtered, initialID: window.ids.contains(initialID) ? initialID : "",
+                          cardRequest: cardRequest, findFocus: findFocus)
         } else if failed {
             ContentUnavailableView("卡片筛选失败，请重新读取", systemImage: "exclamationmark.triangle")
         } else {
             ProgressView("正在筛选知识卡片").controlSize(.small).task {
                 do {
-                    let result = try await Task.detached(priority: .userInitiated) { [window, json] in
+                    let filter = Task.detached(priority: .userInitiated) { [window, json] in
                         try window.filter(json)
-                    }.value
+                    }
+                    let result = try await withTaskCancellationHandler(operation: { try await filter.value },
+                                                                       onCancel: { filter.cancel() })
                     if !Task.isCancelled { filtered = result }
                 } catch { if !Task.isCancelled { failed = true } }
             }
@@ -198,9 +204,10 @@ private struct FilteredCardReader: View {
 struct CardWebReader: NSViewRepresentable {
     let json: String
     let initialID: String
+    let cardRequest: Int
     let findFocus: Int
 
-    func makeCoordinator() -> Coordinator { Coordinator(json, initialID, findFocus) }
+    func makeCoordinator() -> Coordinator { Coordinator(json, initialID, cardRequest, findFocus) }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -221,13 +228,19 @@ struct CardWebReader: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        if context.coordinator.cardRequest != cardRequest {
+            context.coordinator.cardRequest = cardRequest
+            context.coordinator.open(initialID, in: view)
+        }
         guard context.coordinator.findFocus != findFocus else { return }
         context.coordinator.findFocus = findFocus
         context.coordinator.find(in: view)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        private let data, initialID: String
+        private let data: String
+        private var target: String
+        var cardRequest: Int
 
         var appearance: NSKeyValueObservation?
         var findFocus: Int
@@ -241,20 +254,36 @@ struct CardWebReader: NSViewRepresentable {
             view.evaluateJavaScript("window.findKnowledge?.()")
         }
 
-        init(_ data: String, _ target: String, _ findFocus: Int) {
+        @MainActor func open(_ id: String, in view: WKWebView) {
+            guard !id.isEmpty else { return }
+            target = id
+            pendingFind = false
+            guard ready else { return }
+            // Data remains scoped to this edition and date range. Only the opaque ID crosses again.
+            view.callAsyncJavaScript("window.openKnowledge(target)", arguments: ["target": id],
+                                     in: nil, in: .page) { [weak view] result in
+                if case .failure = result, self.target == id { view?.reload() }
+            }
+        }
+
+        init(_ data: String, _ target: String, _ cardRequest: Int, _ findFocus: Int) {
             self.findFocus = findFocus
             self.data = data
-            initialID = target
+            self.target = target
+            self.cardRequest = cardRequest
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard webView.url?.lastPathComponent == "cards.html" else { return }
+            ready = false
+            let initialID = target
             webView.callAsyncJavaScript("window.showKnowledge(json, target)",
                 arguments: ["json": data, "target": initialID], in: nil, in: .page) { result in
                 switch result {
                 case .success:
                     self.ready = true
                     if self.pendingFind { self.find(in: webView) }
+                    else if self.target != initialID { self.open(self.target, in: webView) }
                 case .failure:
                     webView.loadHTMLString("卡片未能显示，请重新读取或检查卡片格式。", baseURL: nil)
                 }

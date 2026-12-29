@@ -65,7 +65,32 @@ enum InsightCheck {
         }
     }
 
+    @MainActor private static func cardNavigation() throws {
+        let shelf = KnowledgeShelf()
+        let edition = shelf.cardsRevision
+        shelf.showCard("example")
+        let request = shelf.cardRequest
+        shelf.showCard("example")
+        guard shelf.targetCard == "example", shelf.cardRequest != request, shelf.cardsRevision == edition else {
+            throw LocalFailure("Reopening a card must issue navigation without replacing the whole reader")
+        }
+
+        let lens = MemoryLens(scale: .week, anchor: Date(timeIntervalSince1970: 1_700_000_000))
+        let interval = lens.interval!
+        let matches = lens.matcher()
+        var item = MemoryEntry(.project)
+        item.latest.date = interval.end
+        guard !matches(item) else { throw LocalFailure("Included the first instant of next week") }
+        item.latest.links = [POReference(POEvidence(id: "link", title: "Test", text: "", source: "note",
+                                                   date: interval.start))]
+        let map = ContextMap(lens: lens, entries: [item], selected: nil, spans: [], days: [])
+        guard matches(item), map.marks.first?.observations == [interval.start] else {
+            throw LocalFailure("Directory and time axis must honor the same date boundaries for links")
+        }
+    }
+
     static func run() async throws {
+        try await cardNavigation()
         try await deferredModels()
         try await deferredArchive()
         let abandoned = Task {

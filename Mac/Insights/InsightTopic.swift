@@ -46,6 +46,7 @@ struct InsightTopic: Identifiable, Sendable {
         var seen = Set<String>()
         var originals = Set<String>()
         let records = rows.compactMap { row -> StoryReply.Step? in
+            guard !Task.isCancelled else { return nil }
             var row = row
             if row.body.contains("T"), ["AI 会话", "Hi", "飞书", "Sayver"].contains(row.name) {
                 let turns = ReviewUtterance.read(row.body)
@@ -80,6 +81,7 @@ struct InsightTopic: Identifiable, Sendable {
         let dates = records.map { calendar.startOfDay(for: Date(timeIntervalSince1970: $0.at)) }
         var ranked = [(key: String, indices: [Int], score: Double, days: Int, sources: [String])]()
         for (key, indices) in matches where indices.count >= 2 {
+            if Task.isCancelled { return [] }
             let days = Set(indices.map { dates[$0] }).count
             let sources = Set(indices.map { records[$0].name }).sorted()
             let heading = Double(headings[key] ?? 0) / Double(indices.count)
@@ -92,6 +94,7 @@ struct InsightTopic: Identifiable, Sendable {
         var output = [Self]()
         var groups = [Set<Int>]()
         for candidate in ranked {
+            if Task.isCancelled { return [] }
             let ids = Set(candidate.indices)
             // Near-identical groups are alternate names for the same set of passages.
             guard !groups.contains(where: { 5 * $0.intersection(ids).count >= 4 * max($0.count, ids.count) }),

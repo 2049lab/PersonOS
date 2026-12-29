@@ -471,9 +471,10 @@ document.addEventListener('keydown',e=>{
  if(e.key==='/'&&e.target.tagName!=='INPUT'){e.preventDefault();window.findKnowledge();return}
  if(main.hidden)sky.key(e);
 });
-sky.show();
-if(initialID){
- if(byId.has(initialID))go(byId.get(initialID));
+window.openKnowledge=id=>{
+ if(byId.has(id))go(byId.get(id));
  else notice('这张卡片已不在当前集合中');
-}
+};
+sky.show();
+if(initialID)window.openKnowledge(initialID);
 };

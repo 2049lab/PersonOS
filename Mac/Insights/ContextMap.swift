@@ -48,16 +48,19 @@ struct ContextMap {
                               start: Date(timeIntervalSince1970: span.start), end: Date(timeIntervalSince1970: span.end),
                               owner: nil, story: span, parents: [span.parent].compactMap { $0 }, duration: false))
         }
+        let window = lens.interval
         for item in entries {
             let f = item.latest
             let horizon = f.horizon
             let declared = horizon?.lens.interval
             let dates = [f.date] + f.links.map(\.date) + item.prior.map(\.date)
-            let activity = dates.filter(lens.includes)
+            let activity = window.map { span in
+                dates.filter { span.start <= $0 && $0 < span.end }
+            } ?? dates
             if horizon == nil && activity.isEmpty { continue }
             let first = declared?.start ?? activity.min() ?? f.date
             let last = declared?.end.addingTimeInterval(-0.001) ?? activity.max() ?? f.date
-            if let range = lens.interval, horizon?.scale != .all && (last < range.start || first >= range.end) { continue }
+            if let range = window, horizon?.scale != .all && (last < range.start || first >= range.end) { continue }
             let group: Mark.Group = item.category == .goal ? .goal : item.category == .project ? .story : .activity
             let parents = (f.relations ?? []).map { $0.target.uuidString } + [f.trail?.id].compactMap { $0 }
             marks.append(Mark(id: item.id.uuidString, name: f.name, group: group,
@@ -68,7 +71,7 @@ struct ContextMap {
         let calendar = MemoryLens.calendar
         let start = calendar.startOfDay(for: first ?? lens.anchor)
         let end = calendar.dateInterval(of: .day, for: last ?? lens.anchor)?.end ?? lens.anchor
-        interval = lens.interval ?? DateInterval(start: start, end: max(start.addingTimeInterval(1), end))
+        interval = window ?? DateInterval(start: start, end: max(start.addingTimeInterval(1), end))
         self.marks = marks
         self.days = days
         let id = selected?.uuidString

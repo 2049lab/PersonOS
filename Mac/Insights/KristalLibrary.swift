@@ -133,13 +133,16 @@ struct KnowledgeCardWindow: Sendable {
     }
 
     func filter(_ json: String) throws -> String {
+        try Task.checkCancellation()
         guard let cards = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
             throw LocalFailure("无法读取卡片内容。")
         }
+        try Task.checkCancellation()
         let selected = cards.filter { card in
             guard let id = card["id"] as? String else { return false }
             return ids.contains(id)
         }
+        try Task.checkCancellation()
         guard selected.count == visible else { throw LocalFailure("卡片目录有变化，请重新读取。") }
         return String(decoding: try JSONSerialization.data(withJSONObject: selected), as: UTF8.self)
     }
@@ -149,6 +152,7 @@ struct KnowledgeCardWindow: Sendable {
 final class KnowledgeShelf: ObservableObject {
     @Published var findFocus = 0
     @Published var targetCard: String?
+    private(set) var cardRequest = 0
     @Published var outline: KnowledgeOutline?
     @Published private(set) var cardsJSON: String?
     @Published private(set) var cardsError: String?
@@ -162,11 +166,13 @@ final class KnowledgeShelf: ObservableObject {
     var library: KristalLibrary.Book? { libraries.first { $0.id == libraryID } }
 
     func showCard(_ id: String) {
-        targetCard = id
         if let library, !library.cardIDs.contains(id) {
+            targetCard = id
             Task { await select(nil) }
         } else {
-            cardsRevision = UUID()
+            // Even a second click on the same card must reopen it after a dismissal.
+            cardRequest += 1
+            targetCard = id
         }
     }
 
