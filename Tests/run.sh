@@ -92,6 +92,7 @@ if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; 
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
 if [[ "${1:-}" == --verified-plugin ]]; then entry=Tests/VerifiedPluginCheck.swift; fi
 if [[ "${1:-}" == --session-readings ]]; then entry=Tests/SessionReadingsCheck.swift; fi
+if [[ "${1:-}" == --opencode-backfill ]]; then entry=Tests/OpenCodeBackfillCheck.swift; fi
 if [[ "${1:-}" == --collector-extensions ]]; then entry=Tests/CollectorExtensions.swift; fi
 if [[ "${1:-}" == --web-article ]]; then entry=Tests/WebArticleCheck.swift; fi
 if [[ "${1:-}" == --studio ]]; then entry=Tests/StudioCheck.swift; fi

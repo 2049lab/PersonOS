@@ -6,6 +6,18 @@ import Foundation
     }
 
     static func repositoryGrants() throws {
+        try check(HubRepositories.validAuthors("dev@example.org, code+me@localhost", multiple: true), "Two authors")
+        for invalid in ["a@b, a@B", "one", "a@b,", "a@b,@abc", "a@b, c@d,e@f,g@h,i@j,k@l", "a b@c"] {
+            try check(!HubRepositories.validAuthors(invalid, multiple: true), "Invalid author set")
+        }
+        try check(!HubRepositories.validAuthors("a@b,c@d", multiple: false), "Legacy accepts one address")
+        try check(InstanceGrant.account("linkding", base: "https://Example.org:443/sub/", scope: "desk") ==
+            "https://example.org/sub#desk", "Normalized instance and label")
+        for base in ["", "https://abc#new", "http://host", "https://user@server", "https://host/?secret"] {
+            try check(InstanceGrant.account("memos", base: base, scope: "") == nil, "Invalid address")
+        }
+        try check(InstanceGrant.account("home-assistant", base: "https://example.org", scope: "") == nil,
+                  "No implicit access to all entities")
         let fm = FileManager.default
         let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         let git = root.appendingPathComponent(".git")

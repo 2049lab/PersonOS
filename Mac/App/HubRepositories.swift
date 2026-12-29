@@ -6,6 +6,17 @@ import SwiftUI
 enum HubRepositories {
     static let limit = 12
 
+    static func validAuthors(_ value: String, multiple: Bool) -> Bool {
+        let addresses = value.components(separatedBy: ",").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " ")) }
+        guard addresses.count <= (multiple ? 5 : 1),
+              Set(addresses.map { $0.lowercased() }).count == addresses.count else { return false }
+        return addresses.allSatisfy { address in
+            let parts = address.split(separator: "@", omittingEmptySubsequences: false)
+            return address.utf8.count <= 254 && parts.count == 2 && parts.allSatisfy { !$0.isEmpty }
+                && address.utf8.allSatisfy { (33...126).contains($0) && !"<>;".utf8.contains($0) }
+        }
+    }
+
     static func fingerprint(_ paths: [String]) throws -> String {
         let denied = LocalFailure("请选择普通本地 Git 仓库的根目录，避开链接、工作树和受保护的目录。")
         guard (1...limit).contains(paths.count), Set(paths).count == paths.count else { throw denied }
@@ -40,10 +51,14 @@ struct RepositoryPicker: View {
     @Binding var folders: [URL]
     @Binding var issue: String
     @Binding var email: String
+    let multiple: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("本人 Git 提交邮箱", text: $email)
+            TextField(multiple ? "本人 Git 提交邮箱，多个用英文逗号分隔（最多 5 个）" : "本人 Git 提交邮箱", text: $email)
+            if !email.isEmpty && !HubRepositories.validAuthors(email, multiple: multiple) {
+                Text("请核对邮箱格式并移除重复项。").foregroundStyle(POS.posTextDanger)
+            }
             HStack {
                 Text("本地仓库").fontWeight(.medium)
                 Spacer()

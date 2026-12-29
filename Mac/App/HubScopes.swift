@@ -65,6 +65,25 @@ enum GitLabServer {
     }
 }
 
+/// Keep the instance address separate from its optional non-secret scope in the UI.
+enum InstanceGrant {
+    static func account(_ slug: String, base: String, scope: String) -> String? {
+        guard !base.isEmpty, let address = try? GitLabServer.normalized(base) else { return nil }
+        if slug == "memos" { return scope.isEmpty ? address : nil }
+        if slug == "linkding", scope.range(of: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", options: .regularExpression) == nil {
+            return nil
+        }
+        let parts = scope.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        let limit = slug == "home-assistant" ? 8 : 1
+        guard ["home-assistant", "linkding"].contains(slug), parts.count <= limit,
+              Set(parts).count == parts.count, scope.utf8.count <= 1024,
+              parts.allSatisfy({ $0.range(of: "^[a-zA-Z0-9._-]+$", options: .regularExpression) != nil }) else {
+            return nil
+        }
+        return address + "#" + parts.joined(separator: ",")
+    }
+}
+
 enum HubDirectory {
     static func fingerprint(_ path: String) throws -> String {
         let fm = FileManager.default

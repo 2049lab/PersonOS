@@ -3,6 +3,9 @@ import SwiftUI
 extension HubEntry {
     var scopedHint: String? {
         switch package.id {
+        case "memos": "Memos 实例的 HTTPS 根地址"
+        case "linkding": "固定账号代号，换账号时请更换代号"
+        case "home-assistant": "实体 ID，用英文逗号分隔（最多 8 个）"
         case "apple-notes": "唯一的文件夹名称或文件夹 ID"
         case "things": "Things 项目链接或项目 ID"
         case "bear": "标签，如 #读书"
@@ -19,6 +22,14 @@ extension HubEntry {
 
     var scopedMethod: String {
         switch package.id {
+        case "koreader": return "选择含 statistics.sqlite3 的 KOReader 设置目录或已自动同步的副本。统计按书和日期汇总。"
+        case "calibre": return "选择包含 metadata.db 的书库根目录。只读书目和阅读进度，不复制电子书。"
+        case "zotero-local": return "选择包含 zotero.sqlite 的数据目录。只读个人书目和批注统计，不读取附件正文。"
+        case "logseq": return "选择含 logseq 子目录的文件图谱。读取近期日记和页面，包括未标为私密的笔记。"
+        case "simpread": return "需简悦高级账户。在同步助手 1.5.4 或新版中开启稍后读外部访问，填写固定账号代号和令牌。"
+        case "memos": return "填写实例地址和个人访问令牌。只同步当前用户创建的笔记。"
+        case "linkding": return "填写实例地址、固定账号代号和 API 令牌。换账号时请更换代号。"
+        case "home-assistant": return "只填写要同步的灯、风扇或环境传感器。请使用低权限账号的长期令牌。"
         case "cursor", "trae":
             return "允许后将合并配置到当前用户的 hooks.json，记录所有项目的新对话。关闭 PersonOS 后仍会暂存，停止采集会移除钩子。"
         case "copilot": return "选择 ~/.copilot/session-state 或某个 VS Code 工作区的 chatSessions 目录。每分钟检查一次。"

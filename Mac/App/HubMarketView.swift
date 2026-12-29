@@ -174,16 +174,16 @@ enum HubCategory: String, CaseIterable {
 
     private static let sources: [String: Self] = {
         let groups: [Self: [String]] = [
-            .messages: ["mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
+            .messages: ["v2ex", "mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
                         "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
             .organize: ["apple-planner", "dida", "ticktick", "things", "habitica", "habitify", "amazingmarvin", "beeminder", "calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
-            .reading: ["apple-notes", "obsidian", "joplin", "yuque", "siyuan", "bear", "anki", "zhihu", "flomo", "instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
+            .reading: ["koreader", "zotero-local", "calibre", "logseq", "memos", "linkding", "simpread", "apple-notes", "obsidian", "joplin", "yuque", "siyuan", "bear", "anki", "zhihu", "flomo", "instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
                        "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
             .assistant: ["cursor", "trae", "copilot", "chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
             .work: ["tencent-meeting", "feishu", "dingtalk", "wecom", "rescuetime", "zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
                     "airtable", "figma", "git-activity", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
-            .life: ["listenbrainz", "bangumi", "lichess", "hevy", "eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
+            .life: ["home-assistant", "listenbrainz", "bangumi", "lichess", "hevy", "eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
             .automation: ["file-import", "folder", "scheduled_tasks", "app-activity"]
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { group, ids in ids.map { ($0, group) } })

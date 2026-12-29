@@ -66,6 +66,10 @@ Build 22 recognizes the four [scoped worker contracts](https://github.com/2049la
 
 Cursor and TRAE ask for a separate opt-in before installing editor hooks. New prompt and visible reply pairs can be queued while PersonOS is closed. Stop or remove the collector to unregister the receiver. Retained originals and completed local events remain on disk. Updating a managed hook removes its previous registration and requires a new authorization.
 
+Mac build 23 accepts one to five comma-separated addresses for Git Activity 0.2 and later. Matching uses the exact author email and each address keeps its original identity. Older packages retain a single-address form.
+
+For Memos, linkding and Home Assistant the Mac asks for an HTTPS instance. Use the exact base address including any path prefix. Changing it clears the token. For linkding supply a stable account label and for Home Assistant specify the permitted entity IDs. Build 22 takes the combined value in the account field. See the [instance contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#instance-connections).
+
 ### Account credentials
 
 The default connection form accepts a service token. GitLab 0.3.0 supports one HTTPS instance per connection. Changing the instance clears the token, and each instance has a separate record namespace. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.

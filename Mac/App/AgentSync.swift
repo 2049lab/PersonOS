@@ -67,7 +67,7 @@ enum AgentPlugin {
   }
 }
 
-struct AgentProgress {
+struct AgentProgress: Sendable {
   var pending = 0
   var failed = 0
   var saved = 0
@@ -188,6 +188,10 @@ final class AgentSync: ObservableObject {
     if connected.contains(agent) {
       if paused { return "同步已暂停" }
       let state = progress[agent] ?? AgentProgress()
+      if agent == .opencode, state.pending > 0, routes[agent] == .local {
+        let retry = state.failed > 0 ? " · 待重试 \(state.failed)" : ""
+        return "已保存 \(state.saved.formatted()) · 待检查 \(state.pending.formatted())" + retry
+      }
       if !state.issue.isEmpty {
         return (state.failed > 0 ? "\(state.failed) 份未导入 · " : "") + state.issue
       }
@@ -330,6 +334,14 @@ final class AgentSync: ObservableObject {
           candidates = try await queue.pending(found.files, agent: agent)
         } else { candidates = found.files }
         let files = try await store.pendingFiles(candidates, for: agent, remote: queue != nil)
+        // Studio keeps its own per-session outbox and atomic file receipts.
+        if agent == .opencode, queue == nil, let file = files.first {
+          state = try await store.syncOpenCode(file) { [weak self] partial in
+            await self?.report(agent, partial, done: false)
+          }
+          await self?.report(agent, state, done: true)
+          return
+        }
         state.pending = files.count
         await self?.report(agent, state, done: false)
         var lastUpdate = Date()

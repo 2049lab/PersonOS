@@ -4,6 +4,12 @@ import UniformTypeIdentifiers
 
 extension HubEntry {
     private static let descriptions = [
+        "zotero-local": "本机个人文库的书目、作者和批注统计",
+        "koreader": "每天每本书的阅读时长和页数", "logseq": "文件图谱中的日记、页面和任务状态",
+        "calibre": "本地电子书、阅读位置和批注统计",
+        "linkding": "个人收藏、待读与归档状态", "memos": "自己写下的随手记",
+        "home-assistant": "选定设备的状态变化和环境记录",
+        "simpread": "简悦最近七天的稍后读与标签", "v2ex": "收到的回复和提及",
         "apple-notes": "指定文件夹内的个人备忘录，跳过锁定和共享内容",
         "things": "指定项目里的任务和完成状态", "bear": "指定标签下的未锁定笔记",
         "obsidian": "本地库近期笔记、任务、属性与双链", "anki": "指定牌组近七天的复习和评分",
@@ -92,7 +98,9 @@ extension HubEntry {
         if snapshotUsesCLIAccount && package.sources.contains("calendar") {
             return AppIcon(logo: nil, symbol: "calendar", tint: .orange, size: size, scale: 0.74)
         }
-        let symbols = ["instapaper": "text.book.closed", "zotero": "books.vertical", "miniflux": "newspaper",
+        let symbols = ["zotero-local": "books.vertical", "calibre": "book", "koreader": "clock", "logseq": "list.bullet.indent",
+                       "linkding": "bookmark", "home-assistant": "house", "memos": "note.text",
+                       "simpread": "book.pages", "v2ex": "bubble.left", "instapaper": "text.book.closed", "zotero": "books.vertical", "miniflux": "newspaper",
                        "karakeep": "bookmark", "devto": "chevron.left.forwardslash.chevron.right", "mastodon": "bubble.left",
                        "wordpress": "square.and.pencil", "listenbrainz": "headphones", "bangumi": "tv",
                        "lichess": "checkerboard.rectangle", "hevy": "dumbbell", "rescuetime": "timer",
@@ -156,6 +164,13 @@ private struct SnapshotSetup: View {
     @State private var token = ""
     @State private var instance = "https://gitlab.com"
     @State private var selfManaged = false
+    @State private var server = ""
+    private var usesServer: Bool {
+        item.scope == .account && ["memos", "linkding", "home-assistant"].contains(slug)
+    }
+    private var multipleAuthors: Bool {
+        slug == "git-activity" && (item.installedVersion ?? "0").compare("0.2.0", options: .numeric) != .orderedAscending
+    }
     @State private var permitBilling = false
     @State private var key = ""
     @State private var issue = ""
@@ -298,8 +313,13 @@ private struct SnapshotSetup: View {
         if item.snapshotUsesDirectory { return input != nil || item.supportsAgentHook }
         if selfManaged && (clean(instance).isEmpty || (try? GitLabServer.normalized(clean(instance))) == nil) { return false }
         if slug == "zhihu" && !permitBilling { return false }
-        if item.snapshotUsesRepositories && repositories.isEmpty { return false }
-        if item.snapshotUsesCLIAccount || item.snapshotUsesRepositories {
+        if item.snapshotUsesRepositories {
+            return !repositories.isEmpty && HubRepositories.validAuthors(clean(account), multiple: multipleAuthors)
+        }
+        if usesServer {
+            return !clean(token).isEmpty && InstanceGrant.account(slug, base: clean(server), scope: clean(account)) != nil
+        }
+        if item.snapshotUsesCLIAccount {
             let parts = clean(account).split(separator: "@", omittingEmptySubsequences: false)
             return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && !$0.contains(where: \.isWhitespace) }
         }
@@ -353,6 +373,9 @@ private struct SnapshotSetup: View {
                 issue = (error as? LocalFailure)?.message ?? "无法读取仓库。"
                 return
             }
+        } else if usesServer {
+            guard let configured = InstanceGrant.account(slug, base: clean(server), scope: clean(account)) else { return }
+            credentials = ["account": configured, "token": clean(token)]
         } else if item.snapshotUsesCLIAccount || item.scope == .local || item.scope == .session {
             credentials["account"] = clean(account)
         } else if item.snapshotUsesFile, let input {
@@ -405,7 +428,7 @@ private struct SnapshotSetup: View {
             } else if item.scope == .local || item.scope == .session {
                 TextField(item.scopedHint ?? "已授权范围", text: $account)
             } else if item.snapshotUsesRepositories {
-                RepositoryPicker(folders: $repositories, issue: $issue, email: $account)
+                RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
             } else if item.snapshotUsesCLIAccount {
                 TextField("本机命令行工具已登录的主邮箱", text: $account)
                 Text("邮箱保存在本机钥匙串。无需填写密码或访问令牌。")
@@ -461,7 +484,14 @@ private struct SnapshotSetup: View {
                     SecureField("应用密钥（Client Secret）", text: $key)
                     SecureField("可续期令牌（Refresh Token）", text: $token)
                 } else {
-                    if let accountHint { TextField(accountHint, text: $account) }
+                    if usesServer {
+                        TextField("HTTPS 实例根地址，可含端口和子路径", text: $server)
+                            .onChange(of: server) { _, _ in token = "" }
+                        if !clean(server).isEmpty, (try? GitLabServer.normalized(clean(server))) == nil {
+                            Text("请核对 HTTPS 地址，不要填写账号或查询参数。").foregroundStyle(POS.posTextDanger)
+                        }
+                    }
+                    if let accountHint, !usesServer || slug != "memos" { TextField(accountHint, text: $account) }
                     if let resourceHint { TextField(resourceHint, text: $resource) }
                     if let rangeHint { TextField(rangeHint, text: $range) }
                     if channelAPI { TextField("已获授权的频道 ID", text: $channel) }
