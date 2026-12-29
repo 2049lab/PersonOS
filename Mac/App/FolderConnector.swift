@@ -1,0 +1,332 @@
+import Combine
+import CoreServices
+import Foundation
+
+/// A changed subtree only requests reconciliation. Event paths are never trusted for file access.
+private final class FolderWatch {
+    private final class Callback {
+        let call: @Sendable () -> Void
+        init(_ call: @escaping @Sendable () -> Void) { self.call = call }
+    }
+    let url: URL
+    private let stream: FSEventStreamRef
+    init?(_ url: URL, changed: @escaping @Sendable () -> Void) {
+        self.url = url
+        let callback = Callback(changed)
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(callback).toOpaque(),
+            retain: { UnsafeRawPointer(Unmanaged<Callback>.fromOpaque($0!).retain().toOpaque()) },
+            release: { Unmanaged<Callback>.fromOpaque($0!).release() }, copyDescription: nil)
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot)
+        guard let stream = withExtendedLifetime(callback, {
+            FSEventStreamCreate(nil, { _, context, _, _, _, _ in
+                if let context { Unmanaged<Callback>.fromOpaque(context).takeUnretainedValue().call() }
+            }, &context, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.7, flags)
+        }) else { return nil }
+        self.stream = stream
+        FSEventStreamSetDispatchQueue(stream, .main)
+        guard FSEventStreamStart(stream) else { return nil }
+    }
+    deinit {
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+}
+
+/// The bookmark registry and each manifest are published separately by the main actor.
+private struct FolderDisk: Sendable {
+    let directory: URL
+    func read<T: Decodable>(_ key: String, fallback: T) throws -> T {
+        let file = directory.appendingPathComponent(key)
+        guard FolderFiles.diskURL(file.resolvingSymlinksInPath()).path == FolderFiles.diskURL(file).path else { throw FolderFiles.Failure.unavailable }
+        guard FileManager.default.fileExists(atPath: file.path) else { return fallback }
+        return try JSONDecoder().decode(T.self, from: Data(contentsOf: file))
+    }
+    func write(_ data: Data, _ key: String) throws {
+        let fm = FileManager.default
+        guard FolderFiles.diskURL(directory).path == FolderFiles.diskURL(directory.resolvingSymlinksInPath()).path else { throw FolderFiles.Failure.unavailable }
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let destination = directory.appendingPathComponent(key)
+        let file = directory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: file) }
+        guard fm.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              rename(file.path, destination.path) == 0 else { throw FolderFiles.Failure.unavailable }
+    }
+}
+
+@MainActor
+final class FolderConnector: ObservableObject {
+    struct Entry: Codable, Identifiable, Sendable {
+        let id: String
+        var name: String
+        var bookmark: Data
+        var enabled = true
+        var lastSuccess: Date?
+        var total = 0, skipped = 0, missing = 0, failed = 0
+
+        func resolved() throws -> URL {
+            var stale = false
+            let url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                              relativeTo: nil, bookmarkDataIsStale: &stale)
+            guard url.isFileURL else { throw FolderFiles.Failure.moved }
+            // A renamed folder can leave a stale bookmark. The original identity must still match.
+            return FolderFiles.diskURL(url.standardizedFileURL)
+        }
+    }
+    typealias Permission = @Sendable () async throws -> Bool
+    private let disk: FolderDisk
+    private let scope: FolderFiles
+    private let allowed: Permission
+    private let save: FolderFiles.Import
+    private var timer: Task<Void, Never>?
+    private var permission: Task<Void, Never>?
+    private var watchers: [String: FolderWatch] = [:]
+    private var jobs: [String: Task<Void, Never>] = [:]
+    private var generations: [String: UUID] = [:]
+    private var queued = Set<String>()
+    private var lastNotice = Date.distantPast
+    private var loaded = false
+    @Published private(set) var folders: [Entry] = []
+    @Published private(set) var paused = true
+    @Published private(set) var progress: [String: String] = [:]
+    @Published private(set) var problems: [String: String] = [:]
+    @Published private(set) var pending: URL?
+    @Published private(set) var issue = ""
+    var onChanged: (() -> Void)?
+
+    init(directory: URL, scope: FolderFiles, allowed: @escaping Permission, save: @escaping FolderFiles.Import) {
+        self.disk = FolderDisk(directory: directory)
+        self.scope = scope
+        self.allowed = allowed
+        self.save = save
+    }
+
+    deinit {
+        timer?.cancel()
+        permission?.cancel()
+        for job in jobs.values { job.cancel() }
+    }
+
+    nonisolated static func excludes(_ url: URL) -> Bool { FolderFiles.excludes(url) }
+
+    var status: String {
+        if !issue.isEmpty { return issue }
+        if paused && !folders.isEmpty { return "文件访问已暂停" }
+        if let work = folders.compactMap({ progress[$0.id] }).first { return work }
+        if !problems.isEmpty { return "有文件夹需要检查" }
+        let active = folders.filter(\.enabled).count
+        if folders.isEmpty { return "选择文件夹，自动保存新增和修改的文件" }
+        return active == 0 ? "已暂停" : "\(active) 个文件夹自动同步"
+    }
+
+    func start() {
+        guard timer == nil else { return }
+        do {
+            let stored = try disk.read("folders.json", fallback: [Entry]())
+            guard Set(stored.map(\.id)).count == stored.count,
+                  stored.allSatisfy({ $0.id.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil })
+            else { throw FolderFiles.Failure.unavailable }
+            folders = stored
+            loaded = true
+            issue = ""
+        } catch { issue = "无法读取文件夹设置，未启动同步。"; return }
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                self?.refresh()
+            }
+        }
+        refresh()
+    }
+
+    func refresh() {
+        guard loaded else { return }
+        permission?.cancel()
+        permission = Task { [weak self, allowed] in
+            let permitted = try? await allowed()
+            guard let self, !Task.isCancelled else { return }
+            paused = permitted != true
+            if paused { cancelAll(); return }
+            for entry in folders where entry.enabled { enqueue(entry.id) }
+        }
+    }
+
+    func resume() {
+        paused = true
+        cancelAll()
+        refresh()
+    }
+
+    func stop() {
+        permission?.cancel()
+        timer?.cancel()
+        timer = nil
+        loaded = false
+        paused = true
+        pending = nil
+        cancelAll()
+    }
+
+    private func cancelAll() {
+        for entry in folders { cancel(entry.id) }
+    }
+
+    private func cancel(_ id: String) {
+        generations[id] = nil
+        watchers[id] = nil
+        jobs.removeValue(forKey: id)?.cancel()
+        progress[id] = nil
+        queued.remove(id)
+        problems[id] = nil
+    }
+
+    func addFolder(_ url: URL) {
+        guard loaded else { return }
+        pending = url.standardizedFileURL
+    }
+
+    func dismissSelection() { pending = nil }
+
+    func connect(_ url: URL) {
+        pending = nil
+        guard loaded, !paused else { issue = "请先允许文件导入。"; return }
+        do {
+            let root = FolderFiles.diskURL(url.standardizedFileURL)
+            let access = root.startAccessingSecurityScopedResource()
+            defer { if access { root.stopAccessingSecurityScopedResource() } }
+            let id = try scope.validate(root).identity
+            for other in folders where other.id != id {
+                guard let old = try? other.resolved() else { continue }
+                if old.path == root.path || old.path.hasPrefix(root.path + "/") || root.path.hasPrefix(old.path + "/") {
+                    throw FolderFiles.Failure.overlap
+                }
+            }
+            let mark = try root.bookmarkData(options: .minimalBookmark)
+            var next = folders
+            if let index = next.firstIndex(where: { $0.id == id }) {
+                next[index].bookmark = mark
+                next[index].name = root.lastPathComponent
+                next[index].enabled = true
+            } else { next.append(Entry(id: id, name: root.lastPathComponent, bookmark: mark)) }
+            try persist(next)
+            cancel(id)
+            enqueue(id)
+        } catch { issue = (error as? FolderFiles.Failure)?.localizedDescription ?? "文件夹不可用，请重新选择。" }
+    }
+
+    private func persist(_ next: [Entry]) throws {
+        try disk.write(JSONEncoder().encode(next), "folders.json")
+        folders = next
+        issue = ""
+    }
+
+    func setEnabled(_ id: String, _ enabled: Bool) {
+        guard loaded, let index = folders.firstIndex(where: { $0.id == id }) else { return }
+        var next = folders
+        next[index].enabled = enabled
+        do {
+            try persist(next)
+            cancel(id)
+            if enabled { enqueue(id) }
+        } catch { issue = "未能更新同步开关，请检查本机存储。" }
+    }
+
+    func disconnect(_ id: String) {
+        guard loaded, folders.contains(where: { $0.id == id }) else { return }
+        do {
+            try persist(folders.filter { $0.id != id })
+            cancel(id)
+            let index = disk.directory.appendingPathComponent(id)
+            if FileManager.default.fileExists(atPath: index.path) { try FileManager.default.removeItem(at: index) }
+        } catch { issue = folders.contains(where: { $0.id == id }) ? "断开失败，请检查本机存储。" : "已断开，文件清单未能清除。" }
+    }
+
+    func enqueue(_ id: String) {
+        guard loaded, !paused, let entry = folders.first(where: { $0.id == id && $0.enabled }) else { return }
+        guard jobs[id] == nil else { queued.insert(id); return }
+        let generation = UUID()
+        generations[id] = generation
+        progress[id] = "正在核对目录"
+        jobs[id] = Task.detached(priority: .utility) { [weak self, scope, disk, save, allowed] in
+            do {
+                try Task.checkCancellation()
+                guard try await allowed() else { throw FolderFiles.Failure.unavailable }
+                let root = try entry.resolved()
+                let scoped = root.startAccessingSecurityScopedResource()
+                defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+                guard try scope.validate(root).identity == id else { throw FolderFiles.Failure.moved }
+                let mark = try root.bookmarkData(options: .minimalBookmark)
+                try Task.checkCancellation()
+                try await self?.watch(root, id, generation)
+                let records = try disk.read(id, fallback: [String: FolderFiles.Record]())
+                let result = try await scope.reconcile(root, id: id, records: records, save: save) { [weak self] done, total, saved in
+                    Task { @MainActor in
+                        guard let self, self.generations[id] == generation else { return }
+                        self.progress[id] = total == 0 ? "已发现 \(done) 个文件" : "已核对 \(done) / \(total)，写入 \(saved)"
+                        if saved > 0 && Date().timeIntervalSince(self.lastNotice) > 4 { self.notify() }
+                    }
+                }
+                let index = records == result.records ? nil : try JSONEncoder().encode(result.records)
+                try Task.checkCancellation()
+                try await self?.finish(id, generation, root, mark, result, index)
+            } catch {
+                guard !Task.isCancelled else { return }
+                let message = (error as? FolderFiles.Failure)?.localizedDescription ?? "目录或文件清单不可用，请重新授权。"
+                await self?.fail(id, generation, message)
+            }
+        }
+    }
+
+    private func watch(_ root: URL, _ id: String, _ generation: UUID) throws {
+        guard generations[id] == generation else { throw CancellationError() }
+        for (other, watcher) in watchers where other != id {
+            if watcher.url.path.hasPrefix(root.path + "/") || root.path.hasPrefix(watcher.url.path + "/") {
+                throw FolderFiles.Failure.overlap
+            }
+        }
+        if watchers[id]?.url.path != root.path {
+            watchers[id] = FolderWatch(root) { [weak self] in
+                Task { @MainActor in self?.enqueue(id) }
+            }
+        }
+    }
+
+    private func notify() {
+        lastNotice = Date()
+        onChanged?()
+    }
+
+    private func finish(_ id: String, _ generation: UUID, _ root: URL, _ mark: Data,
+                        _ result: FolderFiles.Result, _ index: Data?) throws {
+        guard generations[id] == generation, let slot = folders.firstIndex(where: { $0.id == id })
+        else { throw CancellationError() }
+        if let index { try disk.write(index, id) }
+        var next = folders
+        next[slot].bookmark = mark
+        next[slot].name = root.lastPathComponent
+        next[slot].failed = result.failed
+        next[slot].skipped = result.skipped
+        next[slot].missing = result.missing
+        next[slot].total = result.records.count - result.missing
+        if result.failed == 0 { next[slot].lastSuccess = Date() }
+        try persist(next)
+        problems[id] = result.failed > 0 ? "\(result.failed) 项未能处理，将自动重试。" :
+            watchers[id] == nil ? "目录监听不可用，仍会定期核对。" : nil
+        if result.saved > 0 { notify() }
+        complete(id)
+    }
+
+    private func fail(_ id: String, _ generation: UUID, _ message: String) {
+        guard generations[id] == generation else { return }
+        watchers[id] = nil
+        problems[id] = message
+        complete(id)
+    }
+
+    private func complete(_ id: String) {
+        jobs[id] = nil
+        generations[id] = nil
+        progress[id] = nil
+        if queued.remove(id) != nil { enqueue(id) }
+    }
+}
