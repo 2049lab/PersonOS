@@ -3,12 +3,15 @@ import Foundation
 import Network
 
 enum StudioRight: String, Codable, CaseIterable, Sendable {
-    case browse, collect, provider
+    case browse, collect
+    // Decode stored pairings without treating the retired right as a browsing grant.
+    case retired = "provider"
+    static let allCases: [Self] = [.browse, .collect]
     var title: String {
         switch self {
-        case .browse: "浏览资料与提问"
+        case .browse: "浏览与搜索资料"
         case .collect: "同步 AI 会话"
-        case .provider: "向主机提供模型"
+        case .retired: "已停用"
         }
     }
 }
@@ -21,10 +24,11 @@ struct StudioPeer: Codable, Identifiable, Sendable {
     let rights: Set<StudioRight>
     var address = ""
     var sources = Set<LocalAgent>()
-    var offer: String?
     var mcp = false
     // The receiver grants uploads separately from session collection. Only the
     // sender keeps approved root identities, in its local configuration vault.
+    // Host-owned. Old peer records decode as denied. Never inferred from upload, browse or provider.
+    var readsLibrary: Bool?
     var acceptsFiles: Bool?
     var folderApprovals: [String: String]?
     var newSessionsOnly: Set<LocalAgent>?
@@ -36,38 +40,20 @@ struct StudioPeer: Codable, Identifiable, Sendable {
     }
 }
 
-struct StudioModel: Codable, Identifiable, Equatable, Sendable {
-    let device: UUID
-    let computer: String
-    let route: String
-    let name: String
-    var id: String { device.uuidString + "/" + route }
-}
-
-struct StudioPrompt: Codable, Identifiable, Sendable {
-    var id = UUID()
-    let route: String
-    let question: String
-    let excerpts: [String]
-}
-
 enum StudioCall: Codable, Sendable {
     case join(UUID)
     case status
+    case library(LibraryRequest)
     case page(scope: String, term: String, offset: Int, limit: Int)
     case upload(StudioTranscript)
     case folder(StudioFolderPacket)
     case connection(StudioConnectionPacket)
-    case ask(model: String, question: String, scope: String, term: String, offset: Int, references: [String])
-    case offer(route: String, name: String)
-    case answer(id: UUID, route: String, text: String?)
     case leave
 
     var timeout: TimeInterval {
         switch self {
-        case .ask: 100
-        case .upload, .folder, .connection: 45
-        case .offer: 30
+        case .library(.search), .library(.item): 90
+        case .library(.block), .upload, .folder, .connection: 45
         default: 18
         }
     }
@@ -77,14 +63,12 @@ struct StudioReply: Codable, Sendable {
     var wire = 1
     var joined: StudioPeer?
     var name: String?
-    var models: [StudioModel]?
     var items: [LinkedItem]?
+    var library: LibraryResult?
     var receipt: StudioReceipt?
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
     var fileReceipt: StudioFolderReceipt?
-    var prompt: StudioPrompt?
-    var answer: String?
     var error: String?
 }
 
@@ -106,26 +90,40 @@ enum StudioWire {
     static func call(_ request: StudioCall, address: String, port: UInt16, key: Data) async throws -> StudioReply {
         guard accepts(address), key.count == 32, port > 1023, let port = NWEndpoint.Port(rawValue: port)
         else { throw LinkFailure("请使用主机的局域网名称或专网 IPv4 地址。") }
-        let parameters = LinkWire.parameters(key)
-        // Direct private-network RPC. A system HTTP proxy cannot negotiate the device PSK.
-        parameters.preferNoProxies = true
-        let connection = NWConnection(host: .init(address), port: port, using: parameters)
         let reply: StudioReply
         do {
-            reply = try await withTaskCancellationHandler {
-                defer { connection.cancel() }
+            do {
+                reply = try await exchange(request, address: address, port: port, key: key)
+            } catch {
                 try Task.checkCancellation()
-                try await LinkWire.start(connection, timeout: 4, lifetime: request.timeout)
-                try await LinkWire.send(request, over: connection)
-                return try await LinkWire.receive(over: connection, limit: LinkWire.maxReply)
-            } onCancel: { connection.cancel() }
+                // Retry exactly once with the original revision, part and offset. A new
+                // authenticated request also rechecks the current grant on the host.
+                guard case .library(.block) = request, LinkWire.isInterruption(error) else { throw error }
+                try await Task.sleep(for: .milliseconds(150))
+                reply = try await exchange(request, address: address, port: port, key: key)
+            }
         } catch {
             try Task.checkCancellation()
             throw LinkFailure("未连上主机，请检查地址、网络和主机上的授权。")
         }
+        try Task.checkCancellation()
         guard reply.wire == 1 else { throw LinkFailure("请更新两端的 PersonOS。") }
         if let error = reply.error { throw LinkFailure(error) }
         return reply
+    }
+
+    private static func exchange(_ request: StudioCall, address: String, port: NWEndpoint.Port, key: Data) async throws -> StudioReply {
+        let parameters = LinkWire.parameters(key)
+        // Direct private-network RPC. A system HTTP proxy cannot negotiate the device PSK.
+        parameters.preferNoProxies = true
+        let connection = NWConnection(host: .init(address), port: port, using: parameters)
+        return try await withTaskCancellationHandler {
+            defer { connection.cancel() }
+            try Task.checkCancellation()
+            try await LinkWire.start(connection, timeout: 4, lifetime: request.timeout)
+            try await LinkWire.send(request, over: connection)
+            return try await LinkWire.receive(over: connection, limit: LinkWire.maxReply)
+        } onCancel: { connection.cancel() }
     }
 }
 

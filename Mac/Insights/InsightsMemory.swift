@@ -411,7 +411,7 @@ struct InsightsMemoryView: View {
     private func openPreview() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.message = "只读查看记忆快照。不会写入本机记忆或发送给聊天。"
+        panel.message = "只读查看记忆快照。不会写入本机记忆。"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { preview = try MemorySnapshot.read(url) }
         catch { previewError = "请选择包含实体、陈述与来源的有效快照。" }

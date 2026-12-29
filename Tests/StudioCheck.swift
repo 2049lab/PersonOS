@@ -51,7 +51,7 @@ private final class TestVault: PAConfigurationStore {
         host.resume()
         client.resume()
         defer { host.lock(stopping: true); client.lock(stopping: true) }
-        try host.host(enabled: true, background: false, phone: false, route: nil)
+        try host.host(enabled: true, background: false, phone: false)
         let peer = try await pair(client, with: host, rights: [.collect])
         try await Task.sleep(for: .milliseconds(350))
         let before = usage()
@@ -100,7 +100,7 @@ private final class TestVault: PAConfigurationStore {
         let host = StudioGateway(vault: TestVault(), name: "Test")
         host.resume()
         defer { host.lock(stopping: true) }
-        try host.host(enabled: true, background: false, phone: false, route: nil, bindAddress: network.address)
+        try host.host(enabled: true, background: false, phone: false, bindAddress: network.address)
         let setup = ComputerRequest(id: UUID(), name: "Guest", expires: Date().addingTimeInterval(90),
                                     secret: StudioWire.secret(), port: UInt16.random(in: 49152...65535))
         try await host.approve(code: setup.code, rights: [.browse])
@@ -133,9 +133,12 @@ private final class TestVault: PAConfigurationStore {
     }
 
     @MainActor static func pair(_ node: StudioGateway, with host: StudioGateway,
-                               rights: Set<StudioRight>, phone: Bool = false) async throws -> StudioPeer {
+                               rights: Set<StudioRight>, phone: Bool = false,
+                               beforeApproval: (UUID) throws -> Void = { _ in }) async throws -> StudioPeer {
         try node.join(address: "127.0.0.1")
-        guard let code = node.joining?.code else { throw LinkFailure("missing setup code") }
+        guard let request = node.joining else { throw LinkFailure("missing setup code") }
+        try beforeApproval(request.id)
+        let code = request.code
         try await host.approve(code: code, rights: rights, viaPhone: phone)
         for _ in 0..<100 {
             if let peer = node.config.upstream {
@@ -147,35 +150,35 @@ private final class TestVault: PAConfigurationStore {
         throw LinkFailure("pair failed: " + host.issue + node.issue)
     }
 
-    @MainActor static func checkProvider(_ host: StudioGateway, _ node: StudioGateway,
-                                         _ peer: StudioPeer, _ service: StudioPeer) async throws {
-        guard let port = ProcessInfo.processInfo.environment["PERSONOS_STUDIO_PROVIDER"].flatMap(UInt16.init)
-        else { return }
-        let catalog = """
-        {"providers":{"test":{"baseUrl":"http://127.0.0.1:\(port)/v1","api":"openai-completions",
-          "apiKey":"local-fixture","models":[{"id":"example","name":"Example"}]}}}
-        """
-        let model = try PAModel.catalog(Data(catalog.utf8))[0]
-        host.resolve = { $0 == model.historyID ? model : nil }
-        node.resolve = host.resolve
-        var provider = service
-        provider.offer = model.historyID
-        try node.configure(provider)
-        for _ in 0..<100 where host.models.choices.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
-        guard let shared = host.models.choices.first else { throw LinkFailure("Provider not ready") }
-        try host.host(enabled: true, background: false, phone: false, route: model.historyID)
-        precondition(host.models.choices.contains(shared), "A local setting discarded an unrelated provider")
-        let status = try await peer.call(.status)
-        guard let routes = status.models, routes.count == 2 else { throw LinkFailure("Model did not register") }
-        let body = String(decoding: try JSONEncoder().encode(status), as: UTF8.self)
-        precondition(!body.contains("local-fixture") && !body.contains("127.0.0.1"))
-        for route in routes {
-            let answer = try await peer.call(.ask(model: route.id, question: "Spring?", scope: "all", term: "",
-                                                  offset: 0, references: []))
-            precondition(answer.answer == "Ready")
+    @MainActor static func outboxRecovery(_ node: StudioGateway, with host: StudioGateway) async throws -> StudioPeer {
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { throw LinkFailure("missing test home") }
+        let folder = Library.support.appendingPathComponent("Studio")
+        // A directory at this new pairing's database path forces a deterministic open failure.
+        let peer = try await pair(node, with: host, rights: [.collect]) { id in
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(id.uuidString + ".sqlite3"),
+                                                    withIntermediateDirectories: true)
         }
+        let client = node.client
+        precondition(client.box == nil && !client.issue.isEmpty && !client.connected && client.lastContact == nil)
+        var refreshes = 0
+        node.refreshSources = {
+            precondition(client.box != nil && node.current)
+            refreshes += 1
+        }
+        defer { node.refreshSources = {} }
+        client.flush()
         node.lock()
-        print("PASS · both Pico provider paths, no endpoint or key on the wire")
+        node.resume()
+        precondition(client.box == nil && !client.issue.isEmpty)
+        guard rmdir(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3").path) == 0 else {
+            throw LinkFailure("unable to remove test blocker")
+        }
+        client.flush()
+        client.flush()
+        for _ in 0..<100 where !client.connected { try await Task.sleep(for: .milliseconds(50)) }
+        precondition(client.box != nil && client.connected && client.issue.isEmpty && refreshes == 1)
+        print("PASS · outbox open failure, cancellation and source recovery")
+        return peer
     }
 
     @MainActor static func network(_ sample: StudioTranscript) async throws {
@@ -187,13 +190,12 @@ private final class TestVault: PAConfigurationStore {
         mac.resume()
         worker.resume()
         defer { worker.lock(stopping: true); mac.lock(stopping: true); host.lock(stopping: true) }
-        try host.host(enabled: true, background: false, phone: true, route: nil)
+        try host.host(enabled: true, background: false, phone: true)
         let peer = try await pair(mac, with: host, rights: [.browse, .collect], phone: true)
-        let service = try await pair(worker, with: host, rights: [.provider])
+        precondition(mac.client.box != nil)
+        let service = try await outboxRecovery(worker, with: host)
         guard peer.key != service.key, peer.port != service.port else { throw LinkFailure() }
         try await expectFailure { _ = try await service.call(.page(scope: "all", term: "", offset: 0, limit: 1)) }
-        try await expectFailure { _ = try await peer.call(.offer(route: "x", name: "Demo")) }
-        try await expectFailure { _ = try await service.call(.upload(sample)) }
         print("PASS · TLS pairing, replay rejection, per-device grants")
 
         let folder = Library.support.appendingPathComponent("UploadCheck")
@@ -229,32 +231,17 @@ private final class TestVault: PAConfigurationStore {
         let items = try await mac.request(query).items!
         precondition(items.count == 1)
         print("PASS · offline queue, lost acknowledgement, delta and remote search")
-        let fetch = Task {
-            do { return try await service.call(.offer(route: "demo", name: "Test LLM")) }
-            catch { print("Offer failed", error); throw error }
+        let status = try await peer.call(.status)
+        let json = String(decoding: try JSONEncoder().encode(status), as: UTF8.self)
+        precondition(!json.contains("models") && !json.contains("prompt"))
+        let decoder = JSONDecoder()
+        for call in [#"{"ask":{"model":"x","question":"?","scope":"all","term":"","offset":0,"references":[]}}"#,
+                     #"{"offer":{"route":"x","name":"demo"}}"#] {
+            precondition((try? decoder.decode(StudioCall.self, from: Data(call.utf8))) == nil)
         }
-        for _ in 0..<40 where host.models.choices.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
-        guard let offered = try await peer.call(.status).models?.first else {
-            print("available", host.models.choices.count, host.config.peers.map { $0.rights })
-            _ = try await fetch.value
-            throw LinkFailure("no model")
-        }
-        try await expectFailure {
-            _ = try await peer.call(.ask(model: offered.id, question: "?", scope: "session", term: "Evergreen",
-                                         offset: 0, references: ["stale"]))
-        }
-        let response = Task {
-            try await peer.call(.ask(model: offered.id, question: "Colour?", scope: "session", term: "Evergreen",
-                                     offset: 0, references: [items[0].studioReference]))
-        }
-        guard let prompt = try await fetch.value.prompt else { throw LinkFailure("missing prompt") }
-        precondition(prompt.excerpts.count == 1 && prompt.excerpts[0].contains("Evergreen"))
-        try await expectFailure { _ = try await peer.call(.answer(id: prompt.id, route: "demo", text: "spoof")) }
-        _ = try await service.call(.answer(id: prompt.id, route: "demo", text: "blue"))
-        let reply = try await response.value
-        precondition(reply.answer == "blue")
-        print("PASS · request → gateway → model node → answer, rejected stale and spoofed replies")
-        try await checkProvider(host, worker, peer, service)
+        let oldRights = try decoder.decode(Set<StudioRight>.self, from: Data(#"["browse","provider"]"#.utf8))
+        precondition(oldRights.intersection(StudioRight.allCases) == [.browse])
+        print("PASS · retired calls rejected, legacy browsing preserved")
         var times = [Double]()
         for _ in 0..<30 {
             let start = Date()
@@ -271,7 +258,7 @@ private final class TestVault: PAConfigurationStore {
         for _ in 0..<50 where restored.active.count < 2 { try await Task.sleep(for: .milliseconds(80)) }
         let reloaded = try await peer.call(query)
         precondition(reloaded.items == items)
-        try restored.host(enabled: true, background: true, phone: false, route: nil)
+        try restored.host(enabled: true, background: true, phone: false)
         for _ in 0..<50 where restored.active.count < 2 { try await Task.sleep(for: .milliseconds(80)) }
         restored.lock(forDevice: true)
         _ = try await peer.call(query)

@@ -34,6 +34,10 @@ class ArchiveError(Exception):
     pass
 
 
+class RevisionChanged(ArchiveError):
+    """The caller's projection was superseded by a different writer."""
+
+
 def key(identifier: str) -> str:
     return "po-" + hashlib.sha256(identifier.encode()).hexdigest()
 
@@ -321,7 +325,7 @@ def operate(k: Kristal, data: Record) -> Record:
     check_identity(old, identifier, data["channel"])
     if op == "remove":
         if old:
-            # 0.2.0rc1 exposes single-item deletion at the service boundary only.
+            # Remove the individual item through the capture service.
             caller = Caller(k.app_id, k.account_domain, USER, None, "aksk")
             k.services.items.delete(caller, old["item_id"])
             if existing(k, identifier):
@@ -361,7 +365,7 @@ def request(root: Path, data: Record) -> Record:
         fcntl.flock(lock, fcntl.LOCK_EX)
         revision = generation.read_text() if generation.exists() else ""
         if "revision" in data and data["revision"] != revision:
-            raise ArchiveError("另一个窗口刚更新了资料，请重新载入。")
+            raise RevisionChanged("另一个窗口刚更新了资料，请重新载入。")
         if data["op"] not in {"page", "dialogue"}:
             # Invalidate readers even if this process exits between the SDK commit and reply.
             revision = uuid.uuid4().hex
@@ -379,6 +383,8 @@ def serve(root: Path) -> None:
     for line in sys.stdin.buffer:
         try:
             result = request(root, json.loads(line))
+        except RevisionChanged as error:
+            result = dict(error=str(error), revisionChanged=True)
         except ArchiveError as error:
             result = dict(error=str(error))
         except (KristalError, DomainError) as error:
@@ -398,6 +404,6 @@ def serve(root: Path) -> None:
 if __name__ == "__main__":
     os.umask(0o077)
     os.chdir(Path(__file__).resolve().parent)
-    if version("kristal") != "0.2.0rc1":
+    if version("kristal") != "0.2.3":
         sys.exit(1)
     serve(Path(sys.argv[1]).resolve())

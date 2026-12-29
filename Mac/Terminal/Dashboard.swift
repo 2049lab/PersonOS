@@ -4,9 +4,9 @@ import Foundation
 /// the worker's configuration until its last, explicit confirmation.
 struct Dashboard {
     enum Action: Equatable {
-        case refresh, sync, interval(Int), service(Bool), diagnostics, quit
+        case refresh, sync, interval(Int), service(Bool), diagnostics, library, quit
         case source(String, Bool), history(String, Bool)
-        case connection(String, Bool), grantConnections(String, Bool)
+        case connection(String, Bool), grantConnections(String, Bool), grantReads(String, Bool)
         case addFolder(String, [String]), folder(String, Bool), removeFolder(String)
         case pair(String, [String], Int, Set<String>), accept, files(String, Bool), host(String), rename(String)
     }
@@ -87,6 +87,7 @@ struct Dashboard {
             if let peer {
                 options.append(Choice("f", peer.allowFiles ? "Revoke file uploads" : "Allow file uploads"))
                 options.append(Choice("c", peer.allowConnections ? "Revoke connections" : "Allow connections"))
+                options.append(Choice("v", peer.readsLibrary == true ? "Revoke library reads" : "Allow library reads"))
             }
             options.append(Choice("a", "Accept a device"))
         }
@@ -105,7 +106,10 @@ struct Dashboard {
             if page != .sources { keys += [("/", "Filter sources"), ("a", "Add folder")] }
             keys += [("s", "Sync now"), ("i", "Scan interval")]
         } else if page != .devices { keys.append(("a", "Accept a device")) }
-        if paired { keys.append(("p", snapshot.loaded ? "Pause service" : "Start service")) }
+        if paired {
+            keys.append(("o", "Open library"))
+            keys.append(("p", snapshot.loaded ? "Pause service" : "Start service"))
+        }
         keys += [("r", "Refresh status"), ("d", "Diagnostics"),
                  ("← →   Tab   h l", "Switch views"), ("↑ ↓   j k", "Move in a list"),
                  ("1–\(pages.count)", "Jump to view"), ("Esc", "Back or cancel"), ("q", "Quit")]
@@ -222,13 +226,14 @@ struct Dashboard {
         guard !busy else { return nil }
         if action != .refresh && action != .diagnostics {
             if !snapshot.issue.isEmpty { warn("Resolve the configuration issue first."); return nil }
-            if node && snapshot.running { warn("A scan is in progress."); return nil }
+            if node && snapshot.running && action != .library { warn("A scan is in progress."); return nil }
         }
         busy = true
         switch action {
         case .sync: message = "Starting scan…"
         case .refresh: message = "Refreshing…"
         case .diagnostics: message = "Checking this Mac…"
+        case .library: message = "Opening library…"
         case .pair, .accept: message = "Opening pairing…"
         default: message = "Saving settings…"
         }
@@ -350,6 +355,8 @@ struct Dashboard {
                 if let peer { sheet = .confirm(.files(peer.id, !peer.allowFiles)) }
             case .character("c") where page == .devices:
                 if let peer { sheet = .confirm(.grantConnections(peer.id, !peer.allowConnections)) }
+            case .character("v") where page == .devices:
+                if let peer { sheet = .confirm(.grantReads(peer.id, peer.readsLibrary != true)) }
             case .character("t") where page == .sources:
                 if let source = selected, source.isAgent { sheet = .confirm(.history(source.id, !source.history)) }
             case .character("x") where page == .sources:
@@ -358,6 +365,7 @@ struct Dashboard {
             case .character("s") where node: return activate(.sync)
             case .character("i") where node: return activate(.interval)
             case .character("p") where paired: return activate(.service)
+            case .character("o") where paired: return request(.library)
             case .character("d"): return activate(.diagnostics)
             default: break
             }

@@ -173,7 +173,8 @@ struct AccessLogView: View {
             case "agents": channel = "本地 AI 会话"
             case "chat":
                 if action.hasPrefix("生成洞察") { channel = "洞察" }
-                else { channel = action == "开启" || action == "暂停" ? "外部资料分析" : "本机聊天" }
+                else if action.hasPrefix("文件夹整理") { channel = "文件夹整理" }
+                else { channel = "外部资料分析" }
             case "access": channel = "跨应用访问"
             default: channel = LocalAgent.allCases.first { $0.key == key }?.name ?? key
             }
@@ -317,7 +318,7 @@ struct AccessHistoryView: View {
                 }
             }.padding(.trailing, POS.posSpace36)
             if !list.isEmpty {
-                Text("最近 250 条本机决定和 30 条云端领取记录。已验证表示持有本机专用凭据，其他名称由申请方提供。")
+                Text("最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。")
                     .font(.posMeta).foregroundStyle(Color.muted)
             }
         }.task(id: access.revision) {
@@ -368,10 +369,13 @@ struct AuditReceiptDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let app = entry.signedApplication {
+                Label("应用签名已验证 · " + app, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
+            }
             if let identity = entry.identity {
                 Label(identity, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
                 Text(verbatim: "凭据已验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
-            } else if entry.candidates != nil {
+            } else if entry.candidates != nil && entry.signedApplication == nil {
                 Text(verbatim: "未验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
             }
             if let grant = entry.grantID {

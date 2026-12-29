@@ -33,7 +33,7 @@ private struct JournalProvider: TimelineProvider {
 private enum JournalLink {
     static let record = URL(string: "personos://record")!
     static let timeline = URL(string: "personos://timeline")!
-    static let chat = URL(string: "personos://chat")!
+    static let search = URL(string: "personos://search")!
 }
 
 struct JournalWidgetView: View {
@@ -111,14 +111,14 @@ struct JournalWidgetView: View {
                     .background(ink.opacity(0.13), in: Capsule())
                     .contentShape(Capsule())
                 }
-                Link(destination: JournalLink.chat) {
-                    Image(systemName: "bubble.left.and.text.bubble.right")
+                Link(destination: JournalLink.search) {
+                    Image(systemName: "magnifyingglass")
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 31, height: 31)
                         .background(.primary.opacity(0.065), in: Circle())
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("打开对话")
+                .accessibilityLabel("搜索本机原件")
             }
         }
     }
@@ -195,7 +195,7 @@ struct PersonOSWidget: Widget {
             JournalWidgetView(entry: entry)
         }
         .configurationDisplayName("今日手记")
-        .description("记一笔，回顾今天的记录，或打开对话。")
+        .description("记一笔，回顾今天的记录，或搜索本机原件。")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

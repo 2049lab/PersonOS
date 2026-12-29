@@ -15,7 +15,6 @@ struct StudioRow: View {
 
 struct StudioSettings: View {
     @ObservedObject var studio: StudioGateway
-    @ObservedObject var pa: PASettings
     @ObservedObject var sync: AgentSync
     let open: () -> Void
     @State private var mode = 0
@@ -24,7 +23,6 @@ struct StudioSettings: View {
     @State private var bindAddress: String?
     @State private var background = false
     @State private var phone = false
-    @State private var route: String?
     @State private var permissions = Set<StudioRight>([.browse])
     @State private var code = ""
     @State private var copied = false
@@ -76,7 +74,6 @@ struct StudioSettings: View {
         .onChange(of: upstream?.id) { _, _ in load() }
         .onChange(of: background) { _, _ in changed = false }
         .onChange(of: phone) { _, _ in changed = false }
-        .onChange(of: route) { _, _ in changed = false }
         .onDisappear { if studio.joining != nil { studio.cancelPairing() }; if copied { AgentClipboard.clear() } }
         .alert("停止连接这台主机？", isPresented: $disconnect) {
             Button("停止连接", role: .destructive) { perform { try studio.disconnect() } }
@@ -95,7 +92,6 @@ struct StudioSettings: View {
         bindAddress = studio.config.bindAddress
         background = studio.config.background
         phone = studio.config.phoneAdmin
-        route = upstream == nil ? studio.config.localRoute : upstream?.offer
         mcp = upstream?.mcp ?? false
         sources = upstream?.sources ?? []
         address = upstream?.address ?? ""
@@ -159,20 +155,6 @@ struct StudioSettings: View {
         }
     }
 
-    private var modelPicker: some View {
-        POSFormRow(title: "提供模型", icon: "cpu") {
-            Menu {
-                Button("关闭") { route = nil }
-                ForEach(pa.models) { model in
-                    Button(model.name + " · " + model.providerName) { route = model.historyID }
-                }
-            } label: {
-                Text(route.flatMap { key in pa.models.first { $0.historyID == key }?.name } ?? (route == nil ? "关闭" : "模型已移除"))
-                    .lineLimit(1)
-            }.frame(maxWidth: 235, alignment: .trailing)
-        }
-    }
-
     private var connect: some View {
         VStack(alignment: .leading, spacing: 20) {
             Image(systemName: "laptopcomputer.and.arrow.down").font(.system(size: 32)).foregroundStyle(Color.iris)
@@ -226,7 +208,6 @@ struct StudioSettings: View {
             }
             option("允许已配对的 iPhone 批准新 Mac", icon: "iphone", flag: $phone)
             option("桌面锁定后继续提供服务", icon: "lock", flag: $background)
-            modelPicker
         }
         if bindAddress != nil {
             note("新配对和已配对 Mac 都只通过上方 Tailscale 地址接入。专网不可用时不会改用其他接口。")
@@ -234,13 +215,12 @@ struct StudioSettings: View {
             note("所有接口均需配对。跨网络建议选择「仅 Tailscale」。")
         }
         if background {
-            note("系统锁屏时仍允许已授权的读写和提问，并在本机整理记忆。手动锁定 PersonOS、退出、重启后首次解锁前及休眠时不可用。")
+            note("系统锁屏时仍允许已授权的读写，并在本机整理记忆。手动锁定 PersonOS、退出、重启后首次解锁前及休眠时不可用。")
         }
-        if route != nil { note("获准浏览的设备可把问题与所选摘录发送给该模型。仅选择允许处理这些资料的服务。") }
         HStack {
             if host {
                 Button("停止托管") { perform {
-                    try studio.host(enabled: false, background: false, phone: false, route: nil)
+                    try studio.host(enabled: false, background: false, phone: false)
                     load()
                 } }.buttonStyle(POSChoice())
             }
@@ -248,7 +228,7 @@ struct StudioSettings: View {
             Button(host ? "保存设置" : "开启托管") {
                 perform {
                     try await studio.authenticate("允许已配对的 Mac 使用这台个人主机")
-                    try studio.host(enabled: true, background: background, phone: phone, route: route, bindAddress: bindAddress)
+                    try studio.host(enabled: true, background: background, phone: phone, bindAddress: bindAddress)
                     changed = true
                 }
             }.buttonStyle(POSChoice(primary: true))
@@ -288,7 +268,7 @@ struct StudioSettings: View {
                     if let request = try? ComputerRequest.parse(code) {
                         POSFormRow(title: request.name, icon: "laptopcomputer") { Text("待批准") }
                         ForEach(StudioRight.allCases, id: \.self) { right in
-                            option(right.title, icon: right == .provider ? "cpu" : right == .browse ? "book" : "arrow.up.doc",
+                            option(right.title, icon: right == .browse ? "book" : "arrow.up.doc",
                                    flag: Binding(get: { permissions.contains(right) }, set: { on in
                                 if on { permissions.insert(right) } else { permissions.remove(right) }
                             }))
@@ -319,10 +299,6 @@ struct StudioSettings: View {
             if peer.rights.contains(.browse) {
                 option("本机 AI 向这台主机申请摘录", icon: "doc.text", flag: $mcp)
             }
-            if peer.rights.contains(.provider) { modelPicker }
-        }
-        if peer.rights.contains(.provider) {
-            note("启用后，主机可向此模型发送问题与勾选的摘录。使用本机「模型与回复」中的配置，凭据不会发送给主机。")
         }
         if peer.rights.contains(.collect) {
             Text("同步到 \(peer.name)").font(.posSection)
@@ -345,8 +321,7 @@ struct StudioSettings: View {
                     updated.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
                     updated.sources = sources
                     updated.mcp = mcp
-                    updated.offer = route
-                    if updated.offer != peer.offer || updated.mcp != peer.mcp || updated.sources != peer.sources {
+                    if updated.mcp != peer.mcp || updated.sources != peer.sources {
                         try await studio.authenticate("更新本机向个人主机开放的权限")
                     }
                     try studio.configure(updated)
@@ -375,7 +350,6 @@ private struct StudioConnection: View {
                 Text("上次连接 " + date.formatted(date: .abbreviated, time: .shortened)).font(.posMeta).foregroundStyle(Color.hint)
             }
             if !client.issue.isEmpty { Text(client.issue).font(.posControl).foregroundStyle(POS.posTextWarning) }
-            if !client.modelIssue.isEmpty { Text(client.modelIssue).font(.posControl).foregroundStyle(POS.posTextWarning) }
         }
     }
 }

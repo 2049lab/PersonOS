@@ -245,7 +245,9 @@ struct IslandPeek: View {
                 if let request, !locked {
                     HStack(spacing: 6) {
                         Text(verbatim: request.identity ?? request.client).lineLimit(1).truncationMode(.middle)
-                        if request.identity == nil {
+                        if request.signedApplication != nil {
+                            Image(systemName: "checkmark.shield.fill").accessibilityLabel("应用签名已验证")
+                        } else if request.identity == nil {
                             Text("未验证").font(.system(size: 11)).foregroundStyle(Color(po: 0xEFC48C)).fixedSize()
                         }
                     }

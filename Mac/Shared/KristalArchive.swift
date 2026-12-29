@@ -40,12 +40,19 @@ enum WorkerRuntime {
             return runtimes.appendingPathComponent("Archive/bin/python3.11")
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-            "Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python")
+            "Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python")
     }
 }
 
+struct IndexRevisionChanged: LocalizedError {
+    var errorDescription: String? { "原件正在更新，请稍后刷新。" }
+}
+
 final class KristalArchive {
-    private struct Failure: Decodable { let error: String? }
+    private struct Failure: Decodable {
+        let error: String?
+        let revisionChanged: Bool?
+    }
     private let root = Library.kristal
     private var worker: Process?
     private var input: FileHandle?
@@ -124,7 +131,11 @@ final class KristalArchive {
             throw error
         }
         let decoder = JSONDecoder()
-        if let message = try decoder.decode(Failure.self, from: reply).error { throw LocalFailure(message) }
+        let failure = try decoder.decode(Failure.self, from: reply)
+        if let message = failure.error {
+            if request.op == "page", failure.revisionChanged == true { throw IndexRevisionChanged() }
+            throw LocalFailure(message)
+        }
         return try decoder.decode(ArchiveReply.self, from: reply)
     }
 }

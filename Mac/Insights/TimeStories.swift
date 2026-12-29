@@ -668,40 +668,6 @@ struct TimeStoriesView: View {
 }
 
 /// Resolve a cited memory again when opened. Its sources may have changed since the answer.
-struct QuestionStoryView: View {
-    let reference: POReference
-    let model: PersonModel
-    @State private var result: QuestionStories?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack {
-            HStack {
-                Text(reference.source).foregroundStyle(Palette.muted)
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            if let result {
-                if let reply = result.reply, reply.status == "ready", let stamp = reply.stamp,
-                   let entry = reply.items?.first, "story:" + entry.id == reference.id {
-                    StoryTimeline(entry: entry, mode: 0, stamp: stamp,
-                                  open: { model.questionStory = nil; model.open($0) },
-                                  invalidated: { self.result = QuestionStories(reply: nil) })
-                } else {
-                    Text("这条记忆已变化或暂时不可用。").frame(maxHeight: .infinity)
-                }
-            } else {
-                ProgressView().frame(maxHeight: .infinity)
-            }
-        }
-        .padding(24).frame(width: 720, height: 560)
-        .task(id: reference.id) {
-            result = await model.local.questionStories(id: String(reference.id.dropFirst("story:".count)))
-        }
-    }
-}
-
-@MainActor
 struct StoryTimeline: View {
     let entry: StoryReply.Entry
     let mode: Int

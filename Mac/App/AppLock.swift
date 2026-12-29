@@ -21,41 +21,6 @@ enum MacConsole {
     }
 }
 
-enum FileVaultState: Equatable {
-    case enabled, disabled, unknown
-
-    static func parse(exit: Int32, output: String) -> Self {
-        switch (exit, output.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case (0, "true"): return .enabled
-        case (1, "false"): return .disabled
-        default: return .unknown
-        }
-    }
-
-    static func read() -> Self {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/fdesetup")
-        process.arguments = ["isactive"]
-        process.environment = ["LC_ALL": "C"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do { try process.run() } catch { return .unknown }
-        guard finished.wait(timeout: .now() + 5) == .success else {
-            if process.isRunning { process.terminate() }
-            return .unknown
-        }
-        guard process.terminationReason == .exit,
-            let data = try? pipe.fileHandleForReading.readToEnd(),
-            let output = String(data: data, encoding: .utf8)
-        else { return .unknown }
-        return parse(exit: process.terminationStatus, output: output)
-    }
-}
-
 enum FingerprintState: Equatable {
     case ready, needsEnrollment, unavailable, lockedOut
 
@@ -72,14 +37,8 @@ enum FingerprintState: Equatable {
     }
 }
 
-struct SecurityRequirements: Equatable {
-    let fileVault: FileVaultState
-    let touchID: FingerprintState
-    var ready: Bool { fileVault == .enabled && touchID == .ready }
-}
-
 @MainActor protocol DeviceSecurity {
-    func inspect() async -> SecurityRequirements
+    func inspect() async -> FingerprintState
     func verify(in window: NSWindow?) async throws -> Bool
     func cancel()
 }
@@ -87,9 +46,8 @@ struct SecurityRequirements: Equatable {
 @MainActor final class MacSecurity: DeviceSecurity {
     private var prompt: LAContext?
 
-    func inspect() async -> SecurityRequirements {
-        let disk = await Task.detached(priority: .userInitiated) { FileVaultState.read() }.value
-        return SecurityRequirements(fileVault: disk, touchID: FingerprintState.read(LAContext()))
+    func inspect() async -> FingerprintState {
+        FingerprintState.read(LAContext())
     }
 
     func verify(in window: NSWindow?) async throws -> Bool {
@@ -122,7 +80,7 @@ struct SecurityRequirements: Equatable {
     enum Phase { case locked, checking, verifying, waitingForFocus, unlocked }
 
     @Published private(set) var phase = Phase.locked
-    @Published private(set) var requirements: SecurityRequirements?
+    @Published private(set) var touchID: FingerprintState?
     @Published private(set) var message = ""
     let timeout: AutoLock
     var unlocked: Bool { phase == .unlocked && timeout.valid }
@@ -159,8 +117,8 @@ struct SecurityRequirements: Equatable {
         guard !Task.isCancelled, phase == .unlocked, timeout.check() else { return false }
         let current = await device.inspect()
         guard !Task.isCancelled, phase == .unlocked, timeout.check() else { return false }
-        requirements = current
-        guard current.ready else {
+        touchID = current
+        guard current == .ready else {
             timeout.expired?()
             return false
         }
@@ -201,8 +159,8 @@ struct SecurityRequirements: Equatable {
             guard !Task.isCancelled, consoleUnlocked() else { return }
             let current = await device.inspect()
             guard !Task.isCancelled, phase == .locked, suspendedForDevice, consoleUnlocked() else { return }
-            requirements = current
-            guard current.ready, eligibleForReturn else { lock(); return }
+            touchID = current
+            guard current == .ready, eligibleForReturn else { lock(); return }
             suspendedForDevice = false
             timeout.start()
             phase = .unlocked
@@ -225,8 +183,8 @@ struct SecurityRequirements: Equatable {
             }
             let current = await device.inspect()
             guard !Task.isCancelled else { return }
-            requirements = current
-            guard current.ready, canReveal() else { return }
+            touchID = current
+            guard current == .ready, canReveal() else { return }
             phase = .verifying
             let success: Bool
             do {
@@ -241,8 +199,8 @@ struct SecurityRequirements: Equatable {
             guard !Task.isCancelled else { return }
             let latest = await device.inspect()
             guard !Task.isCancelled else { return }
-            requirements = latest
-            guard latest.ready else { message = ""; return }
+            touchID = latest
+            guard latest == .ready else { message = ""; return }
             guard success else {
                 if message.isEmpty { message = "指纹验证未通过，请重试。" }
                 return

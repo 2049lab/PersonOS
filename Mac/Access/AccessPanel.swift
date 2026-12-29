@@ -241,12 +241,12 @@ struct AgentApprovalView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            let verified = ticket.identity != nil
+            let verified = ticket.identity != nil || ticket.signedApplication != nil
             Image(systemName: verified ? "checkmark.shield.fill" : "person.crop.circle.badge.questionmark")
                 .font(.system(size: 16)).foregroundStyle(verified ? accentInk : secondaryInk)
             Text(verbatim: ticket.identity ?? ticket.client).font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
-            Text(verified ? "凭据已验证" : "身份未验证")
+            Text(ticket.identity != nil ? "凭据已验证" : verified ? "应用签名已验证" : "身份未验证")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(verified ? accentInk : island ? Color(po: 0xEFC48C) : POS.posTextWarning)
                 .fixedSize()
@@ -292,9 +292,17 @@ struct AgentApprovalView: View {
             }.font(.system(size: 13)).foregroundStyle(secondaryInk).padding(.top, 7)
             if details {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: "自报名称 \(ticket.client) · 本机进程 \(pid)")
+                    if let app = ticket.signedApplication {
+                        Text(verbatim: "启动应用 \(app) · 本机进程 \(pid)")
+                    } else {
+                        Text(verbatim: "自报名称 \(ticket.client) · 本机进程 \(pid)")
+                    }
                     Text(verbatim: "搜索范围 \(ticket.requestedScope) · 最多 \(ticket.limit ?? ticket.items.count) 条")
-                    Text(ticket.identity == nil ? "名称和用途由申请方填写。请核对刚刚发起的操作。" : "凭据已核对。名称和用途由申请方填写。")
+                    if ticket.signedApplication != nil {
+                        Text("已核对启动应用的签名。用途由申请方填写。")
+                    } else {
+                        Text(ticket.identity == nil ? "名称和用途由申请方填写。请核对刚刚发起的操作。" : "凭据已核对。名称和用途由申请方填写。")
+                    }
                     if !ticket.items.isEmpty { Text("每条摘录包含正文、标题、来源、时间、类型和标识。") }
                 }.font(.posControl).foregroundStyle(secondaryInk).padding(.top, 10)
             }

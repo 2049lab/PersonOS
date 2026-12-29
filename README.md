@@ -38,11 +38,13 @@ PersonOS puts your records in time order. Find a passage, revisit the day it cam
 
 ## Try the Mac preview
 
-**Apple silicon · macOS 26 or later · FileVault on · Touch ID enrolled.** The interface is currently in Simplified Chinese.
+**Apple silicon · macOS 26 or later · Touch ID enrolled.** FileVault is optional. The interface is currently in Simplified Chinese.
+
+These instructions cover the current source build. The downloadable preview may have different controls.
 
 1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
-2. Open the app and unlock with Touch ID. Choose **进入时间线** to skip connecting an agent.
-3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then find it with **⌘ F** in the main window.
+2. Open the app and unlock with Touch ID. Follow a sample weekend trip from a note to a saved itinerary, or skip the walkthrough with **跳过介绍**. Choose **进入时间线** to start without connecting an account.
+3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then press **⌘ F** on the timeline and search for the tag.
 
 If another app owns the shortcut, use **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
 
@@ -64,13 +66,12 @@ Press **⌘ 2** to explore recurring subjects in **记忆 → 洞察**. Local di
 
 ## Choose what to connect
 
-**Before your first question**, check **设置 → 模型与回复**. Without a configured model, PersonOS may use an existing Codex CLI login. Questions and relevant excerpts can go to a remote provider without a prompt for each request.
-
 | Action | What happens |
 | --- | --- |
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). A read-only session index can point to files that remain at their source. |
-| Connect an agent | Enabling sync copies past and future conversations from the selected source. Disconnecting stops new imports. |
-| Ask a question | Press **⌘ K** to ask. A selected library limits automatic retrieval. References you attach manually are still included. [Model settings](docs/local-mac.md#浮窗与模型) |
+| Connect an account | In [PersonOS Hub](docs/connector-protocol.md#mac-plugin-market), search for **账号直连**. Install a connector, then authorize its scope. While the app runs, it checks for recent records every 15 minutes. **文件导入** reads exports you supply. |
+| Connect an agent | Sync copies past and future conversations from selected sources. During setup, installing the Codex or Claude Code plugin is optional. Disconnecting stops new imports. |
+| Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Select individual excerpts and review the [audit trail](docs/access-and-devices.md#一次读取). Revocation ends future access. It cannot recall copies already shared. |
 
 The app lock protects the interface. Files are accessible to processes with the same filesystem permissions. Use fictional data to try a new connector. [Security](SECURITY.md)
@@ -101,6 +102,7 @@ Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.bui
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [Connector contract](docs/connector-protocol.md) · [Pinned sources](Hub)
 - [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
+- [Session memory](docs/session-memory.md) · [Sayver sync](docs/sayver-sync.md) · [Cloud accounts](docs/cloud-connectors.md)
 - [Personal host](docs/studio.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)
 

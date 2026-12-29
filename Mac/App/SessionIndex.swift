@@ -249,6 +249,9 @@ extension SQL {
             let db = try SQL(disk, readOnly: true, noFollow: true)
             try db.run("SELECT 1 FROM sqlite_master LIMIT 1")
             return db
+        } catch let failure as LocalFailure where failure.databaseBusy {
+            // A live writer can exist before a journal becomes visible.
+            throw failure
         } catch {
             guard !["-wal", "-shm", "-journal"].contains(where: {
                 FileManager.default.fileExists(atPath: file.path + $0)

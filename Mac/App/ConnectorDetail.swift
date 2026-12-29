@@ -58,7 +58,7 @@ struct ConnectorDetail: View {
             return "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。原文仅在本机明文保存，不发送给模型。"
         case .hi:
             guard m.hi.source.worker != nil else { return "" }
-            return "会话同步到本机。提问时，模型可按需收到 Hi 显示名和记忆摘要。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
+            return "会话同步到本机。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
         case .redoc:
             guard m.redoc.source.worker != nil else { return "" }
             return "按空间或文档所有者同步你能读取的普通文档。正文同步到本机，不含表格、评论和附件。在洞察中，勾选并确认的摘录可发给所选模型。"

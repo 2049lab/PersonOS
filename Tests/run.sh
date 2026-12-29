@@ -15,13 +15,13 @@ if [[ "${1:-}" == --cloud ]]; then
     "$run/Contents/Helpers/pico-node" Hub/connectors/cloud-apps/tests/CloudConnectors.mjs "$run/Contents/Resources"
     exit
 fi
-if [[ "${1:-}" == --studio-provider ]]; then Scripts/prepare-pico.sh "$run/Contents"; fi
 if [[ "${1:-}" == --pico ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
     "$run/Contents/Helpers/pico-node" Tests/PicoEvents.mjs
     "$run/Contents/Helpers/pico-node" Tests/PicoLimits.mjs
     "$run/Contents/Helpers/pico-node" Tests/Investigation.mjs
     "$run/Contents/Helpers/pico-node" Tests/FolderAgent.mjs "$run/Contents"
+    "$run/Contents/Helpers/pico-node" Tests/PicoHarness.mjs "$run/Contents"
     "$run/Contents/Helpers/pico-node" Tests/HarnessModels.mjs "$run/port" &
     gateway=$!
     trap 'kill "$gateway" 2>/dev/null || true; wait "$gateway" 2>/dev/null || true; /usr/bin/find "$run" -depth -delete' EXIT
@@ -38,7 +38,7 @@ if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
     test -s "$run/Resources/Assets.car"
     ditto Hub/connectors/agent-sessions/icons "$run/Resources/AgentIcons"
     ditto Mac/Resources/HardwareIcons "$run/Resources/HardwareIcons"
-    cp Mac/Resources/Pico.png "$run/Resources/"
+    cp Mac/Resources/Pico.png Mac/Resources/PersonOS.icns "$run/Resources/"
 fi
 entry=Tests/LocalSmoke.swift
 if [[ "${1:-}" == --imports ]]; then
@@ -76,8 +76,8 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
-    python="$runtime/kristal-0.2.0rc1/bin/python"
-    for check in test_vertical_context test_memory_publication StoryMedia test_story_authorship \
+    python="$runtime/kristal-0.2.3/bin/python"
+    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_memory_publication StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"
@@ -87,7 +87,10 @@ fi
 if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
-if [[ "${1:-}" == --studio || "${1:-}" == --studio-provider ]]; then entry=Tests/StudioCheck.swift; fi
+if [[ "${1:-}" == --verified-plugin ]]; then entry=Tests/VerifiedPluginCheck.swift; fi
+if [[ "${1:-}" == --web-article ]]; then entry=Tests/WebArticleCheck.swift; fi
+if [[ "${1:-}" == --studio ]]; then entry=Tests/StudioCheck.swift; fi
+if [[ "${1:-}" == --library-read ]]; then entry=Tests/StudioLibraryCheck.swift; fi
 if [[ "${1:-}" == --node-folders ]]; then entry=Tests/NodeFolderCheck.swift; fi
 if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
@@ -96,9 +99,9 @@ if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
 sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then
-    sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift Tests/HubChecks.swift)
+    sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift Tests/HubChecks.swift Tests/SyncBusyCheck.swift)
     python3 -IB Hub/scripts/package.py --output "$run/fixtures" weflow telegram
-    "$runtime/kristal-0.2.0rc1/bin/python" -IB Hub/tests/test_worker_contract.py --feeds "$run/fixtures/feeds"
+    "$runtime/kristal-0.2.3/bin/python" -IB Hub/tests/test_worker_contract.py --feeds "$run/fixtures/feeds"
 fi
 if [[ "$entry" == Tests/LocalSmoke.swift && -f "$run/Resources/Kristal/hi_sync.py" ]]; then
     sources+=(-D PERSONOS_INTERNAL_HUB "$PERSONOS_PRIVATE_HUB/Tests/HiConnection.swift")
@@ -114,8 +117,4 @@ for source in Mac/App/*.swift; do
 done
 xcrun --sdk macosx swiftc "$optimization" -swift-version 5 -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library -module-cache-path "$run/modules" \
     -target "$(uname -m)-apple-macosx26.0" "${sources[@]}" -o "$run/smoke"
-if [[ "${1:-}" == --studio-provider ]]; then
-    python3 Tests/StudioProvider.py "$run/smoke"
-else
-    "$run/smoke"
-fi
+"$run/smoke"

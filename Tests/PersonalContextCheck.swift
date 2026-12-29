@@ -55,9 +55,11 @@ enum PersonalContextCheck {
         let before = PersonalContext([revised, walk], knownAt: now.addingTimeInterval(-1))
         try check(before.upstream(of: today.id).count == 1 && PersonalContext([revised, walk]).upstream(of: today.id).isEmpty,
                   "Revision history must retain the previous graph")
-        var action = today
-        action.latest.pending = action.latest.name
-        try check(action.completeNextStep().latest.state == today.latest.state, "A finished action does not prove goal completion")
+        var completed = today.latest
+        completed.completedStep = today.latest.pending
+        completed.pending = ""
+        try check(today.corrected(completed).latest.state == today.latest.state,
+                  "A finished action does not prove goal completion")
         let map = ContextMap(lens: week, entries: records, selected: walk.id, spans: [], days: [])
         let slots = map.subperiods(for: .week)
         try check(slots.count == 7 && slots.first?.start == week.interval?.start &&

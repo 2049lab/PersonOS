@@ -25,10 +25,7 @@ if [[ "$app" == "$PWD/.build/PersonOS.app" ]]; then
   rm -rf "$app/Contents/Resources/AgentPlugins" "$app/Contents/Resources/Connectors"
 fi
 /bin/bash Hub/connectors/agent-access/package.sh "$app/Contents/Resources"
-browser="$app/Contents/Resources/Browser"
-mkdir -p "$browser"
-cp Hub/connectors/browser/{*.js,*.mjs,*.css,*.html,manifest.json} "$browser/"
-ditto Hub/connectors/browser/icons "$browser/icons"
+/bin/bash Hub/connectors/browser/prepare-browser.sh "$app/Contents/Resources/Browser"
 cp Mac/Info.plist "$app/Contents/Info.plist"
 cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"

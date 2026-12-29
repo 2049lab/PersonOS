@@ -5,7 +5,7 @@ extension FolderConnector {
         self.init(directory: Library.support.appendingPathComponent("FolderConnections"),
                   scope: FolderFiles(home: FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath(),
                                      stores: [Library.support, Library.media, Library.kristal]),
-                  allowed: { try await LocalStore.shared.folderImportAllowed() },
+                  allowed: { try await SQL.retryRead { try await LocalStore.shared.folderImportAllowed() } },
                   save: { try await LocalStore.shared.importFolderFile($0, id: $1, title: $2, digest: $3) })
     }
 }
@@ -35,7 +35,7 @@ struct FolderConnectorView: View {
                     Button("全部核对") { connector.refresh() }.disabled(connector.paused)
                 }
             }
-            if connector.paused {
+            if connector.paused && connector.issue.isEmpty {
                 Text("文件访问已暂停，可在「授权 → 访问权限」中开启。").foregroundStyle(.secondary)
             }
             if !connector.issue.isEmpty {

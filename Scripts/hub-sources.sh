@@ -7,5 +7,4 @@ hub_sources=(
     "${import_formats[@]}"
     Hub/connectors/local-folder/mac/FolderConnectorFiles.swift
     Hub/connectors/weflow/mac/WeChatImport.swift
-    Hub/connectors/sayver/mac/SayverRead.swift
 )

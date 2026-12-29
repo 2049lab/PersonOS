@@ -7,20 +7,20 @@
 - 点星点或其名称，在旁边直接阅读一张浮卡。点浮卡左上角的主题名或标题跳转到图表、公式、章节或相关卡片。展开和收起时尽量保留当前段落。可以展开、收起或在卡内打开相关知识，点空白处或按 Esc 关闭，视角保留。⌘ F 聚焦搜索，方向键选择，回车打开同样的浮卡。卡片直接显示已登记的内容，无需修改或审批。
 - 星云和浮卡的外观默认跟随 macOS。右上角可固定为浅色或深色，也可以暂停旋转、缩放或重置视角。主题的颜色贯穿星点、近景背景、关联线、定位图和浮卡。系统开启「减弱动态效果」时默认静止，松手后不滑动。
 - 星尘由本机 WebGL 按屏幕像素倍率绘制，视角不变时悬停只刷新前景。星尘放大到约四倍后完全隐去。关系、标题和命中区域使用同一组投影坐标。悬停或选中卡片时，最多显示五条指向附近卡片的真实关联。近景静止、阅读浮卡或页面隐藏时停止连续绘制。没有 WebGL 时仍能浏览卡片和关系。
-- 右上角可重新读取或导入卡片。导入前核对新增数量及更新列表，文件里没出现的卡片保留。QPP 是资料来源之一，已整理的内容按普通卡片展示。不会按导入日为每张卡片补写一条时间线。旧版课程副本保留在应用支持目录的 `Kristal/course-*`，不再提供独立的课程页。
+- 右上角可重新读取或导入卡片。导入前核对新增数量及更新列表，文件里没出现的卡片保留。已整理的内容按普通卡片展示。不会按导入日为每张卡片补写一条时间线。旧版课程副本保留在应用支持目录的 `Kristal/course-*`，不再提供独立的课程页。
 - 手记与剪藏来自[本机原件库](context-store.md)，在时间线按实际发生时间查看。
 
-原件与知识库使用 [Kristal 0.2 与 TiMem](kristal-timem.md)。
+原件与知识库使用 [Kristal 0.2.3 与 TiMem](kristal-timem.md)。
 
 安装需要本机 Python 3.11 和 npm。构建时准备独立 Python 环境及本地公式资源，不需要启动 Kristal HTTP 服务。运行环境不继承模型密钥和 Kristal 配置。
 
 首次构建后可用以下命令在临时目录验证分页、重开、移除、错误恢复与网页清理。
 
 ```sh
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_kristal.py
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_archive.py
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/archive_host.py
-Tests/knowledge-reader.sh /path/to/quant-platform-pro
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python" -IB Tests/test_kristal.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python" -IB Tests/test_archive.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python" -IB Tests/archive_host.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python" -IB Tests/test_knowledge.py
 ```
 
 ## Mac 上的知识库
@@ -28,15 +28,14 @@ Tests/knowledge-reader.sh /path/to/quant-platform-pro
 在「记忆 → 知识」选择「新建知识库」。目录草稿显示在主页面，切换页面时保留。按主题筛选，按标题或别名搜索，勾选卡片，在右侧拖动排序。选中已有知识库再新建，可限定只从该库选卡。点「保存知识库」后生效。用「目录」按顺序阅读，用右侧菜单编辑、导出或删除当前库。
 
 - 每个知识库只有名称、独立 ID 和有序的卡片 ID。多个库可以引用同一张卡。修订原卡后各库看到新版，新增卡片需另行选入。移出卡片、删除知识库都保留原卡。
-- 选中知识库时，目录、星云、关联与阅读器搜索仅使用当前可读的成员。缺失的卡不显示，引用保留。阅读器选库与提问选库相互独立，均不改变手机授权。
-- 在 Mac 提问浮窗右上角的「知识库」选择提问范围。默认「自动」由模型按需查找。指定库后，每次提问先在可读卡片中按库筛选，再排序，最多取两张卡的摘录交给当前模型。手动附上的引用仍随问题发送。支持检索的模型可以换词补查，仅能查当前库。切换范围会开启新的模型会话，原对话仍在。
-- 每次提问和补查都会核对所选库的 ID 和显示名称。库改名、被删除或被同名新库替代时，本次查询停止，浮窗会提示重新选择。应用不会自动改查其他库。
-- 阅读时可从本机的 `Kristal/card-topics.json` 和 `Kristal/card-figures/` 加载主题、关联及配图。仅匹配相同编号与内容版本的卡片。原卡导出不带这两项辅助数据，聊天也不发送配图。
+- 选中知识库时，目录、星云、关联与阅读器搜索仅使用当前可读的成员。缺失的卡不显示，引用保留。切换知识库不改变手机授权。
+- 在「记忆 → 知识」中选择知识库，按 ⌘ F 在阅读器内查找卡片。要查手记、剪藏或已同步的 AI 会话，点侧栏「搜索」。
+- 阅读时可从本机的 `Kristal/card-topics.json` 和 `Kristal/card-figures/` 加载主题、关联及配图。仅匹配相同编号与内容版本的卡片。原卡导出不带这两项辅助数据。
 - 「导出原卡」会按目录顺序生成本机 JSONL 副本。包含所选卡片全部原始字段，如旧版图表、私人案例、引用和路径。没有自动脱敏、联网发布或后续更新。若有成员暂不可读，先停止导出。
 - 目录保存在应用支持目录下的 `Kristal/libraries.json`，与卡片版本目录分开。读取和写入都使用卡片发布锁，写入前复核目录、当前版本及可读卡片集合，避免旧窗口覆盖新编辑。
 
 ```sh
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_knowledge_libraries.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python" -IB Tests/test_knowledge_libraries.py
 bash Tests/run.sh --libraries
 ```
 
@@ -66,4 +65,4 @@ Mac 导入按 ID 合并。明确指定已有 ID 并确认更新会替换该卡�
 
 旧版 schemaVersion 2 JSONL 可直接导入。原始结构完整保留在 Item。兼容转换器将教学内容编排进 Markdown，图表引用指向同一原件中的数据。阅读时仅为可见记忆批量读取已授权原件，取得图表、关联和资料定位信息。旧版审阅记录保留在本机。旧库仍可读。相同内容不重复更新。新版在单独目录中构建与校验，成功后才切换。旧版快照保留以供回退。
 
-提问会匹配标题、别名、实现名和中文主题片段。短语可以命中正文，长问题还可按同一段内的多个线索补查。完全换一种说法时可能漏掉，建议试试卡片的专业名称。卡片不表示已掌握，也不自动从对话或研究中生成。可通过 `bash Tests/knowledge-cards.sh /path/to/cards.jsonl` 在隔离库检查导入、来源和 WebKit 渲染。使用 `READER_QA_WIDTH=630` 覆盖窄屏。
+搜索时可先试试卡片标题或专业名称。卡片不表示已掌握，也不自动从对话或研究中生成。可通过 `bash Tests/knowledge-cards.sh /path/to/cards.jsonl` 在隔离库检查导入、来源和 WebKit 渲染。使用 `READER_QA_WIDTH=630` 覆盖窄屏。

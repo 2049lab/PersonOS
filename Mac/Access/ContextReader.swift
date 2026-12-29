@@ -81,7 +81,7 @@ extension LocalStore {
         return query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func linkedItems(scope: ContextScope, query: String, limit: Int, offset: Int = 0) async throws -> [LinkedItem] {
+    func linkedItems(scope: ContextScope, query: String, limit: Int, offset: Int = 0, sharedOnly: Bool = false) async throws -> [LinkedItem] {
         let term = try searchTerm(query, limit: limit, offset: offset)
         if scope == .memory { return try await linkedMemories(term, limit: limit, offset: offset) }
         let modes: [ContextScope: Int] = [.library: 2, .matter: 1, .goal: 3, .person: 4, .day: 6]
@@ -95,7 +95,8 @@ extension LocalStore {
                            source: scope == .library ? entry.names : scope.title + " · 自动整理", created: entry.at)
             }
         }
-        return try linkedOriginals(scope: scope, term: term, limit: limit, offset: offset)
+        return try originalPage(scope: scope, term: term, limit: limit, offset: offset, originalID: nil,
+                                phone: false, sharedOnly: sharedOnly)
     }
 
     /// Use the same visibility checks and excerpt bounds when verifying an earlier approval.
@@ -106,7 +107,7 @@ extension LocalStore {
 
     /// Apply the same URL validation to search and display before paging. A rejected URL
     /// must not be discoverable by searching for credentials, file names or local paths.
-    private func registerPhoneURL(in db: SQL) throws {
+    static func registerLibraryURL(in db: SQL) throws {
         let status = sqlite3_create_function(db.db, "phone_url", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_DIRECTONLY,
                                              nil, { context, _, args in
             guard let value = args?[0], let text = sqlite3_value_text(value),
@@ -121,16 +122,19 @@ extension LocalStore {
         guard status == SQLITE_OK else { throw LinkFailure("无法核对剪藏链接。") }
     }
 
+    static let visibleSource = "NOT EXISTS (SELECT 1 FROM policy WHERE key=originals.channel AND value='off')"
+    static let sharedOriginal = "NOT EXISTS (SELECT 1 FROM policy WHERE key='local-journal:'||originals.id AND value='off')"
+
     private func originalPage(scope: ContextScope, term: String, limit: Int, offset: Int,
-                              originalID: String?, phone: Bool) throws -> [LinkedItem] {
+                              originalID: String?, phone: Bool, sharedOnly: Bool = false) throws -> [LinkedItem] {
         let archive = try archive()
-        if phone { try registerPhoneURL(in: archive.db) }
+        if phone { try Self.registerLibraryURL(in: archive.db) }
         let predicate = TimelineFilter(category: scope.category, liveOnly: false).capturePredicate ?? "0"
-        var terms = ["NOT EXISTS (SELECT 1 FROM policy WHERE key=originals.channel AND value='off')"]
+        var terms = [Self.visibleSource]
         var values = [String]()
         var order = ""
-        if phone {
-            terms.append("NOT EXISTS (SELECT 1 FROM policy WHERE key='local-journal:'||originals.id AND value='off')")
+        if phone || sharedOnly {
+            terms.append(Self.sharedOriginal)
         }
         if let originalID {
             terms.append("id=?")
@@ -225,11 +229,11 @@ extension LocalStore {
     }
 
     /// Phone-only projections must never become new scopes for AgentQuery.
-    private func phoneLibrary(_ term: String, limit: Int, offset: Int) async throws -> [LinkedItem] {
+    private func phoneLibrary(_ term: String, limit: Int, offset: Int, allowRefresh: Bool) async throws -> [LinkedItem] {
         var result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset)
         // The desktop refresh timer pauses while its window is concealed. A paired read may
         // refresh the same local index, but must recheck visibility before returning any rows.
-        if result.status == "waiting" || result.status == "changed" {
+        if allowRefresh && (result.status == "waiting" || result.status == "changed") {
             let refresh = try await StoryWorker.call("sync")
             for attempt in 0..<4 {
                 try Task.checkCancellation()
@@ -246,13 +250,13 @@ extension LocalStore {
         }
     }
 
-    func phonePage(scope: String, query: String, limit: Int, offset: Int) async throws -> (title: String, items: [LinkedItem]) {
+    func phonePage(scope: String, query: String, limit: Int, offset: Int, allowRefresh: Bool = true) async throws -> (title: String, items: [LinkedItem]) {
         let term = try searchTerm(query, limit: limit, offset: offset)
         if ["media", "photo", "movie"].contains(scope) {
             return ("图库", try phoneMedia(scope: scope, query: term, limit: limit, offset: offset))
         }
         if scope == "library" {
-            return (ContextScope.library.title, try await phoneLibrary(term, limit: limit, offset: offset))
+            return (ContextScope.library.title, try await phoneLibrary(term, limit: limit, offset: offset, allowRefresh: allowRefresh))
         }
         if let shared = ContextScope(rawValue: scope) {
             if [.all, .note, .web, .file, .audio, .session].contains(shared) {

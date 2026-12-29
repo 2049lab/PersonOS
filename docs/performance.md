@@ -24,7 +24,7 @@ Search groups the visible rows without computing the timeline’s overlapping du
 After a source build, run the benchmark with the archive interpreter.
 
 ```sh
-python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
+python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 "$python" -IB Tests/benchmark_archive.py --count 128 --repeats 15
 ```
 

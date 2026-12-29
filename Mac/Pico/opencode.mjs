@@ -32,9 +32,10 @@ function start(child, signal) {
 }
 
 export async function openCode(input, runtime) {
+  if (!input.folderAnalysis || typeof runtime.readTool !== 'function') throw Error('Analysis tools required')
   const { home, startChild, signal, send } = runtime
   const { compaction } = contextPolicy(input.model)
-  const gateway = await bridge(input, signal, runtime.readTool, input.folderAnalysis ? home : undefined)
+  const gateway = await bridge(input, signal, runtime.readTool, home)
   const password = randomUUID()
   const config = {
     snapshot: false,
@@ -49,7 +50,7 @@ export async function openCode(input, runtime) {
     mcp: { pico: gateway.mcp },
     default_agent: 'pico',
     agent: {
-      pico: { mode: 'primary', prompt: input.instructions, steps: input.folderAnalysis ? 16 : 8 },
+      pico: { mode: 'primary', prompt: input.instructions, steps: 16 },
       title: { disable: true },
       summary: { disable: true },
     },
@@ -86,13 +87,7 @@ export async function openCode(input, runtime) {
     const init = { signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) }
     const mcp = (await client.mcp.status({}, init)).data
     if (mcp.pico?.status !== 'connected') throw Error('MCP unavailable')
-    let sessionID = input.resume
-    if (sessionID) {
-      const previous = await client.session.get({ sessionID }, { ...init, throwOnError: false })
-      if (previous.response.status === 404) sessionID = null
-      else if (!previous.data) throw Error('Session unavailable')
-    }
-    if (!sessionID) sessionID = (await client.session.create({ title: input.folderAnalysis ? '资料整理' : '聊天' }, init)).data.id
+    const sessionID = (await client.session.create({ title: '资料整理' }, init)).data.id
     const feed = AbortSignal.any([signal, stop.signal])
     const { stream } = await client.event.subscribe({}, { signal: feed, sseMaxRetryAttempts: 1 })
     // The SDK opens SSE lazily. Wait for the handshake before starting the prompt.
@@ -110,20 +105,15 @@ export async function openCode(input, runtime) {
     })()
     // The final prompt response is still authoritative if SSE disconnects.
     const drained = events.catch(() => {
-      if (!feed.aborted) send({ type: 'progress', text: '正在等待完整回答' })
+      if (!feed.aborted) send({ type: 'progress', text: '正在等待分析结果' })
     })
-    send({ type: 'progress', text: '正在等待回复' })
+    send({ type: 'progress', text: '正在分析资料' })
     const { data } = await client.session.prompt(
       {
         sessionID,
         agent: 'pico',
         model: { providerID: 'pico', modelID: input.model.id },
-        parts: [
-          {
-            type: 'text',
-            text: (!input.resume || input.resume !== sessionID ? input.seed : '') + input.prompt,
-          },
-        ],
+        parts: [{ type: 'text', text: input.prompt }],
       },
       { signal },
     )

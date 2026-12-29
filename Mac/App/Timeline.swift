@@ -198,7 +198,7 @@ struct Timeline: View {
                 }
                 .buttonStyle(POSChoice()).fixedSize().help("导入资料或查看导入记录")
                 POSIconButton(symbol: "square.and.pencil", label: "写记录  ⌘ N") { m.compose() }
-                POSIconButton(symbol: "magnifyingglass", label: "查找原件  ⌘ F") { m.quickFind() }
+                POSIconButton(symbol: "magnifyingglass", label: "搜索本机原件  ⌘ F") { m.openSearch() }
             }
         })
     }

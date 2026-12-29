@@ -25,7 +25,8 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 | File import | A user confirms a selected input |
 | Local folder | File events and a periodic reconciliation scan |
 | WeFlow | Confirmed export import or periodic sync with an authorized local client |
-| Export profiles | Check a selected folder every minute for mail, calendar, contacts, notes, transcripts or tables |
+| Direct account connections | Poll every 15 minutes while the app runs, within the approved scope and each service’s limits |
+| Export profiles | Check the selected file or folder every minute for changed exports |
 | Task feed | Check a selected folder for records produced by an independently authorized job |
 
 Only `index.json.connectors` lists collectors. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.

@@ -134,7 +134,7 @@ struct NodeReport: Codable {
         print("\n  \(strong)PersonOS\(reset)   /   \(heading)   ·   \(NodeLogin.enabled ? "At login" : "Manual")\n")
         if mode == "inbox" {
             print("  Network      Tailscale only")
-            print("  Devices      \(role.devices) upload-only")
+            print("  Devices      \(role.devices) paired")
             print("  Accepted     \(counters["accepted"] ?? 0) sessions")
         } else if let settings {
             let names = settings.agents.map(\.name).sorted()

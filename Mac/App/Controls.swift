@@ -3,8 +3,33 @@ import ServiceManagement
 import SwiftUI
 
 private let controls: [(String, String)] = [
-    ("通用", "gearshape"), ("快捷键", "command"), ("数据与存储", "internaldrive"), ("隐私", "lock"), ("模型与回复", "slider.horizontal.3"), ("关于", "info.circle"),
+    ("通用", "gearshape"), ("快捷键", "command"), ("数据与存储", "internaldrive"), ("隐私", "lock"), ("分析模型", "slider.horizontal.3"), ("关于", "info.circle"),
 ]
+
+private struct FileVaultStatus: View {
+    @Environment(\.appearsActive) private var active
+    @State private var state: FileVaultState?
+
+    var body: some View {
+        Group {
+            switch state {
+            case .enabled:
+                Label("已开启", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
+            case .disabled:
+                Text("未开启 · 可选").foregroundStyle(Color.hint)
+            case .unknown:
+                Text("状态未知 · 可选").foregroundStyle(Color.hint)
+            case nil:
+                Text("正在检查…").foregroundStyle(Color.hint)
+            }
+        }
+        .task(id: active) {
+            guard active || state == nil else { return }
+            let result = await Task.detached(priority: .utility) { FileVaultState.read() }.value
+            if !Task.isCancelled { state = result }
+        }
+    }
+}
 
 struct ControlCenterView: View {
     static let assistantIndex = 4
@@ -120,7 +145,7 @@ struct ControlCenterView: View {
     private var sourceControls: some View {
         POSFormGroup {
             sourceToggle("browser", "浏览器插件", "globe", "允许浏览器保存和读取剪藏。")
-            sourceToggle("chat", "外部资料分析", "bubble.left", "允许读取云端应用、分析文件夹和查询指定知识库。经你确认后，可将勾选的摘录发给外部模型生成洞察。关闭后仍可在 PersonOS 内提问。")
+            sourceToggle("chat", "外部资料分析", "doc.text.magnifyingglass", "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。")
             sourceToggle("media", "本地照片与视频", "photo.on.rectangle", "读取已导入这台 Mac 的照片与视频。")
             sourceToggle("files", "文件与录音", "folder", "将手动选择的文件和录音复制到本机原件库。")
             sourceToggle("agents", "本地 AI 会话", "bubble.left.and.bubble.right", "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。")
@@ -165,6 +190,7 @@ struct ControlCenterView: View {
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
                 ApprovalStyleRow(access: m.localAccess)
+                AutomaticReadRow(access: m.localAccess)
             }
             POSFormGroup {
                 POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
@@ -174,8 +200,8 @@ struct ControlCenterView: View {
             }
         case 1:
             POSFormGroup {
-                POSFormRow(title: "全局记录与提问", icon: "command") {
-                    POSValueMenu(label: "全局记录与提问", choices: HotKeys.names, current: HotKeys.names[hot]) {
+                POSFormRow(title: "全局记录与搜索", icon: "command") {
+                    POSValueMenu(label: "全局记录与搜索", choices: HotKeys.names, current: HotKeys.names[hot]) {
                         m.setHotKey?($0)
                     }
                 }
@@ -185,8 +211,7 @@ struct ControlCenterView: View {
                 shortcut("新建手记", "square.and.pencil", "⌘ N")
                 shortcut("时间线", "clock", "⌘ 1")
                 shortcut("记忆中的洞察", SectionID.memory.icon, "⌘ 2")
-                shortcut("查找", "magnifyingglass", "⌘ F")
-                shortcut("打开或收起提问", "command", "⌘ K")
+                shortcut("搜索", "magnifyingglass", "⌘ F")
                 shortcut("保存记录", "checkmark", "⌘ Return")
                 shortcut("时间线缩放", "plus.magnifyingglass", "⌘ + / −")
             }
@@ -197,7 +222,7 @@ struct ControlCenterView: View {
                 }.help("Kristal 保管手记、剪藏、导入会话与文件。请在应用内管理原件。")
                 POSFormRow(title: "应用数据", icon: "folder") {
                     Button("在访达中显示") { NSWorkspace.shared.open(Library.support) }.buttonStyle(POSChoice())
-                }.help("草稿、手动整理的记忆、聊天记录、本机偏好和操作日志。")
+                }.help("草稿、手动整理的记忆、本机偏好和操作日志。")
                 POSFormRow(title: "已导入的照片与视频", icon: "photo.on.rectangle") {
                     Button("重新读取") {
                         m.reload()
@@ -222,8 +247,7 @@ struct ControlCenterView: View {
                     Text("首次打开及手动锁定后验证").foregroundStyle(Color.hint)
                 }
                 POSFormRow(title: "文件保险箱 (FileVault)", icon: "internaldrive") {
-                    Label("本次解锁时已开启", systemImage: "checkmark.circle")
-                        .foregroundStyle(POS.posTextSuccess)
+                    FileVaultStatus()
                 }
             }
             POSFormGroup {
@@ -233,7 +257,7 @@ struct ControlCenterView: View {
                 accessLinks
             }
         case Self.assistantIndex:
-            PAConfigurationView(desk: m.desk)
+            PAConfigurationView()
         default:
             POSFormGroup {
                 POSFormRow(title: "PersonOS", icon: "app") {

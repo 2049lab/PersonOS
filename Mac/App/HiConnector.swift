@@ -380,7 +380,10 @@ enum HiSource: String, Sendable {
             p.arguments = ["-IB", script.path, root.path, action]
         } else {
             guard let cli = Self.executable() else { throw LocalFailure("未找到本机 Hi CLI，请先安装并登录。") }
-            p.arguments = ["-IB", script.path, root.path, cli, Library.agentHome.path, action]
+            // A migrated worker can still import the exact host modules from its former bundle.
+            let run = "import sys,runpy;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')"
+            p.arguments = ["-IB", "-c", run, host.deletingLastPathComponent().path, script.path,
+                           root.path, cli, Library.agentHome.path, action]
         }
         p.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
         p.currentDirectoryURL = script.deletingLastPathComponent()

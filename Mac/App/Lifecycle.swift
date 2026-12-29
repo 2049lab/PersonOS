@@ -71,6 +71,7 @@ private final class QuickPanel: NSPanel {
     private lazy var keys = HotKeys()
     private(set) var window: NSWindow!
     private(set) var panel: NSPanel?
+    private(set) var setupPanel: SetupPanel?
     private var panelCheck: Task<Void, Never>?
     private var status: NSStatusItem?
     private var bus: NSObjectProtocol?
@@ -191,6 +192,9 @@ private final class QuickPanel: NSPanel {
     }
 
     private func updateApprovals() {
+        if model?.setupStage != nil, access.waitingCount > 0 || model?.hosted.pending != nil {
+            model?.setupStage = nil
+        }
         let visible = NSApp.isActive && !NSApp.isHidden && window?.isVisible == true && window?.isMiniaturized == false
         if access.reminderStyle == .island, let key = access.attention {
             approvals.conceal()
@@ -226,7 +230,6 @@ private final class QuickPanel: NSPanel {
         let m = PersonModel()
         model = m
         m.localAccess = access
-        access.studio.resolve = { [weak m] route in m?.replies.models.first { $0.historyID == route } }
         access.studio.refreshSources = { [weak m] in m?.agents.reroute() }
         m.hosted.pendingChanged = { [weak self] request in
             guard let self else { return }
@@ -236,6 +239,7 @@ private final class QuickPanel: NSPanel {
         m.mainWindow = window
         m.appLock = lock
         m.quickAction = { [weak self] in self?.togglePanel() }
+        m.setupChanged = { [weak self] in self?.updateSetup() }
         m.panelChanged = { [weak self] in self?.updatePanel() }
         m.revealResult = { [weak self] in self?.showWindow() }
         m.setHotKey = { [weak self] code in self?.setShortcut(code) }
@@ -248,9 +252,6 @@ private final class QuickPanel: NSPanel {
             } else if start == "洞察" {
                 m.memoryTab = .insights
             }
-        }
-        if !isTest, pending == nil, !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
-            m.setupStage = .welcome
         }
         if let shortcutNotice { m.notify(shortcutNotice) }
         let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
@@ -281,7 +282,8 @@ private final class QuickPanel: NSPanel {
 
     private func revealWorkspace() {
         guard lock.unlocked else { return }
-        if model == nil { startWorkspace() }
+        let firstOpen = model == nil
+        if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
         access.studio.resume()
         if window.contentView !== workspace { window.contentView = workspace }
@@ -289,12 +291,41 @@ private final class QuickPanel: NSPanel {
         m.reload()
         let action = pending
         pending = nil
+        if firstOpen, !isTest, action == nil, access.waitingCount == 0,
+           !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
+            m.setupStage = .welcome
+        }
+        if action != nil, m.setupStage != nil { m.setupStage = nil }
         action?(m)
+        updateSetup()
         access.resume()
         m.agents.refresh()
         m.hosted.start()
         m.appleSync.start()
         updateApprovals()
+    }
+
+    private func updateSetup() {
+        guard let m = model, lock.unlocked, m.setupStage != nil, window.contentView === workspace else {
+            if let setupPanel {
+                dismissSheets(setupPanel)
+                setupPanel.dismiss()
+                self.setupPanel = nil
+            }
+            return
+        }
+        guard setupPanel == nil else { return }
+        let panel = SetupPanel(model: m, parent: window)
+        setupPanel = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showSetup() {
+        enter { model in
+            guard model.mainWindow?.attachedSheet == nil, model.localAccess.waitingCount == 0,
+                  model.hosted.pending == nil else { return }
+            model.setupStage = .welcome
+        }
     }
 
     // Consume the request before LocalAuthentication can take and return focus.
@@ -346,15 +377,9 @@ private final class QuickPanel: NSPanel {
 
     private func concealWorkspace(forDevice: Bool) {
         promptOnEntry = false
-        if let desk = model?.desk {
-            if let question = desk.pending {
-                if desk.draft.isEmpty { desk.draft = question }
-                desk.cancel()
-            }
-            desk.resetReads()
-        }
         hideQuickPanel()
         lock.lock(forDevice: forDevice)
+        updateSetup()
         approvals.reset()
         access.lock(forDevice: forDevice)
         reminder.dismiss()
@@ -362,7 +387,6 @@ private final class QuickPanel: NSPanel {
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.timeStories.conceal()
-        model?.questionStory = nil
         pending = nil
         refreshWork?.cancel()
         guard let window, window.contentView !== lockScreen else { return }
@@ -403,6 +427,7 @@ private final class QuickPanel: NSPanel {
     }
     func applicationWillTerminate(_ notification: Notification) {
         lock.lock()
+        updateSetup()
         approvals.reset()
         journalCleanup?.cancel()
         access.stop()
@@ -458,7 +483,8 @@ private final class QuickPanel: NSPanel {
         return true
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last, url.scheme == "personos" else { return }
+        guard let url = urls.last, url.scheme == "personos", let host = url.host,
+              ["record", "search", "health", "item", "timeline"].contains(host) else { return }
         if url.host == "record" {
             if panel?.isVisible != true { togglePanel() }
         } else {
@@ -473,6 +499,7 @@ private final class QuickPanel: NSPanel {
             pending = action
             return
         }
+        if model.setupStage != nil { model.setupStage = nil }
         action(model)
     }
 
@@ -532,6 +559,7 @@ private final class QuickPanel: NSPanel {
             return
         }
         guard panel?.isVisible != true, lock.unlocked else { return }
+        if m.setupStage != nil { m.setupStage = nil }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame.insetBy(dx: 18, dy: 18)
@@ -551,7 +579,7 @@ private final class QuickPanel: NSPanel {
         p.isMovableByWindowBackground = true
         p.delegate = self
         p.setFrame(frame, display: false)
-        let root = QuickSurface(m: m, desk: m.desk, availableHeight: bounds.height) { [weak p] height in
+        let root = QuickSurface(m: m, availableHeight: bounds.height) { [weak p] height in
             guard let p, height >= 60 else { return }
             let visible = p.screen?.visibleFrame.insetBy(dx: 18, dy: 18) ?? bounds
             var next = p.frame
@@ -588,19 +616,26 @@ private final class QuickPanel: NSPanel {
     @objc func newNote() { enter { $0.compose() } }
     @objc func importOriginals() { enter { $0.showImport = true } }
     @objc func showInsights() { enter { $0.openMemoryInsights() } }
-    @objc func showChat() { enter { $0.openActions() } }
-    @objc func toggleActions() {
-        if panel?.isVisible == true { hideQuickPanel() } else { showChat() }
-    }
+    @objc func showSearch() { enter { $0.openSearch() } }
     @objc func showTimeline() { enter { $0.route(.timeline) } }
     @objc func search() {
+        if panel?.isVisible == true, let model {
+            if panel?.attachedSheet == nil { model.openSearch() }
+            return
+        }
         enter { m in
-            guard m.setupStage == nil else { m.quickFind(); return }
+            let studio = m.localAccess.studio
+            if studio.remoteView && (studio.browsing || studio.config.hosting)
+                && (m.page == .timeline || m.page == .memory) {
+                studio.findFocus += 1
+                return
+            }
             switch m.page {
             case .sources: m.connectorFindFocus += 1
             case .memory: m.findInMemory()
             case .audit: m.auditFindFocus += 1
-            default: m.quickFind()
+            case .timeline where m.showingSearch: m.quickFind()
+            default: m.openSearch()
             }
         }
     }
@@ -638,6 +673,7 @@ private final class QuickPanel: NSPanel {
         let app = top("PersonOS")
         app.addItem(
             menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+        app.addItem(menuEntry("重新体验 PersonOS", #selector(showSetup)))
         app.addItem(menuEntry("设置…", #selector(settings), ","))
         app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
         app.addItem(.separator())
@@ -647,8 +683,6 @@ private final class QuickPanel: NSPanel {
         file.addItem(menuEntry("写记录", #selector(newNote), "n"))
         file.addItem(menuEntry("导入资料…", #selector(importOriginals), "i"))
         file.addItem(menuEntry("查找", #selector(search), "f"))
-        file.addItem(menuEntry("打开或收起提问", #selector(toggleActions), "k"))
-        file.addItem(menuEntry("打开提问", #selector(showChat), "j"))
         file.addItem(.separator())
         addNavigation(to: file, shortcuts: true)
         file.addItem(.separator())
@@ -669,7 +703,7 @@ private final class QuickPanel: NSPanel {
         item.button?.toolTip = "PersonOS"
         let menu = NSMenu()
         menu.addItem(menuEntry("记录", #selector(togglePanel)))
-        menu.addItem(menuEntry("提问", #selector(showChat)))
+        menu.addItem(menuEntry("搜索本机原件", #selector(showSearch)))
         menu.addItem(.separator())
         addNavigation(to: menu, shortcuts: false)
         menu.addItem(.separator())

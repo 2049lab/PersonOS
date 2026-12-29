@@ -36,6 +36,6 @@
 
 ```sh
 work=$(mktemp -d)
-xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ImportFormat*.swift Tests/ImportFormatCheck.swift -o "$work/check"
+xcrun swiftc -swift-version 5 -parse-as-library Hub/connectors/file-import/mac/ImportFormat*.swift Hub/connectors/file-import/tests/ImportFormatCheck.swift -o "$work/check"
 "$work/check"
 ```

@@ -59,32 +59,30 @@ struct POShell: View {
   @State private var hoverBrand = false
   @ObservedObject private var pa: PASettings
   @ObservedObject private var studio: StudioGateway
-  private var desk: PicoDesk { m.desk }
   private var remote: Bool { studio.remoteView && (studio.browsing || studio.config.hosting) && (m.page == .timeline || m.page == .memory) }
 
   init(m: PersonModel) {
     self.m = m
-    self.pa = m.replies
+    self.pa = m.analysisSettings
     self.studio = m.localAccess.studio
   }
 
   var body: some View {
-    Group {
-      if let stage = m.setupStage {
-        AgentSetupView(m: m, sync: m.agents, stage: stage)
-      } else {
-        workspace
+    workspace
+      .disabled(m.setupStage != nil)
+      .accessibilityHidden(m.setupStage != nil)
+      .overlay {
+        if m.setupStage != nil {
+          Rectangle().fill(.regularMaterial).ignoresSafeArea()
+        }
       }
-    }.scrollIndicators(.never).task { m.agents.start(m) }
+      .scrollIndicators(.never).task { m.agents.start(m) }
       .onChange(of: studio.remoteView) { _, remote in
         if remote && studio.browsing { m.timeStories.conceal() }
         else if !remote && m.canPresent { m.reload() }
       }
       .sheet(isPresented: $studio.presenting) {
-        StudioSettings(studio: studio, pa: pa, sync: m.agents) {
-          if m.setupStage != nil {
-            UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
-          }
+        StudioSettings(studio: studio, sync: m.agents) {
           m.route(.timeline)
         }
       }
@@ -114,23 +112,11 @@ struct POShell: View {
           page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
       }
-      .overlay(alignment: .bottomTrailing) {
-        // Keep the trailing connector controls reachable, including the last row in compact windows.
-        if !remote && m.page != .sources { WorkspaceActions(m: m) }
-      }
       .padding(.bottom, POS.posSpace16)
     }
     .padding(.top, POS.posSizeTitlebar)
     .padding(.leading, POS.posSpace12).padding(.trailing, POS.posSpace20)
     .environmentObject(pa)
-    .onReceive(m.cloud.$sessionID.dropFirst()) { _ in
-      guard pa.active != nil else { return }
-      desk.resetReads()
-    }
-    .onChange(of: pa.revision) { _, _ in
-      desk.resetReads()
-      if desk.pending != nil { desk.cancel() }
-    }
     .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
     .background { POSBackdrop() }
     .ignoresSafeArea(.container, edges: .top)
@@ -165,9 +151,6 @@ struct POShell: View {
       else { OriginalView(m: m, e: e).preferredColorScheme(.light) }
     }
     .sheet(isPresented: $m.showImport) { ImportCenter(m: m).preferredColorScheme(.light) }
-    .sheet(item: $m.questionStory) { ref in
-      QuestionStoryView(reference: ref, model: m)
-    }
     .alert(
       "PersonOS", isPresented: Binding(get: { !m.error.isEmpty }, set: { if !$0 { m.error = "" } })
     ) {
@@ -216,13 +199,16 @@ struct POShell: View {
           .contentShape(Rectangle())
         }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
           .onHover { hoverBrand = $0 }
+        SidebarItem(title: "搜索", icon: "magnifyingglass", compact: compact, selected: false) {
+          m.openSearch()
+        }.help("搜索本机原件")
         nav(.timeline, help: "时间线  ⌘ 1")
         nav(.memory, help: "记忆  ⌘ 2 打开洞察")
         if studio.browsing || studio.config.hosting {
           SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
             if remote { studio.presenting = true }
             else { studio.remoteView = true; m.route(.timeline) }
-          }.help(remote ? "管理个人主机" : "查看主机资料与模型")
+          }.help(remote ? "管理个人主机" : "查看主机资料")
         }
         nav(.sources)
         nav(.access)

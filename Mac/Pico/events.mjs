@@ -1,13 +1,9 @@
 // Only the selected session's visible assistant output crosses the UI boundary.
 // Never forward raw events, reasoning, tool arguments, provider errors or summaries.
 const tools = new Map([
-  ['pico_list_connectors', '查看已连接应用'],
-  ['pico_read_connector', '查询云端应用'],
-  ['pico_gmail_search', '搜索 Gmail'],
-  ['pico_gmail_read', '读取 Gmail 邮件'],
-  ['pico_sayver_search_events', '搜索 Sayver 事件'],
-  ['pico_sayver_read_event', '读取 Sayver 事件摘要'],
-  ['pico_sayver_list_todos', '查询 Sayver 待办'],
+  ['pico_search', '搜索资料'],
+  ['pico_inspect', '核对摘录'],
+  ['pico_challenge', '核对反例'],
 ])
 
 export function turnEvents(sessionID, send) {
@@ -43,12 +39,12 @@ export function turnEvents(sessionID, send) {
       }
     }
     if (type === 'message.part.delta' && p.field === 'text' && visible.has(p.partID)) {
-      progress('正在回答')
+      progress('正在分析')
       send({ type: 'delta', text: p.delta })
     }
     if (type === 'session.compacted') {
-      send({ type: 'step', text: '已整理对话上下文' })
-      progress('正在回答')
+      send({ type: 'step', text: '已整理分析上下文' })
+      progress('正在分析')
     }
     if (type === 'session.status' && p.status.type === 'retry') {
       progress('正在重试 · 第 ' + p.status.attempt + ' 次')

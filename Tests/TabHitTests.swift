@@ -106,8 +106,6 @@ struct TabHitTests {
         if try await !checkContinuousFeed() { failures += 1 }
         if try await !checkComposerBlur() { failures += 1 }
         if try await !checkTranscript() { failures += 1 }
-        if try await !checkMissingModel() { failures += 1 }
-        if try await !checkQuickAnswers() { failures += 1 }
         if failures > 0 { print("FAIL", failures); exit(1) }
     }
 
@@ -197,129 +195,23 @@ struct TabHitTests {
         try await Task.sleep(for: .milliseconds(500))
         guard try await web.evaluateJavaScript("document.querySelector('.messages > :last-child').textContent") as? String
                 == "Later message 44" else { print("Transcript did not load its next page"); return false }
-        print("PASS  transcript images, preview, fallback, consecutive speakers, split replies, rich text, day break and pagination")
-        return true
-    }
-
-    @MainActor private static func checkMissingModel() async throws -> Bool {
-        struct EmptyVault: PAConfigurationStore {
-            func read() throws -> Data? { nil }
-            func replace(_ data: Data) throws { throw LocalFailure("Unexpected write") }
-            func remove() throws { throw LocalFailure("Unexpected removal") }
+        host.rootView = ConversationTranscript(turns: lines, source: "Sample", query: "later message 43") {}
+        for _ in 0..<50 {
+            if try await web.evaluateJavaScript("CSS.highlights.has('match')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(80))
         }
-        let suite = "MissingModel." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = PersonModel()
-        model.replies = PASettings(defaults: defaults, vault: EmptyVault(), availableAgents: [])
-        model.openActions()
-        let rect = NSRect(x: 0, y: 0, width: 568, height: 100)
-        let window = WorkspaceWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: InsightsChatView(
-            m: model, file: model.answers, memory: model.memory, desk: model.desk)
-            .environmentObject(model.replies).frame(width: rect.width, height: rect.height, alignment: .top))
-        window.contentView = host
-        window.orderBack(nil)
-        defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(250))
-        guard let editor = window.firstResponder as? NSTextView else { return false }
-        let question = "第一次提问"
-        editor.insertText(question, replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(100))
-        editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
-        try await Task.sleep(for: .milliseconds(100))
-        guard model.actionPanel == .input, model.desk.pending == nil, model.desk.failure != nil else {
-            print("Missing model did not keep the question in the input panel")
-            return false
-        }
-        let point = NSPoint(x: rect.width - 52, y: editor.convert(editor.visibleRect, to: nil).midY)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: type, location: point,
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-        }
-        try await Task.sleep(for: .milliseconds(150))
-        guard model.page == .settings, model.settingsKey == ControlCenterView.assistantIndex,
-              model.actionPanel == .closed, model.desk.draft == question, model.desk.failure == nil, model.answers.value.isEmpty
-        else { print("Missing model setup failed to open with the question intact"); return false }
-        print("PASS  configure a missing model without losing or sending the draft")
-        return true
-    }
-
-    @MainActor private static func checkQuickAnswers() async throws -> Bool {
-        let model = PersonModel()
-        model.actionPanel = .expanded
-        let desk = model.desk
-        let pa = model.replies
-        let file = model.answers
-        let facts = model.memory
-        var last = Turn(question: "第二次修改", reply: "先给结论。\n\n## 依据\n\n**第二段**")
-        last.modelID = "sample"
-        let references = ["无关标题", "校样"].map {
-            POReference(POEvidence(id: $0, title: $0, text: "", source: "手记", date: Date()))
-        }
-        last.citations = references
-        let turns = [Turn(question: "第一次修改", reply: "校样已更新 [2]", citations: references), last]
-        guard file.save([Discussion(turns: turns)]) else { return false }
-        let rect = NSRect(x: 0, y: 0, width: 1000, height: 745)
-        let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: InsightsChatView(m: model, file: file, memory: facts, desk: desk)
-            .environmentObject(pa))
-        w.contentView = host
-        w.setContentSize(rect.size)
-        w.setFrameOrigin(NSPoint(x: -9000, y: -9000))
-        w.orderBack(nil)
-        defer { w.orderOut(nil) }
-        let start = ContinuousClock.now
-        while start.duration(to: .now) < .seconds(6) {
-            if let web = renderer(host),
-               try await web.evaluateJavaScript("document.querySelectorAll('.question').length") as? Int == 2 { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        guard let web = renderer(host),
-              try await web.evaluateJavaScript("document.querySelectorAll('.question').length") as? Int == 2
-        else { print("Chat page did not load"); return false }
         guard try await web.evaluateJavaScript("""
             (() => {
-              const last = document.querySelector('.answer:last-child')
-              return last.querySelectorAll('.reply-bubble').length === 2 &&
-                document.querySelectorAll('.actions,.tools,.earlier,textarea,button:not(.source)').length === 0 &&
-                document.querySelectorAll('.source').length === 1 &&
-                document.querySelector('.source').textContent.includes('[2] 校样') &&
-                last.querySelector('strong')?.innerText === '第二段' &&
-                !!document.querySelector('.answer .plain.reply-bubble')
+                const highlight = CSS.highlights.get('match')
+                if (!highlight?.size) return false
+                const range = [...highlight][0]
+                const top = range.getBoundingClientRect().top
+                return range.toString() === 'Later message 43' && top >= 0 && top < window.innerHeight
+                  && document.querySelector('.earlier')?.textContent === '查看更早消息'
             })()
-            """) as? Bool == true else { print("Live chat lost its reply bubbles or actions"); return false }
-        print("PASS  inline replies with no history list, duplicate web editor or action toolbar")
-
-        // Replay two native payloads in the isolated renderer, without calling a model.
-        func stream(_ partial: String) async throws {
-            let payload: [String: Any] = [
-                "history": [], "pending": "Question", "partial": partial, "status": "Writing",
-            ]
-            let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
-            _ = try await web.evaluateJavaScript("window.updatePico(\(json))")
-            try await Task.sleep(for: .milliseconds(300))
-        }
-        try await stream("First")
-        let first = try await web.evaluateJavaScript("document.querySelector('.reply-bubble')?.textContent")
-        try await stream("First\n\n## Details\n\nSecond")
-        let parts = try await web.evaluateJavaScript(
-            "Array.from(document.querySelectorAll('.reply-bubble'), b => b.textContent)")
-        guard first as? String == "First", let parts = parts as? [String], parts.count == 2,
-              parts[0] == "First", parts[1].contains("Second") else {
-            print("Streaming reply was hidden or changed the first bubble", first as Any, parts as Any)
-            return false
-        }
-        print("PASS  streaming replies append a new section without changing the first bubble")
-        _ = try await web.evaluateJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'})); true")
-        try await Task.sleep(for: .milliseconds(200))
-        guard model.actionPanel == .closed && file.value.isEmpty else {
-            print("Escape left a previous conversation in the panel")
-            return false
-        }
+            """) as? Bool == true else { print("Search lost a match past the first page"); return false }
+        print("PASS  deep transcript search, case-insensitive highlight and earlier messages")
+        print("PASS  transcript images, preview, fallback, consecutive speakers, split replies, rich text, day break and pagination")
         return true
     }
 
@@ -614,7 +506,7 @@ struct TabHitTests {
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
         try await browse()
         try screenshot("market-discover")
-        for (row, page) in [(4, SectionID.access), (5, .audit), (2, .memory)] {
+        for (row, page) in [(5, SectionID.access), (6, .audit), (3, .memory)] {
             try await click(w, x: 96, top: railY + step * CGFloat(row))
             guard m.page == page else { print("Unreachable sidebar row", page); return false }
         }
@@ -634,14 +526,14 @@ struct TabHitTests {
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("launcher.png"))
         }
-        try await click(w, x: rect.width - 54, top: rect.height - 50)
-        guard m.actionPanel == .input, m.page == .memory, renderer(host) == nil else {
-            print("Launcher did not request the shared question window", m.actionPanel)
+        try await click(w, x: 96, top: railY + step)
+        guard m.actionPanel == .search, m.page == .memory, renderer(host) == nil else {
+            print("Launcher did not request the shared search window", m.actionPanel)
             return false
         }
-        m.toggleActions()
+        m.actionPanel = .closed
         guard m.actionPanel == .closed, m.page == .memory else { return false }
-        print("PASS  compact launcher opens a separate question panel without replacing the page")
+        print("PASS  sidebar search opens a separate panel without replacing the page")
         await m.agents.disconnect(.dsh)
         print("PASS  connector discovery, opt-in, pause, resume, hardware state, search and disconnect")
         return try await m.local.activeAgents().isEmpty

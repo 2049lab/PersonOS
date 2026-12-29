@@ -78,7 +78,7 @@ import Network
                         guard self.clients[id] != nil else { return }
                         let reply = try await handler(call)
                         guard self.clients[id] != nil else { return }
-                        try await LinkWire.send(reply, over: connection)
+                        try await LinkWire.send(reply, over: connection, isReply: true)
                     } catch {
                         // Malformed, unauthenticated and disconnected peers receive nothing.
                     }

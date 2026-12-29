@@ -3,9 +3,22 @@ import SwiftUI
 struct AgentSetupView: View {
   @ObservedObject var m: PersonModel
   @ObservedObject var sync: AgentSync
-  let stage: AgentSetupStage
+  @State private var story = WelcomeStory()
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  private var stage: AgentSetupStage { m.setupStage ?? .welcome }
   @State private var selection = Set<LocalAgent>()
+  @State private var settings: Connector?
+  @State private var installPlugins = false
   @State private var saving = false
+  @State private var addedSource = false
+
+  private var backdropChapter: WelcomeStory.Chapter {
+    switch stage {
+    case .welcome: story.chapter
+    case .select: .agents
+    case .result: .ready
+    }
+  }
 
   private var agents: [LocalAgent] {
     LocalAgent.allCases.filter { stage != .result || sync.connected.contains($0) }
@@ -17,7 +30,6 @@ struct AgentSetupView: View {
   }
   private var connecting: Bool { stage == .result && !sync.configuring.isEmpty }
   private var title: String {
-    if stage == .welcome { return "把你的记录留在这台 Mac" }
     if busy { return "正在查找本机的 Agent…" }
     if noSources { return "未找到可连接的 Agent" }
     if connecting { return "正在连接 Agent…" }
@@ -25,7 +37,6 @@ struct AgentSetupView: View {
     return "连接你的 Agent"
   }
   private var caption: String {
-    if stage == .welcome { return "可以直接写手记，也可以连接本机 Agent，导入对话。" }
     if busy { return "\(sync.discoveries.count) / \(LocalAgent.allCases.count)" }
     if sync.paused { return "同步已暂停" }
     if stage == .result {
@@ -36,133 +47,151 @@ struct AgentSetupView: View {
       return ""
     }
     if noSources { return "你可以先写手记，之后在「连接器」中添加来源。" }
-    return "历史和新增对话会同步到这台 Mac。插件读取资料需另行授权。"
+    return "选择要保存的对话来源。历史和新增对话都会同步到这台 Mac。"
   }
 
-  private func choices(compact: Bool) -> some View {
+  private var choices: some View {
     VStack(spacing: 0) {
       ForEach(agents) { agent in
         if agent != agents.first { Rule().padding(.leading, stage == .select && !noSources ? 94 : 68) }
-        row(agent, compact: compact)
+        row(agent)
       }
     }.padding(.vertical, POS.posSpace4)
   }
 
   var body: some View {
-    GeometryReader { geo in
-      let small = geo.size.height < 715
-      VStack(spacing: 0) {
-        HStack(spacing: 7) {
+    ZStack {
+      WelcomeBackdrop(chapter: backdropChapter)
+      if stage == .welcome {
+        WelcomeFilm(story: $story, perform: perform)
+          .sheet(item: $settings) { item in
+            SetupConnection(item: item, m: m)
+              .environment(\.posPrimaryColors, (label: Color(po: 0x943415), fill: Color(po: 0xFFE5D6)))
+              .preferredColorScheme(.light)
+          }
+      } else {
+        setup
+      }
+    }.foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
+      .animation(reduce ? nil : .smooth(duration: POS.posDurationChange), value: stage)
+  }
+
+  private func perform(_ action: WelcomeStory.Action) {
+    switch action {
+    case .skip: m.finishSetup()
+    case .timeline: finish(.timeline)
+    case .compose: m.finishSetup(); m.compose()
+    case .sources: finish(.sources)
+    case .agents:
+      story.playback.settle()
+      m.setupStage = .select
+    case .studio: m.finishSetup(); m.localAccess.studio.presenting = true
+    case .originals: m.openOriginals()
+    case .configure(let item): settings = item
+    }
+  }
+
+  private var setup: some View {
+    VStack(spacing: 0) {
+      HStack {
+        if stage == .select {
+          Button { m.setupStage = .welcome } label: {
+            Label("返回", systemImage: "chevron.left")
+          }.disabled(saving)
+          Spacer()
+          Button {
+            selection.removeAll()
+            Task { await sync.discover() }
+          } label: {
+            Label("重新查找", systemImage: "arrow.clockwise")
+          }.disabled(busy || saving)
+        } else {
           Mark(size: 24)
           PersonWord()
           Spacer()
-          if stage == .select {
-            Button {
-              selection.removeAll()
-              Task { await sync.discover() }
-            } label: {
-              Label("重新查找", systemImage: "arrow.clockwise")
-            }.font(.posBody).foregroundStyle(Color.muted).disabled(busy || saving)
-          }
-        }.padding(.horizontal, 26).padding(.top, 36)
-        Spacer(minLength: 10)
-        VStack(spacing: 0) {
-          ZStack {
-            Circle().fill(POS.posSurfaceWash)
-            if busy || connecting {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(
-                systemName: stage == .welcome
-                  ? "internaldrive" : stage == .result ? "checkmark.circle" : "brain"
-              )
-              .font(.system(size: 22, weight: .regular))
-              .foregroundStyle(stage == .result ? POS.posTextSuccess : .iris)
-            }
-          }.frame(width: small ? 48 : 62, height: small ? 48 : 62)
-          Text(title).font(.posPage).padding(.top, small ? 14 : 23)
-          if !caption.isEmpty {
-            Text(caption).font(.posBody).foregroundStyle(Color.muted).padding(.top, 9)
-          }
-          if stage == .welcome {
-            welcome.padding(.top, 30)
-          } else {
-            choices(compact: small).posPaper()
-              .padding(.top, small ? 20 : 30)
-          }
-          if !sync.issue.isEmpty {
-            Text(sync.issue).font(.posMeta).foregroundStyle(POS.posTextDanger).padding(.top, 8)
-          }
-          actions.padding(.top, small ? 18 : 28)
-        }.frame(width: 520)
-        Spacer(minLength: 24)
-        Color.clear.frame(height: small ? 18 : 44)
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }.background { POSBackdrop() }
-      .task(id: stage) {
-        if stage == .select { await sync.discover() }
+        }
+      }.font(.posReading).foregroundStyle(Color.hint).frame(height: 30)
+      HStack(spacing: 10) {
+        if busy || connecting { ProgressView().controlSize(.small) }
+        Text(title).font(.system(size: 25, weight: .medium))
+      }.padding(.top, 9)
+      Text(caption).font(.posReading).foregroundStyle(Color.hint).frame(height: 32)
+      Spacer(minLength: 6)
+      choices.posPaper().frame(width: 570)
+      if !sync.issue.isEmpty {
+        Text(sync.issue).font(.posMeta).foregroundStyle(POS.posTextDanger)
+          .lineLimit(2).help(sync.issue).padding(.top, 8)
       }
+      Spacer(minLength: 6)
+      actions.frame(width: 570)
+    }
+    .padding(.horizontal, 38).padding(.vertical, 28)
+    .overlay {
+      if stage == .result && addedSource && !connecting && sync.issue.isEmpty && !sync.connected.isEmpty {
+        SetupShot(duration: PaperBurst.duration) { PaperBurst(time: $0) }.allowsHitTesting(false)
+      }
+    }
+    .onChange(of: selection) { _, _ in installPlugins = false }
+    .task(id: stage) {
+      if stage == .select { await sync.discover() }
+    }
   }
 
-  private var welcome: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "laptopcomputer").font(.posSection)
-      Text("本机原件库").font(.posControl)
-      Spacer()
-      Button("在访达中查看") { m.openOriginals() }
-        .font(.posBody).foregroundStyle(Color.iris)
-    }.padding(POS.posSpace20).posPaper()
+  private var offersPlugins: Bool {
+    selection.contains { $0.hasPlugin && !sync.connected.contains($0) }
   }
   private var connectTitle: String {
     if selection.isEmpty { return sync.connected.isEmpty ? "连接" : "完成" }
-    return selection.contains(where: \.hasPlugin) ? "安装插件并同步" : "连接并同步"
+    return offersPlugins && installPlugins ? "安装插件并同步" : "连接并同步"
   }
   private func finish(_ target: SectionID) {
-    if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
-      UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
-    }
+    m.finishSetup()
     m.route(target)
     m.reload()
   }
   @ViewBuilder private var actions: some View {
     HStack(spacing: 8) {
       if stage == .result {
+        Button("回到介绍") { m.setupStage = .welcome }.font(.posBody).foregroundStyle(Color.iris)
         Button("管理来源") {
           selection = []
           m.setupStage = .select
         }.font(.posBody).foregroundStyle(Color.muted)
         Spacer()
-        Button("提问") { finish(.timeline); m.openActions() }.buttonStyle(POSChoice())
-        Button("查看时间线") { finish(.timeline) }.buttonStyle(POSChoice(primary: true))
-      } else if stage == .welcome || noSources {
+        Button("查看时间线") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
+      } else if noSources {
         Spacer()
-        if stage == .welcome {
-          Button("连接个人主机") { m.localAccess.studio.presenting = true }.buttonStyle(POSChoice())
-          Button("查找本机 Agent") { m.setupStage = .select }.buttonStyle(POSChoice())
-        }
-        Button("进入时间线") { finish(.timeline) }.buttonStyle(POSChoice(primary: true))
+        Button("进入时间线") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
           .keyboardShortcut(.defaultAction)
       } else {
+        if offersPlugins {
+          Toggle("同时安装插件", isOn: $installPlugins)
+            .toggleStyle(.checkbox).font(.posReading).disabled(saving)
+            .help("仅为选中的 Codex 或 Claude Code 安装插件。读取资料仍需单独确认。")
+        }
         Spacer()
-        Button("跳过") { finish(.timeline) }.buttonStyle(POSChoice()).disabled(saving)
+        Button("跳过") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .secondary)).disabled(saving)
         Button(connectTitle) {
           saving = true
           Task {
-            await sync.connect(selection)
+            let toConnect = selection.subtracting(sync.connected)
+            await sync.connect(toConnect, installPlugins: installPlugins)
+            installPlugins = false
             saving = false
-            guard m.setupStage == .select else { return }
+            guard m.canPresent, m.setupStage == .select else { return }
             selection.subtract(sync.connected)
             if !sync.connected.isEmpty && sync.issue.isEmpty {
+              addedSource = !toConnect.isDisjoint(with: sync.connected)
               m.setupStage = .result
             }
           }
-        }.buttonStyle(POSChoice(primary: true))
+        }.buttonStyle(SetupButtonStyle(kind: .primary))
           .disabled(saving || busy || (selection.isEmpty && sync.connected.isEmpty) || sync.paused)
       }
     }
   }
 
-  private func row(_ agent: LocalAgent, compact: Bool) -> some View {
+  private func row(_ agent: LocalAgent) -> some View {
     let active = sync.connected.contains(agent)
     let available = sync.available(agent)
     let enabled =
@@ -204,7 +233,7 @@ struct AgentSetupView: View {
             .font(.posMeta).foregroundStyle(Color.iris).disabled(sync.paused)
         }
         Text(plugin?.label ?? "目录同步").font(.posMeta).foregroundStyle(
-          plugin?.installLabel != nil ? POS.posTextWarning : POS.posTextSuccess)
+          plugin == .missing ? Color.muted : plugin?.installLabel != nil ? POS.posTextWarning : POS.posTextSuccess)
         if stage == .select {
           Button("断开") { Task { await sync.disconnect(agent) } }.font(.posMeta).disabled(
             sync.configuring.contains(agent))
@@ -214,8 +243,54 @@ struct AgentSetupView: View {
       } else if sync.configuring.contains(agent) || sync.discoveries[agent] == nil {
         ProgressView().controlSize(.small)
       }
-    }.padding(.horizontal, 16).frame(height: compact ? 58 : 68)
+    }.padding(.horizontal, 16).frame(height: 58)
       .background(selected ? Color.lavender : .clear, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
       .padding(.horizontal, POS.posSpace4)
+  }
+}
+
+/// Present the real connector in place, retaining the selected source and chapter.
+/// Only browser setup needs a channel toggle. Agent setup uses its own selection step.
+private struct SetupConnection: View {
+  let item: Connector
+  let m: PersonModel
+  @State private var permissions = [String: Bool]()
+  @State private var issue = ""
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    Group {
+      if item == .folder {
+        FolderConnectorView(connector: m.folders)
+      } else if item == .browser && permissions.isEmpty {
+        VStack(spacing: 16) {
+          if issue.isEmpty { ProgressView() }
+          Button("返回介绍") { dismiss() }.keyboardShortcut(.cancelAction)
+        }.padding(32).frame(width: 420)
+      } else {
+        ConnectorDetail(item: item, m: m, sync: m.agents, permissions: $permissions, allow: allow)
+      }
+    }
+    .task {
+      guard item == .browser else { return }
+      do { permissions = try await m.local.sourcePermissions() }
+      catch { issue = error.localizedDescription }
+    }
+    .alert("无法更新浏览器连接", isPresented: Binding(
+      get: { !issue.isEmpty }, set: { if !$0 { issue = "" } }
+    )) {
+      Button("好") { if permissions.isEmpty { dismiss() } }
+    } message: { Text(issue) }
+  }
+
+  private func allow(_ channel: String, _ enabled: Bool) {
+    guard channel == "browser" else { return }
+    Task {
+      do {
+        try await m.local.access(channel, enable: enabled)
+        permissions[channel] = enabled
+        m.reload()
+      } catch { issue = error.localizedDescription }
+    }
   }
 }

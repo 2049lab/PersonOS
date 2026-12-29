@@ -308,7 +308,7 @@ struct FolderReview: View {
                     } else if let model = pa.active, pa.shareExcerpts {
                         Text("分析时会向 \(model.name) 发送目录名、所选相对路径、标题和按需摘录\(plans.value[planID] != nil && usePlan ? "，以及上次方案" : "")。最多 10 次模型请求，可能产生费用。")
                     } else {
-                        Text("分析需要在「设置 → 模型与回复」选择模型供应商，并允许整理文件夹时发送所选资料摘录。本机预览不使用模型。")
+                        Text("分析需要在「设置 → 分析模型」选择模型供应商，并允许整理文件夹时发送所选资料摘录。本机预览不使用模型。")
                     }
                 }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()

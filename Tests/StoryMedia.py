@@ -100,7 +100,7 @@ def check(root):
 
     with open_store(root / MODEL_DIR) as k:
         import kristal
-        assert kristal.__version__ == "0.2.0rc1"
+        assert kristal.__version__ == "0.2.3"
         models = k.runtime.pipeline.models
         for name in ("timem", "timem_stories"):
             assert models.get(name).sources == ("*/*",)

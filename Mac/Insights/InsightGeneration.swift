@@ -61,9 +61,7 @@ struct InsightReading: Sendable {
         case .provider(let model):
             text = try await PicoHarness.activity(model, instructions: instructions, prompt: prompt(samples))
         case .agent(let agent) where agent.kind == .codex:
-            let result = try await PicoHarness.respond(via: route, question: instructions, excerpts: prompt(samples),
-                previous: [], epoch: UUID(), temporary: true, progress: { _, _ in })
-            text = result.text
+            text = try await PicoHarness.insight(agent, instructions: instructions, prompt: prompt(samples))
         default:
             throw LocalFailure("请选择已配置的模型或 Codex。")
         }

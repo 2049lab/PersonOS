@@ -4,7 +4,6 @@ import SwiftUI
 import WebKit
 
 @MainActor private final class TestDevice: DeviceSecurity {
-    var disk = FileVaultState.enabled
     var finger = FingerprintState.ready
     var success = true
     var cancelled = false
@@ -12,9 +11,7 @@ import WebKit
     var completion: CheckedContinuation<Bool, Never>?
     var delay = false
 
-    func inspect() async -> SecurityRequirements {
-        SecurityRequirements(fileVault: disk, touchID: finger)
-    }
+    func inspect() async -> FingerprintState { finger }
     weak var promptWindow: NSWindow?
     func verify(in window: NSWindow?) async throws -> Bool {
         promptWindow = window
@@ -35,10 +32,55 @@ import WebKit
         throw LocalFailure("Timed out at line \(line)")
     }
 
+    private static func checkWelcomePlayback() {
+        let pages = WelcomeStory.Chapter.allCases
+        for page in pages {
+            for next in pages where page != next {
+                var film = WelcomePlayback(page: page, at: 0)
+                film.turn(to: next, at: 10)
+                let start = film.frame(at: 10)
+                let mid = film.frame(at: 10.33)
+                precondition(start.cursor == Double(page.rawValue))
+                precondition(mid.leaving?.page == page && mid.current.page == next)
+                precondition(mid.current.away > 0 && mid.current.away < 1)
+                let reduced = film.frame(at: 10.33, reduce: true)
+                precondition(reduced.layers.count == 1 && reduced.current.page == next)
+                precondition(reduced.current.time == next.duration && reduced.current.away == 0)
+                precondition(film.frame(at: 12).layers.count == 1)
+                film.turn(to: page, at: 10.33)
+                let reverse = film.frame(at: 10.33)
+                precondition(abs(mid.cursor - reverse.cursor) < 0.000001)
+                precondition(mid.current.away == reverse.leaving?.away)
+                precondition(film.frame(at: 12).current.page == page)
+            }
+        }
+        var film = WelcomePlayback(at: 0)
+        film.turn(to: .capture, at: 6)
+        film.turn(to: .agents, at: 6.1)
+        let before = film.frame(at: 6.15)
+        film.turn(to: .cloud, at: 6.15)
+        precondition(film.frame(at: 6.15).cursor == before.cursor)
+        precondition(film.frame(at: 6.4).current.page == .cloud)
+        film.turn(to: .ready, at: 8)
+        film.settle()
+        precondition(film.frame(at: 8).current.time == PaperBurst.duration)
+        print("PASS  all onboarding cuts, reversal, queued jumps, reduced motion and settled return")
+    }
+
     static func main() async throws {
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         precondition(root.lastPathComponent.hasPrefix("smoke.") &&
                      Library.support.path == root.appendingPathComponent("library").path)
+        checkWelcomePlayback()
+        var flow = SetupFlow()
+        flow.turn(to: .agents, at: 3)
+        let mid = flow.position(at: 3.55)
+        precondition(mid.shift > 0 && mid.warm > 0 && mid.warm < 1)
+        flow.turn(to: .opening, at: 3.55)
+        let reverse = flow.position(at: 3.55)
+        precondition(mid.shift == reverse.shift && mid.phase == reverse.phase && mid.warm == reverse.warm)
+        precondition(flow.position(at: 4.3).shift < 0 && flow.position(at: 5).warm == 1)
+        print("PASS  continuous background through interrupted forward and backward turns")
         NSApplication.shared.setActivationPolicy(.prohibited)
         precondition(FileVaultState.parse(exit: 0, output: "true\n") == .enabled)
         precondition(FileVaultState.parse(exit: 1, output: "false\n") == .disabled)
@@ -46,7 +88,7 @@ import WebKit
             precondition(FileVaultState.parse(exit: Int32(code), output: output) == .unknown)
         }
         let actual = await MacSecurity().inspect()
-        print("Read-only system check:", actual.fileVault, actual.touchID, "unlocked console", MacConsole.isUnlocked())
+        print("Read-only system check:", FileVaultState.read(), actual, "unlocked console", MacConsole.isUnlocked())
         let device = TestDevice()
         var time: TimeInterval = 10
         let suite = "AppLockCheck." + UUID().uuidString
@@ -67,13 +109,6 @@ import WebKit
         var reveals = 0
         lock.canReveal = { true }
         lock.didUnlock = { reveals += 1 }
-        for disk in [FileVaultState.disabled, .unknown] {
-            device.disk = disk
-            lock.unlock()
-            try await wait { !lock.busy }
-            precondition(!lock.unlocked && device.prompts == 0 && reveals == 0)
-        }
-        device.disk = .enabled
         for finger in [FingerprintState.unavailable, .needsEnrollment, .lockedOut] {
             device.finger = finger
             lock.unlock()
@@ -96,12 +131,12 @@ import WebKit
         lock.unlock()
         try await wait { device.completion != nil }
         precondition(device.prompts == 3)
-        device.disk = .disabled
+        device.finger = .lockedOut
         device.completion?.resume(returning: true)
         device.completion = nil
         try await wait { !lock.busy }
         precondition(!lock.unlocked && reveals == 0)
-        device.disk = .enabled
+        device.finger = .ready
         lock.unlock()
         try await wait { device.completion != nil }
         lock.lock()
@@ -143,18 +178,18 @@ import WebKit
         precondition(device.prompts == beforeLaunch + 1)
         precondition(desktop.model == nil && desktop.panel == nil)
         device.cancelled = false
-        device.disk = .disabled
+        device.finger = .needsEnrollment
         desktop.showTimeline()
         desktop.newNote()
         desktop.search()
         desktop.settings()
-        desktop.application(NSApp, open: [URL(string: "personos://chat")!])
+        desktop.application(NSApp, open: [URL(string: "personos://search")!])
         try await wait { !lock.busy }
         precondition(desktop.model == nil && desktop.panel == nil && window.contentView === screen)
         precondition(!FileManager.default.fileExists(atPath: Library.database.path))
-        precondition(device.prompts == beforeLaunch + 1 && lock.requirements?.fileVault == .disabled)
+        precondition(device.prompts == beforeLaunch + 1 && lock.touchID == .needsEnrollment)
         try await capture(screen, name: "setup")
-        device.disk = .enabled
+        device.finger = .ready
         device.delay = true
         desktop.applicationWillResignActive(notification)
         desktop.applicationDidBecomeActive(notification)
@@ -190,7 +225,7 @@ import WebKit
         precondition(lock.unlocked && device.prompts == beforeLaunch + 2)
         UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
         let shell = window.contentView!
-        precondition(shell !== screen && desktop.model?.page == .timeline && desktop.model?.actionPanel == .input)
+        precondition(shell !== screen && desktop.model?.page == .timeline && desktop.model?.actionPanel == .search)
         precondition(!shell.isHidden)
         print("PASS  one automatic prompt on entry, cancellation, configuration changes and focus during verification")
         desktop.showTimeline()
@@ -218,21 +253,166 @@ import WebKit
         try await wait { lock.unlocked }
         precondition(device.prompts == firstCount && window.contentView === shell && !shell.isHidden)
         guard let model = desktop.model else { throw LocalFailure("Missing workspace") }
-        model.setupStage = .welcome
-        try await capture(shell, name: "welcome")
+        // Keep onboarding independent from any installations on the host Mac.
+        precondition(LocalSource.allCases.map(\.item) == [.folder, .browser, .health])
+        let walkthrough = WelcomeStory()
+        let catalog = walkthrough.catalog
+        precondition(walkthrough.local == .folder && walkthrough.cloud?.package.id == "gmail")
+        precondition(catalog.featured.map { $0.package.id } ==
+            ["gmail", "notion", "todoist", "dropbox-live", "googledrive", "googlecalendar"])
+        precondition(catalog.featured.allSatisfy { catalog.entries.contains($0) })
+        precondition(catalog.entries.contains { $0.package.id == "linear" && $0.matchesMarket("linear") })
+        precondition(catalog.entries.allSatisfy {
+            $0.source.isDefault && $0.snapshotProfile && !$0.needsExport && ($0.installed || $0.canInstall)
+        })
+        desktop.showSetup()
+        guard let welcome = desktop.setupPanel, let surface = welcome.contentView else {
+            throw LocalFailure("Missing standalone onboarding panel")
+        }
+        precondition(welcome.parent === window && welcome.level == .floating && window.contentView === shell)
+        precondition(abs(welcome.frame.midX - window.frame.midX) <= 1 && abs(welcome.frame.midY - window.frame.midY) <= 1)
+        precondition(AppIcon.image(at: "PersonOS.icns") != nil)
+        try await Task.sleep(for: .milliseconds(1350))
+        try await capture(surface, name: "welcome")
         desktop.settings()
-        guard model.setupStage == nil, model.page == .settings else {
+        guard model.setupStage == nil, model.page == .settings, !welcome.isVisible,
+              welcome.contentView == nil, desktop.setupPanel == nil else {
             throw LocalFailure("Settings remained hidden behind the welcome screen")
         }
-        model.setupStage = .select
-        try await wait { !model.agents.scanning && model.agents.discoveries.count == LocalAgent.allCases.count }
+        desktop.showSetup()
+        guard let guide = desktop.setupPanel, let preview = guide.contentView else {
+            throw LocalFailure("The walkthrough did not reopen")
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        func clickGuide(_ x: CGFloat, _ top: CGFloat, delay: Int = 500) async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guide.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: preview.bounds.height - top),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: guide.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            try await Task.sleep(for: .milliseconds(delay))
+        }
+        func closeConnector(_ name: String) async throws {
+            try await wait { guide.attachedSheet?.isVisible == true }
+            guard let sheet = guide.attachedSheet, let content = sheet.contentView else {
+                throw LocalFailure("Missing onboarding connector sheet")
+            }
+            try await capture(content, name: name)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                sheet.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(
+                    x: content.bounds.width - 40, y: content.bounds.height - 46),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            try await wait { guide.attachedSheet == nil }
+            precondition(desktop.setupPanel === guide && model.setupStage == .welcome)
+        }
+        func searchCloud() async throws {
+            try await clickGuide(641, 347, delay: 750)
+            try await wait { guide.attachedSheet?.firstResponder is NSTextView }
+            guard let sheet = guide.attachedSheet, let field = sheet.firstResponder as? NSTextView,
+                  let content = sheet.contentView else { throw LocalFailure("Missing cloud search") }
+            field.insertText("linear", replacementRange: NSRange(location: 0, length: 0))
+            try await Task.sleep(for: .milliseconds(300))
+            try await capture(content, name: "guide-cloud-search")
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                sheet.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 89, y: content.bounds.height - 105),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+            try await wait { guide.attachedSheet == nil }
+            try await Task.sleep(for: .milliseconds(400))
+            try await capture(preview, name: "guide-linear")
+        }
+        let connected = model.cloud.connected
+        let installed = HubStore.shared.entries.filter { $0.installed || $0.active }
+        let permissions = try await model.local.sourcePermissions()
+        try await Task.sleep(for: .milliseconds(1300))
+        try await clickGuide(720, 501, delay: 120)
+        try await clickGuide(316, 43, delay: 95)
+        try await clickGuide(516, 43, delay: 95)
+        try await clickGuide(316, 43, delay: 1350)
+        precondition(guide.attachedSheet == nil && model.setupStage == .welcome)
+        try await clickGuide(116, 198, delay: 1750) // Notion in the opening shot.
+        try await searchCloud()
+        try await clickGuide(151, 349, delay: 750)
+        try await closeConnector("guide-linear-settings")
+        try await clickGuide(316, 43, delay: 1100)
+        if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
+            try await clickGuide(720, 501, delay: 180)
+            try await capture(preview, name: "guide-unfold")
+            try await Task.sleep(for: .milliseconds(3980))
+        } else {
+            try await clickGuide(720, 501, delay: 4510)
+        }
+        try await capture(preview, name: "guide-capture")
+        try await clickGuide(510, 310, delay: 750)
+        try await closeConnector("guide-browser-settings")
+        try await clickGuide(720, 501, delay: 2100)
+        try await clickGuide(141, 143)
+        try await capture(preview, name: "guide-agents")
+        try await clickGuide(720, 501, delay: 1500)
+        try await capture(preview, name: "guide-local")
+        try await clickGuide(170, 238)
+        try await capture(preview, name: "guide-browser")
+        try await clickGuide(170, 326)
+        try await capture(preview, name: "guide-health")
+        try await clickGuide(170, 150)
+        try await capture(preview, name: "guide-folder")
+        try await clickGuide(720, 501, delay: 1700)
+        try await clickGuide(240, 133)
+        try await capture(preview, name: "guide-cloud")
+        try await clickGuide(153, 350, delay: 750)
+        try await closeConnector("guide-notion-settings")
+        let afterPreview = try await model.local.sourcePermissions()
+        precondition(model.cloud.connected == connected && permissions == afterPreview)
+        precondition(HubStore.shared.entries.filter { $0.installed || $0.active } == installed)
+        try await clickGuide(720, 501, delay: 1600)
+        try await capture(preview, name: "guide-timeline")
+        try await clickGuide(410, 258, delay: 1500)
+        try await capture(preview, name: "guide-memory")
+        try await clickGuide(220, 331)
+        try await clickGuide(720, 501, delay: 2300)
+        try await capture(preview, name: "guide-devices")
+        try await clickGuide(487, 127)
+        try await capture(preview, name: "guide-host")
+        if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
+            try await Task.sleep(for: .milliseconds(2300))
+            try await capture(preview, name: "guide-host-idle")
+        }
+        // The final actions only accept clicks near the end of the 880 ms transition.
+        try await clickGuide(720, 501, delay: 1200)
+        try await capture(preview, name: "guide-finish")
+        precondition(model.agents.connected.isEmpty && model.setupStage == .welcome)
+        try await clickGuide(399, 432)
+        try await wait {
+            model.setupStage == .select && !model.agents.scanning
+                && model.agents.discoveries.count == LocalAgent.allCases.count
+        }
         precondition(model.agents.connected.isEmpty)
-        try await capture(shell, name: "agent-selection")
+        try await capture(preview, name: "agent-selection")
+        try await clickGuide(61, 42)
+        precondition(model.setupStage == .welcome)
+        try await clickGuide(567, 431)
+        try await wait { desktop.setupPanel == nil && model.page == .timeline && model.setupStage == nil }
+        desktop.showSetup()
+        guard let cancellation = desktop.setupPanel else { throw LocalFailure("Missing guide for Escape") }
+        try await Task.sleep(for: .milliseconds(200))
+        cancellation.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: cancellation.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false, keyCode: 53)!)
+        try await wait { desktop.setupPanel == nil && model.setupStage == nil }
+        model.setupStage = .select
         desktop.search()
-        guard model.setupStage == nil, model.page == .timeline, model.showingSearch else {
+        guard model.setupStage == nil, model.page == .timeline, model.actionPanel == .search else {
             throw LocalFailure("Search remained hidden behind agent setup")
         }
-        model.endSearch()
+        model.actionPanel = .closed
+        desktop.showSetup()
+        desktop.setupPanel?.performClose(nil)
+        precondition(desktop.setupPanel == nil && model.setupStage == nil)
+        print("PASS  standalone walkthrough, connector sheets, device roles, replay and close")
         print("PASS  first-run navigation opens settings and search without connecting any agent")
         desktop.settings()
         desktop.model?.settingsKey = 3
@@ -251,6 +431,13 @@ import WebKit
         }
         timeout.set(.minute)
         precondition(AutoLock(defaults: prefs).interval == .minute)
+        desktop.showSetup()
+        let privatePanel = desktop.setupPanel
+        precondition(privatePanel?.contentView != nil)
+        let setupSheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 240, height: 120),
+                                 styleMask: .titled, backing: .buffered, defer: false)
+        privatePanel?.beginSheet(setupSheet, completionHandler: nil)
+        try await wait { setupSheet.isVisible }
         // 2 seconds have already elapsed. Neither returning, leaving nor hiding resets the clock.
         time += 28
         desktop.applicationWillResignActive(notification)
@@ -260,6 +447,8 @@ import WebKit
         device.cancelled = true
         desktop.applicationDidBecomeActive(notification)
         precondition(window.contentView === screen && shell.window == nil)
+        precondition(desktop.setupPanel == nil && privatePanel?.contentView == nil)
+        try await wait { !setupSheet.isVisible }
         precondition(desktop.model?.canPresent == false)
         try await wait { !lock.busy }
         precondition(device.prompts == firstCount + 1)
@@ -300,11 +489,11 @@ import WebKit
         lock.unlock()
         try await wait { lock.unlocked }
         desktop.applicationWillResignActive(notification)
-        device.disk = .disabled
+        device.finger = .lockedOut
         desktop.applicationDidBecomeActive(notification)
         try await wait { lock.phase == .locked }
         precondition(window.contentView === screen)
-        device.disk = .enabled
+        device.finger = .ready
         lock.unlock()
         try await wait { lock.unlocked }
         desktop.applicationWillResignActive(notification)
@@ -444,11 +633,11 @@ import WebKit
         lock.unlock()
         try await wait { lock.unlocked }
         lock.lock(forDevice: true)
-        device.disk = .disabled
+        device.finger = .unavailable
         precondition(lock.resumeWithDevice())
         try await wait { !lock.suspendedForDevice }
         precondition(!lock.unlocked && !lock.resumeWithDevice())
-        print("PASS  same device, delayed unlock, repeated sleep, 8-hour boundary, always, manual override and FileVault recheck")
+        print("PASS  same device, delayed unlock, repeated sleep, 8-hour boundary, always, manual override and Touch ID recheck")
     }
 
     private static func verifyTimer() async throws {
@@ -529,25 +718,25 @@ import WebKit
         try await capture(host, name: "quick-record")
         precondition(panel.firstResponder === field())
         try await press(124, "\u{f703}")
-        precondition(m.actionPanel == .input && desktop.panel === panel && panel.contentView === host)
+        precondition(m.actionPanel == .search && desktop.panel === panel && panel.contentView === host)
         precondition(field() != nil && child(host, WKWebView.self) == nil)
-        try await capture(host, name: "quick-ask")
+        try await capture(host, name: "quick-search-empty")
         precondition(panel.firstResponder === field())
-        try await checkPreedit("ask")
+        try await checkPreedit("search")
         field()?.setMarkedText("chun", selectedRange: NSRange(location: 4, length: 0),
                                replacementRange: NSRange(location: NSNotFound, length: 0))
         precondition(field()?.hasMarkedText() == true)
         try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .input)
+        precondition(m.actionPanel == .search)
         field()?.unmarkText()
         field()?.selectAll(nil)
         field()?.insertText("春天", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .input && m.desk.draft == "春天" && field()?.selectedRange().location == 1)
+        precondition(m.actionPanel == .search && field()?.string == "春天" && field()?.selectedRange().location == 1)
         field()?.selectAll(nil)
         field()?.deleteBackward(nil)
         try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .record && m.desk.draft.isEmpty)
+        precondition(m.actionPanel == .record)
         try await checkPreedit("record")
         print("PASS  no placeholder under pinyin during composition, restored on cancellation in both modes")
         field()?.insertText("记录草稿", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -557,62 +746,47 @@ import WebKit
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
         }
-        try await wait { m.actionPanel == .input && field()?.string.isEmpty == true }
+        try await wait { m.actionPanel == .search && field()?.string.isEmpty == true }
         try await press(123, "\u{f702}")
         precondition(m.actionPanel == .record && field()?.string == "记录草稿")
         field()?.selectAll(nil)
         field()?.deleteBackward(nil)
         try await press(124, "\u{f703}")
-        // A missing engine must not turn typed text into a UI command or make an external call.
-        struct EmptyCatalog: PAConfigurationStore {
-            func read() throws -> Data? { nil }
-            func replace(_ data: Data) throws { throw LocalFailure("Unexpected write") }
-            func remove() throws { throw LocalFailure("Unexpected deletion") }
-        }
-        desktop.togglePanel()
-        m.replies = PASettings(vault: EmptyCatalog(), availableAgents: [])
         try await m.local.access("chat", enable: false)
-        let excerpt = try await m.local.save("输入框引用样例", file: nil)
-        m.openActions(original: excerpt.id)
-        try await wait { panel.contentView.flatMap { child($0, NSTextView.self) } != nil }
-        try await Task.sleep(for: .milliseconds(200))
-        guard m.desk.pinned.first?.id == excerpt.id, m.desk.failure == nil else {
-            throw LocalFailure("Owner attachment blocked by chat permission")
+        let older = try await m.local.save("周末的海边行程\n从北门沿海岸散步，傍晚到灯塔看日落。", file: nil)
+        let newer = try await m.local.save("拍摄清单\n带上三脚架，记得拍一张灯塔的全景。", file: nil)
+        let matches = try await m.local.timelineSearch("灯塔", filter: TimelineFilter(), limit: 10, sessions: [])
+        precondition(matches.count == 2)
+        field()?.insertText("灯塔", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { panel.frame.height > 260 }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 77, y: panel.frame.height - 102),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
         }
-        let fieldAfterReopen = child(panel.contentView!, NSTextView.self)!
-        fieldAfterReopen.insertText("搜索原件 春天", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(150))
-        panel.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
-        try await wait { m.desk.failure != nil }
-        precondition(m.query.isEmpty && m.desk.draft == "搜索原件 春天" && panel.isVisible)
-        precondition(m.desk.failure == "当前没有可用的回答服务。" && m.desk.permission == nil)
-        try await m.local.remove(excerpt.id)
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(panel.firstResponder === field())
+        desktop.search()
+        try await wait { field()?.selectedRange().length == 2 }
+        field()?.setSelectedRange(NSRange(location: 2, length: 0))
+        try await Task.sleep(for: .milliseconds(260))
+        precondition(m.query.isEmpty && m.actionPanel == .search && panel.contentView === host)
+        try await press(125, "\u{f701}")
+        try await capture(host, name: "quick-search")
+        try await press(36, "\r")
+        try await wait { m.detail?.id == matches[1].id && !panel.isVisible }
+        precondition(m.query == "灯塔" && m.page == .timeline && m.category == .journal)
+        m.detail = nil
+        m.endSearch()
+        m.category = .all
+        try await m.local.remove(older.id)
+        try await m.local.remove(newer.id)
         try await m.local.access("chat", enable: true)
-        print("PASS  in-app attachment and submit need no chat approval even with legacy opt-out")
-        m.desk.draft = ""
-        desktop.togglePanel()
-        m.openActions()
-        try await wait { panel.isVisible && panel.contentView != nil }
-        let sameWindow = panel.contentView!
-        let top = panel.frame.maxY
-        m.actionPanel = .expanded
-        m.answers.save([Discussion(turns: [
-            Turn(question: "摄影入门先学什么？", reply: "先练构图。试着用三个不同的角度拍同一个物体。"),
-            Turn(question: "用手机也可以吗？", reply: "可以。用手机的主摄镜头，保持焦距不变，走近或后退来调整画面。")
-        ])])
-        try await wait { panel.frame.height > 210 && child(sameWindow, WKWebView.self) != nil }
-        try await Task.sleep(for: .milliseconds(250))
-        precondition(panel.frame.maxY == top && panel.contentView === sameWindow && desktop.panel === panel)
-        try await capture(sameWindow, name: "quick-answer")
-        m.desk.draft = "保留草稿"
-        desktop.togglePanel()
-        precondition(m.answers.value.isEmpty && !panel.isVisible && m.desk.draft == "保留草稿")
-        m.openActions()
-        try await wait { panel.contentView.flatMap { child($0, NSTextView.self) }?.string == "保留草稿" }
-        precondition(m.actionPanel == .input && child(panel.contentView!, WKWebView.self) == nil)
-        m.desk.draft = ""
+        print("PASS  local search with external analysis off, keyboard selection and original")
+        try await Task.sleep(for: .milliseconds(450))
+        desktop.search()
+        try await wait { panel.contentView.flatMap { child($0, NSTextView.self) }?.string == "" }
+        precondition(m.actionPanel == .search && child(panel.contentView!, WKWebView.self) == nil)
         try await Task.sleep(for: .milliseconds(150))
         let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -621,7 +795,7 @@ import WebKit
         panel.sendEvent(escape)
         try await wait { !panel.isVisible }
         print("PASS  marked text, autofocus and Escape from the panel responder")
-        print("PASS  same quick window, arrows, caret movement, no command interception, auto-height, follow-up, fresh start and draft")
+        print("PASS  same quick window, arrows, caret movement, no command interception, auto-height, fresh search and draft")
     }
 
     private static func capture(_ view: NSView, name: String) async throws {

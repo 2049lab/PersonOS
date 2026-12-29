@@ -48,13 +48,7 @@ final class POInsightFile<Value: Codable>: ObservableObject {
     private(set) var revision = UUID()
     @Published private(set) var value: Value
     @Published var issue: String?
-    private let file: URL?
-
-    /// A floating question lives only for the current interaction.
-    init(transient value: Value) {
-        self.value = value
-        file = nil
-    }
+    private let file: URL
     private(set) var readFailure: String?
 
     init(_ name: String, empty: Value) {
@@ -80,11 +74,6 @@ final class POInsightFile<Value: Codable>: ObservableObject {
 
     @discardableResult
     func save(_ next: Value) -> Bool {
-        guard let file else {
-            revision = UUID()
-            value = next
-            return true
-        }
         if let readFailure { issue = readFailure; return false }
         do {
             let manager = FileManager.default

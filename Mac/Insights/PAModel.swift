@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 /// Same provider/model identity and overrides as ThinkShaper's model-config.mjs.
-/// Credential fields never appear in picker values, user defaults or chat files.
+/// Credential fields never appear in picker values or user defaults.
 struct PAModel: Identifiable, Sendable {
   enum API: String, Decodable {
     case anthropic = "anthropic-messages"
@@ -24,7 +24,7 @@ struct PAModel: Identifiable, Sendable {
   fileprivate let key: String
   fileprivate let headers: [String: String]
   var id: String { provider + "/" + model }
-  // Re-importing a model name with a different endpoint cannot forward old chats there.
+  // Keep saved folder plans scoped to the model and endpoint that created them.
   var historyID: String {
     let route = [id, api.rawValue, base.absoluteString].joined(separator: "\n")
     return Data(SHA256.hash(data: Data(route.utf8))).base64EncodedString()

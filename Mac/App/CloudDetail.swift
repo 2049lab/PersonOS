@@ -3,13 +3,17 @@ import SwiftUI
 /// Keep existing authorizations reachable without advertising them as collection sources.
 struct CloudAccountMenu: View {
     @ObservedObject var cloud: CloudConnections
+    @State private var showSync = false
     @State private var selected: CloudApp?
     @State private var logout: String?
 
     var body: some View {
         let accounts = cloud.managedApps
-        if !accounts.isEmpty || !cloud.logins.isEmpty {
+        if !accounts.isEmpty || !cloud.logins.isEmpty || SayverSyncSettings.installed {
             Menu("管理云账号") {
+                if SayverSyncSettings.installed {
+                    Button("Sayver 同步设置") { showSync = true }
+                }
                 ForEach(accounts) { app in
                     Button(cloud.pending.contains(app.slug) ? app.name + "（待授权）" : app.name) {
                         cloud.clearIssue()
@@ -26,6 +30,7 @@ struct CloudAccountMenu: View {
             }
             .menuStyle(.button).buttonStyle(.plain).fixedSize()
             .font(.posControl).foregroundStyle(Color.hint)
+            .sheet(isPresented: $showSync) { SayverSyncSettings { showSync = false } }
             .sheet(item: $selected) { app in
                 CloudDetail(app: app, cloud: cloud).preferredColorScheme(.light)
             }
@@ -57,7 +62,7 @@ private struct CloudDetail: View {
     private var active: CloudApp { cloud.route(app) }
     private var linked: Bool { cloud.connected.contains(app.slug) }
     private var waiting: Bool { cloud.pending.contains(app.slug) }
-    private var working: Bool { cloud.busy == app.slug && !cloud.chatReading }
+    private var working: Bool { cloud.busy == app.slug }
 
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace20) {
@@ -78,7 +83,7 @@ private struct CloudDetail: View {
     @ViewBuilder private var account: some View {
         if linked {
             let route = active.direct == nil ? "Composio" : "直连"
-            Text("\(route) · \(active.chatScope)").font(.posReading).foregroundStyle(Color.hint)
+            Text("\(route) · \(active.preview ?? "仅连接状态")").font(.posReading).foregroundStyle(Color.hint)
                 .fixedSize(horizontal: false, vertical: true)
         }
         POSFormGroup {

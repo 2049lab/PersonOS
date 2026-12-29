@@ -719,6 +719,7 @@ import SwiftUI
         access.stop()
         try await batchInteraction()
         try await pluginCheck(preferences)
+        try await automaticReadCheck(preferences)
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
@@ -728,7 +729,7 @@ import SwiftUI
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
         var prompts = 0
-        let access = LocalAccess(preferences: prefs, lifetime: 12) { _, _ in prompts += 1; return true }
+        let access = LocalAccess(preferences: prefs, lifetime: 12, authenticate: { _, _ in prompts += 1; return true })
         access.sessionActive = { true }
         access.start()
         defer { access.stop() }
@@ -867,10 +868,96 @@ import SwiftUI
         }
     }
 
+    private final class Rules: PAConfigurationStore {
+        var data: Data?
+        func read() throws -> Data? { data }
+        func replace(_ data: Data) throws { self.data = data }
+        func remove() throws { data = nil }
+    }
+
+    private static func automaticReadCheck(_ preferences: UserDefaults) async throws {
+        let local = LocalStore.shared
+        try await local.access(LocalAgent.codex.key, enable: true)
+        let entry = try await local.save("栀子计划 周日下午开放", file: nil)
+        let rules = Rules()
+        var signed = false, biometrics = false, active = true
+        let access = LocalAccess(preferences: preferences, lifetime: 4, ruleStore: rules,
+            verifyPlugin: { host, pid, fd in signed && host == .codex && pid > 0 && fd >= 0 },
+            authenticate: { _, _ in biometrics })
+        access.sessionActive = { active }
+        var wakes = 0
+        access.wake = { wakes += 1 }
+        access.start()
+        defer { access.stop() }
+        access.setEnabled(true)
+        let codex = try Plugin(.codex)
+        defer { codex.client.terminate() }
+        let query = ["purpose": "核对时间", "scope": "note", "query": "栀子计划"]
+        try verify(access.automaticReads.isEmpty)
+        do {
+            try await access.setAutomaticScopes([.note], for: .codex)
+            throw LocalFailure("Unauthenticated expansion")
+        } catch is LinkFailure {}
+        biometrics = true
+        try await access.setAutomaticScopes([.note], for: .codex)
+        try verify(access.automaticScopes(for: .claude).isEmpty && rules.data != nil)
+        func manual(_ request: [String:String]) async throws {
+            try codex.call("context_read", request)
+            try await wait { access.first != nil }
+            try await access.respond(id: access.first!.id, allowed: [])
+            try await codex.expect("denied")
+        }
+        try await manual(query)
+        try verify(try await local.auditHistory().first?.signedApplication == nil)
+        signed = true
+        try await manual(["purpose":"跨范围", "scope":"all", "query":"栀子计划"])
+        try verify(try await local.auditHistory().first?.signedApplication == "Codex")
+        let before = wakes
+        try codex.call("context_read", query)
+        try await codex.expect("approved", excerpt: "周日下午开放")
+        try verify(wakes == before && access.waitingCount == 0)
+        let receipt = try await local.auditHistory().first
+        try verify(receipt?.outcome == "自动允许" && receipt?.signedApplication == "Codex")
+        try await local.access("local-journal:" + entry.id, enable: false)
+        let denied = try await local.linkedItems(scope: .note, query: "栀子计划", limit: 5, sharedOnly: true)
+        try verify(denied.isEmpty)
+        try codex.call("context_read", query)
+        try await codex.expect("approved")
+        try verify(try await local.auditHistory().first?.titles.isEmpty == true)
+        active = false
+        access.lock()
+        try codex.call("context_read", query)
+        try await wait { access.waitingCount == 1 }
+        try verify(access.first == nil)
+        access.declineWaiting()
+        try await codex.expect("denied")
+        active = true
+        access.resume()
+        try verify(access.automaticScopes(for: .codex) == [.note])
+        try await access.setAutomaticScopes(Set(ContextScope.allCases).subtracting([.all]), for: .codex)
+        try codex.call("context_read", ["purpose":"跨类别", "scope":"all", "query":"栀子计划"])
+        try await codex.expect("approved")
+        biometrics = false
+        try await access.setAutomaticScopes([], for: .codex)
+        try await manual(query)
+        try verify(access.automaticReads.isEmpty)
+        biometrics = true
+        try await access.setAutomaticScopes([.web], for: .codex)
+        access.stop()
+        let restored = LocalAccess(preferences: preferences, ruleStore: rules)
+        restored.sessionActive = { true }
+        restored.start()
+        defer { restored.stop() }
+        try verify(restored.automaticScopes(for: .codex) == [.web])
+        restored.disconnect(.codex)
+        try verify(restored.automaticReads.isEmpty)
+        print("PASS signed application rules, scope separation, private journals, lock, persisted policy and revocation")
+    }
+
     static func pluginCheck(_ preferences: UserDefaults) async throws {
         let local = LocalStore.shared
         var confirmations = 0
-        let access = LocalAccess(preferences: preferences, lifetime: 3) { _, _ in confirmations += 1; return true }
+        let access = LocalAccess(preferences: preferences, lifetime: 3, authenticate: { _, _ in confirmations += 1; return true })
         access.sessionActive = { true }
         access.start()
         defer { access.stop() }

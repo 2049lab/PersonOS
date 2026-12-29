@@ -1,21 +1,3 @@
-type Link = { id: string; title: string }
-export type Turn = {
-  id: string
-  question: string
-  reply: string
-  plain?: boolean
-  status?: string
-  citations?: Link[]
-  memories?: { id: string; name: string; todo: string; undo: boolean }[]
-}
-
-export type ChatState = {
-  history: Turn[]
-  pending: string
-  partial: string
-  status: string
-}
-
 export type TranscriptLine = {
   role: 'user' | 'assistant' | 'unknown'
   text: string
@@ -24,19 +6,8 @@ export type TranscriptLine = {
   images?: string[]
 }
 
-type Update =
-  | { mode: 'transcript'; source: string; history?: TranscriptLine[] }
-  | (Omit<ChatState, 'history'> & { mode?: 'chat'; history?: Turn[] })
-
-type Action =
-  | 'height'
-  | 'collapse'
-  | 'ready'
-  | 'source'
-  | 'finish'
-  | 'undo'
-  | 'edit'
-  | 'failed'
+type Update = { query: string; source: string; history: TranscriptLine[] }
+type Action = 'ready' | 'failed'
 
 declare global {
   interface Window {

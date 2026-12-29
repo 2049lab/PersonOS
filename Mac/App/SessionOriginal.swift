@@ -92,9 +92,6 @@ struct SessionOriginal: View {
                             m.choose(event.date)
                         }
                     }
-                    POSIconButton(symbol: "paperclip", label: "在浮窗中引用") {
-                        m.openActions(original: event.id)
-                    }
                     RecordActions(m: m, event: current)
                 }
                 POSIconButton(symbol: "xmark", label: "关闭  Esc") { dismiss() }
@@ -115,7 +112,8 @@ struct SessionOriginal: View {
                         Button("重新加载") { attempt += 1 }.buttonStyle(POSChoice())
                     }
                 } else if let turns {
-                    ConversationTranscript(turns: turns, source: event.source) {
+                    ConversationTranscript(turns: turns, source: event.source,
+                                           query: m.showingSearch ? m.searchTerm : "") {
                         issue = "暂时无法显示这段对话。"
                     }
                 } else {
@@ -156,10 +154,11 @@ struct SessionOriginal: View {
 struct ConversationTranscript: View {
     let turns: [SessionTurn]
     let source: String
+    var query = ""
     let failed: () -> Void
 
     var body: some View {
-        ChatSurface(historyKey: "transcript", history: {
+        TranscriptSurface(source: source, query: query, history: {
             turns.map { message in
                 var row: [String: Any] = ["role": message.role, "text": message.caption]
                 if let count = message.imageCount {
@@ -169,8 +168,6 @@ struct ConversationTranscript: View {
                 if let time = message.at { row["at"] = time }
                 return row
             }
-        }, state: ["mode": "transcript", "source": source]) { action, _ in
-            if action == "failed" { failed() }
-        }
+        }, failed: failed)
     }
 }

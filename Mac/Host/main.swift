@@ -25,7 +25,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
         throw LocalFailure("浏览器连接已暂停")
     }
     switch action {
-    case "save", "saveDialogue":
+    case "save", "saveDialogue", "saveArticle":
         let kind = field("kind")
         guard ["conversation", "bookmark", "page", "highlight", "image", "screenshot", "note"].contains(kind),
             field("url").utf8.count < 8192, field("title").utf8.count < 8192,
@@ -63,7 +63,22 @@ func handle(_ req: Object, store: Archive) throws -> Object {
             throw LocalFailure("请在扩展管理页重新加载 PersonOS，再刷新对话页。")
         }
         var image: Data?
-        if !field("image").isEmpty {
+        if action == "saveArticle" {
+            guard let input = req["article"] as? Object, field("image").isEmpty else {
+                throw LocalFailure("请重新预览网页。")
+            }
+            if let original = try store.get(id, browserOnly: true) {
+                guard original.kind == "page", original.attachment.isEmpty, original.url == capture.url,
+                      original.updated == req["previousUpdate"] as? Double else {
+                    throw LocalFailure("原件已经变化，请另存。")
+                }
+                capture.created = original.created
+                capture.itemVersion = original.itemVersion
+                capture.tags = original.tags
+                capture.note = original.note
+            }
+            image = try WebArticle.prepare(input, capture: &capture)
+        } else if !field("image").isEmpty {
             let parts = field("image").split(separator: ",", maxSplits: 1)
             guard parts.count == 2,
                 let ext = [
@@ -80,6 +95,9 @@ func handle(_ req: Object, store: Archive) throws -> Object {
         if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
             DistributedNotificationCenter.default().postNotificationName(
                 Library.bus, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+        if let info = WebArticle.read(capture) {
+            return ["ok": true, "id": id, "offline": info.offline]
         }
         return ["ok": true, "id": id]
     case "list":
@@ -102,7 +120,29 @@ func handle(_ req: Object, store: Archive) throws -> Object {
     case "get":
         guard let entry = try store.get(id, browserOnly: true) else { throw LocalFailure("没有找到这条剪藏") }
         try store.log("browser", "读取剪藏", id)
-        return ["ok": true, "item": message(entry, limit: 780000)]
+        var item = message(entry, limit: 780000)
+        if WebArticle.read(entry) != nil {
+            item["article"] = try JSONSerialization.jsonObject(with: Data(entry.anchor.utf8))
+            item["version"] = entry.itemVersion
+        }
+        return ["ok": true, "item": item]
+    case "articleChunk":
+        // Native replies are capped at 1 MB. Only expose the saved browser article,
+        // never a client-supplied file path or a different version mid-transfer.
+        guard let entry = try store.get(id, browserOnly: true), WebArticle.read(entry) != nil,
+              let version = req["version"] as? Int, entry.itemVersion == version,
+              let offset = req["offset"] as? Int, offset >= 0,
+              let path = entry.blobPath, let url = Library.url(path, under: Library.kristal)
+        else { throw LocalFailure("请重新打开这篇剪藏。") }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let size = try file.seekToEnd()
+        guard offset < size, size <= 16_000_000 else { throw LocalFailure("请在 Mac 上查看长文。") }
+        try file.seek(toOffset: UInt64(offset))
+        guard let bytes = try file.read(upToCount: 600_000), !bytes.isEmpty else {
+            throw LocalFailure("图片读取不完整。")
+        }
+        return ["ok": true, "data": bytes.base64EncodedString(), "more": offset + bytes.count < size]
     case "open":
         if !id.isEmpty, try store.get(id, browserOnly: true) == nil { throw LocalFailure("这条剪藏不存在") }
         let url = URL(string: id.isEmpty ? "personos://timeline" : "personos://item?id=" + id)!
@@ -122,14 +162,26 @@ func readExactly(_ size: Int) throws -> Data? {
 }
 umask(0o077)
 guard CommandLine.arguments.dropFirst().first == origin else { exit(64) }
-let store = try Archive(browserOnly: true)
+// A cold Mac launch can hold the index writer past SQLite's first busy timeout.
+// Retry opening once, before dispatch. Never replay a save after dispatch.
+var connectedArchive: Archive?
+func browserArchive() throws -> Archive {
+    if let connectedArchive { return connectedArchive }
+    let store: Archive
+    do { store = try Archive(browserOnly: true) }
+    catch let failure as LocalFailure where failure.databaseBusy {
+        store = try Archive(browserOnly: true)
+    }
+    connectedArchive = store
+    return store
+}
 while let head = try readExactly(4) {
     let len = Int(head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
     guard len > 0, len <= 12 * 1024 * 1024, let data = try readExactly(len) else { exit(65) }
     var result: Object
     do {
         guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure("格式错误") }
-        result = try handle(req, store: store)
+        result = try handle(req, store: browserArchive())
     } catch { result = ["ok": false, "error": error.localizedDescription] }
     var body = try JSONSerialization.data(withJSONObject: result)
     if body.count > 1_000_000 {

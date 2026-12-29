@@ -120,7 +120,7 @@ extension Presentation {
             heading = start ? "Start service" : "Pause service"
             if ui.node { detail = [("Destination", state.host), ("Interval", duration(state.interval))] }
             explanation = start ? (ui.node ? "Enable at login and start a scan." : "Start the Tailscale inbox and enable it at login.") :
-                (ui.node ? "Stop scheduled scans and keep pending uploads." : "Stop receiving uploads. Paired devices keep their access.")
+                (ui.node ? "Stop scheduled scans and keep pending uploads." : "Pause uploads and remote reads. Device permissions stay in place.")
         case .source(let id, let enable):
             heading = enable ? "Enable source" : "Disable source"
             detail = [("Agent", Dashboard.name(id)), ("Destination", state.host)]
@@ -165,10 +165,16 @@ extension Presentation {
             explanation = allow ?
                 "Allow normalized text snapshots already synced on this device. No live login. Revoking access keeps imported text in the archive." :
                 "Stop receiving text from this device’s connections. Previously imported text stays in the archive."
+        case .grantReads(let id, let allow):
+            heading = allow ? "Allow library reads" : "Revoke library reads"
+            detail = [("Device", ui.peer?.name ?? ""), ("Device ID", id)]
+            explanation = allow ?
+                "The signed-in user and their apps can search, read and export all shared originals and attachments. Only allow a trusted Mac." :
+                "Block further library reads from this Mac. Copies already exported remain on the device."
         case .files(_, let allow):
             heading = allow ? "Allow file uploads" : "Revoke file uploads"
             detail = [("Device", ui.peer?.name ?? ""), ("Device ID", ui.peer?.id ?? "")]
-            explanation = allow ? "This device can send selected folders. Archive reads stay denied." :
+            explanation = allow ? "This device can send selected folders. Read access stays unchanged." :
                 "Stop receiving files from this device. Archived files stay in place."
         case .host(let host):
             heading = "Change destination"
@@ -178,7 +184,7 @@ extension Presentation {
             heading = "Rename node"
             detail = [("Current", sourceName), ("New name", name)]
             explanation = "Save the new display name on this Mac."
-        case .refresh, .diagnostics, .interval, .quit: return
+        case .refresh, .diagnostics, .library, .interval, .quit: return
         }
         caption = heading
         badge = "Review"

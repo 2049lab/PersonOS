@@ -160,6 +160,12 @@ struct AgentAnswer: Codable, Sendable {
         received?(id, query, peer.pid, peer.challenge)
     }
 
+    func verified(_ id: String, plugin: LocalAgent,
+                  using verify: (LocalAgent, Int32, Int32) -> Bool) -> Bool {
+        guard let peer = peers[id], peer.submitted else { return false }
+        return verify(plugin, peer.pid, peer.fd)
+    }
+
     func answer(_ id: String, _ result: AgentAnswer) {
         guard let peer = peers.removeValue(forKey: id) else { return }
         let fd = fcntl(peer.fd, F_DUPFD_CLOEXEC, 0)

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum ActionPanelMode { case closed, record, input, expanded }
+enum ActionPanelMode { case closed, record, search }
 
 enum SectionID: String, CaseIterable, Identifiable {
     case timeline = "时间线"
@@ -528,11 +528,6 @@ actor LocalStore {
         try archive().db.run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
     }
 
-    func assistantSearch(_ query: String) -> [POEvidence] {
-        let hits = evidence(query)
-        try? archive().log("chat", "查询 \(hits.count) 条结果", "")
-        return hits
-    }
 }
 
 /// Calendar, hour bars and the feed use the same filtered set of originals.
@@ -560,7 +555,18 @@ final class TimelineRecords: Sendable {
 
 @MainActor
 final class PersonModel: ObservableObject {
-    @Published var setupStage: AgentSetupStage?
+    var setupChanged: (() -> Void)?
+    @Published var setupStage: AgentSetupStage? {
+        didSet {
+            if (oldValue == nil) != (setupStage == nil) { setupChanged?() }
+        }
+    }
+    func finishSetup() {
+        if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
+            UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
+        }
+        setupStage = nil
+    }
     let agents = AgentSync()
     let folders = FolderConnector()
     @Published var showImport = false
@@ -570,7 +576,6 @@ final class PersonModel: ObservableObject {
     lazy var localAccess = LocalAccess()
     let knowledge = KnowledgeShelf()
     let timeStories = TimeStories()
-    @Published var questionStory: POReference?
     let hi = HiConnector()
     let wechat = HiConnector(.wechat)
     let redoc = HiConnector(.redoc)
@@ -579,26 +584,15 @@ final class PersonModel: ObservableObject {
     @Published var memoryLens = MemoryLens()
     @Published var memoryFindFocus = 0
     lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
-    lazy var answers = POInsightFile<[Discussion]>(transient: [])
-    lazy var desk = PicoDesk()
-    lazy var replies = PASettings()
+    lazy var analysisSettings = PASettings()
     var panelChanged: (() -> Void)?
     var revealResult: (() -> Void)?
     @Published var actionPanel: ActionPanelMode = .closed {
         didSet {
             guard oldValue != actionPanel else { return }
-            if actionPanel == .closed {
-                desk.endIfFinished(answers)
-            } else if actionPanel != .record {
-                desk.didOpen()
-                if oldValue == .closed || oldValue == .record, canPresent {
-                    timeStories.schedule(self, after: 0)
-                }
-            }
             panelChanged?()
         }
     }
-    @Published var askOriginal: String?
     @Published var selected = Date()
     @Published private(set) var dateJump = 0
     @Published private(set) var expandedDay: String? {
@@ -612,8 +606,10 @@ final class PersonModel: ObservableObject {
     private var scan: Task<Void, Never>?
     @Published private(set) var showsSessions = UserDefaults.standard.bool(forKey: "showLocalSessionIndex")
     private(set) var previewAgents = Set<LocalAgent>()
+    private(set) var previewRevision = 0
     @Published private(set) var sessionPreviews = [Event]() {
         didSet {
+            previewRevision += 1
             previewAgents = Set(sessionPreviews.lazy.compactMap { $0.session?.agent })
             if category == .all || category == .session { loadTimeline(refresh: true) }
         }
@@ -644,7 +640,7 @@ final class PersonModel: ObservableObject {
         scan = Task {
             defer { if !Task.isCancelled { checkingSessions = false } }
             do {
-                guard try await local.agentsAllowed() else {
+                guard try await SQL.retryRead({ try await local.agentsAllowed() }) else {
                     if !Task.isCancelled {
                         if !sessionPreviews.isEmpty { clearSessionPreviews() }
                         if detail?.session != nil { detail = nil }
@@ -655,7 +651,7 @@ final class PersonModel: ObservableObject {
                 for quick in [true, false] {
                     let report = try await index.scan(home: Library.agentHome, deferHistory: quick)
                     try Task.checkCancellation()
-                    let excluded = try await local.hiddenSessionIDs()
+                    let excluded = try await SQL.retryRead { try await local.hiddenSessionIDs() }
                     guard !Task.isCancelled, showsSessions else { return }
                     let incoming = report.events.filter { !excluded.contains($0.id) }
                     if unreadableSessions != report.unavailable { unreadableSessions = report.unavailable }
@@ -671,7 +667,7 @@ final class PersonModel: ObservableObject {
                         break
                     }
                 }
-            } catch is CancellationError {} catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func browseSessions() {
@@ -764,15 +760,17 @@ final class PersonModel: ObservableObject {
         request = Task {
             do {
                 try Task.checkCancellation()
-                let page = try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
-                                                    reusing: previous, expanded: expandedDay, anchor: anchor)
+                let page = try await SQL.retryRead {
+                    try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
+                                             reusing: previous, expanded: expandedDay, anchor: anchor)
+                }
                 try Task.checkCancellation()
                 timeline = anchor == emptyAnchor ? page : page.anchored(at: Dates.day(selected))
                 refreshing = false
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                reportReadFailure(error)
             }
             activeRequest = nil
             if fetching { fetching = false }
@@ -846,6 +844,8 @@ final class PersonModel: ObservableObject {
     var quickAction: (() -> Void)?
     var setHotKey: ((Int) -> Void)?
     private var request: Task<Void, Never>?
+    private var detailRefresh: Task<Void, Never>?
+    private var widgetRefresh: Task<Void, Never>?
     private var find: Task<Void, Never>?
     private var toast: Task<Void, Never>?
     func notify(_ msg: String) {
@@ -856,23 +856,33 @@ final class PersonModel: ObservableObject {
             if !Task.isCancelled { feedback = "" }
         }
     }
+    private func reportReadFailure(_ failure: Error) {
+        guard !Task.isCancelled, !(failure is CancellationError) else { return }
+        if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
+            notify(failure.localizedDescription)
+        } else {
+            error = failure.localizedDescription
+        }
+    }
     func reload() {
         if canPresent { timeStories.schedule(self) }
         if !indexStarted && showsSessions { refreshSessions() }
         revision += 1
+        detailRefresh?.cancel()
         if let opened = detail, opened.kind == .journal {
-            Task {
+            detailRefresh = Task {
                 do {
-                    let current = try await local.one(opened.id)
-                    if detail?.id == opened.id { detail = current }
-                } catch { self.error = error.localizedDescription }
+                    let current = try await SQL.retryRead { try await local.one(opened.id) }
+                    if !Task.isCancelled, detail?.id == opened.id { detail = current }
+                } catch { reportReadFailure(error) }
             }
         }
         loadTimeline(refresh: true)
         if showingSearch { lookup() }
-        Task {
-            do { try await local.widget() }
-            catch { self.error = error.localizedDescription }
+        widgetRefresh?.cancel()
+        widgetRefresh = Task {
+            do { try await SQL.retryRead { try await local.widget() } }
+            catch { reportReadFailure(error) }
         }
     }
     func lookup(more: Bool = false) {
@@ -891,12 +901,13 @@ final class PersonModel: ObservableObject {
             do {
                 if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
                 try Task.checkCancellation()
-                let rows = try await local.timelineSearch(term, filter: filter, limit: limit + 1,
-                                                          sessions: sessionPreviews)
+                let rows = try await SQL.retryRead {
+                    try await local.timelineSearch(term, filter: filter, limit: limit + 1, sessions: sessionPreviews)
+                }
                 guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
                 hasMoreSearch = rows.count > limit
                 found = Array(rows.prefix(limit))
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func toggleDay(_ date: Date) {
@@ -949,7 +960,7 @@ final class PersonModel: ObservableObject {
             do {
                 // An indexed session may have been saved or removed since the last source scan.
                 let preview = sessionPreviews.first { $0.id == id }
-                let event = try await local.original(id, fallback: preview)
+                let event = try await SQL.retryRead { try await local.original(id, fallback: preview) }
                 guard !Task.isCancelled, appLock == nil || canPresent else { return }
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
                     notify("原件已移除或未接入")
@@ -957,7 +968,7 @@ final class PersonModel: ObservableObject {
                 }
                 e.viewingAttachment = attachment && e.isImage
                 detail = e
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func openOriginals() {
@@ -967,23 +978,32 @@ final class PersonModel: ObservableObject {
         if !NSWorkspace.shared.open(Library.media) { error = "无法打开照片目录，请检查本机导入位置。" }
     }
     func route(_ p: SectionID) {
-        // Menu commands and deep links can navigate while setup covers the workspace.
+        // Menu commands and deep links can navigate while the walkthrough is open.
         if setupStage != nil { setupStage = nil }
         stopFollowing()
         detail = nil
         editor = nil
         page = p
     }
-    func openActions(original: String? = nil) {
-        if let original {
-            detail = nil
-            askOriginal = original
-        }
-        actionPanel = desk.pending == nil && answers.value.isEmpty ? .input : .expanded
+    @Published private(set) var searchFocus = 0
+    func openSearch() {
+        if actionPanel == .search { searchFocus += 1 }
+        else { actionPanel = .search }
     }
-    func toggleActions() {
-        if actionPanel == .closed { openActions() } else { actionPanel = .closed }
+
+    func revealSearch(_ term: String, category: Category, original: String? = nil) {
+        guard appLock == nil || canPresent else { return }
+        actionPanel = .closed
+        revealResult?()
+        localAccess.studio.remoteView = false
+        route(.timeline)
+        endSearch()
+        liveOnly = false
+        self.category = category
+        if term.isEmpty { quickFind() } else { query = term }
+        if let original { open(original) }
     }
+
     func compose(_ prior: Capture? = nil) {
         route(.timeline)
         endSearch()
@@ -1021,7 +1041,7 @@ final class PersonModel: ObservableObject {
         guard url.scheme == "personos" else { return }
         switch url.host {
         case "record": quickAction?()
-        case "chat": openActions()
+        case "search": openSearch()
         case "health" where url.absoluteString == "personos://health":
             route(.sources)
             requestedConnector = .health
@@ -1032,7 +1052,7 @@ final class PersonModel: ObservableObject {
             })?.value {
                 open(id)
             }
-        default:
+        case "timeline":
             route(.timeline)
             endSearch()
             category = .all
@@ -1040,6 +1060,7 @@ final class PersonModel: ObservableObject {
             let sameMonth = Dates.month(today) == Dates.month(selected)
             choose(today)
             if sameMonth { reload() }
+        default: return
         }
     }
 }

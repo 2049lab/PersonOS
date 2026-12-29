@@ -193,8 +193,7 @@ svg {
   text-wrap: pretty;
 }
 .question,
-.answer,
-.memory {
+.answer {
   overflow-wrap: anywhere;
 }
 .reply-bubble .aui-md-p,
@@ -235,63 +234,12 @@ svg {
 .question-bubble::selection {
   background: #dad5fd;
 }
-.replies {
-  --width: calc(100% - 36px);
-}
-.replies .messages {
-  min-height: 0;
-  padding: 14px 0 16px;
-  gap: 12px;
-}
-.replies .question,
-.replies .answer {
-  font-size: 15px;
-}
-.replies .question-bubble {
-  padding: 7px 13px;
-  background: #f3f3f6;
-  border-radius: 15px;
-}
-.replies .reply-bubble {
-  max-width: 100%;
-  padding: 0;
-  background: transparent;
-}
-.replies .reply-bubble + .reply-bubble {
-  margin-top: 10px;
-}
-.live {
-  color: var(--quiet);
-  font-size: var(--pos-font-control);
-}
-.source,
-.memory,
-.memory button {
-  display: flex;
-  align-items: center;
-}
-.source,
-.memory {
-  font-size: var(--pos-font-control);
-  gap: 7px;
-  color: var(--quiet);
-  margin-top: 9px;
-  max-width: 100%;
-  text-align: left;
-}
-.memory {
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.memory button {
-  gap: 6px;
+.earlier:hover {
   color: var(--accent);
-  text-align: left;
 }
-.source:hover,
-.earlier:hover,
-.memory button:hover {
-  color: var(--accent);
+::highlight(match) {
+  color: var(--ink);
+  background-color: #ffdf99;
 }
 @media (prefers-reduced-motion: reduce) {
   *,

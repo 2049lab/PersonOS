@@ -12,12 +12,6 @@ struct CloudApp: Hashable, Identifiable, Decodable {
     let consentName: String?
     let hosted: Hosted?
     var id: String { slug }
-    var chatScope: String {
-        if slug == "gmail", preview != nil { return "搜索邮件、按需读取正文" }
-        if slug == "sayver" { return "SIT 的录音事件、事件摘要和待办，不含音频和逐字稿" }
-        return preview ?? "仅连接状态"
-    }
-
     static let catalog: [CloudApp] = {
         guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "CloudApps"),
               let data = try? Data(contentsOf: url),
@@ -37,29 +31,19 @@ struct CloudReply {
     var pending = false
     var lines: [String]?
     var options: [CloudOption]?
-    var messages: [[String: String]]?
-    var sayver: [String: Any]?
 }
 
 enum CloudAction: Equatable {
     case check, preview
-    case gmailSearch(String, Int)
-    case gmailRead(String)
-    case sayver(SayverRead)
 
     var request: [String: Any] {
         switch self {
         case .check: return ["action": "check"]
         case .preview: return ["action": "preview"]
-        case .gmailSearch(let query, let limit):
-            return ["action": "gmail_search", "query": query, "limit": limit]
-        case .gmailRead(let id): return ["action": "gmail_read", "message_id": id]
-        case .sayver(let read): return read.request
         }
     }
 }
 
-/// Both callers use existing credentials. The Mac no longer initiates cloud sign-in.
 enum CloudWorker {
     private static func vault(_ host: String?) -> PAKeychain {
         PAKeychain(account: Library.hash(Library.support.path + "/" + (host ?? "composio")),
@@ -115,9 +99,7 @@ enum CloudWorker {
                         guard let id = item["id"], let name = item["name"] else { return nil }
                         return CloudOption(id: id, name: name)
                     }
-                    return CloudReply(connected: active, lines: row["lines"] as? [String], options: options,
-                                      messages: row["messages"] as? [[String: String]],
-                                      sayver: row["sayver"] as? [String: Any])
+                    return CloudReply(connected: active, lines: row["lines"] as? [String], options: options)
                 }
                 if row["failure"] as? String == "tool" {
                     throw LocalFailure("当前账号没有开放所需的查询，请核对工作区权限或服务版本。")
@@ -142,8 +124,6 @@ final class CloudConnections: ObservableObject {
     @Published private(set) var logins: Set<String>
     @Published private(set) var issue = ""
     @Published private(set) var legacy = Set<String>()
-    @Published private(set) var sessionID: UUID
-    var chatReading: Bool { busy != nil && task == nil }
     private var task: Task<Void, Never>?
     private let defaults: UserDefaults
     private let key = "cloud." + Library.hash(Library.support.path)
@@ -158,10 +138,7 @@ final class CloudConnections: ObservableObject {
         self.defaults = defaults
         self.perform = perform
         self.removeLogin = removeLogin
-        let session = defaults.string(forKey: key + ".session").flatMap(UUID.init(uuidString:)) ?? UUID()
-        sessionID = session
-        defaults.set(session.uuidString, forKey: key + ".session")
-        // Preserve the original route even when another app shares a direct login.
+        // Keep existing logins on their original route.
         let stored = Set(defaults.stringArray(forKey: key) ?? [])
         connected = Set(stored.map { $0.hasPrefix("direct/") ? String($0.dropFirst(7)) : $0 })
         legacy = Set(CloudApp.catalog.filter { $0.hosted != nil && stored.contains($0.slug) }.map(\.slug))
@@ -182,10 +159,6 @@ final class CloudConnections: ObservableObject {
     private func persist() {
         let entries = CloudApp.catalog.filter { connected.contains($0.slug) }.map { app in
             app.direct != nil && !legacy.contains(app.slug) ? "direct/" + app.slug : app.slug
-        }
-        if Set(entries) != Set(defaults.stringArray(forKey: key) ?? []) {
-            sessionID = UUID()
-            defaults.set(sessionID.uuidString, forKey: key + ".session")
         }
         defaults.set(entries, forKey: key)
         defaults.set(Array(pending), forKey: key + ".pending")
@@ -212,33 +185,6 @@ final class CloudConnections: ObservableObject {
         }
     }
 
-    func readForChat(_ app: CloudApp, action: CloudAction, selection: String?) async throws -> CloudReply {
-        guard busy == nil else { throw LocalFailure("连接器正在处理另一项请求，请稍后再试。") }
-        guard connected.contains(app.slug), app.preview != nil,
-              let source = CloudApp.catalog.first(where: { $0.slug == app.slug }), route(source) == app
-        else { throw LocalFailure("此账号不可用，请检查已有授权。") }
-        switch action {
-        case .preview: break
-        case .gmailSearch, .gmailRead:
-            guard app.slug == "gmail" else { throw LocalFailure("邮件查询仅适用于 Gmail。") }
-        case .sayver:
-            guard app.slug == "sayver", app.direct != nil else { throw LocalFailure("Sayver 账号不可用。") }
-        case .check: throw LocalFailure("聊天不能检查账号授权。")
-        }
-        busy = app.slug
-        defer { busy = nil }
-        try Task.checkCancellation()
-        let response = try await execute(app, action, selection)
-        try Task.checkCancellation()
-        guard response.connected else {
-            connected.remove(app.slug)
-            legacy.remove(app.slug)
-            persist()
-            throw LocalFailure("此账号授权已失效，已停止读取。")
-        }
-        return response
-    }
-
     func request(_ source: CloudApp, _ action: CloudAction, selection: String? = nil,
                  choose: @escaping ([CloudOption]) -> Void = { _ in },
                  show: @escaping ([String]) -> Void = { _ in }) {
@@ -247,7 +193,6 @@ final class CloudConnections: ObservableObject {
         switch action {
         case .check: break
         case .preview: guard connected.contains(app.slug), app.preview != nil else { return }
-        default: return
         }
         busy = app.slug
         issue = ""

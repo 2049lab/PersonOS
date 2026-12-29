@@ -39,7 +39,11 @@ enum Library {
 
 struct LocalFailure: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let databaseBusy: Bool
+    init(_ message: String, databaseBusy: Bool = false) {
+        self.message = message
+        self.databaseBusy = databaseBusy
+    }
     var errorDescription: String? { message }
 }
 
@@ -90,9 +94,35 @@ final class SQL {
             out.append(DBRow(values: values))
         }
     }
-    private func failure() -> LocalFailure { LocalFailure("本地数据库错误（\(sqlite3_errcode(db))）") }
+    private func failure() -> LocalFailure {
+        let code = sqlite3_errcode(db)
+        if code == SQLITE_BUSY { return LocalFailure("本机资料库正忙，请稍后重试。", databaseBusy: true) }
+        return LocalFailure("本地数据库错误（\(code)）")
+    }
+    /// Only for repeatable reads. Never replay a capture, deletion, or access receipt.
+    static func retryRead<T>(isolation: isolated (any Actor)? = #isolation, _ read: () async throws -> T) async throws -> T {
+        for delay in [150, 450] {
+            try Task.checkCancellation()
+            do { return try await read() }
+            catch let failure as LocalFailure where failure.databaseBusy {
+                try await Task.sleep(for: .milliseconds(delay))
+            }
+        }
+        try Task.checkCancellation()
+        return try await read()
+    }
+
     func write<T>(_ block: () throws -> T) throws -> T {
-        try run("BEGIN IMMEDIATE")
+        try transaction("BEGIN IMMEDIATE", block)
+    }
+
+    /// A TEMP-only write must not reserve the writer on every attached database.
+    func updateProjection<T>(_ block: () throws -> T) throws -> T {
+        try transaction("BEGIN DEFERRED", block)
+    }
+
+    private func transaction<T>(_ begin: String, _ block: () throws -> T) throws -> T {
+        try run(begin)
         do {
             let v = try block()
             try run("COMMIT")
@@ -224,8 +254,11 @@ final class Archive {
     // Only the original release had a durable captures table. Keep it untouched for rollback.
     // The marker commits after verified SDK readbacks. Interrupted attempts reuse each external ID.
     private func migrate() throws {
+        // Most opens are readers. Only the first migration needs to serialize with writers.
+        let marker = "SELECT value FROM policy WHERE key='archive-v1'"
+        guard try db.run(marker).isEmpty else { return }
         try db.write {
-            guard try db.run("SELECT value FROM policy WHERE key='archive-v1'").isEmpty else { return }
+            guard try db.run(marker).isEmpty else { return }
             if try !db.run("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captures'").isEmpty {
                 var cursor = ""
                 while true {
@@ -253,8 +286,17 @@ final class Archive {
 
     func refresh() throws {
         guard try originals.currentRevision() != revision else { return }
-        var readRevision: String?
-        try db.write {
+        do { revision = try rebuildIndex() }
+        catch is IndexRevisionChanged {
+            // Another process wrote between pages. Rollback kept the last complete projection.
+            try Task.checkCancellation()
+            revision = try rebuildIndex()
+        }
+    }
+
+    private func rebuildIndex() throws -> String {
+        try db.updateProjection {
+            var readRevision: String?
             try db.run("DELETE FROM originals")
             var page = 1, count = 0
             while true {
@@ -265,13 +307,12 @@ final class Archive {
                 count += result.rows.count
                 if result.more != true {
                     guard result.total == count else { throw LocalFailure("原件索引不完整，请重试。") }
-                    break
+                    return result.revision
                 }
                 guard let next = result.nextPage, next > page else { throw LocalFailure("原件分页异常，请重新安装 PersonOS。") }
                 page = next
             }
         }
-        revision = readRevision
     }
 
     private func index(_ entry: StoredOriginal) throws {

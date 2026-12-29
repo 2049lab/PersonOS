@@ -22,7 +22,8 @@ struct BrowserExtension: Sendable {
 
     private func validExtension(_ directory: URL) -> Bool {
         let files = ["panel.html", "panel.css", "panel.js", "core.mjs", "native.mjs",
-                     "extract.js", "worker.js", "watch.js"]
+                     "extract.js", "worker.js", "watch.js", "article.js", "images.mjs",
+                     "reader.js", "reader.css", "reader.html", "vendor/markdown-it.js", "vendor/defuddle.js"]
         guard files.allSatisfy({ FileManager.default.isReadableFile(atPath: directory.appendingPathComponent($0).path) }),
               let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
               let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

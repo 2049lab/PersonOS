@@ -9,8 +9,8 @@ struct LockScreen: View {
     @State private var settingsError = ""
 
     var body: some View {
-        let ready = lock.requirements?.ready == true
-        let setup = !completedSetup || lock.requirements?.ready == false
+        let ready = lock.touchID == .ready
+        let setup = !completedSetup || (lock.touchID != nil && !ready)
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Mark(size: 24)
@@ -43,23 +43,13 @@ struct LockScreen: View {
                     }.padding(.horizontal, 14).padding(.vertical, 10)
                         .background(Color.soft, in: RoundedRectangle(cornerRadius: 12)).padding(.top, 14)
                 }
-                if let state = lock.requirements, setup {
-                    VStack(spacing: 0) {
-                        row("文件保险箱 (FileVault)", icon: "internaldrive", detail: diskDetail(state.fileVault),
-                            ready: state.fileVault == .enabled, success: "已开启") {
-                            open("com.apple.settings.PrivacySecurity.extension?FileVault")
-                        }
-                        Rule().padding(.leading, 58)
-                        row("触控 ID", icon: "touchid", detail: fingerDetail(state.touchID),
-                            ready: state.touchID == .ready, success: "已设置") {
-                            open("com.apple.Touch-ID-Settings.extension")
-                        }
-                    }.posPaper().padding(.top, 28)
+                if let state = lock.touchID, setup {
+                    touchIDRow(state).posPaper().padding(.top, 28)
                 }
                 if lock.busy {
                     ProgressView().controlSize(.small)
                         .frame(height: 40).padding(.top, 28)
-                } else if ready || lock.requirements == nil {
+                } else if ready || lock.touchID == nil {
                     Button(action: lock.unlock) {
                         Label("使用触控 ID 解锁", systemImage: "touchid")
                             .frame(minWidth: 145, minHeight: 40)
@@ -93,28 +83,27 @@ struct LockScreen: View {
 
     private var instruction: String {
         if lock.phase == .checking { return "正在检查安全设置…" }
-        if lock.requirements == nil { return "回到此窗口时会自动验证身份。" }
+        if lock.touchID == nil { return "回到此窗口时会自动验证身份。" }
         if lock.phase == .waitingForFocus { return "指纹验证已通过。" }
-        if lock.requirements?.ready == true { return "使用这台 Mac 的触控 ID 继续。" }
-        return "开启文件保险箱并设置触控 ID，才能使用 PersonOS。"
+        if lock.touchID == .ready { return "使用这台 Mac 的触控 ID 继续。" }
+        return "请先在这台 Mac 上设置触控 ID。"
     }
 
-    private func row(_ title: String, icon: String, detail: String, ready: Bool, success: String,
-                     open: @escaping () -> Void) -> some View {
+    private func touchIDRow(_ state: FingerprintState) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: icon).font(.system(size: 20)).frame(width: 24).accessibilityHidden(true)
+            Image(systemName: "touchid").font(.system(size: 20)).frame(width: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.posTitle)
-                Text(detail).font(.posControl).foregroundStyle(Color.muted)
+                Text("触控 ID").font(.posTitle)
+                Text(fingerDetail(state)).font(.posControl).foregroundStyle(Color.muted)
                     .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
             }
             Spacer(minLength: 6)
-            if ready {
-                Label(success, systemImage: "checkmark.circle.fill").font(.posControl)
+            if state == .ready {
+                Label("已设置", systemImage: "checkmark.circle.fill").font(.posControl)
                     .foregroundStyle(POS.posTextSuccess)
             } else {
-                Button("前往设置", action: open).buttonStyle(POSChoice())
-                    .disabled(lock.busy).accessibilityLabel("设置" + title)
+                Button("前往设置") { open("com.apple.Touch-ID-Settings.extension") }
+                    .buttonStyle(POSChoice()).disabled(lock.busy).accessibilityLabel("设置触控 ID")
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
@@ -124,14 +113,6 @@ struct LockScreen: View {
         settingsError = ""
         if let url = URL(string: "x-apple.systempreferences:" + path), NSWorkspace.shared.open(url) { return }
         settingsError = "请从苹果菜单打开「系统设置」。"
-    }
-
-    private func diskDetail(_ state: FileVaultState) -> String {
-        switch state {
-        case .enabled: return "启动磁盘已启用文件保险箱。"
-        case .disabled: return "尚未开启。请在「隐私与安全」中开启，并保管好恢复密钥。"
-        case .unknown: return "无法确认状态，请在「隐私与安全」中检查。"
-        }
     }
 
     private func fingerDetail(_ state: FingerprintState) -> String {

@@ -32,7 +32,8 @@ enum AgentPlugin {
     var installLabel: String? {
       switch self {
       case .legacy: "升级插件"
-      case .missing, .failed: "重试安装"
+      case .missing: "安装插件"
+      case .failed: "重试安装"
       case .conflict, .foreign, .disabled: "重新检查"
       default: nil
       }
@@ -93,19 +94,26 @@ final class AgentSync: ObservableObject {
   @Published var connected = Set<LocalAgent>()
   @Published var progress = [LocalAgent: AgentProgress]()
   @Published var plugins = [LocalAgent: AgentPlugin.State]()
-  @Published var paused = false
+  @Published var paused = true
   @Published var issue = ""
   @Published var scanning = false
   @Published var configuring = Set<LocalAgent>()
   private weak var model: PersonModel?
   private let home: URL
+  private let readSettings: @Sendable () async throws -> (Set<LocalAgent>, Bool)
+  private var settingsRequest = UUID()
+  private var needsSettings = false
   private var timer: Task<Void, Never>?
   private var work = [LocalAgent: Task<Void, Never>]()
   @Published private(set) var again = Set<LocalAgent>()
   private var lastRefresh = Date.distantPast
 
-  init() {
+  convenience init() {
+    self.init(readSettings: { try await LocalStore.shared.agentSyncSettings() })
+  }
+  init(readSettings: @escaping @Sendable () async throws -> (Set<LocalAgent>, Bool)) {
     home = Library.agentHome
+    self.readSettings = readSettings
   }
   deinit {
     timer?.cancel()
@@ -139,19 +147,29 @@ final class AgentSync: ObservableObject {
     }
   }
   func resume() async {
-    guard let store = model?.local else { return }
+    let id = UUID()
+    settingsRequest = id
+    needsSettings = false
     do {
-      connected = try await store.activeAgents()
-      paused = try await !store.agentsAllowed()
-      if paused {
-        for job in work.values { job.cancel() }
-        return
-      }
-      for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
-        configure(agent, action: .status)
-      }
-      refresh()
-    } catch { issue = error.localizedDescription }
+      let (sources, allowed) = try await SQL.retryRead(readSettings)
+      guard settingsRequest == id else { return }
+      connected = sources
+      paused = !allowed
+      issue = ""
+    } catch {
+      guard settingsRequest == id else { return }
+      needsSettings = true
+      paused = true
+      if !Task.isCancelled { issue = error.localizedDescription }
+    }
+    if paused {
+      for job in work.values { job.cancel() }
+      return
+    }
+    for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
+      configure(agent, action: .status)
+    }
+    refresh()
   }
   func available(_ agent: LocalAgent) -> Bool {
     discoveries[agent].map { $0.present && !$0.unreadable } ?? false
@@ -250,6 +268,12 @@ final class AgentSync: ObservableObject {
   }
 
   func refresh(pluginsOnly: Bool = false) {
+    // A failed startup read leaves no connected sources for the normal scan to visit.
+    if needsSettings {
+      needsSettings = false
+      Task { [weak self] in await self?.resume() }
+      return
+    }
     if !pluginsOnly, model?.showsSessions == true, model?.checkingSessions == false { model?.refreshSessions() }
     for agent in connected where !pluginsOnly || agent.hasPlugin { enqueue(agent) }
   }
@@ -325,5 +349,9 @@ final class AgentSync: ObservableObject {
   }
 }
 extension LocalStore {
+  func agentSyncSettings() throws -> (Set<LocalAgent>, Bool) {
+    try (activeAgents(), agentsAllowed())
+  }
+
   func agentsAllowed() throws -> Bool { try archive().allowed("agents") }
 }

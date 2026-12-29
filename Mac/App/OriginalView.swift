@@ -87,7 +87,15 @@ struct OriginalView: View {
         VStack(alignment: .leading, spacing: 0) {
             heading.padding(.bottom, 18)
             Rule()
-            if let capture = e.capture {
+            if let capture = e.capture, let article = WebArticle.read(capture) {
+                if !capture.note.isEmpty || !capture.tags.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) { details(capture) }
+                    }.frame(maxHeight: 104).padding(.top, 8)
+                } else { details(capture).padding(.top, 12) }
+                ArticleContent(capture: capture, info: article, file: raw, query: query)
+                    .id(capture.id + String(capture.itemVersion ?? 0))
+            } else if let capture = e.capture {
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -143,7 +151,7 @@ struct OriginalView: View {
         HStack(spacing: 14) {
             POIcon(icon: e.kind.icon, fill: e.kind.fill, size: 47)
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.posSection).lineLimit(1).textSelection(.enabled)
+                Text(title).font(.posSection).lineLimit(e.kind == .web ? 2 : 1).textSelection(.enabled)
                 HStack(spacing: 11) {
                     Text(e.source).lineLimit(1)
                     Text("·")
@@ -228,7 +236,7 @@ struct OriginalView: View {
             }.scrollIndicators(.hidden)
         }
         if !c.text.isEmpty {
-            if e.kind == .web {
+            if e.kind == .web, WebArticle.read(c) == nil {
                 Text("剪藏原文").font(.posReading).foregroundStyle(Color.muted)
             }
         } else if e.path.isEmpty && c.note.isEmpty && c.url.isEmpty {
@@ -241,9 +249,6 @@ struct OriginalView: View {
             if e.dated {
                 Button { goToDay() } label: { Label("查看当天", systemImage: "calendar") }.buttonStyle(POSChoice())
             }
-            Button {
-                m.openActions(original: e.id)
-            } label: { Label("在浮窗中引用", systemImage: "paperclip") }.buttonStyle(POSChoice())
             if let capture = e.capture, !capture.text.isEmpty {
                 Menu {
                     Button("保存到 PersonOS 云…") {

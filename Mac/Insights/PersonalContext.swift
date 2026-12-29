@@ -12,7 +12,7 @@ struct ContextRelation: Codable, Equatable, Hashable {
 }
 
 /// A disposable view over the owner's visible records. No upstream records, deleted nodes or inferred
-/// edges are copied into it. The question surface receives only the records it actually cites.
+/// edges are copied into it.
 struct PersonalContext {
     struct Neighbor: Identifiable {
         let entry: MemoryEntry
