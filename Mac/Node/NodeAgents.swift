@@ -55,6 +55,11 @@ enum NodeAgents {
     }
 
     private static func token(_ file: AgentFile, _ agent: LocalAgent) -> String {
+        // A format or location migration must not make an existing session eligible as new.
+        if agent == .gemini { return Library.hash(file.url.deletingPathExtension().path) }
+        if agent == .kimi, let id = LocalAgent.kimiSessionID(file.url) {
+            return Library.hash(id.replacingOccurrences(of: ":main:", with: ":"))
+        }
         // Codex rollouts move to archived_sessions and may be compressed in place.
         // The filename still identifies the same session after either operation.
         guard agent == .codex || agent == .dsh else { return file.key }

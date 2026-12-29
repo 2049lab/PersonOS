@@ -58,6 +58,18 @@ import Foundation
             {"type":"message","message":{"role":"user","content":[{"type":"text","text":"visible"}]}}
             {"type":"message","message":{"role":"toolResult","content":"private-tool-output"}}
             """)
+        try log(.gemini, "project/chats/session-demo.json", """
+            {"sessionId":"demo","startTime":"2026-04-07T01:00:00Z","messages":[
+              {"type":"user","timestamp":"2026-04-07T01:00:00Z","content":"visible"},
+              {"type":"gemini","timestamp":"2026-04-07T01:00:01Z","content":"ok","thoughts":[{"subject":"private-thought"}]}]}
+            """)
+        try log(.kimi, "workspace/demo/wire.jsonl", """
+            {"timestamp":1704067200,"message":{"type":"TurnBegin","payload":{"user_input":[{"type":"text","text":"visible"}]}}}
+            {"timestamp":1704067201,"message":{"type":"ContentPart","payload":{"type":"text","text":"ok"}}}
+            {"timestamp":1704067202,"message":{"type":"TurnEnd","payload":{}}}
+            """)
+        try log(.kimi, "workspace/demo/agents/subagent/wire.jsonl", "private-child")
+        try log(.gemini, "project/session-demo.json", "private-unrelated")
         try log(.claude, "sample/subagents/worker.jsonl", "{}")
         let path = Library.agentHome.appendingPathComponent(LocalAgent.hermes.directory)
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -118,6 +130,17 @@ import Foundation
                                          to: codex.appendingPathComponent("archived_sessions/rollout-demo.jsonl"))
         try log(.claude, "sample/demo.jsonl",
                 #"{"type":"user","sessionId":"demo","message":{"role":"user","content":"private-resumed"}}"#)
+        // Migrating the on-disk format must not bring an excluded conversation back into scope.
+        let originalFile = Library.agentHome.appendingPathComponent(".gemini/tmp/project/chats/session-demo.json")
+        try FileManager.default.removeItem(at: originalFile)
+        try log(.gemini, "project/chats/session-demo.jsonl", """
+            {"sessionId":"demo","startTime":"2026-04-07T01:00:00Z"}
+            {"id":"m1","type":"user","timestamp":"2026-04-07T01:00:01Z","content":"private-resumed"}
+            """)
+        let migrated = Library.agentHome.appendingPathComponent(".kimi-code/sessions/workspace/demo/agents/main/wire.jsonl")
+        try FileManager.default.createDirectory(at: migrated.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"time":1704067200000,"type":"turn.prompt","input":[{"type":"text","text":"private-resumed"}]}"#.utf8)
+            .write(to: migrated)
         try db.run("INSERT INTO messages VALUES(4,'demo',1700000003,'assistant','private-resumed')")
         try openCode.run("""
             INSERT INTO session_message VALUES('e','demo','user',1700000004123,4,'{"text":"private-resumed"}')
@@ -125,11 +148,23 @@ import Foundation
         for agent in agents {
             let pass = try await NodeAgents.scan(agent, history: .new, box: box)
             try check(pass.staged == 0 && pass.rejected == 0, agent.name + " previous sessions")
+            if agent == .gemini || agent == .kimi { try check(pass.eligible == 0, "old CLI history re-entered scope") }
         }
         try log(.openclaw, "main/sessions/next.jsonl", """
             {"type":"session","id":"next"}
             {"type":"message","message":{"role":"user","content":"recent"}}
             """)
+        try log(.gemini, "project/chats/session-next.jsonl", """
+            {"sessionId":"next","startTime":"2026-04-07T01:00:00Z"}
+            {"id":"m1","type":"user","timestamp":"2026-04-07T01:00:01Z","content":"recent"}
+            """)
+        let newKimi = Library.agentHome.appendingPathComponent(".kimi-code/sessions/workspace/next/agents/main/wire.jsonl")
+        try FileManager.default.createDirectory(at: newKimi.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let wire = """
+            {"time":1704067200000,"type":"turn.prompt","input":[{"type":"text","text":"recent"}]}
+            {"time":1704067201000,"type":"context.append_loop_event","event":{"type":"content.part","part":{"type":"text","text":"ok"}}}
+            """
+        try Data(wire.utf8).write(to: newKimi)
         try db.run("INSERT INTO sessions VALUES('next',1700000004,NULL)")
         try db.run("INSERT INTO messages VALUES(5,'next',1700000004,'user','recent')")
         try openCode.run("INSERT INTO session_v2 VALUES('next',NULL,'Later','/',1700000005123)")
@@ -137,7 +172,7 @@ import Foundation
             INSERT INTO session_message VALUES('f','next','user',1700000005123,1,'{"text":"recent"}')
             """)
         try await NodeAgents.prepare(settings, peer: target)
-        for agent in [LocalAgent.hermes, .openclaw, .opencode] {
+        for agent in [LocalAgent.hermes, .openclaw, .opencode, .gemini, .kimi] {
             let pass = try await NodeAgents.scan(agent, history: .new, box: box)
             let item = try await box.next(sources: [agent])
             try check(pass.staged == 1 && item?.packet.turns.first?.text == "recent", "persistent new-only scope")
@@ -309,6 +344,8 @@ import Foundation
               !FileManager.default.fileExists(atPath: home) else { throw LinkFailure() }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let settings = NodeSettings(host: "studio.example.ts.net", sources: agents.map(\.id))
+        try check(Set(NodeSettings.agentsInOrder) == Set(agents.map(\.id)), "terminal and worker source list")
+        try settings.validate()
         let db = try fixtures()
         let openCode = try openCodeFixture()
         let outbox = try await all(settings)
@@ -316,6 +353,6 @@ import Foundation
         try migration(openCode)
         try await transferCost()
         try mirror()
-        print("PASS · six agent sources, history scopes, WAL, retries and transfer limits")
+        print("PASS · \(agents.count) agent sources, history scopes, WAL, retries and transfer limits")
     }
 }

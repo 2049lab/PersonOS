@@ -646,6 +646,7 @@ final class PersonModel: ObservableObject {
     }
     let agents = AgentSync()
     let folders = FolderConnector()
+    let appActivity = AppActivityStore()
     @Published var showImport = false
     let cloud = CloudConnections()
     let hosted = PersonCloud()

@@ -95,7 +95,7 @@ Run `Scripts/install.sh --app-only` to install in your user Applications directo
 
 ### Collect sessions from another Mac
 
-Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw and OpenCode. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
+Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw, OpenCode, Gemini CLI and Kimi CLI. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
 
 ## Explore the project
 

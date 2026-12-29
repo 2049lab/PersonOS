@@ -18,6 +18,11 @@ struct SetupLink: View {
 }
 
 struct WelcomeAgents: View {
+  static let pitch = 752.0 / Double(LocalAgent.allCases.count)
+  static func column(_ index: Int) -> Double {
+    (Double(index) - Double(LocalAgent.allCases.count - 1) / 2) * pitch
+  }
+
   let layer: WelcomeFrame.Layer
   @Binding var selected: LocalAgent
   let discover: () -> Void
@@ -31,7 +36,7 @@ struct WelcomeAgents: View {
       HStack(spacing: 8) {
         ForEach(Array(LocalAgent.allCases.enumerated()), id: \.element) { index, agent in
           let active = agent == selected
-          let delay = Double(index) * 0.045
+          let delay = Double(index) * 0.19 / Double(LocalAgent.allCases.count - 1)
           let rise = (1 - max(launch, layer.toward(.capture))).cue(0.18 + delay, 0.8 + delay)
           let slide = layer.toward(.local).cue(delay, 0.7 + delay)
           let show = active && launch > 0 ? (1 - launch).cue(0.04, 0.24) : rise
@@ -39,17 +44,19 @@ struct WelcomeAgents: View {
             VStack(spacing: 8) {
               Connector.agent(agent).icon(size: 44)
                 .shadow(color: .ink.opacity(0.07), radius: 5, y: 3)
-              Text(agent.name).font(.posControl.weight(active ? .medium : .regular))
+              Text(agent == .dsh ? "DSH" : agent.name).font(.posControl.weight(active ? .medium : .regular))
+                .lineLimit(1).minimumScaleFactor(0.92)
                 .foregroundStyle(active ? Color.iris : Color.hint)
             }
-            .frame(width: 132, height: 91)
+            .frame(width: Self.pitch - 8, height: 91)
             .background(.white.opacity(active ? 0.86 : 0), in: RoundedRectangle(cornerRadius: 18))
             .contentShape(Rectangle())
           }
           .buttonStyle(SetupButtonStyle(kind: .plain))
+          .accessibilityLabel(agent.name)
           .accessibilityAddTraits(active ? .isSelected : [])
           .scaleEffect(1 - 0.25 * slide)
-          .offset(x: (1 - rise) * Double(2 - index) * 99 + slide * (Double(2 - index) * 140 - 247),
+          .offset(x: -(1 - rise) * Self.column(index) * 0.7 - slide * (Self.column(index) + 247),
                   y: (1 - rise) * 48 + slide * (Double(index) * 36 + 32))
           .opacity(show * (1 - slide))
         }

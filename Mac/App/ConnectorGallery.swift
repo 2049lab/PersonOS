@@ -3,6 +3,7 @@ import SwiftUI
 struct ConnectorGallery: View {
     @ObservedObject var m: PersonModel
     @ObservedObject var folders: FolderConnector
+    @ObservedObject var appActivity: AppActivityStore
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
     @ObservedObject var hi: HiConnector
@@ -373,6 +374,7 @@ struct ConnectorGallery: View {
             active && sync.available(agent) && !sync.connected.contains(agent) && !sync.configuring.contains(agent)
         } else if item == .health { health.lastContact == nil && health.lastReceived == nil }
         else if item == .folder { folders.folders.isEmpty && active }
+        else if item == .appActivity { !appActivity.enabled }
         else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
         return Button { cloud.clearIssue(); selected = item } label: {
             HStack(spacing: POS.posSpace12) {
@@ -438,6 +440,9 @@ struct ConnectorGallery: View {
             }
             return (health.lastContact == nil ? "从 iPhone 同步" : "等待健康记录", nil)
         case .folder: return (folders.status, folders.folders.isEmpty ? nil : (folders.issue.isEmpty ? POS.posTextSuccess : POS.posTextWarning))
+        case .appActivity:
+            if !appActivity.issue.isEmpty { return ("采集异常", POS.posTextWarning) }
+            return appActivity.enabled ? ("已开启时长统计", POS.posTextSuccess) : ("按天统计前台应用时长", nil)
         case .browser: return ("Chrome、Dia 扩展", nil)
         }
     }

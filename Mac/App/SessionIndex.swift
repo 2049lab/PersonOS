@@ -263,8 +263,45 @@ actor SessionIndex {
         let timestamp, createdAt: Timestamp?
         let payload: Metadata?
     }
+    // These two providers use a different envelope. Keep transcript text out of the preview index.
+    private struct CLIHeader: Decodable {
+        let sessionId: String?
+        let startTime, timestamp, time, created_at: Envelope.Timestamp?
+    }
+
+    private func cliHeader(_ url: URL, agent: LocalAgent) throws -> LocalSession {
+        let decoder = JSONDecoder()
+        var id = agent == .kimi ? LocalAgent.kimiSessionID(url) : nil
+        var start: Date?
+        if agent == .gemini && url.pathExtension == "json" {
+            let record = try decoder.decode(CLIHeader.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+            id = record.sessionId
+            start = record.startTime?.value
+        } else {
+            var lines = 0
+            do {
+                try AgentLog.read(url, chunkSize: 4096) { line in
+                    lines += 1
+                    guard lines <= 32 else { throw HeaderComplete() }
+                    guard let record = try? decoder.decode(CLIHeader.self, from: line) else { return }
+                    if agent == .gemini {
+                        id = id ?? record.sessionId
+                        start = record.startTime?.value ?? record.timestamp?.value
+                    } else {
+                        start = record.timestamp?.value ?? record.time?.value ?? record.created_at?.value
+                    }
+                    if id != nil && start != nil { throw HeaderComplete() }
+                }
+            } catch is HeaderComplete {}
+        }
+        guard let id, !id.isEmpty else { throw LocalFailure("缺少会话标识") }
+        return LocalSession(agent: agent, file: url, id: id, title: "", started: start,
+                            origin: agent == .kimi ? "首条事件" : "会话创建")
+    }
+
     private struct HeaderComplete: Error {}
     private func header(_ url: URL, agent: LocalAgent) throws -> LocalSession {
+        if agent == .gemini || agent == .kimi { return try cliHeader(url, agent: agent) }
         let decoder = JSONDecoder()
         var id: String?
         var title = ""

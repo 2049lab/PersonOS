@@ -390,6 +390,24 @@ class TerminalTests(unittest.TestCase):
         screen.finish()
         self.assertEqual(self.calls(), [["setup", "studio.local", "5m", "codex=new"]])
 
+    def test_cli_session_sources_need_explicit_selection(self):
+        (self.node / "role.json").unlink()
+        for directory in (".gemini/tmp", ".kimi-code/sessions"):
+            (self.home / "fixture" / directory).mkdir(parents=True)
+        screen = self.screen()
+        screen.press(b"\r", "Host address")
+        screen.press(b"studio.local\r", "Choose agents")
+        screen.expect("Gemini CLI")
+        screen.expect("Kimi CLI")
+        screen.press(b"jjjjjj t", "New only")
+        screen.press(b"j ", "[x] Kimi CLI")
+        screen.press(b"\r", "Scan interval")
+        screen.press(b"\r", "Pair this Mac")
+        self.assertEqual(self.calls(), [])
+        screen.press(b"\r", "Paired")
+        screen.finish()
+        self.assertEqual(self.calls(), [["setup", "studio.local", "5m", "gemini=new", "kimi"]])
+
     def test_separate_receiver_grants(self):
         peer = "11111111-1111-1111-1111-111111111111"
         self.write("role", {"mode":"inbox", "devices":1})

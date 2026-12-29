@@ -21,7 +21,7 @@ struct NodeSettings: Codable, Equatable, Sendable {
     var connections: [String]?
     static let connectionIDs = ["hi", "redoc", "wechat"]
 
-    static let agentsInOrder = ["codex", "claude", "dsh", "hermes", "openclaw", "opencode"]
+    static let agentsInOrder = ["codex", "claude", "dsh", "hermes", "openclaw", "opencode", "gemini", "kimi"]
     static let maxBytes = 65536
 
     var minutes: Int {

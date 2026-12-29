@@ -259,6 +259,7 @@ private final class QuickPanel: NSPanel {
         workspace = hosting
         m.folders.onChanged = { [weak self] in self?.markChanged() }
         m.folders.start()
+        m.appActivity.onChanged = { [weak self] in self?.markChanged() }
         HubStore.shared.startProfiles(m)
         m.hi.start()
         m.wechat.start()
@@ -285,6 +286,7 @@ private final class QuickPanel: NSPanel {
         let firstOpen = model == nil
         if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
+        if !isTest { m.appActivity.resume() }
         access.studio.resume()
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
@@ -378,6 +380,7 @@ private final class QuickPanel: NSPanel {
     private func concealWorkspace(forDevice: Bool) {
         promptOnEntry = false
         hideQuickPanel()
+        model?.appActivity.suspend()
         lock.lock(forDevice: forDevice)
         updateSetup()
         approvals.reset()
@@ -436,6 +439,7 @@ private final class QuickPanel: NSPanel {
         island.dismiss()
         model?.hosted.stop()
         model?.appleSync.stop()
+        model?.appActivity.suspend()
         model?.folders.stop()
         model?.hi.stopWorker()
         model?.wechat.stopWorker()

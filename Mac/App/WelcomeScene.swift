@@ -160,7 +160,7 @@ private struct SourceFlow: View {
   private func destination(for item: HubCard) -> (x: Double, y: Double, size: Double)? {
     if layer.other == .agents, case .connector(.agent(let agent)) = item, agent == story.agent,
        let index = LocalAgent.allCases.firstIndex(of: agent) {
-      return (Double(index - 2) * 140, -110, 44)
+      return (WelcomeAgents.column(index), -110, 44)
     }
     if layer.other == .cloud, case .package(let app) = item, app == story.cloud,
        let index = story.catalog.featured.firstIndex(of: app) {

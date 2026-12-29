@@ -845,7 +845,7 @@ enum LocalSmoke {
         #else
         let optional: [Connector] = []
         #endif
-        let local: [Connector] = [.wechat, .browser, .folder, .health] + optional
+        let local: [Connector] = [.wechat, .browser, .folder, .health, .appActivity] + optional
         let connections = LocalAgent.allCases.map(Connector.agent) + local
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
@@ -921,6 +921,22 @@ enum LocalSmoke {
             {"type":"message","message":{"role":"user","content":[{"type":"text","text":"pinecone-sync"}]}}
             {"type":"message","message":{"role":"toolResult","content":"hidden-sync"}}
             """)
+        _ = try fixture(.gemini, "project/chats/session-sync-demo.json", """
+            {
+              "sessionId": "sync-demo",
+              "startTime": "2026-04-07T01:00:00Z",
+              "messages": [
+                {"type":"user","timestamp":"2026-04-07T01:00:01Z","content":"pinecone-sync"},
+                {"type":"gemini","timestamp":"2026-04-07T01:00:02Z","content":"fern","thoughts":[{"subject":"hidden-sync"}]}
+              ]
+            }
+            """)
+        _ = try fixture(.kimi, "workspace/sync-demo/wire.jsonl", """
+            {"timestamp":1704067200,"message":{"type":"TurnBegin","payload":{"user_input":[{"type":"text","text":"pinecone-sync"}]}}}
+            {"timestamp":1704067201,"message":{"type":"ContentPart","payload":{"type":"text","text":"fern"}}}
+            {"timestamp":1704067202,"message":{"type":"TurnEnd","payload":{}}}
+            """)
+        _ = try fixture(.kimi, "workspace/sync-demo/agents/worker/wire.jsonl", "hidden-sync")
         let database = home.appendingPathComponent(LocalAgent.hermes.directory)
         try fm.createDirectory(at: database.deletingLastPathComponent(),withIntermediateDirectories: true)
         let hermes = try SQL(database)
@@ -962,6 +978,15 @@ enum LocalSmoke {
         try summaries.run("INSERT INTO threads VALUES(?,?,?,?)", ["sync-demo",original.path,"1700000000","Indexed title"])
         let catalog = SessionIndex()
         let report = try await catalog.scan(home: home)
+        for agent in [LocalAgent.gemini, .kimi] {
+            let previews = report.events.compactMap(\.session).filter { $0.agent == agent }
+            guard let preview = previews.first, previews.count == 1, preview.started != nil else {
+                throw LocalFailure("Missing \(agent.name) metadata")
+            }
+            let turns = try await SessionReader(preview).conversation()
+            try check(turns.map(\.text) == ["pinecone-sync", "fern"] && turns.first?.at != nil,
+                      "\(agent.name) preview lost visible turns")
+        }
         let openCodeIndex = report.events.compactMap(\.session).filter { $0.agent == .opencode }
         try check(openCodeIndex.count == 1 && openCodeIndex[0].userTimes == [1700000000.123], "OpenCode root activity")
         let dialogue = try await SessionReader(openCodeIndex[0]).conversation()

@@ -380,7 +380,7 @@ final class Archive {
         do {
             let result: ArchiveReply = try db.write {
                 if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
-                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-"), !annotation, try !allowed("restore:" + c.id) {
+                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-") || c.id.hasPrefix("app-activity-"), !annotation, try !allowed("restore:" + c.id) {
                     throw LocalFailure("该原件已移除。")
                 }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
@@ -437,7 +437,7 @@ final class Archive {
         try refresh()
         let next: String? = try db.write {
             guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") {
+            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))

@@ -32,6 +32,7 @@ struct ConnectorDetail: View {
             switch item {
             case .agent(let agent): connection(agent)
             case .health: HealthConnectorDetail(m: m, phone: m.localAccess.phone)
+            case .appActivity: AppActivityView(store: m.appActivity, filesAllowed: enabled)
             case .folder: FolderConnectorView(connector: m.folders)
             case .wechat: WeChatDetail(m: m, link: m.wechat)
             case .hi: HiConnectionDetail(hi: m.hi)
@@ -54,6 +55,8 @@ struct ConnectorDetail: View {
     private var scope: String {
         switch item {
         case .folder, .health: return ""
+        case .appActivity:
+            return "仅在 PersonOS 运行且解锁时统计前台应用名称、标识和活跃时长。不读取窗口标题、网页或输入内容。每天一条汇总写入原件库和时间线，沿用原件库的读取授权。关闭后保留已有记录。"
         case .wechat:
             return "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。原文仅在本机明文保存，不发送给模型。"
         case .hi:

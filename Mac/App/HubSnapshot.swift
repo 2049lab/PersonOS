@@ -7,7 +7,20 @@ extension HubEntry {
         package.runtime?.type == "python-worker-v1"
             && package.runtime?.files?.keys.contains(where: { $0.hasSuffix("/collect.py") }) == true
     }
-    var snapshotUsesFile: Bool { package.permissions.contains("selected-files") }
+    var snapshotUsesRepositories: Bool {
+        guard snapshotProfile, Set(package.permissions) == ["local-client", "selected-files"],
+              let paths = package.runtime?.files?.keys else { return false }
+        let prefix = "connectors/" + package.id + "/"
+        return paths.contains(prefix + "collect.py") && paths.contains(prefix + "repository_scope.py")
+    }
+    var snapshotUsesFile: Bool { package.permissions.contains("selected-files") && !snapshotUsesRepositories }
+    // The package digest pins both the reader and its account verification helper.
+    var snapshotUsesCLIAccount: Bool {
+        guard snapshotProfile, Set(package.permissions) == ["local-client", "network"],
+              let paths = package.runtime?.files?.keys else { return false }
+        let prefix = "connectors/" + package.id + "/"
+        return paths.contains(prefix + "collect.py") && paths.contains(prefix + "cli_account.py")
+    }
     var snapshotUsesGoogle: Bool {
         ["gmail", "googlecalendar", "googledrive", "googletasks", "googlecontacts", "googleclassroom",
          "googlemeet", "googlechat", "googledocs", "googlesheets", "googleslides"].contains(package.id)
@@ -159,6 +172,7 @@ struct HubSnapshot: Codable, Sendable {
                 payload.merge(credentials) { _, new in new }
             }
         }
+        if item.snapshotUsesRepositories { try HubRepositories.verify(&payload) }
         payload["id"] = item.package.id
         payload["output"] = output.path
         let request = try JSONEncoder().encode(payload)
@@ -204,7 +218,9 @@ struct HubSnapshot: Codable, Sendable {
         }
         if let reply { try rotation.drain(reply, atEnd: true, save: save) }
         guard process.terminationStatus == 0 else {
+            if item.snapshotUsesRepositories { throw LocalFailure("无法读取本地提交，请检查所选仓库和提交邮箱。") }
             if item.snapshotUsesFile { throw LocalFailure("无法读取导出，请检查文件格式和账号设置。") }
+            if item.snapshotUsesCLIAccount { throw LocalFailure("请检查本机命令行工具、登录邮箱和读取权限。") }
             if item.snapshotUsesGoogle { throw LocalFailure("请检查 gws 安装、登录账号和读取权限。") }
             throw LocalFailure("请检查凭证、读取权限和网络连接。")
         }

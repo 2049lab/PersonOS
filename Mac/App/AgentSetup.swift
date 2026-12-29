@@ -117,7 +117,10 @@ struct AgentSetupView: View {
       }.padding(.top, 9)
       Text(caption).font(.posReading).foregroundStyle(Color.hint).frame(height: 32)
       Spacer(minLength: 6)
-      choices.posPaper().frame(width: 570)
+      ScrollView(.vertical) { choices }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: min(354, CGFloat(agents.count) * 59 + 8))
+        .posPaper().frame(width: 570)
       if !sync.issue.isEmpty {
         Text(sync.issue).font(.posMeta).foregroundStyle(POS.posTextDanger)
           .lineLimit(2).help(sync.issue).padding(.top, 8)

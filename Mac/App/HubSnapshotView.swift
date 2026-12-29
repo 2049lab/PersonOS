@@ -40,17 +40,31 @@ extension HubEntry {
     ]
 
     var snapshotSummary: String {
-        Self.descriptions[package.id] ?? (snapshotUsesFile ? "同步所选导出文件" : "定时同步已授权的账号")
+        if snapshotUsesRepositories { return "统计本人在本地仓库中的 Git 提交" }
+        if snapshotUsesCLIAccount {
+            if package.sources.contains("calendar") { return "通过本机登录账号同步个人日程" }
+            if package.sources.contains("gitlab") { return "同步我发起、负责或需要评审的合并请求" }
+            return "通过本机登录账号定时同步"
+        }
+        return Self.descriptions[package.id] ?? (snapshotUsesFile ? "同步所选导出文件" : "定时同步已授权的账号")
     }
 
     var snapshotMethod: String {
+        if snapshotUsesRepositories { return "每 15 分钟检查所选仓库的本地分支和 HEAD。每次从每个仓库读取近 30 天最多 100 条本人提交摘要，不保存代码或差异。" }
         if snapshotUsesFile { return "每分钟检查一次所选文件，内容变动后导入。需要先从原应用导出记录。" }
         if snapshotUsesGraph { return "使用 Microsoft 登录，勾选同步范围。每 15 分钟检查一次，仅保存所选摘要。" }
+        if snapshotUsesCLIAccount { return "每 15 分钟使用本机命令行工具读取一次。插件将获得你填写的邮箱，用来核对当前登录账号。" }
         if snapshotUsesGoogle { return "每 15 分钟通过本机 Google Workspace CLI 同步。连接时校验登录账号。" }
         return "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。"
     }
 
     func snapshotIcon(size: CGFloat) -> some View {
+        if snapshotUsesRepositories {
+            return AppIcon(logo: nil, symbol: "point.3.connected.trianglepath.dotted", tint: .orange, size: size, scale: 0.74)
+        }
+        if snapshotUsesCLIAccount && package.sources.contains("calendar") {
+            return AppIcon(logo: nil, symbol: "calendar", tint: .orange, size: size, scale: 0.74)
+        }
         let symbols = ["googlechat": "message.fill", "readwise": "highlighter", "readwisereader": "book.fill",
                        "pinboard": "pin.fill", "linkhut": "bookmark.fill", "raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
                        "harvest": "timer", "telegram": "paperplane.fill", "spotify": "waveform.circle.fill", "chrome": "bookmark",
@@ -99,6 +113,7 @@ private struct SnapshotSetup: View {
     @ObservedObject var hub: HubStore
     @Environment(\.dismiss) private var dismiss
     @State private var input: URL?
+    @State private var repositories = [URL]()
     @State private var account = ""
     @State private var channel = ""
     @State private var order = "dmy"
@@ -180,6 +195,11 @@ private struct SnapshotSetup: View {
     }
 
     private var ready: Bool {
+        if item.snapshotUsesRepositories && repositories.isEmpty { return false }
+        if item.snapshotUsesCLIAccount || item.snapshotUsesRepositories {
+            let parts = clean(account).split(separator: "@", omittingEmptySubsequences: false)
+            return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && !$0.contains(where: \.isWhitespace) }
+        }
         if item.snapshotUsesFile { return input != nil && (!needsChat || !clean(channel).isEmpty) }
         if resourceHint != nil && clean(resource).isEmpty { return false }
         if rangeHint != nil && clean(range).isEmpty { return false }
@@ -195,7 +215,19 @@ private struct SnapshotSetup: View {
 
     private func connect() {
         var options = [String: String](), credentials = [String: String]()
-        if item.snapshotUsesFile, let input {
+        if item.snapshotUsesRepositories {
+            do {
+                let paths = repositories.map(\.path)
+                credentials["repositoryGrant"] = try HubRepositories.fingerprint(paths)
+                credentials["repositories"] = String(decoding: try JSONEncoder().encode(paths), as: UTF8.self)
+                credentials["account"] = clean(account)
+            } catch {
+                issue = (error as? LocalFailure)?.message ?? "无法读取仓库。"
+                return
+            }
+        } else if item.snapshotUsesCLIAccount {
+            credentials["account"] = clean(account)
+        } else if item.snapshotUsesFile, let input {
             options = ["input": input.path, "account": Library.hash(clean(account).isEmpty ? "default" : clean(account))]
             if needsChat { options["chat"] = clean(channel) }
             if slug == "whatsapp" {
@@ -228,7 +260,13 @@ private struct SnapshotSetup: View {
             }
             Text(item.snapshotSummary + "。" + item.snapshotMethod)
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-            if item.snapshotUsesFile {
+            if item.snapshotUsesRepositories {
+                RepositoryPicker(folders: $repositories, issue: $issue, email: $account)
+            } else if item.snapshotUsesCLIAccount {
+                TextField("本机命令行工具已登录的主邮箱", text: $account)
+                Text("邮箱保存在本机钥匙串。无需填写密码或访问令牌。")
+                    .foregroundStyle(Color.hint)
+            } else if item.snapshotUsesFile {
                 HStack {
                     Button("选择导出文件…", action: chooseFile).buttonStyle(POSChoice())
                     if let input { Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle).help(input.path) }

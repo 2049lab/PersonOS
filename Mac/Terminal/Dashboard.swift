@@ -155,6 +155,8 @@ struct Dashboard {
         case "hermes": "Hermes"
         case "openclaw": "OpenClaw"
         case "opencode": "OpenCode"
+        case "gemini": "Gemini CLI"
+        case "kimi": "Kimi CLI"
         case "hi": "Hi"
         case "redoc": "REDoc"
         case "wechat": "WeChat"

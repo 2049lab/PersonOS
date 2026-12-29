@@ -75,7 +75,8 @@ struct DashboardSnapshot: Equatable {
         let fm = FileManager.default
         let paths = ["codex": [".codex/sessions", ".codex/archived_sessions"], "claude": [".claude/projects"],
                      "dsh": [".dsh/sessions"], "hermes": [".hermes/state.db"], "openclaw": [".openclaw/agents"],
-                     "opencode": [".local/share/opencode/opencode.db"]]
+                     "opencode": [".local/share/opencode/opencode.db"], "gemini": [".gemini/tmp"],
+                     "kimi": [".kimi/sessions", ".kimi-code/sessions"]]
         result.sources = NodeSettings.agentsInOrder.map { id in
             let found = (paths[id] ?? []).contains { fm.fileExists(atPath: agentHome.appendingPathComponent($0).path) }
             return Source(id: id, enabled: false, discovered: found)

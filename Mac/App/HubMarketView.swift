@@ -11,6 +11,7 @@ enum HubDestination {
         case "browser": self = .settings(.browser)
         case "local-folder": self = .settings(.folder)
         case "apple-health": self = .settings(.health)
+        case "app-activity": self = .settings(.appActivity)
         case "weflow": self = .settings(.wechat)
         case "hi": self = .settings(.hi)
         case "redoc": self = .settings(.redoc)
@@ -55,8 +56,9 @@ enum HubLabels {
         "task-feed": "clock.arrow.circlepath"
     ]
     static let sources = [
-        "scheduled_tasks": "Agent 或脚本的任务结果",
+        "scheduled_tasks": "Agent 或脚本的任务结果", "app-activity": "本机前台应用",
         "codex": "Codex", "claude": "Claude Code", "dsh": "DeepSeek Harness", "hermes": "Hermes",
+        "gemini": "Gemini CLI", "kimi": "Kimi CLI",
         "openclaw": "OpenClaw", "chatgpt": "ChatGPT", "chrome": "Chrome", "dia": "Dia",
         "mail": "邮件", "sms": "短信", "notes": "备忘录", "bookmarks": "书签", "calendar": "日历",
         "contacts": "通讯录", "transcript": "逐字稿", "health": "健康记录", "table": "表格",
@@ -110,7 +112,7 @@ extension HubEntry {
     func matchesMarket(_ query: String) -> Bool {
         if query.isEmpty { return true }
         if let native, native.matches(query) { return true }
-        let mode = needsExport ? "文件导入 手动导出" : snapshotProfile ? "账号直连 自动同步" : ""
+        let mode = snapshotUsesRepositories ? "本地仓库 Git 提交 自动同步" : needsExport ? "文件导入 手动导出" : snapshotProfile ? "账号直连 自动同步" : ""
         let labels = [mode, marketName, displayName, package.name, package.id, source.name, dataSources, summary]
         let index = (labels + package.sources + (package.runtime?.extensions ?? [])).joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
@@ -172,11 +174,11 @@ enum HubCategory: String, CaseIterable {
             .reading: ["readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
                        "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
-            .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh"],
+            .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
             .work: ["zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
-                    "airtable", "figma", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
+                    "airtable", "figma", "git-activity", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
             .life: ["eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
-            .automation: ["file-import", "folder", "scheduled_tasks"]
+            .automation: ["file-import", "folder", "scheduled_tasks", "app-activity"]
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { group, ids in ids.map { ($0, group) } })
     }()
@@ -194,7 +196,7 @@ enum HubCategory: String, CaseIterable {
         case .hi, .wechat: .messages
         case .redoc, .browser: .reading
         case .health: .life
-        case .folder: .automation
+        case .folder, .appActivity: .automation
         }
     }
 
@@ -524,7 +526,8 @@ extension HubEntry {
         case "transcript-exports": return "导入带时间的字幕和逐字稿"
         case "local-folder": return "跟踪文件夹中的变动"
         case "apple-health": return "同步 iPhone 健康记录"
-        case "browser": return "保存网页、选区和书签"
+        case "app-activity": return "按天统计前台应用时长"
+        case "browser": return "剪藏网页，按站点记录新增访问"
         case "weflow": return "同步选定的微信对话"
         case "file-import": return "一次导入文件、照片和录音"
         case "hi": return "同步选定的聊天记录"
@@ -538,6 +541,7 @@ extension HubEntry {
         switch package.id {
         case "task-feed": return "每分钟检查所选文件夹。任何程序都能写入 .posfeed 文件，无需 Agent 或 SDK。"
         case "agent-sessions": return "默认每 5 分钟同步一次。Codex 和 Claude Code 也能在每轮对话结束时通知 PersonOS。"
+        case "app-activity": return "手动开启后，在 PersonOS 运行且已解锁时统计，跳过锁屏、睡眠和空闲时间。"
         default:
             if folderProfile { return "每分钟读取所选文件夹中的导出文件，跳过子目录和隐藏文件。" }
             return HubLabels.text(package.collection, HubLabels.collection)
@@ -568,6 +572,7 @@ struct HubBadge: View {
         case "transcript-exports": ("waveform", 0x218492)
         case "local-folder": ("folder", 0x3581A8)
         case "apple-health": ("heart", 0xC65170)
+        case "app-activity": ("chart.bar.fill", 0xBE641E)
         case "file-import": ("square.and.arrow.down", 0x556783)
         case "weflow": ("bubble.left.and.bubble.right", 0x27845E)
         default: ("puzzlepiece.extension", 0x586286)

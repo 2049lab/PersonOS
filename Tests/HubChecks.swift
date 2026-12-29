@@ -23,8 +23,8 @@ enum HubChecks {
             .organize: ["googlecalendar", "googleclassroom", "todoist"],
             .reading: ["browser", "googledocs", "microsoft-365", "notion", "raindrop"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "telegram", "slack", "chatgpt", "strava"],
-            .work: ["github", "clockify", "linear", "jira"],
-            .life: ["apple-health", "splitwise"], .automation: ["task-feed", "local-folder"]
+            .work: ["github", "git-activity", "clockify", "linear", "jira"],
+            .life: ["apple-health", "splitwise"], .automation: ["task-feed", "local-folder", "app-activity"]
         ]
         for (category, expected) in examples {
             let group = HubBrowser(category: category).listing(hub.entries, query: "")
@@ -34,6 +34,14 @@ enum HubChecks {
             let search = HubBrowser().listing(hub.entries, query: category.rawValue)
             try LocalSmoke.check(search.groups[category] == group.groups[category],
                                  "Searching a group must include entries beyond its preview")
+        }
+        let localGit = hub.entries.filter { $0.snapshotUsesRepositories }
+        try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
+                             localGit.allSatisfy { !$0.needsExport && !$0.snapshotUsesFile && $0.matchesMarket("本地仓库") },
+                             "Repository picker misclassified as an export")
+        for term in ["浏览器历史", "微信读书"] {
+            try LocalSmoke.check(hub.entries.contains { $0.native == .browser && $0.matchesMarket(term) },
+                                 "Website visits missing from market search")
         }
         let automatic = HubBrowser().listing(hub.entries, query: "账号直连").groups.values.flatMap { $0 }
         try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile },

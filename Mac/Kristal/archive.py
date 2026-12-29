@@ -28,7 +28,8 @@ PAGE = 32
 BATCH_PAGES = 4
 BATCH_CHARS = 512 * 1024
 ORIGINS = {"ChatGPT": "x.personos.chatgpt", "Codex": "codex", "Claude Code": "claude_code", "Hermes": "x.personos.hermes",
-           "OpenCode": "x.personos.opencode", "OpenClaw": "x.personos.openclaw", "DeepSeek Harness": "x.personos.dsh"}
+           "OpenCode": "x.personos.opencode", "OpenClaw": "x.personos.openclaw", "DeepSeek Harness": "x.personos.dsh",
+           "Gemini CLI": "x.personos.gemini", "Kimi CLI": "x.personos.kimi"}
 Record = dict[str, Any]
 
 

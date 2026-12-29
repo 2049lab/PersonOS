@@ -34,7 +34,7 @@ import Foundation
       personos devices [read|files|connections <id> on|off]
       personos host <host> | name <display-name>
 
-    Agents   codex · claude · dsh · hermes · openclaw · opencode
+    Agents   \(NodeSettings.agentsInOrder.joined(separator: " · "))
 
       personos pair            Use ~/.config/personos/node.json
       personos accept          Read a private request from stdin

@@ -67,6 +67,8 @@ struct SessionText {
             guard rows.count <= 1 else { throw LocalFailure("单个日志混有不同会话，已跳过。") }
             return rows.first.flatMap { normalized($0, from: source) }
         }
+        // Newer log layouts have no fallback. Only the negotiated legacy providers can parse envelopes.
+        guard source != .gemini && source != .kimi else { throw LocalFailure("会话格式无法识别") }
         // Event-only Codex logs and early DeepSeek Harness files predate the native providers.
         var session = SessionText(source: source, preview: preview)
         do {

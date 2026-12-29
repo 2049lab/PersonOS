@@ -85,7 +85,7 @@
 
 三类额度分别计算。大批历史会分轮处理，没有整个资料库的累计流量上限。`personos status --json` 中的 `sync.sentBytes` 只计本轮尝试发送的会话 JSON，不含回执、握手、文件或连接器。面板中的候选文件数也不等于会话数。
 
-**会话。** 支持 Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode，对应 `codex`、`claude`、`dsh`、`hermes`、`openclaw`、`opencode`。Hermes 和 OpenCode 分别读取默认路径 `~/.hermes/state.db` 和 `~/.local/share/opencode/opencode.db`。全部历史包括已归档的 Codex 会话。仅新会话会记住当时已有的会话，以后续写旧会话也跳过，已入队的内容仍保留。暂停来源同时暂停该来源的重试。
+**会话。** 支持 Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI、Kimi CLI，对应 `codex`、`claude`、`dsh`、`hermes`、`openclaw`、`opencode`、`gemini`、`kimi`。Gemini CLI 读取 `~/.gemini/tmp` 各项目的会话文件。Kimi CLI 仅从 `~/.kimi/sessions` 与 `~/.kimi-code/sessions` 读取主会话日志。Hermes 和 OpenCode 分别读取默认路径 `~/.hermes/state.db` 和 `~/.local/share/opencode/opencode.db`。全部历史包括已归档的 Codex 会话。仅新会话会记住当时已有的会话，以后续写旧会话也跳过，已入队的内容仍保留。暂停来源同时暂停该来源的重试。
 
 ```sh
 personos history hermes new
