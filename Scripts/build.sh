@@ -19,10 +19,11 @@ Scripts/prepare-pico.sh "$app/Contents"
 Scripts/prepare-chat.sh "$app/Contents"
 Scripts/prepare-kristal.sh "$app/Contents"
 python3 Scripts/prepare-agentsview.py "$app/Contents"
-mkdir -p "$app/Contents/Resources/Connectors"
-for entry in .agents plugins install-codex.sh README.md; do
-  ditto "Connectors/$entry" "$app/Contents/Resources/Connectors/$entry"
-done
+if [[ "$app" == "$PWD/.build/PersonOS.app" ]]; then
+  # Incremental builds may still contain the separate v1 marketplaces.
+  rm -rf "$app/Contents/Resources/AgentPlugins" "$app/Contents/Resources/Connectors"
+fi
+/bin/bash Scripts/prepare-agent-plugins.sh "$app/Contents/Resources"
 browser="$app/Contents/Resources/Browser"
 mkdir -p "$browser"
 cp Browser/*.js Browser/*.mjs Browser/*.css Browser/*.html Browser/manifest.json "$browser/"
@@ -30,7 +31,7 @@ ditto Browser/icons "$browser/icons"
 cp Mac/Info.plist "$app/Contents/Info.plist"
 cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"
-for asset in AgentIcons AgentPlugins HardwareIcons; do
+for asset in AgentIcons HardwareIcons; do
   ditto "Mac/Resources/$asset" "$app/Contents/Resources/$asset"
 done
 args=(-swift-version 5 -j 6 -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")

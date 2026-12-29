@@ -60,6 +60,10 @@ class Wires(unittest.TestCase):
             "HOME": directory.name,
             "PERSONOS_A2A_TOKEN": TOKEN,
             "CODEX_HOME": str(self.home / ".codex"),
+            "CLAUDE_CONFIG_DIR": str(self.home / ".claude"),
+            "CFFIXED_USER_HOME": directory.name,
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "DISABLE_TELEMETRY": "1",
             "PATH": os.environ["PATH"],
             "LANG": "en_US.UTF-8",
         }
@@ -194,6 +198,7 @@ class Wires(unittest.TestCase):
         process.stdin.write(line(rpc("tools/list", 2)))
         tools = json.loads(get_line(process.stdout))["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["context_read"])
+        self.assertTrue(tools[0]["annotations"]["readOnlyHint"])
         self.assertFalse(select.select([self.listener], [], [], 0)[0])
         return process
 
@@ -206,6 +211,8 @@ class Wires(unittest.TestCase):
         process.stdin.write(line(rpc("server/discover", 1, _meta=meta)))
         reply = json.loads(get_line(process.stdout))["result"]
         self.assertIn("2026-07-28", reply["supportedVersions"])
+        self.assertEqual(reply["ttlMs"], 60000)
+        self.assertEqual(reply["cacheScope"], "private")
         self.assertEqual(reply["resultType"], "complete")
         for request_id, client in ((2, "Client A"), (3, "Client B")):
             meta["io.modelcontextprotocol/clientInfo"] = {"name": client, "version": "1"}
@@ -225,7 +232,7 @@ class Wires(unittest.TestCase):
         self.assertEqual(json.loads(get_line(process.stdout))["error"]["code"], -32602)
         self.assertFalse(select.select([self.listener], [], [], 0)[0])
 
-    def signed(self, process, client, identifier, key):
+    def signed(self, process, client, identifier, key, plugin=None):
         peer, _ = self.listener.accept()
         self.addCleanup(peer.close)
         peer.settimeout(3)
@@ -247,6 +254,9 @@ class Wires(unittest.TestCase):
             "note",
             "1",
         ]
+        if plugin:
+            self.assertEqual(request.pop("plugin"), plugin)
+            fields.append(plugin)
         mac = hmac.digest(key, "\n".join(fields).encode(), "sha256")
         self.assertEqual(
             request.pop("authentication"), {"id": identifier, "signature": base64.b64encode(mac).decode()}
@@ -344,14 +354,15 @@ class Wires(unittest.TestCase):
             timeout=20,
         )
         servers = json.loads(codex("mcp", "list", "--json"))
-        server = next(entry for entry in servers if entry["name"] == "personos_local")
+        self.assertEqual([entry["name"] for entry in servers], ["personos_local"])
+        server = servers[0]
         transport = server["transport"]
         self.assertEqual(server["tool_timeout_sec"], 120)
         self.assertIn(str(self.home.resolve()), transport["cwd"])
         process = self.mcp([transport["command"], *transport["args"]], transport["cwd"])
         process.stdin.write(line(rpc("tools/call", "fixture", name="context_read", arguments=ARGUMENTS)))
         peer, request = self.accept()
-        self.assertEqual(request, dict(client="Codex", **ARGUMENTS))
+        self.assertEqual(request, dict(client="Codex", plugin="codex", **ARGUMENTS))
         peer.sendall(line(OK))
         self.assertEqual(json.loads(get_line(process.stdout))["result"]["structuredContent"], OK)
 
@@ -360,8 +371,148 @@ class Wires(unittest.TestCase):
         self.assertIn("PERSONOS_CODEX_TOKEN", transport["env_vars"])
         process = self.mcp([transport["command"], *transport["args"]], transport["cwd"])
         process.stdin.write(line(rpc("tools/call", "signed", name="context_read", arguments=ARGUMENTS)))
-        self.signed(process, "Codex", identifier, key)
+        self.signed(process, "Codex", identifier, key, "codex")
         self.assertEqual(json.loads(get_line(process.stdout))["result"]["structuredContent"], OK)
+
+    @unittest.skipUnless(shutil.which("codex") and
+                         Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex").is_file(),
+                         "Codex desktop runtime unavailable")
+    def test_codex_desktop_discovers_only_read(self):
+        # A successful plugin install and even a visible skill need not mean MCP negotiated successfully.
+        (self.home / ".codex").mkdir()
+        shutil.copytree(ROOT, self.home / "AgentPlugins")
+        self.plugin("codex")
+        runtime = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+        process = self.start([runtime, "app-server", "--listen", "stdio://"], self.home)
+
+        def response(request_id):
+            for _ in range(50):
+                message = json.loads(get_line(process.stdout))
+                if message.get("id") == request_id:
+                    self.assertNotIn("error", message)
+                    return message["result"]
+            self.fail("Codex app-server did not reply")
+
+        process.stdin.write(line(rpc("initialize", 1, clientInfo={"name": "personos_qa", "version": "1"},
+                                     capabilities={"experimentalApi": True})))
+        response(1)
+        process.stdin.write(line({"method": "initialized", "params": {}}))
+        process.stdin.write(line(rpc("mcpServerStatus/list", 2)))
+        [server] = [r for r in response(2)["data"] if r["name"] == "personos_local"]
+        self.assertIsNone(server.get("toolsError"))
+        self.assertEqual(set(server["tools"]), {"context_read"})
+        self.assertFalse(select.select([self.listener], [], [], 0)[0])
+
+    def test_write_is_unknown_for_both_plugins_and_generic_mcp(self):
+        for host in (None, "codex", "claude"):
+            process = self.mcp(COMMAND + ["mcp", "--plugin", host] if host else None)
+            write = {"text": "不可写入", "request_id": "write_001"}
+            for name, args in (("context_save", write), ("context_read", dict(ARGUMENTS, **write))):
+                process.stdin.write(line(rpc("tools/call", 4, name=name, arguments=args)))
+                self.assertEqual(json.loads(get_line(process.stdout))["error"]["code"], -32602)
+                self.assertFalse(select.select([self.listener], [], [], 0)[0])
+
+    def plugin(self, host, action="install", expected="current"):
+        command = [PYTHON, "-IB", str(self.home / "AgentPlugins/plugin.py"), host, action]
+        result = subprocess.run(command, cwd=self.home, env=self.env, timeout=30, capture_output=True)
+        self.assertEqual(result.stdout.decode().strip(), expected, result.stderr)
+        self.assertEqual(result.returncode == 0, action == "status" or expected in ("current", "missing"))
+
+    def upgrade(self, host):
+        def cli(*args):
+            return subprocess.check_output([host, "plugin", *args], env=self.env, cwd=self.home, timeout=30)
+        (self.home / ("." + host)).mkdir()
+        source = self.home / "AgentPlugins"
+        shutil.copytree(ROOT / "tests/fixtures/v1", source)
+        cli("marketplace", "add", str(source))
+        identifier = "personos-sync@personos-local"
+        cli("add" if host == "codex" else "install", identifier)
+        shutil.copytree(ROOT, source, dirs_exist_ok=True)
+        self.plugin(host, "status", "legacy")
+        self.plugin(host)
+        self.plugin(host)
+        data = json.loads(cli("list", "--json"))
+        installed = data["installed"] if host == "codex" else data
+        self.assertEqual([row["version"] for row in installed if row["enabled"]], ["2.1.1"])
+        cache = self.home / ("." + host) / "plugins/cache/personos-local/personos-sync/2.1.1"
+        hooks = json.loads((cache / "hooks/hooks.json").read_text())["hooks"]
+        self.assertEqual(list(hooks), ["Stop"])
+        self.assertEqual(hooks["Stop"][0]["hooks"], [
+            {"type": "command", "command": "/usr/bin/notifyutil -p com.personos.local.agent-turn", "timeout": 3}])
+        self.assertTrue((cache / "skills/context/SKILL.md").is_file())
+        if host == "claude":
+            self.assertEqual(list(installed[0]["mcpServers"]), ["personos_local"])
+            mcp = installed[0]["mcpServers"]["personos_local"]
+            args = [a.replace("$" + "{CLAUDE_PLUGIN_ROOT}", str(cache)) for a in mcp["args"]]
+            process = self.mcp([mcp["command"], *args], self.home)
+            process.stdin.write(line(rpc("tools/call", 4, name="context_read", arguments=ARGUMENTS)))
+            peer, query = self.accept()
+            self.assertEqual(query, dict(client="Claude Code", plugin="claude", **ARGUMENTS))
+            peer.sendall(line(OK))
+            self.assertEqual(json.loads(get_line(process.stdout))["result"]["structuredContent"], OK)
+        self.plugin(host, "remove", "missing")
+        self.assertIn(b"personos-local", cli("marketplace", "list", "--json"))
+
+    @unittest.skipUnless(shutil.which("codex"), "Codex CLI unavailable")
+    def test_codex_upgrade(self):
+        self.upgrade("codex")
+
+    @unittest.skipUnless(shutil.which("claude"), "Claude Code unavailable")
+    def test_claude_upgrade(self):
+        self.upgrade("claude")
+
+    @unittest.skipUnless(shutil.which("claude"), "Claude Code unavailable")
+    def test_claude_declared_remote_is_not_probed_or_overwritten(self):
+        shutil.copytree(ROOT, self.home / "AgentPlugins")
+        config = self.home / ".claude.json"
+        remote = {"type": "http", "url": "https://www.personosai.com/api/mcp"}
+        config.write_text(json.dumps({"mcpServers": {"alternate": remote}}))
+        self.plugin("claude", "install", "conflict")
+        self.assertEqual(json.loads(config.read_text())["mcpServers"], {"alternate": remote})
+        self.assertFalse((self.home / ".claude/plugins/cache/personos-local").exists())
+
+    @unittest.skipUnless(shutil.which("ditto"), "Mac bundle packaging unavailable")
+    def test_bundle_contains_one_market_and_compatible_generic_cli(self):
+        bundle = self.home / "Test App/Contents/Resources"
+        subprocess.run(["/bin/bash", str(ROOT.parent / "Scripts/prepare-agent-plugins.sh"), str(bundle)],
+                       cwd=self.home, env=self.env, check=True, timeout=15)
+        for host, folder in (("codex", ".agents/plugins"), ("claude", ".claude-plugin")):
+            [manifest] = bundle.glob("*/" + folder + "/marketplace.json")
+            self.assertEqual(manifest.parent.parent.name, ".agents" if host == "codex" else "AgentPlugins")
+            market = json.loads(manifest.read_text())
+            self.assertEqual(market["name"], "personos-local")
+            [record] = market["plugins"]
+            self.assertEqual(record["name"], "personos-sync")
+            source = record["source"]["path"] if host == "codex" else record["source"]
+            plugin = bundle / "AgentPlugins" / source
+            self.assertTrue((plugin / "personos.py").exists())
+            meta = json.loads((plugin / ("." + host + "-plugin/plugin.json")).read_text())
+            self.assertEqual(meta["version"], "2.1.1")
+        entry = bundle / "Connectors/plugins/personos-local/personos.py"
+        self.mcp([PYTHON, "-IB", str(entry), "mcp"], self.home)
+        self.assertFalse((bundle / "AgentPlugins/tests").exists())
+
+    @unittest.skipUnless(shutil.which("codex"), "Codex CLI unavailable")
+    def test_codex_no_duplicate_entries_or_silent_migration(self):
+        shutil.copytree(ROOT, self.home / "AgentPlugins")
+        config = self.home / ".codex/config.toml"
+        config.parent.mkdir()
+        for table in ["personos-context@personos-context-dev", "personos-local@personos-mac", "personos-plugin@personal"]:
+            original = f"[plugins.'{table}']\nenabled = true\n"
+            config.write_text(original)
+            self.plugin("codex", "install", "conflict")
+            self.assertEqual(config.read_text(), original)
+        original = '[mcp_servers.personos_local]\ncommand = "python3"\nargs = ["personos.py", "mcp"]\n'
+        config.write_text(original)
+        self.plugin("codex", "install", "conflict")
+        self.assertEqual(config.read_text(), original)
+        config.write_text("[plugins.'personos-context@personos-context-dev']\nenabled = false\n")
+        self.plugin("codex")
+        self.assertIn("enabled = false", config.read_text())
+        cache = config.parent / "plugins/cache/personos-local/personos-sync/2.1.1/access.py"
+        cache.write_text("# user modified")
+        self.plugin("codex", "remove", "foreign")
+        self.assertTrue(cache.exists())
 
     def start_agent(self):
         self.agent = self.start(COMMAND + ["a2a", "--port", "0"])

@@ -52,7 +52,10 @@ TOOL = {
                 "type": "string",
                 "maxLength": 256,
                 "default": "",
-                "description": "Search terms. Leave empty only for recent entries.",
+                "description": (
+                    "Originals: use one keyword, 2–6 space-separated keywords (all must match), "
+                    "or a single #tag/path. Use key nouns, not a whole question. Leave empty only for recent entries."
+                ),
             },
             "scope": {
                 "type": "string",
@@ -60,7 +63,8 @@ TOOL = {
                 "default": "all",
                 "description": (
                     "all searches originals (note, web, file, audio, session). "
-                    "Use memory separately for curated memories and automatically grouped threads."
+                    "Use session for synced AI chats and note for the owner’s journal entries. "
+                    "Use library for connector records and memory for curated memories and grouped threads."
                 ),
             },
             "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5},
@@ -70,7 +74,8 @@ TOOL = {
     },
     "annotations": {"readOnlyHint": True, "openWorldHint": False},
 }
-VERSION = "0.2.0"
+HOSTS = {"codex": "Codex", "claude": "Claude Code"}
+VERSION = "2.1.1"
 MAX_BODY = 64 * 1024
 MAX_REPLY = 4 * 1024 * 1024
 
@@ -98,7 +103,7 @@ def valid_text(value: object, limit: int, optional: bool = False) -> bool:
     return all(unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in value)
 
 
-def request_line(client: str, args: dict) -> bytes:
+def request_line(client: str, args: dict, plugin: str | None = None) -> bytes:
     if not isinstance(args, dict) or args.keys() - TOOL["inputSchema"]["properties"].keys():
         raise ValueError("Expected purpose and optional query, scope and limit")
     purpose, query = args.get("purpose"), args.get("query", "")
@@ -107,9 +112,10 @@ def request_line(client: str, args: dict) -> bytes:
         raise ValueError("Use a single line for client (1–80), purpose (1–300) and query (0–256)")
     if scope not in SCOPES or type(limit) is not int or not 1 <= limit <= 20:
         raise ValueError("Invalid scope or limit (1–20)")
-    return (
-        encode({"client": client, "purpose": purpose, "query": query, "scope": scope, "limit": limit}) + b"\n"
-    )
+    query_data = {"client": client, "purpose": purpose, "query": query, "scope": scope, "limit": limit}
+    if plugin:
+        query_data["plugin"] = plugin
+    return encode(query_data) + b"\n"
 
 
 def approved_content(raw: bytes, limit: int) -> dict:
@@ -146,7 +152,7 @@ def open_mac() -> None:
     if not app.is_dir():
         raise FileNotFoundError
     subprocess.run(
-        ["/usr/bin/open", str(app)],
+        ["/usr/bin/open", "-g", str(app), "--args", "--personos-background"],
         check=True,
         timeout=3,
         stdin=subprocess.DEVNULL,
@@ -212,6 +218,8 @@ def authenticate(peer: socket.socket, line: bytes, credential: tuple[str, bytes]
     query = json.loads(line)
     fields = ["PERSONOS-AUTH-1", nonce[:-1], str(os.getpid()), identifier]
     fields += [str(query[k]) for k in ("client", "purpose", "query", "scope", "limit")]
+    if "plugin" in query:
+        fields.append(query["plugin"])
     signature = hmac.digest(key, "\n".join(fields).encode(), "sha256")
     query["authentication"] = {"id": identifier, "signature": base64.b64encode(signature).decode()}
     return encode(query) + b"\n"
@@ -247,5 +255,5 @@ def read_context(
                         break
                     return approved_content(response, json.loads(line)["limit"])
     except (OSError, ValueError, TypeError, OverflowError, RecursionError, subprocess.SubprocessError):
-        return empty("unavailable")
+        pass
     return empty("unavailable")

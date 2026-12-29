@@ -1,0 +1,8 @@
+{
+  "name": "personos-sync",
+  "version": "2.1.1",
+  "description": "Notify PersonOS on this Mac after each turn and request approved excerpts. The hook sends no content. Read-only tools.",
+  "author": {
+    "name": "PersonOS"
+  }
+}

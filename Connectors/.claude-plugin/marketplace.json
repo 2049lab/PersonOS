@@ -1,0 +1,14 @@
+{
+  "name": "personos-local",
+  "owner": {
+    "name": "PersonOS"
+  },
+  "plugins": [
+    {
+      "name": "personos-sync",
+      "source": "./plugins/personos-local",
+      "version": "2.1.1"
+    }
+  ],
+  "description": "Local PersonOS integration for Mac."
+}

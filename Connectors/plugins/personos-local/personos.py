@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 sys.path.insert(0, str(HERE.parent))
 from access import (  # noqa: E402 - import relative to the isolated launcher
+    HOSTS,
     MAX_BODY,
     SCOPES,
     TOOL,
@@ -36,9 +37,10 @@ LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
 class MCP:
-    def __init__(self, client: str | None, credential: tuple[str, bytes] | None = None):
+    def __init__(self, client: str | None, credential: tuple[str, bytes] | None = None, plugin=None):
         self.credential = credential
-        self.client = client
+        self.plugin = plugin
+        self.client = HOSTS[plugin] if plugin else client
         self.protocol = None
         self.legacy_client = "MCP"
         self.ready = False
@@ -77,7 +79,8 @@ class MCP:
             self.send(error(request_id, -32602, "Unknown tool"))
             return
         try:
-            line = request_line(self.client or client, params.get("arguments"))
+            args = params.get("arguments")
+            line = request_line(self.client or client, args, self.plugin)
         except ValueError as exc:
             self.send(error(request_id, -32602, str(exc)))
             return
@@ -168,6 +171,8 @@ class MCP:
                 rid,
                 {
                     "supportedVersions": [MODERN, *LEGACY],
+                    "ttlMs": 60000,  # Cache the static discovery metadata only, never approvals.
+                    "cacheScope": "private",
                     "capabilities": CAPABILITIES,
                     "_meta": {META + "serverInfo": SERVER_INFO},
                 },
@@ -241,11 +246,13 @@ def main() -> int:
             "--credential-env", metavar="NAME", help="Read an AI credential from this environment variable"
         )
     mcp.add_argument("--codex-plugin", action="store_true", help=argparse.SUPPRESS)
+    mcp.add_argument("--plugin", choices=HOSTS, help=argparse.SUPPRESS)
     args = parser.parse_args()
     variable = getattr(args, "credential_env", None)
     if variable is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", variable):
         parser.error("Expected an environment variable name, never pass a secret as an argument")
-    if getattr(args, "codex_plugin", False) and variable is None and "PERSONOS_CODEX_TOKEN" in os.environ:
+    codex = getattr(args, "codex_plugin", False) or getattr(args, "plugin", None) == "codex"
+    if codex and variable is None and "PERSONOS_CODEX_TOKEN" in os.environ:
         variable = "PERSONOS_CODEX_TOKEN"
     credential = None
     if variable is not None and args.command != "config":
@@ -275,7 +282,7 @@ def main() -> int:
     if args.command == "config":
         print(config(args.format, args.client, variable))
     elif args.command == "mcp":
-        MCP(args.client, credential).serve()
+        MCP(args.client, credential, args.plugin).serve()
     else:
         from agent import serve
 
