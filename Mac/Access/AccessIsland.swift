@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Context Island presentation, backed by the same local request and selection as the window.
-@MainActor final class AccessIsland: ObservableObject {
+@MainActor final class AccessIsland: NSObject, ObservableObject {
     enum Stage { case compact, peek, expanded, receipt }
     struct Geometry {
         let screen: CGRect
@@ -51,13 +51,22 @@ import SwiftUI
     private var id: String?
     private var timer: Task<Void, Never>?
     private var trim: Task<Void, Never>?
+    private var hoverDelay: Task<Void, Never>?
+    private weak var access: LocalAccess?
+    private let pointer: () -> CGPoint
     private var pinned = false
     private var hovering = false
     private var geometry = Geometry(screen: .zero, notch: .zero)
     @Published private(set) var contentHeight: CGFloat = 356
     private var area: CGRect { geometry.frame(stage, reviewing: ticket != nil, contentHeight: contentHeight) }
 
+    init(pointer: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.pointer = pointer
+    }
+
     func dismiss() {
+        hoverDelay?.cancel()
+        access = nil
         timer?.cancel()
         trim?.cancel()
         window?.orderOut(nil)
@@ -84,6 +93,7 @@ import SwiftUI
         }
         dismiss()
         id = key.id
+        self.access = access
         geometry = target
         ticket = preview
         let panel = NSPanel(contentRect: area, styleMask: [.nonactivatingPanel, .borderless],
@@ -105,46 +115,66 @@ import SwiftUI
         panel.contentView = host
         window = panel
         panel.orderFrontRegardless()
-        // A banner landing under a stationary cursor must not expose an excerpt.
-        hovering = geometry.frame(.peek, reviewing: false).contains(NSEvent.mouseLocation)
-        timer = Task { [weak self, weak access] in
+        timer = Task { [weak self] in
             await Task.yield()
             guard !Task.isCancelled, self?.id == key.id else { return }
-            self?.resize(.peek, preview: self?.ticket)
-            let start = ContinuousClock.now
-            var entered: ContinuousClock.Instant?
-            while !Task.isCancelled, let self, let access, self.id == key.id {
-                guard key.expires > Date(), access.attention?.id == key.id else { self.dismiss(); break }
-                let inside = self.area.contains(NSEvent.mouseLocation)
-                if inside != self.hovering {
-                    self.hovering = inside
-                    entered = ContinuousClock.now
-                }
-                if let since = entered, !self.pinned {
-                    let elapsed = since.duration(to: .now)
-                    if inside && elapsed >= .milliseconds(300) && self.stage != .expanded {
-                        self.resize(.expanded, preview: self.ticket)
-                        entered = nil
-                    } else if !inside && elapsed >= .milliseconds(100) && self.stage == .expanded {
-                        self.resize(.compact, preview: self.ticket)
-                        entered = nil
-                    }
-                }
-                if self.stage == .peek && start.duration(to: .now) >= .seconds(3) {
-                    self.resize(.compact, preview: self.ticket)
-                }
-                try? await Task.sleep(for: .milliseconds(55))
-            }
+            if self?.stage == .compact { self?.resize(.peek, preview: self?.ticket) }
+            // Establish a baseline before arming the area. Landing under a stationary
+            // pointer must never count as an intentional hover, even in an inactive app.
+            self?.trackPointer()
+            do {
+                try await Task.sleep(for: .seconds(min(3, max(0, key.expires.timeIntervalSinceNow))))
+                guard !Task.isCancelled, self?.id == key.id else { return }
+                if self?.stage == .peek { self?.resize(.compact, preview: self?.ticket) }
+                try await Task.sleep(for: .seconds(max(0, key.expires.timeIntervalSinceNow)))
+            } catch { return }
+            if !Task.isCancelled, self?.id == key.id { self?.dismiss() }
+        }
+    }
+
+    private func trackPointer() {
+        guard let host = window?.contentView else { return }
+        hovering = area.contains(pointer())
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .enabledDuringMouseDrag]
+        if hovering { options.insert(.assumeInside) }
+        host.addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil))
+    }
+
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {
+        if event.window === window { updateHover() }
+    }
+
+    @objc(mouseExited:) func mouseExited(with event: NSEvent) {
+        if event.window === window { updateHover() }
+    }
+
+    private func updateHover() {
+        guard decision == nil, window != nil else { return }
+        let inside = area.contains(pointer())
+        guard inside != hovering else { return }
+        hovering = inside
+        hoverDelay?.cancel()
+        guard !pinned, inside ? stage != .expanded : stage == .expanded else { return }
+        hoverDelay = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(inside ? 300 : 100)) } catch { return }
+            guard !Task.isCancelled, let self, !pinned, decision == nil else { return }
+            guard let key = access?.attention, key.id == id, key.expires > Date() else { dismiss(); return }
+            guard area.contains(pointer()) == inside else { updateHover(); return }
+            resize(inside ? .expanded : .compact, preview: ticket)
         }
     }
 
     func toggle() {
         guard decision == nil else { return }
+        hoverDelay?.cancel()
         pinned = stage != .expanded
         resize(pinned ? .expanded : .compact, preview: ticket)
     }
 
-    func pin() { pinned = true }
+    func pin() {
+        hoverDelay?.cancel()
+        pinned = true
+    }
 
     func fit(_ height: CGFloat, for id: String) {
         guard stage == .expanded, ticket?.id == id, height.isFinite, height > 120,
@@ -156,6 +186,7 @@ import SwiftUI
     func showDecision(id: String, allowed: Bool, completion: @escaping () -> Void) {
         guard id == self.id, let window else { return }
         timer?.cancel()
+        hoverDelay?.cancel()
         window.ignoresMouseEvents = true
         decision = allowed ? .allowed : .denied
         afterReceipt = completion
@@ -192,10 +223,11 @@ import SwiftUI
             stage = mode
         }
         guard !growing else { return }
-        trim = Task { [weak panel] in
+        trim = Task { [weak self, weak panel] in
             if !reduce { try? await Task.sleep(for: .milliseconds(440)) }
             guard !Task.isCancelled else { return }
             panel?.setFrame(destination, display: false)
+            self?.updateHover()
         }
     }
 }

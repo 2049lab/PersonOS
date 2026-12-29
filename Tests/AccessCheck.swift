@@ -445,6 +445,58 @@ import SwiftUI
         print("PASS paired phone memory categories, legacy perspectives, Kristal card excerpts, paging and agent isolation")
     }
 
+    static func checkIslandHover(_ access: LocalAccess) async throws {
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else {
+            throw LocalFailure("Missing display")
+        }
+        let frame = AccessIsland.Geometry(screen).frame(.peek, reviewing: true)
+        let inside = CGPoint(x: frame.midX, y: frame.midY)
+        let outside = CGPoint(x: frame.minX - 400, y: frame.minY)
+        var point = inside, samples = 0
+        let island = AccessIsland(pointer: { samples += 1; return point })
+        island.present(access) {}
+        defer { island.dismiss() }
+        try await wait { island.stage == .peek }
+        guard let window = island.window, let view = window.contentView else { throw LocalFailure("Missing island") }
+        try verify(island.responds(to: #selector(NSResponder.mouseEntered(with:))) &&
+                   island.responds(to: #selector(NSResponder.mouseExited(with:))))
+        try verify(view.trackingAreas.contains {
+            $0.owner as? AccessIsland === island && $0.options.contains([.activeAlways, .mouseEnteredAndExited])
+        })
+        func move(_ position: CGPoint) throws {
+            point = position
+            let entered = position == inside
+            guard let event = NSEvent.enterExitEvent(with: entered ? .mouseEntered : .mouseExited,
+                    location: window.convertPoint(fromScreen: position), modifierFlags: [], timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
+            else { throw LocalFailure("Missing tracking event") }
+            if entered { island.mouseEntered(with: event) } else { island.mouseExited(with: event) }
+        }
+        try move(inside)
+        let start = samples
+        try await Task.sleep(for: .milliseconds(400))
+        try verify(island.stage == .peek && samples - start < 3)
+        try move(outside)
+        try move(inside)
+        try move(outside)
+        try await Task.sleep(for: .milliseconds(360))
+        try verify(island.stage == .peek)
+        try move(inside)
+        try await wait { island.stage == .expanded }
+        try move(outside)
+        try move(inside)
+        try await Task.sleep(for: .milliseconds(160))
+        try verify(island.stage == .expanded)
+        try move(outside)
+        try await wait { island.stage == .compact }
+        island.toggle()
+        try move(inside)
+        try move(outside)
+        try await Task.sleep(for: .milliseconds(160))
+        try verify(island.stage == .expanded && !NSApp.isActive)
+        print("PASS idle island, stationary pointer privacy, cancelled hovers, expansion, collapse and pinning")
+    }
+
     static func backgroundCheck() async throws {
         try Library.prepare()
         let db = try SQL(Library.database)
@@ -973,7 +1025,7 @@ import SwiftUI
     static func pluginCheck(_ preferences: UserDefaults) async throws {
         let local = LocalStore.shared
         var confirmations = 0
-        let access = LocalAccess(preferences: preferences, lifetime: 3, authenticate: { _, _ in confirmations += 1; return true })
+        let access = LocalAccess(preferences: preferences, lifetime: 8, authenticate: { _, _ in confirmations += 1; return true })
         access.sessionActive = { true }
         access.start()
         defer { access.stop() }
@@ -1020,6 +1072,7 @@ import SwiftUI
         try plugin.call("context_read", query)
         try await wait { access.first != nil }
         try verify(access.first?.items.map(\.id) == [entry.id])
+        try await checkIslandHover(access)
         let island = AccessIsland()
         access.decisionCompleted = { id, allowed in
             island.showDecision(id: id, allowed: allowed) {}
