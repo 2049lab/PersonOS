@@ -1,0 +1,118 @@
+import Foundation
+
+/// Synthetic projections only. Never point a test reader at the user's archive.
+@main enum SessionReadingsCheck {
+    static func main() async throws {
+        let locked = await SessionReadings.load(canPresent: { false })
+        precondition(locked.sessions.isEmpty && locked.changes.isEmpty)
+        let sid = "0123456789abcdef", first = "2025-04-01 23:59:00", last = "2025-04-02 00:01:00"
+        let firstRef = [sid, first, "U5", "周末走东边的路线"]
+        let lastRef = [sid, last, "U7", "最后改走西边的路线"]
+        let turns = [Array(firstRef.dropFirst()), Array(lastRef.dropFirst())]
+        let reading: [String: Any] = [
+            "id": sid, "key": "session-example", "agent": "Test", "title": "周末路线",
+            "item": "item-example", "version": 3,
+            "summary": "最后选了西边。", "count": 2, "first": 1743523140, "end": 1743523260,
+            "refs": [["label": "U1", "at": 1743523260, "quote": "最后改走西边的路线", "pointer": "turn-1", "role": "user"]],
+            "turns": turns
+        ]
+        func event(_ id: String, _ refs: [[String]]) -> [String: Any] {
+            ["id": id, "kind": "决定", "topic": "出行", "title": "周末路线", "summary": "路线调整。", "refs": refs]
+        }
+        func project(_ rows: [[String: Any]], _ refs: [[String]]) throws -> SessionReadings.Snapshot {
+            var perspective = event("topic-reading", [lastRef])
+            perspective["kind"] = "profile"
+            let data = try JSONSerialization.data(withJSONObject: [
+                "sessions": rows, "reviewed": [event("checked", refs)],
+                "perspectives": [perspective],
+                "automatic": [event("candidate", [lastRef]), event("older", [firstRef])]
+            ])
+            return try SessionReadings.decode(data)
+        }
+
+        let result = try project([reading], [lastRef, firstRef])
+        guard let item = result.sessions.first, let change = result.changes.first else {
+            fatalError("Missing current session or reviewed change")
+        }
+        precondition(item.originalID == "session-example" && item.end.timeIntervalSince(item.first) == 120)
+        precondition(item.date == item.end && item.refs.first?.label == "U1")
+        precondition(result.changes.count == 1 && change.reviewed && change.date == item.end)
+        precondition(change.refs.map(\.label) == ["U5", "U7"])
+        precondition(change.refs.allSatisfy { $0.originalID == item.originalID && $0.sessionID == sid })
+        let source = [SessionTurn(role: "user", text: firstRef[3], at: 1743523140),
+                      SessionTurn(role: "user", text: lastRef[3], at: 1743523260)]
+        precondition(item.refs[0].citedTurn(in: source) == 1)
+        precondition(change.refs[1].citedTurn(in: source) == 1)
+        precondition(change.refs[1].citedTurn(in: source + [source[1]]) == nil)
+        precondition(result.perspectives.count == 1 && !result.perspectives[0].reviewed)
+        precondition(item.activityTimes == [item.first, item.end])
+        precondition(item.readingDate(in: nil) == item.first)
+        precondition(item.readingDate(in: DateInterval(start: item.end, duration: 60)) == item.end)
+        precondition(item.readingDate(in: DateInterval(start: item.first.addingTimeInterval(1), end: item.end)) == nil)
+        let continuation = DateInterval(start: item.end, duration: 60)
+        let summaries = try ReadingIndex(.init(revision: result.id, layer: .summaries, interval: continuation,
+                                               term: "test"), snapshot: result)
+        precondition(summaries.rows.map(\.date) == [item.end])
+        precondition(result.sessions[summaries.rows[0].offset].id == sid)
+        let mixed = try project([reading], [firstRef])
+        let pending = try ReadingIndex(.init(revision: mixed.id, layer: .changes, interval: continuation,
+                                            term: "出行"), snapshot: mixed)
+        precondition(pending.rows.isEmpty && pending.pending.map(\.id) == ["candidate"])
+        let reviewed = try ReadingIndex(.init(revision: mixed.id, layer: .changes,
+                                             interval: DateInterval(start: item.first, end: item.end),
+                                             term: "调整"), snapshot: mixed)
+        precondition(reviewed.rows.map(\.id) == ["checked"] && reviewed.pending.isEmpty)
+        let track = PerspectiveReader.Track(id: "topic", label: "Topic", steps: result.perspectives)
+        let before = DateInterval(start: item.first, end: item.end)
+        let quiet = DateInterval(start: item.end.addingTimeInterval(86400), duration: 86400)
+        precondition(track.visible(in: before).isEmpty && track.visible(in: quiet).count == 1)
+        let future = SessionReadings.Change(id: "newer", topic: track.steps[0].topic, kind: track.steps[0].kind,
+                                           title: "Future revision", summary: "Unpublished",
+                                           date: quiet.end, reviewed: false, refs: [])
+        let revisions = Array(track.steps) + [future]
+        let directory = PerspectiveIndex(perspectives: revisions, changes: [])
+        func tracks(_ span: DateInterval?, _ query: String) -> [PerspectiveIndex.Track] {
+            directory.tracks(for: future.kind, reviewedOnly: false, in: span, query: query)
+        }
+        let now = tracks(nil, "")
+        precondition(now.count == 1 && now.first?.steps.first == future)
+        let past = tracks(quiet, "")
+        precondition(past.count == 1 && past.first?.steps == track.steps)
+        precondition(tracks(quiet, "Unpublished").isEmpty)
+        let revisionDay = DateInterval(start: Dates.cal.startOfDay(for: future.date), duration: 86400)
+        let history = now[0].path(in: revisionDay)
+        precondition(history.first == future && history.last == track.steps.first)
+        let decisions = SessionReadings.Snapshot(sessions: [], changes: [future])
+        precondition(decisions.changeSeries == nil)
+        precondition(decisions.directory.tracks(for: "project", reviewedOnly: true, in: nil, query: "").isEmpty)
+        // Scrolling an unfiltered feed moves the cursor without filtering the feed.
+        var lens = MemoryLens(anchor: Dates.shift(item.end, -1))
+        precondition(lens.interval == nil && track.visible(in: lens.axisInterval).isEmpty)
+        lens.anchor = item.end
+        precondition(track.visible(in: lens.axisInterval).count == 1)
+        lens.selectRange(from: item.first, through: item.end)
+        precondition(lens.axisInterval == lens.interval)
+
+        // A current surviving reference must never expose a summary with a second revoked one.
+        for missing in [["removed", last, "U7", lastRef[3]], [sid, first, "U7", lastRef[3]],
+                        [sid, last, "U1", lastRef[3]], [sid, last, "U7", "旧版已更改的文字"],
+                        [sid, last, "U7", ""], [sid, last, "A7", lastRef[3]], [sid]] {
+            let pruned = try project([reading], [firstRef, missing])
+            precondition(pruned.changes.map(\.id) == ["candidate", "older"])
+            precondition(pruned.changes.allSatisfy { !$0.reviewed })
+        }
+        var ambiguous = reading
+        ambiguous["turns"] = turns + [turns[1]]
+        let exact = try project([ambiguous], [lastRef])
+        precondition(exact.changes.map(\.id) == ["older"])
+        precondition(exact.perspectives.isEmpty)
+
+        var incomplete = reading
+        incomplete["refs"] = []
+        for rows in [[], [incomplete], [reading, reading]] {
+            let hidden = try project(rows, [firstRef])
+            precondition(hidden.sessions.isEmpty && hidden.changes.isEmpty && hidden.perspectives.isEmpty)
+        }
+        print("PASS  scoped readings, original identity, cross-day evidence, stale and ambiguous references")
+    }
+}

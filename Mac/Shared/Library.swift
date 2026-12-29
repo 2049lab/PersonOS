@@ -214,7 +214,7 @@ final class Archive {
         try db.run("CREATE TEMP TABLE original_tags(item TEXT, path TEXT, folded TEXT, PRIMARY KEY(item,folded))")
         try db.run("CREATE INDEX temp.tag_match ON original_tags(folded,item)")
         try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
-        try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ")")
+        try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ",id)")
         try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
         try db.run("""
             CREATE TABLE IF NOT EXISTS media_edits (
@@ -380,7 +380,7 @@ final class Archive {
         do {
             let result: ArchiveReply = try db.write {
                 if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
-                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-") || c.id.hasPrefix("app-activity-"), !annotation, try !allowed("restore:" + c.id) {
+                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-") || c.id.hasPrefix("app-activity-") || c.id.hasPrefix("apple-planner-"), !annotation, try !allowed("restore:" + c.id) {
                     throw LocalFailure("该原件已移除。")
                 }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
@@ -437,7 +437,7 @@ final class Archive {
         try refresh()
         let next: String? = try db.write {
             guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") {
+            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))

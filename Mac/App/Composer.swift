@@ -8,6 +8,8 @@ struct Composer: View {
     let quick: Bool
     let close: () -> Void
 
+    static var hasDraft: Bool { DraftStore.hasNewDraft }
+
     var body: some View {
         let prior = quick ? nil : m.editor
         RecordSurface(m: m, quick: quick, prior: prior, close: close)
@@ -24,7 +26,11 @@ private struct RecordDraft: Codable {
 
 @MainActor
 private final class DraftStore: ObservableObject {
-    private let folder = Library.support.appendingPathComponent("Drafts", isDirectory: true)
+    private static var directory: URL { Library.support.appendingPathComponent("Drafts", isDirectory: true) }
+    static var hasNewDraft: Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("new.json").path)
+    }
+    private let folder = DraftStore.directory
     private let original: String
     private let url: URL
     @Published var value: RecordDraft
@@ -199,6 +205,9 @@ struct RecordSurface: View {
                         POSIconButton(symbol: "trash", label: "舍弃草稿") { discard = true }
                     }
                     Spacer()
+                    if prior == nil {
+                        POSIconButton(symbol: "chevron.up", label: "收起  Esc", run: leave)
+                    }
                     if draft.saving { ProgressView().controlSize(.small) }
                     if prior != nil {
                         Button("保存修改", action: save).buttonStyle(POSChoice(primary: true)).disabled(!canSave)
@@ -303,6 +312,7 @@ struct RecordSurface: View {
                     close()
                 } else {
                     m.saved(event)
+                    close()
                 }
             } catch {
                 draft.saving = false

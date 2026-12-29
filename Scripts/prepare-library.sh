@@ -11,3 +11,10 @@ cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_revi
 cp Hub/connectors/weflow/worker/{wechat_reader,wechat_sync}.py "$dest/"
 /bin/bash Scripts/prepare-market.sh "$dest"
 /bin/bash Scripts/prepare-private-hub.sh "$dest"
+cp Mac/Kristal/{original_search,search_index,search_sources,local_embeddings,session_readings,timeline_connectors}.py "$dest/"
+cp Scripts/session_memory/retrieval.py "$dest/"
+python3 -ISB Mac/Kristal/session_readings.py > "$dest/session_recipe.json"
+if [[ -n "${2:-}" ]]; then
+    source Scripts/retrieval-runtime.sh
+    check_retrieval_runtime "$2" "$dest"
+fi

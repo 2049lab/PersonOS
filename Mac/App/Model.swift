@@ -150,6 +150,8 @@ struct Event: Identifiable, Sendable {
     var viewingAttachment = false
     var mediaNote = ""
     var searchExcerpt: String?
+    var searchMatch: OriginalVectors.Hit?
+    var readingCitation: SessionReadings.Reference?
     var inGallery: Bool { viewingAttachment || media || (kind == .file && (isImage || isMovie)) }
     var isVideoMoment: Bool { capture?.kind == "page" && id.hasPrefix("video-") }
     var momentLink: URL? {
@@ -265,6 +267,7 @@ extension SQL {
 actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
+    let vectors = OriginalVectors()
     private var photos: SQL?
     private var mediaTime: Date?
     private var mediaFile: AnyHashable?
@@ -395,64 +398,17 @@ actor LocalStore {
         }
         return try archive().get(id).map(Event.init)
     }
-    /// Archive supplies these text fields as non-null strings. A match can only
-    /// cross fields when the query contains the space used to join them.
-    private static func originalMatch(_ query: String, folded: Bool) -> String {
-        let fields = ["title", "source", "body", "note", "url", "tags"]
-        let columns = query.utf8.contains(32) ? [fields.joined(separator: "||' '||")] : fields
-        let matches = columns.map { column in
-            folded ? "instr(lower(\(column)),lower(:term))>0" : "instr(\(column),:term)>0"
-        }
-        return "(" + matches.joined(separator: " OR ") + ")"
-    }
-
     func search(_ query: String, limit: Int = 80, category: Category = .all, liveOnly: Bool = false,
                 forTimeline: Bool = false) throws -> [Event] {
         try Task.checkCancellation()
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let tag = ContextTags.filter(q)
-        let folded = q.unicodeScalars.contains { $0.properties.isCased }
         var result = [Event]()
         // Apply the same type constraint before each limit, including the web fallback in Event.init.
         let scope = TimelineFilter(category: category, liveOnly: liveOnly)
         if let predicate = scope.capturePredicate {
-            var terms = [String]()
-            var values = [String]()
-            if let tag {
-                terms.append(Archive.tagPredicate)
-                values.append(tag.lowercased())
-            } else if !q.isEmpty {
-                terms.append(Self.originalMatch(q, folded: folded))
-                values.append(q)
-            }
-            if !predicate.isEmpty { terms.append(predicate) }
-            let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
-            // Keep the normal summary intact for editing, copying and references. A timeline
-            // result can match far beyond the first 1,200 characters, including an annotation.
-            let snippet = forTimeline && !q.isEmpty && tag == nil
-            func position(_ column: String) -> String {
-                folded ? "instr(lower(\(column)),lower(:term))" : "instr(\(column),:term)"
-            }
-            let extra = snippet ? """
-                , substr(body,max(1,\(position("body"))-20),200) AS body_hit,
-                  substr(note,max(1,\(position("note"))-20),200) AS note_hit
-                """ : ""
-            let hits = try archive().db.cancellableRead(
-                "SELECT " + Archive.summary + extra + " FROM originals" + clause
-                    + " ORDER BY \(Archive.eventTime) DESC, id DESC LIMIT \(limit)",
-                values)
-            try Task.checkCancellation()
-            result = hits.map { row in
-                var event = Event(Archive.decode(row))
-                if snippet {
-                    event.searchExcerpt = [row["note_hit"], row["body_hit"]].first {
-                        $0.localizedCaseInsensitiveContains(q)
-                    }
-                } else if forTimeline, tag != nil {
-                    event.searchExcerpt = event.capture?.tags.map { "#" + $0 }.joined(separator: "  ")
-                }
-                return event
-            }
+            result = try matchingOriginals(q.isEmpty ? [] : [q], tag: tag, predicate: predicate, limit: limit,
+                                           excerpts: forTimeline)
         }
         if tag == nil, (forTimeline || !q.isEmpty), let predicate = scope.mediaPredicate, let m = try mediaDB() {
             var terms = predicate.isEmpty ? [] : [predicate]
@@ -461,7 +417,7 @@ actor LocalStore {
                 terms.append("kind=?")
                 values.append(q == "视频" ? "video" : "photo")
             } else if !q.isEmpty {
-                terms.append("instr(lower(path||' '||coalesce(local_time,'')||' iPhone '||custom_title||' '||custom_note),lower(?))>0")
+                terms.append(mediaTextPredicate(q))
                 values.append(q)
             }
             let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
@@ -647,6 +603,7 @@ final class PersonModel: ObservableObject {
     let agents = AgentSync()
     let folders = FolderConnector()
     let appActivity = AppActivityStore()
+    let planner = PlannerStore()
     @Published var showImport = false
     let cloud = CloudConnections()
     let hosted = PersonCloud()
@@ -663,8 +620,11 @@ final class PersonModel: ObservableObject {
         }
     }
     private var timelineDeferred = false
-    @Published var memoryTab: MemoryTab = .stories
-    @Published var memoryLens = MemoryLens()
+    @Published var readingLens = MemoryLens()
+    @Published var memoryTab: MemoryTab = .manual(.profile)
+    @Published var timelineSource: String?
+    let timelineContext = TimelineContextStore()
+    let sessionReadingStore = TimelineReadingStore()
     @Published var memoryFindFocus = 0
     lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [], deferred: true)
     lazy var analysisSettings = PASettings()
@@ -676,6 +636,7 @@ final class PersonModel: ObservableObject {
             panelChanged?()
         }
     }
+    // The originals list follows the visible day independently of the memory reader.
     @Published var selected = Date()
     @Published private(set) var dateJump = 0
     @Published private(set) var expandedDay: String? {
@@ -780,6 +741,7 @@ final class PersonModel: ObservableObject {
     @Published var category: Category = .all {
         didSet {
             guard category != oldValue else { return }
+            if timelineSource != nil { timelineSource = nil }
             if category != .photo && liveOnly { liveOnly = false } else { loadTimeline(refresh: true) }
             if showingSearch { lookup() }
         }
@@ -838,6 +800,9 @@ final class PersonModel: ObservableObject {
     private var requestedFilter: TimelineFilter?
 
     func suspendReads() {
+        timelineContext.clear()
+        timelineSource = nil
+        sessionReadingStore.clear()
         pendingReload = false
         activeRequest = nil
         if checkingSessions {
@@ -850,6 +815,7 @@ final class PersonModel: ObservableObject {
         opening?.cancel()
         find?.cancel()
         widgetRefresh?.cancel()
+        Task { await local.vectors.clear() }
         stopFollowing()
         if fetching { fetching = false }
         if finding { finding = false }
@@ -1034,10 +1000,13 @@ final class PersonModel: ObservableObject {
         find = Task {
             defer { if !Task.isCancelled { finding = false } }
             do {
-                if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(120)) }
                 try Task.checkCancellation()
                 let rows = try await SQL.retryRead {
-                    try await local.timelineSearch(term, filter: filter, limit: limit + 1, sessions: sessionPreviews)
+                    try await local.timelineSearch(term, filter: filter, limit: limit + 1, sessions: sessionPreviews) { [self] hits in
+                        guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
+                        found = hits
+                    }
                 }
                 guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
                 hasMoreSearch = rows.count > limit
@@ -1051,6 +1020,35 @@ final class PersonModel: ObservableObject {
         expandedDay = expandedDay == Dates.day(date) ? nil : Dates.day(date)
         jumpHour = nil
     }
+
+    func returnToTimelineList() {
+        if timelineSource != nil {
+            timelineSource = nil
+            choose(selected, expand: expandedDay == Dates.day(selected))
+        } else if expandedDay != nil {
+            choose(selected, expand: false)
+        }
+    }
+
+    func memoryDistribution() async throws -> [TimelineSeries] {
+        try await SQL.retryRead {
+            try await local.memorySeries(sessions: sessionPreviews, version: sessionVersion, previous: timeline)
+        }
+    }
+
+    func showOriginals(on date: Date) {
+        endSearch()
+        timelineSource = nil
+        choose(date)
+        // Setting category clears live-only too. Start the load at the requested date.
+        if category != .all || liveOnly {
+            timelineDeferred = false
+            if category != .all { category = .all }
+            else { liveOnly = false }
+        }
+        route(.timeline)
+    }
+
     func choose(_ date: Date, expand: Bool = true, hour: Int? = nil) {
         stopFollowing()
         selected = date
@@ -1061,7 +1059,8 @@ final class PersonModel: ObservableObject {
         if !timeline.keys.contains(Dates.day(date)) || timeline.keys.count != timeline.index.days.count {
             timeline = timeline.anchored(at: Dates.day(date))
         }
-        loadTimeline()
+        if page == .timeline { loadTimeline() }
+        else { timelineDeferred = true }
     }
     func adjacentMedia(_ direction: Int) -> Event? {
         guard let current = detail, current.inGallery, direction == 1 || direction == -1 else { return nil }
@@ -1080,8 +1079,12 @@ final class PersonModel: ObservableObject {
     }
     func open(_ id: String) {
         if id.hasPrefix("knowledge:") {
-            knowledge.showCard(String(id.dropFirst("knowledge:".count)))
-            memoryLens = MemoryLens()
+            let target = String(id.dropFirst("knowledge:".count))
+            knowledge.showCard(target)
+            if let interval = readingLens.collectionInterval,
+               !KnowledgeCardWindow(interval, catalog: knowledge.catalog, library: nil).ids.contains(target) {
+                showCurrentMemory()
+            }
             memoryTab = .knowledge
             route(.memory)
         } else {
@@ -1089,7 +1092,9 @@ final class PersonModel: ObservableObject {
         }
     }
 
-    func open(_ id: String, attachment: Bool) {
+    func open(_ id: String, attachment: Bool, match: OriginalVectors.Hit? = nil,
+              citation: SessionReadings.Reference? = nil) {
+        let origin = match ?? found.first { $0.id == id }?.searchMatch
         opening?.cancel()
         opening = Task {
             do {
@@ -1100,6 +1105,16 @@ final class PersonModel: ObservableObject {
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
                     notify("原件已移除或未接入")
                     return
+                }
+                if let citation {
+                    guard citation.originalID == id, e.capture?.itemID == citation.item,
+                          e.capture?.itemVersion == citation.version else {
+                        notify("原件已更新，请重新核对引用")
+                        return
+                    }
+                    e.readingCitation = citation
+                } else if let origin, e.capture?.itemID == origin.item, e.capture?.itemVersion == origin.version {
+                    e.searchMatch = origin
                 }
                 e.viewingAttachment = attachment && e.isImage
                 detail = e
@@ -1126,7 +1141,7 @@ final class PersonModel: ObservableObject {
         else { actionPanel = .search }
     }
 
-    func revealSearch(_ term: String, category: Category, original: String? = nil) {
+    func revealSearch(_ term: String, category: Category, original: Event? = nil) {
         guard appLock == nil || canPresent else { return }
         actionPanel = .closed
         revealResult?()
@@ -1136,10 +1151,11 @@ final class PersonModel: ObservableObject {
         liveOnly = false
         self.category = category
         query = term
-        if let original { open(original) }
+        if let original { open(original.id, attachment: false, match: original.searchMatch) }
     }
 
     func compose(_ prior: Capture? = nil) {
+        timelineSource = nil
         route(.timeline)
         endSearch()
         editor = prior
@@ -1148,13 +1164,11 @@ final class PersonModel: ObservableObject {
     func edit(_ c: Capture) { compose(c) }
     func saved(_ e: Event) {
         stopFollowing()
+        timelineSource = nil
         endSearch()
         category = .all
         editor = nil
-        selected = e.date
-        expandedDay = e.day
-        jumpHour = nil
-        dateJump += 1
+        choose(e.date)
         page = .timeline
         reload()
         notify("已保存到这台 Mac")
@@ -1189,6 +1203,7 @@ final class PersonModel: ObservableObject {
         case "timeline":
             route(.timeline)
             endSearch()
+            timelineSource = nil
             category = .all
             let today = Date()
             let sameMonth = Dates.month(today) == Dates.month(selected)

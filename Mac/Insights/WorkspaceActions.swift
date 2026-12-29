@@ -64,6 +64,7 @@ struct QuickSearch: View {
     @State private var results = [Event]()
     @State private var completed: Request?
     @State private var failure = false
+    @State private var refining = false
     @State private var generation = 0
     private let rowHeight: CGFloat = 59
 
@@ -188,7 +189,7 @@ struct QuickSearch: View {
             }
             Rule()
             HStack(spacing: 12) {
-                Text("搜索结果")
+                Text(ready && refining ? "正在查找相关原件…" : "搜索结果")
                 Spacer()
                 if ready && count > 0 {
                     Text("↑ ↓  选择     ↩  打开")
@@ -234,6 +235,7 @@ struct QuickSearch: View {
             VStack(alignment: .leading, spacing: 4) {
                 marked(item.title.isEmpty ? item.kind.rawValue : item.title).font(.system(size: 14, weight: .medium))
                 HStack(spacing: 6) {
+                    if let hit = item.searchMatch { Text(hit.label).fixedSize() }
                     marked(item.source.isEmpty ? item.kind.rawValue : item.source).layoutPriority(1)
                     let excerpt = excerpt(for: item)
                     if !excerpt.isEmpty && excerpt != item.title {
@@ -261,7 +263,9 @@ struct QuickSearch: View {
 
     private func marked(_ text: String) -> Text {
         var line = AttributedString(text.split(whereSeparator: \.isNewline).joined(separator: " "))
-        if !term.isEmpty, let range = line.range(of: term, options: .caseInsensitive) {
+        let parts = line.range(of: term, options: .caseInsensitive) == nil ? OriginalText.components(term) : [term]
+        for part in parts where !part.isEmpty {
+            guard let range = line.range(of: part, options: .caseInsensitive) else { continue }
             line[range].foregroundColor = Color.iris
             line[range].inlinePresentationIntent = .stronglyEmphasized
         }
@@ -281,22 +285,29 @@ struct QuickSearch: View {
         results = []
         selected = 0
         failure = false
+        refining = false
     }
 
     private func search(_ key: Request) async {
         guard !key.term.isEmpty, !Task.isCancelled, key == request else { return }
         resetResults()
         do {
-            try await Task.sleep(for: .milliseconds(140))
+            try await Task.sleep(for: .milliseconds(90))
             guard key == request else { return }
             let rows = try await m.local.timelineSearch(key.term, filter: TimelineFilter(category: key.category),
-                                                        limit: 12, sessions: m.sessionPreviews)
+                                                        limit: 12, sessions: m.sessionPreviews) { hits in
+                guard !Task.isCancelled, key == request else { return }
+                results = hits
+                refining = true
+                completed = key
+            }
             guard !Task.isCancelled, key == request else { return }
             results = rows
         } catch {
             guard !Task.isCancelled, key == request else { return }
             failure = true
         }
+        refining = false
         completed = key
     }
 
@@ -307,10 +318,10 @@ struct QuickSearch: View {
 
     private func open(_ index: Int) {
         guard ready, results.indices.contains(index) else { return }
-        reveal(original: results[index].id)
+        reveal(original: results[index])
     }
 
-    private func reveal(original: String? = nil) {
+    private func reveal(original: Event? = nil) {
         m.revealSearch(term, category: category, original: original)
         dismissPreview()
     }

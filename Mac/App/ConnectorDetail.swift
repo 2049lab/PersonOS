@@ -33,6 +33,7 @@ struct ConnectorDetail: View {
             case .agent(let agent): connection(agent)
             case .health: HealthConnectorDetail(m: m, phone: m.localAccess.phone)
             case .appActivity: AppActivityView(store: m.appActivity, filesAllowed: enabled)
+            case .applePlanner: PlannerView(store: m.planner, filesAllowed: enabled)
             case .folder: FolderConnectorView(connector: m.folders)
             case .wechat: WeChatDetail(m: m, link: m.wechat)
             case .hi: HiConnectionDetail(hi: m.hi)
@@ -55,6 +56,8 @@ struct ConnectorDetail: View {
     private var scope: String {
         switch item {
         case .folder, .health: return ""
+        case .applePlanner:
+            return "授权后勾选日历或清单，才会同步过去 7 天和未来 14 天的记录。提醒事项按到期或完成时间筛选。只保存标题和时间，不含备注、参与者和位置。取消勾选后停止同步，保留已有记录。"
         case .appActivity:
             return "仅在 PersonOS 运行且解锁时统计前台应用名称、标识和活跃时长。不读取窗口标题、网页或输入内容。每天一条汇总写入原件库和时间线，沿用原件库的读取授权。关闭后保留已有记录。"
         case .wechat:

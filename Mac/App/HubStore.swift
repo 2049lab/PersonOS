@@ -352,11 +352,11 @@ private struct HubReply: Decodable, Sendable {
                         do {
                             let stamp = snapshot.inputStamp
                             if stamp == nil || stamp != lastStamp {
-                                let count = try await snapshot.scan(item)
+                                let report = try await snapshot.scan(item)
                                 try Task.checkCancellation()
                                 lastStamp = stamp
                                 let time = Date().formatted(date: .omitted, time: .shortened)
-                                await self?.report(item.id, status: "\(time) 已检查 · 新增或更新 \(count) 条", writes: count)
+                                await self?.report(item.id, status: "\(time) \(report.summary)", writes: report.writes)
                             }
                         } catch is CancellationError { return }
                         catch {

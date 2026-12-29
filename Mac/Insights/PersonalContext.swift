@@ -33,7 +33,12 @@ struct PersonalContext {
         for var entry in source where nodes[entry.id] == nil {
             if let cutoff {
                 // Legacy revisions have no reliable save time and cannot answer "what did I know then?".
-                let revisions = ([entry.latest] + entry.prior).filter { ($0.savedAt ?? .distantFuture) < cutoff }
+                let revisions = ([entry.latest] + entry.prior).compactMap { fact -> InsightFact? in
+                    guard let saved = fact.savedAt, saved < cutoff else { return nil }
+                    var visible = fact
+                    visible.links.removeAll { $0.date >= cutoff }
+                    return visible
+                }.sorted { ($0.savedAt ?? .distantPast) > ($1.savedAt ?? .distantPast) }
                 guard let current = revisions.first else { continue }
                 entry.latest = current
                 entry.prior = Array(revisions.dropFirst())
@@ -42,6 +47,9 @@ struct PersonalContext {
             entries.append(entry)
             nodes[entry.id] = entry
             for link in entry.latest.relations ?? [] { incoming[link.target, default: []].append(entry.id) }
+        }
+        if cutoff != nil {
+            entries.sort { ($0.latest.savedAt ?? .distantPast) > ($1.latest.savedAt ?? .distantPast) }
         }
         self.entries = entries
         self.nodes = nodes

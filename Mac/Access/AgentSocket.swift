@@ -18,6 +18,9 @@ struct AgentQuery: Codable, Sendable {
                 }
             }
         }
+        if let topic {
+            guard let scope = ContextScope(rawValue: scope), Self.permitsTopic(topic, in: scope) else { return false }
+        }
         if let plugin, !plugin.hasPlugin || client != plugin.name { return false }
         return line(client, maximum: 80) && line(purpose, maximum: 300) &&
             (query.isEmpty || line(query, maximum: 256)) &&

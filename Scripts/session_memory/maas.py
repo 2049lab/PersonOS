@@ -14,7 +14,6 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import httpx
 
 WRITE_TIMEOUT = 1.5
 CONFIG = Path.home() / ".config/maas/config.json"
@@ -145,6 +144,8 @@ class Batch:
     """Bound outstanding calls, exclude redirects and recheck policy after pacing."""
 
     def __init__(self, support, *, stage="L2"):
+        import httpx
+
         self.stage = stage
         self.support = support
         self.route = private(ROUTE)
@@ -166,6 +167,8 @@ class Batch:
         self.client.close()
 
     def generate(self, key, count, prompt, current):
+        import httpx
+
         model = self.route["model"]
         with self.lock:
             if self.stopped.wait(max(0, self.ready - time.monotonic())):

@@ -226,7 +226,18 @@ struct HubSnapshot: Codable, Sendable {
         }
     }
 
-    func scan(_ item: HubEntry, store: LocalStore = .shared) async throws -> Int {
+    struct Report: Sendable {
+        var checked = 0
+        var writes = 0
+
+        var summary: String {
+            if checked == 0 { return "已检查 · 本次没有符合条件的记录" }
+            if writes == 0 { return "已检查 \(checked) 条 · 已是最新" }
+            return "已检查 \(checked) 条 · 新增或更新 \(writes) 条"
+        }
+    }
+
+    func scan(_ item: HubEntry, store: LocalStore = .shared) async throws -> Report {
         let fm = FileManager.default
         guard Self.grant(item)?.digest == digest else { throw CancellationError() }
         try await store.checkImport("files")
@@ -245,7 +256,7 @@ struct HubSnapshot: Codable, Sendable {
         let parts = try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             .filter { $0.pathExtension == "posfeed" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard parts.count <= 256 else { throw LocalFailure("导出过大，请分批采集。") }
-        var total = 0
+        var report = Report()
         for file in parts {
             try Task.checkCancellation()
             guard Self.grant(item)?.digest == digest else { throw CancellationError() }
@@ -253,13 +264,15 @@ struct HubSnapshot: Codable, Sendable {
             guard ImportChoice.files.allowsSelection(file), info[.type] as? FileAttributeType == .typeRegular,
                   (info[.referenceCount] as? NSNumber)?.intValue == 1 else { throw LocalFailure("插件输出无效。") }
             let plan = try await ImportPlan.prepare(.format(.taskFeed), [file], store: store, singleFile: true)
+            guard plan.skipped == 0 else { throw LocalFailure("部分记录无法读取，请检查来源。") }
+            report.checked += plan.total + plan.duplicates
             if plan.total > 0 {
                 try Task.checkCancellation()
                 let receipt = try await plan.commit(store: store)
-                total += receipt.added + receipt.updated
+                report.writes += receipt.added + receipt.updated
                 if receipt.failed > 0 || receipt.skipped > 0 { throw LocalFailure("部分记录未保存，稍后重试。") }
             }
         }
-        return total
+        return report
     }
 }

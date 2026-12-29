@@ -63,6 +63,7 @@ struct ControlCenterView: View {
                 if key == "files" {
                     m.folders.resume()
                     m.appActivity.refreshPermission()
+                    m.planner.refreshPermission()
                 }
                 if key == "agents" { m.refreshSessions(); await m.agents.resume() }
                 m.reload()
@@ -74,8 +75,8 @@ struct ControlCenterView: View {
             if m.page == .access || m.page == .audit {
                 accessAndAudit
             } else if m.page == .sources {
-                ConnectorGallery(m: m, folders: m.folders, appActivity: m.appActivity, sync: m.agents,
-                                 cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc,
+                ConnectorGallery(m: m, folders: m.folders, appActivity: m.appActivity, planner: m.planner,
+                                 sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc,
                                  permissions: $permissions, allow: allow)
             } else {
                 POSSplitView {
@@ -152,7 +153,7 @@ struct ControlCenterView: View {
             sourceToggle("browser", "浏览器插件", "globe", "允许浏览器保存和读取剪藏。")
             sourceToggle("chat", "外部资料分析", "doc.text.magnifyingglass", "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。")
             sourceToggle("media", "本地照片与视频", "photo.on.rectangle", "读取已导入这台 Mac 的照片与视频。")
-            sourceToggle("files", "文件与录音", "folder", "允许文件和录音写入原件库。应用时长统计需在连接器中单独开启。")
+            sourceToggle("files", "文件与录音", "folder", "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。")
             sourceToggle("agents", "本地 AI 会话", "bubble.left.and.bubble.right", "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。")
         }
     }

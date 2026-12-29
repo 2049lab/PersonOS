@@ -469,7 +469,7 @@ struct TimeStoriesView: View {
                 Button("查看主线") { choose(formal ? 0 : 1) }.buttonStyle(POSChoice())
                 Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
             }
-        } else if lens.scale != .all {
+        } else if lens.interval != nil {
             ContentUnavailableView("这段时间没有" + sections[mode].title,
                                    systemImage: "calendar", description: Text("切换时间范围，或放大到更长的一段。"))
         } else if mode != 2, model.stats["total", default: 0] > 0 {
@@ -681,8 +681,8 @@ struct TimeStoriesView: View {
                     } else if evolution && (!issue || !currentGroups.isEmpty) {
                         Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
                     } else if !issue || !rows.isEmpty {
-                        let count = term.isEmpty && lens.scale == .all ? model.stats[section.key, default: 0] : rows.count
-                        Text("\(count.formatted())\((!term.isEmpty || lens.scale != .all) && more ? "+" : "") 条").font(.posTime)
+                        let count = term.isEmpty && lens.interval == nil ? model.stats[section.key, default: 0] : rows.count
+                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil) && more ? "+" : "") 条").font(.posTime)
                     }
                     Spacer(minLength: POS.posSpace4)
                     Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")

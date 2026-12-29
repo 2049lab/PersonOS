@@ -65,12 +65,8 @@ else
     mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
     ln -s "$runtime" "$run/home/Library/Application Support/PersonOS/Runtime"
     ditto Hub/connectors/cloud-apps/resources "$run/Resources/CloudApps"
-    cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json} "$run/Resources/Kristal/"
-    cp Hub/connectors/weflow/worker/{wechat_reader,wechat_sync}.py "$run/Resources/Kristal/"
-    /bin/bash Scripts/prepare-market.sh "$run/Resources/Kristal"
+    /bin/bash Scripts/prepare-library.sh "$run/Resources/Kristal"
     /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal" --test-fixtures
-    mkdir -p "$run/Resources/Kristal/timem_kristal"
-    cp Mac/Kristal/timem_kristal/{__init__,production}.py "$run/Resources/Kristal/timem_kristal/"
     # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
     if [[ -d "$run/Contents/Resources" ]]; then
         ditto "$run/Resources/" "$run/Contents/Resources/"
@@ -95,6 +91,7 @@ if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
 if [[ "${1:-}" == --verified-plugin ]]; then entry=Tests/VerifiedPluginCheck.swift; fi
+if [[ "${1:-}" == --session-readings ]]; then entry=Tests/SessionReadingsCheck.swift; fi
 if [[ "${1:-}" == --collector-extensions ]]; then entry=Tests/CollectorExtensions.swift; fi
 if [[ "${1:-}" == --web-article ]]; then entry=Tests/WebArticleCheck.swift; fi
 if [[ "${1:-}" == --studio ]]; then entry=Tests/StudioCheck.swift; fi

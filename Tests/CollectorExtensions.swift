@@ -34,6 +34,65 @@ import Foundation
         print("PASS repository selection, scoped payload, checkout replacement and link rejection")
     }
 
+    @MainActor private static func plannerPreferences(_ defaults: UserDefaults) throws {
+        let planner = PlannerStore(defaults: defaults)
+        try check(!planner.enabled && planner.selections.values.allSatisfy { $0.isEmpty },
+                  "A fresh profile must not select any calendars or lists")
+        for kind in PlannerKind.allCases { planner.select(kind, ids: []) }
+        let reopened = PlannerStore(defaults: defaults)
+        try check(!reopened.enabled && reopened.selections.values.allSatisfy { $0.isEmpty },
+                  "Empty planner selections must remain disabled after restart")
+    }
+
+    // Exercise the production mapping without asking EventKit for access to the host Mac.
+    private static func plannerRecords(_ store: LocalStore) async throws {
+        let now = Date(timeIntervalSince1970: 1_767_312_000)
+        let window = try PlannerWindow(ids: ["garden"], now: now, zone: TimeZone(secondsFromGMT: 0)!)
+        func event(at start: Date) -> PlannerRecord? {
+            window.event(list: "garden", item: "spring", title: "Seed exchange", from: start,
+                         to: start.addingTimeInterval(3600), allDay: false, occurrence: nil)
+        }
+        let due = window.calendar.dateComponents([.year, .month, .day], from: now.addingTimeInterval(86400))
+        guard let original = event(at: now), let moved = event(at: now.addingTimeInterval(7200)),
+              let pending = window.reminder(list: "garden", item: "spring", title: "Order seeds",
+                                            due: due, completed: false, finished: nil),
+              let completed = window.reminder(list: "garden", item: "spring", title: "Order seeds",
+                                              due: due, completed: true, finished: now) else {
+            throw LocalFailure("Missing in-window planner fixtures")
+        }
+        try check(original.archiveID == moved.archiveID && pending.archiveID == completed.archiveID &&
+                  original.archiveID != pending.archiveID, "Planner identity changed or crossed kinds")
+        try check(try await store.savePlanner([original, original], kind: .events) == 1, "Duplicate event in first batch")
+        try check(try await store.savePlanner([pending], kind: .reminders) == 1, "First reminder")
+        let fresh = LocalStore()
+        try check(try await fresh.savePlanner([original], kind: .events) == 0, "Replayed event")
+        try check(try await fresh.savePlanner([pending], kind: .reminders) == 0, "Replayed reminder")
+        try check(try await fresh.savePlanner([moved], kind: .events) == 1, "Missed event reschedule")
+        try check(try await fresh.savePlanner([completed], kind: .reminders) == 1, "Missed reminder completion")
+        let updated = try await store.one(original.archiveID)?.capture
+        let finished = try await store.one(pending.archiveID)?.capture
+        try check(updated?.occurred == moved.occurred.timeIntervalSince1970 && updated?.text == moved.text,
+                  "Event retained an obsolete time")
+        try check(finished?.occurred == now.timeIntervalSince1970 && finished?.text == completed.text &&
+                  completed.text.contains("已完成"), "Reminder did not move from due time to completion")
+        try await fresh.access("files", enable: false)
+        do {
+            _ = try await fresh.savePlanner([original], kind: .events)
+            throw CancellationError()
+        } catch is LocalFailure {}
+        try await fresh.access("files", enable: true)
+        try check(try await fresh.one(original.archiveID)?.capture?.text == moved.text,
+                  "Planner write reached the archive after access was disabled")
+        try await fresh.remove(original.archiveID)
+        try await fresh.remove(pending.archiveID)
+        let reopened = LocalStore()
+        try check(try await reopened.savePlanner([original], kind: .events) == 0, "Deleted event was restored")
+        try check(try await reopened.savePlanner([pending], kind: .reminders) == 0, "Deleted reminder was restored")
+        try check(try await reopened.one(original.archiveID) == nil, "Deleted event retained")
+        try check(try await reopened.one(pending.archiveID) == nil, "Deleted reminder retained")
+        print("PASS native planner opt-in, replay, reschedule, completion, permission and deletion")
+    }
+
     @MainActor static func main() async throws {
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         precondition(root.lastPathComponent.hasPrefix("smoke.") &&
@@ -42,6 +101,7 @@ import Foundation
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         try repositoryGrants()
+        try plannerPreferences(defaults)
         let config = AppActivityStore(defaults: defaults)
         try check(!config.enabled && config.today.isEmpty, "Activity must be opt-in")
         config.exclude(bundleID: "org.example.Test", name: "Test")
@@ -70,6 +130,7 @@ import Foundation
         print("PASS native activity opt-in, exclusions, local CLI and catalog routing")
 
         let store = LocalStore()
+        try await plannerRecords(store)
         let day = "2026-01-02"
         let row = AppActivityUsage(day: day, bundleID: "org.example.garden", name: "Garden", seconds: 120)
         let batch = UUID()

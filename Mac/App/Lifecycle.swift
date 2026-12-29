@@ -260,6 +260,7 @@ private final class QuickPanel: NSPanel {
         m.folders.onChanged = { [weak self] in self?.markChanged() }
         m.folders.start()
         m.appActivity.onChanged = { [weak self] in self?.markChanged() }
+        m.planner.onChanged = { [weak self] in self?.markChanged() }
         HubStore.shared.startProfiles(m)
         m.hi.start()
         m.wechat.start()
@@ -287,6 +288,7 @@ private final class QuickPanel: NSPanel {
         if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
         if !isTest { m.appActivity.resume() }
+        if !isTest { m.planner.resume() }
         access.studio.resume()
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
@@ -381,6 +383,7 @@ private final class QuickPanel: NSPanel {
         promptOnEntry = false
         hideQuickPanel()
         model?.appActivity.suspend()
+        model?.planner.suspend()
         lock.lock(forDevice: forDevice)
         updateSetup()
         approvals.reset()
@@ -440,6 +443,7 @@ private final class QuickPanel: NSPanel {
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.appActivity.suspend()
+        model?.planner.suspend()
         model?.folders.stop()
         model?.hi.stopWorker()
         model?.wechat.stopWorker()
@@ -620,7 +624,7 @@ private final class QuickPanel: NSPanel {
     }
     @objc func newNote() { enter { $0.compose() } }
     @objc func importOriginals() { enter { $0.showImport = true } }
-    @objc func showInsights() { enter { $0.openMemoryInsights() } }
+    @objc func showMemory() { enter { $0.route(.memory) } }
     @objc func showSearch() { enter { $0.openSearch() } }
     @objc func showTimeline() { enter { $0.route(.timeline) } }
     @objc func search() {
@@ -660,7 +664,7 @@ private final class QuickPanel: NSPanel {
     }
     private func addNavigation(to menu: NSMenu, shortcuts: Bool) {
         menu.addItem(menuEntry(SectionID.timeline.rawValue, #selector(showTimeline), shortcuts ? "1" : ""))
-        menu.addItem(menuEntry("记忆中的洞察", #selector(showInsights), shortcuts ? "2" : ""))
+        menu.addItem(menuEntry("记忆", #selector(showMemory), shortcuts ? "2" : ""))
         menu.addItem(menuEntry(SectionID.sources.rawValue, #selector(showSources)))
         menu.addItem(menuEntry(SectionID.access.rawValue, #selector(showAccess)))
         menu.addItem(menuEntry(SectionID.audit.rawValue, #selector(showAudit)))

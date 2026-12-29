@@ -77,6 +77,14 @@ struct POShell: View {
         }
       }
       .scrollIndicators(.never).task { m.agents.start(m) }
+      .task(id: readingScope) {
+        guard readingScope != nil else { m.sessionReadingStore.clear(); return }
+        await m.sessionReadingStore.observe(m)
+      }
+      .task(id: readingScope) {
+        guard readingScope != nil else { m.timelineContext.clear(); return }
+        await m.timelineContext.observe(m)
+      }
       .onChange(of: studio.remoteView) { _, remote in
         if remote && studio.browsing { m.timeStories.conceal() }
         else if !remote && m.canPresent { m.reload() }
@@ -88,6 +96,10 @@ struct POShell: View {
       }
       .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
       .preferredColorScheme(.light).ignoresSafeArea(.container, edges: .top)
+  }
+  private var readingScope: Int? {
+    guard !remote, m.page == .timeline || m.page == .memory else { return nil }
+    return m.revision
   }
   private var workspace: some View {
     HStack(spacing: POS.posSpace16) {
@@ -203,7 +215,7 @@ struct POShell: View {
         }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
           .onHover { hoverBrand = $0 }
         nav(.timeline, help: "时间线  ⌘ 1")
-        nav(.memory, help: "记忆  ⌘ 2 打开洞察")
+        nav(.memory, help: "记忆  ⌘ 2")
         if studio.browsing || studio.config.hosting {
           SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
             if remote { studio.presenting = true }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Monday is column zero regardless of the system locale.
@@ -81,29 +82,70 @@ struct MonthMoment: Identifiable {
     }
 }
 
-/// A permanent date index for the list. Only the selected date can introduce an empty row.
+/// Browsing months stays local until a day is picked. The selection follows the originals feed.
 struct MonthCalendar: View {
     let m: PersonModel
     let records: TimelineRecords
     let selected: Date
+    let activity: [String: Int]
+    var source: TimelineSeries? = nil
+    @State private var browsedMonth: Date?
     @State private var picking = false
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduce
 
-    private var month: Date { Dates.month(selected) }
+    private var month: Date { browsedMonth ?? Dates.month(selected) }
     private var title: String {
         month.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month(.wide))
     }
 
     private func browse(_ date: Date) {
-        let now = Date()
-        m.choose(Dates.month(date) == Dates.month(now) ? now : Dates.at(date, day: 31), expand: false)
+        browsedMonth = Dates.month(date)
+    }
+
+    private struct Day {
+        let date: Date
+        let key: String
+        let count: Int
+    }
+
+    /// The heatmap, context menu and month total share the same date keys and counts.
+    private func slots(in grid: MonthGrid) -> [Day?] {
+        let calendar = Dates.cal
+        return grid.slots.map { date in
+            guard let date else { return nil }
+            let key = Dates.day(date)
+            let count: Int
+            if let source {
+                count = calendar.dateInterval(of: .day, for: date).map { source.count(in: $0) } ?? 0
+            } else {
+                count = activity[key, default: 0]
+            }
+            return Day(date: date, key: key, count: count)
+        }
+    }
+
+    private func choose(_ date: Date) {
+        browsedMonth = nil
+        m.choose(date)
     }
 
     var body: some View {
+        if picking {
+            MonthPicker(selected: month) { date in
+                picking = false
+                browse(date)
+            }
+        } else {
+            days
+        }
+    }
+
+    private var days: some View {
         let grid = MonthGrid(month)
+        let tiles = slots(in: grid)
         let activeDay = Dates.day(selected)
-        VStack(spacing: POS.posSpace8) {
+        return VStack(spacing: POS.posSpace4) {
             HStack(spacing: POS.posSpace4) {
                 Button { picking = true } label: {
                     HStack(spacing: POS.posSpace4) {
@@ -112,15 +154,9 @@ struct MonthCalendar: View {
                     }.frame(height: POS.posSizeButton).contentShape(Rectangle())
                 }
                 .buttonStyle(POSNavigationButton()).help("选择月份")
-                .popover(isPresented: $picking, arrowEdge: .bottom) {
-                    MonthPicker(selected: selected) { date in
-                        picking = false
-                        browse(date)
-                    }
-                }
                 Spacer(minLength: 0)
                 POSIconButton(symbol: "chevron.left", label: "上个月") { browse(Dates.shift(month, -1, .month)) }
-                Button("今天") { m.choose(Date()) }.font(.posControl).foregroundStyle(Color.iris)
+                Button("今天") { choose(Date()) }.font(.posControl).foregroundStyle(Color.iris)
                     .frame(height: POS.posSizeButton).buttonStyle(.plain)
                 POSIconButton(symbol: "chevron.right", label: "下个月") { browse(Dates.shift(month, 1, .month)) }
             }
@@ -129,45 +165,50 @@ struct MonthCalendar: View {
                     Text(String(day.suffix(1))).frame(maxWidth: .infinity)
                 }
             }.font(.posMeta).foregroundStyle(Color.muted).frame(height: POS.posSpace20)
-            VStack(spacing: POS.posSpace4) {
+            VStack(spacing: 1) {
                 ForEach(0..<grid.weeks, id: \.self) { week in
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { column in
-                            if let date = grid.slots[week * 7 + column] {
-                                dateTile(date, activeDay: activeDay)
+                            if let day = tiles[week * 7 + column] {
+                                dateTile(day, activeDay: activeDay)
                             } else {
                                 Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                             }
                         }
-                    }.frame(height: POS.posSizeButton)
+                    }.frame(height: POS.posSizeBadge)
                 }
             }
             .animation(reduce ? nil : .smooth(duration: POS.posDurationSlide), value: activeDay)
             Rule().padding(.top, POS.posSpace4)
             HStack(spacing: POS.posSpace4) {
-                TimelineTypePicker(m: m) { m.choose(m.selected, expand: m.expandedDay != nil) }
-                    .padding(.leading, -POS.posSpace8)
+                if let source {
+                    Text(source.kind.title).font(.posControl).foregroundStyle(source.kind.color)
+                } else {
+                    TimelineTypePicker(m: m) {
+                        m.choose(m.selected, expand: m.expandedDay == Dates.day(m.selected))
+                    }.fixedSize().padding(.horizontal, -POS.posSpace8)
+                }
                 Spacer(minLength: 0)
-                Text("\(records.events.count) 条 · \(records.byDay.count) 天")
-                    .font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
-                    .help("\(records.sources) 个来源")
-                    .accessibilityValue("\(records.sources) 个来源")
-            }
+                let total = tiles.reduce(0) { $0 + ($1?.count ?? 0) }
+                Text("全月 \(total.formatted()) 条").font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }.frame(height: POS.posSizeButton)
         }
-        .padding(POS.posSpace16).padding(.bottom, -POS.posSpace4)
+        .padding(.horizontal, POS.posSpace16).padding(.vertical, POS.posSpace8)
+        .padding(.bottom, -POS.posSpace4)
+        .onChange(of: activeDay) { browsedMonth = nil }
         .posPaper()
     }
 
-    private func dateTile(_ date: Date, activeDay: String) -> some View {
-        let key = Dates.day(date)
-        let count = records.byDay[key]?.count ?? 0
+    private func dateTile(_ day: Day, activeDay: String) -> some View {
+        let date = day.date, key = day.key, count = day.count
         let level = DayActivity.level(count)
         let colors: [Color] = [.clear, POS.posScaleLow, POS.posScaleMid.opacity(0.70), POS.posScaleHigh.opacity(0.76), POS.posScalePeak]
         let today = Dates.cal.isDateInToday(date)
         let active = key == activeDay
         let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
         let caption = "\(key)，\(count) 条记录"
-        return Button { m.choose(date) } label: {
+        return Button { choose(date) } label: {
             Text(String(Dates.cal.component(.day, from: date)))
                 .font(.posBody.monospacedDigit())
                 .foregroundStyle(level == 4 ? Color.white : level == 0 && !active ? Color.muted : Color.ink)
@@ -192,11 +233,13 @@ struct MonthCalendar: View {
         .buttonStyle(POSNavigationButton()).help(caption)
         .modifier(DateHover())
         .contextMenu {
-            ForEach(records.cards[key]?.moments ?? []) { moment in
-                Button {
-                    if moment.count == 1 { m.open(moment.first.id) } else { m.choose(date) }
-                } label: {
-                    Label(moment.first.clock + "   " + String(moment.title.prefix(32)), systemImage: moment.first.kind.icon)
+            if source == nil {
+                ForEach(records.cards[key]?.moments ?? []) { moment in
+                    Button {
+                        if moment.count == 1 { m.open(moment.first.id) } else { m.choose(date) }
+                    } label: {
+                        Label(moment.first.clock + "   " + String(moment.title.prefix(32)), systemImage: moment.first.kind.icon)
+                    }
                 }
             }
         }

@@ -23,7 +23,7 @@ enum AppCategory: String, CaseIterable {
 
 /// Only active integrations can open a detail sheet. Upcoming devices are display-only.
 enum Connector: Hashable, Identifiable {
-    case agent(LocalAgent), hi, wechat, redoc, browser, folder, health, appActivity
+    case agent(LocalAgent), hi, wechat, redoc, browser, folder, health, appActivity, applePlanner
 
     enum Filter: String, CaseIterable {
         case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
@@ -52,7 +52,7 @@ enum Connector: Hashable, Identifiable {
         if HiSource.hi.canManage { local.append(.hi) }
         local.append(.wechat)
         if HiSource.redoc.canManage { local.append(.redoc) }
-        local += [.browser, .folder, .health, .appActivity]
+        local += [.browser, .folder, .health, .appActivity, .applePlanner]
         return local
     }
 
@@ -60,7 +60,7 @@ enum Connector: Hashable, Identifiable {
     var category: AppCategory? {
         switch self {
         case .agent: nil
-        case .health, .appActivity: .lifestyle
+        case .health, .appActivity, .applePlanner: .lifestyle
         case .hi, .wechat: .communication
         case .redoc, .browser, .folder: .documents
         }
@@ -76,6 +76,7 @@ enum Connector: Hashable, Identifiable {
         case .folder: "本地文件夹"
         case .health: "Apple 健康"
         case .appActivity: "Mac 应用使用时长"
+        case .applePlanner: "Apple 日历与提醒事项"
         }
     }
 
@@ -83,7 +84,7 @@ enum Connector: Hashable, Identifiable {
         switch self {
         case .agent: "agents"
         case .browser: "browser"
-        case .folder, .appActivity: "files"
+        case .folder, .appActivity, .applePlanner: "files"
         case .hi, .wechat, .redoc, .health: nil
         }
     }
@@ -96,6 +97,7 @@ enum Connector: Hashable, Identifiable {
         case .folder: "folder"
         case .health: "heart.fill"
         case .appActivity: "chart.bar.fill"
+        case .applePlanner: "calendar"
         }
     }
 
@@ -113,7 +115,7 @@ enum Connector: Hashable, Identifiable {
                     .withSymbolConfiguration(.init(paletteColors: [gemini ? .systemBlue : .black]))
             }
             path = "AgentIcons/\(agent.id)." + (agent == .claude ? "svg" : "png")
-        case .redoc, .browser, .folder, .health, .appActivity: return nil
+        case .redoc, .browser, .folder, .health, .appActivity, .applePlanner: return nil
         }
         return AppIcon.image(at: path)
     }
@@ -123,6 +125,7 @@ enum Connector: Hashable, Identifiable {
         case .wechat: .green
         case .health: .pink
         case .appActivity: .orange
+        case .applePlanner: .red
         case .redoc, .folder: .indigo
         case .hi, .browser: .teal
         case .agent: .ink
@@ -144,6 +147,7 @@ enum Connector: Hashable, Identifiable {
         case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步"
         case .redoc: "本机 Hi 文档 笔记 空间 同步 REDoc"
         case .health: "HealthKit Apple Health 睡眠 心率 活动 步数 运动 手机 自动同步"
+        case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日程 任务 待办 清单 同步"
         case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 活跃时长 本机"
         case .folder: "本机 目录 文件夹 资料 自动同步 监控 folder local"
         case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini 浏览器历史 访问记录 微信读书网页版 WeRead"

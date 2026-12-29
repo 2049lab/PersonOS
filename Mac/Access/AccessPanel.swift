@@ -189,7 +189,7 @@ extension LinkedRequest {
         return "申请读取 \(items.count) 条\(label)"
     }
     var reviewSearch: String {
-        let search = query.isEmpty ? "最近记录" : "「\(query)」"
+        let search = AgentQuery.topic(query).map { "语义检索「\($0)」" } ?? (query.isEmpty ? "最近记录" : "「\(query)」")
         let prefix = items.isEmpty ? "查找\(requestedScope)" : readSummary
         return "\(prefix)  ·  \(search)"
     }

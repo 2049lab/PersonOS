@@ -264,7 +264,7 @@ import WebKit
         precondition(catalog.featured.allSatisfy { catalog.entries.contains($0) })
         precondition(catalog.entries.contains { $0.package.id == "linear" && $0.matchesMarket("linear") })
         precondition(catalog.entries.allSatisfy {
-            $0.source.isDefault && $0.snapshotProfile && !$0.needsExport && ($0.installed || $0.canInstall)
+            $0.source.isDefault && $0.snapshotProfile && !$0.needsExport && $0.package.permissions.contains("network") && ($0.installed || $0.canInstall)
         })
         desktop.showSetup()
         guard let welcome = desktop.setupPanel, let surface = welcome.contentView else {

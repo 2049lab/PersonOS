@@ -1,236 +1,258 @@
 import SwiftUI
 
-/// The same time window drives every memory page. Zoom about the point between the user's fingers.
-struct MemoryAxis: View {
-    @Binding var lens: MemoryLens
-    @ObservedObject var model: TimeStories
-    let entries: [MemoryEntry]
-    let historical: Bool
-    let selected: UUID?
-    let select: (MemoryEntry) -> Void
-    let open: (String) -> Void
-    @State private var reply: StoryReply?
-    @State private var loaded = ""
-    @State private var chosen: ContextSpan?
-    @GestureState private var magnification: CGFloat = 1
-    @GestureState private var pivot: UnitPoint = .center
-    private var key: String { (model.stamp ?? "") + lens.key }
+/// Both the chart and the reader consume already authorized, local data.
+struct MemoryTimeBand: View {
+    @ObservedObject var owner: PersonModel
+    @ObservedObject private var store: TimelineReadingStore
+    @ObservedObject private var context: TimelineContextStore
+    @Binding var brushing: DateInterval?
+
+    init(owner: PersonModel, brushing: Binding<DateInterval?>) {
+        self.owner = owner
+        store = owner.sessionReadingStore
+        context = owner.timelineContext
+        _brushing = brushing
+    }
+
+    private struct Scope: Equatable {
+        let revision, previews: Int
+        let visible: Bool
+    }
+
+    @State private var loaded: Scope?
+    @State private var originals: [TimelineSeries] = []
+    @State private var unavailable = false
+
+    private var scope: Scope {
+        Scope(revision: owner.revision, previews: owner.previewRevision,
+              visible: owner.canPresent && owner.page == .memory)
+    }
 
     var body: some View {
-        let fresh = !historical && loaded == key && model.stamp != nil
-        let map = ContextMap(lens: lens, entries: entries, selected: selected,
-                             spans: fresh ? reply?.axis ?? [] : [], days: fresh ? reply?.density ?? [] : [])
-        VStack(spacing: 4) {
-            MemoryZoomBar(lens: $lens)
-            GeometryReader { proxy in
-                let width = max(1, proxy.size.width)
-                let marks = place(map, width: width)
-                ZStack(alignment: .topLeading) {
-                    grid(map, width: width, marks: marks)
-                        .contentShape(Rectangle())
-                        .onTapGesture { point in zoom(map, fraction: point.x / width, inward: true) }
-                    if lens.scale != .day {
-                        ticks(map, width: width)
-                            .frame(width: width, height: 30).offset(y: 63)
-                    }
-                    ForEach(marks) { mark in
-                        chip(mark, active: mark.id == map.focus)
-                    }
-                }.scaleEffect(x: min(1.6, max(0.6, magnification)), y: 1, anchor: pivot)
-                    .frame(width: width, height: 93).clipped().contentShape(Rectangle())
-                    .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.05)
-                        .updating($magnification) { event, scale, _ in scale = event.magnification }
-                        .updating($pivot) { event, point, _ in point = event.startAnchor }
-                        .onEnded { event in
-                            guard abs(event.magnification - 1) > 0.09 else { return }
-                            zoom(map, fraction: event.startAnchor.x, inward: event.magnification > 1)
-                        })
-                    .simultaneousGesture(DragGesture(minimumDistance: 22).onEnded { gesture in
-                        let dx = gesture.translation.width
-                        if abs(dx) > max(52, abs(gesture.translation.height) * 1.6) { lens.move(dx < 0 ? 1 : -1) }
-                    })
-            }.frame(height: 93)
-        }
-        .padding(.horizontal, POS.posSpace16).padding(.vertical, POS.posSpace8)
-        .background(.white, in: RoundedRectangle(cornerRadius: POS.posRadiusCard))
-        .task(id: key) {
-            let token = key
-            guard let stamp = model.stamp else { reply = nil; return }
-            do {
-                try await Task.sleep(for: .milliseconds(110))
-                let value = try await StoryWorker.call("axis", interval: lens.interval)
-                guard !Task.isCancelled, key == token else { return }
-                guard value.status == "ready", value.stamp == stamp else { model.refresh(); return }
-                reply = value
-                loaded = token
-            } catch { if !Task.isCancelled { reply = nil } }
-        }
-        .onChange(of: key) { chosen = nil }
-        .sheet(item: $chosen) { span in
-            if let stamp = model.stamp, loaded == key {
-                let trail = MemoryTrail(id: span.id, kind: span.kind)
-                VStack {
-                    HStack {
-                        Text("按记录时间回看").font(.posMeta).foregroundStyle(Color.muted)
-                        Spacer()
-                        Button("完成") { chosen = nil }.keyboardShortcut(.cancelAction)
-                    }
-                    StoryTimeline(entry: .init(id: span.id, title: span.title, names: lens.title, at: span.end,
-                                               amount: 0, kind: span.kind), mode: trail.mode, stamp: stamp,
-                                  open: { chosen = nil; open($0) }, invalidated: { chosen = nil; model.refresh() },
-                                  lens: lens, formal: model.stats["formal"] == 1)
-                }.padding(24).frame(width: 720, height: 560)
+        let key = scope
+        let lines = [store.snapshot.changeSeries].compactMap { $0 } +
+            (key == loaded ? originals : []) + context.series
+        MemoryAxis(lens: $owner.readingLens, series: key.visible ? lines : [],
+                   preview: $brushing, showDay: owner.showOriginals,
+                   unavailable: loaded == key && unavailable)
+            .task(id: key) {
+                originals = []
+                loaded = nil
+                guard key.visible else { return }
+                do {
+                    let rows = try await owner.memoryDistribution()
+                    guard !Task.isCancelled, scope == key else { return }
+                    originals = rows
+                    unavailable = false
+                } catch {
+                    guard !Task.isCancelled, scope == key else { return }
+                    unavailable = true
+                }
+                loaded = key
             }
-        }
     }
+}
 
-    /// Native button hit regions cover the date ticks even in windows that intercept background taps.
-    private func ticks(_ map: ContextMap, width: CGFloat) -> some View {
-        let periods = map.subperiods(for: lens.scale)
-        return HStack(spacing: 0) {
-            ForEach(periods, id: \.start) { period in
-                let midpoint = period.start.addingTimeInterval(period.duration / 2)
-                let fraction = midpoint.timeIntervalSince(map.interval.start) / map.interval.duration
-                let next = map.zoom(lens, at: fraction, inward: true)
-                Button { zoom(map, fraction: fraction, inward: true) } label: {
-                    Color.clear.frame(width: width * period.duration / map.interval.duration)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("放大到" + next.title).help(next.title)
-            }
-        }
-    }
+/// The chart can redraw at trackpad speed. Readers only fetch after settling.
+struct MemoryAxis: View {
+    @Binding var lens: MemoryLens
+    let series: [TimelineSeries]
+    var preview: Binding<DateInterval?>? = nil
+    var showDay: ((Date) -> Void)? = nil
+    var unavailable = false
 
-    private func zoom(_ map: ContextMap, fraction: Double, inward: Bool) {
-        withAnimation(.easeInOut(duration: 0.2)) { lens = map.zoom(lens, at: fraction, inward: inward) }
-    }
+    @State private var hover: CGPoint?
+    @State private var brush: DateInterval?
+    @State private var origin: CGPoint?
+    @State private var live: DateInterval?
+    @State private var pending: Task<Void, Never>?
+    @State private var collapsed = false
+    @State private var width = 760.0
 
-    private struct Placed: Identifiable {
-        let mark: ContextMap.Mark
-        let rect: CGRect
-        var id: String { mark.id }
-        var color: Color {
-            switch mark.group {
-            case .story: .iris
-            case .activity: .teal
-            case .goal: .orange
-            }
-        }
-    }
-
-    private func place(_ map: ContextMap, width: CGFloat) -> [Placed] {
-        let range = map.interval
-        func x(_ date: Date) -> CGFloat {
-            max(0, min(width, width * date.timeIntervalSince(range.start) / range.duration))
-        }
-        func rank(_ mark: ContextMap.Mark) -> Int {
-            if mark.id == map.focus { return 0 }
-            if map.related.contains(mark.id) { return 1 }
-            if mark.owner?.latest.horizon?.scale == lens.scale { return 2 }
-            return 3
-        }
-        var placed = [Placed]()
-        var occupied = [[CGRect]](repeating: [], count: 3)
-        let sorted = map.marks.sorted { left, right in
-            if rank(left) != rank(right) { return rank(left) < rank(right) }
-            return left.end == right.end ? left.start < right.start : left.end > right.end
-        }
-        for mark in sorted {
-            let whole = mark.owner?.latest.horizon?.scale == .all
-            let start = whole ? 0 : x(mark.start)
-            let finish = whole ? width : x(mark.end)
-            let size = min(width, max(9, finish - start))
-            let origin = max(0, min(width - size, start - (size - finish + start) / 2))
-            // Long plans share two lanes. Keep one available for actual events at the focal scale.
-            let available = mark.duration && mark.id != map.focus && lens.scale != .all ? [0, 2] : [0, 1, 2]
-            let lanes = [mark.group.rawValue] + available.filter { $0 != mark.group.rawValue }
-            for lane in lanes {
-                let frame = CGRect(x: origin, y: Double(lane) * 20 + 1, width: size, height: 17)
-                if occupied[lane].contains(where: { $0.intersects(frame.insetBy(dx: -2, dy: 0)) }) { continue }
-                occupied[lane].append(frame)
-                placed.append(Placed(mark: mark, rect: frame))
-                break
-            }
-        }
-        return placed
-    }
-
-    private func chip(_ placed: Placed, active: Bool) -> some View {
-        let rect = placed.rect, item = placed.mark
-        return Button {
-            if let owner = item.owner { select(owner) } else { chosen = item.story }
-        } label: {
-            ZStack(alignment: .leading) {
-                if item.duration {
-                    RoundedRectangle(cornerRadius: 5).fill(placed.color.opacity(active ? 0.32 : 0.13))
+    var body: some View {
+        let lines = series
+        let initial = TimelineViewport.initial(lens)
+        let extent = TimelineViewport.extent(lines, including: initial)
+        let recorded = lines.compactMap { $0.times.last }.max().map(Date.init(timeIntervalSince1970:))
+        let latest = Dates.shift(Dates.cal.startOfDay(for: max(Date(), recorded ?? .distantPast)), 1)
+        let domain = DateInterval(start: extent.start, end: max(initial.end, latest))
+        let window = live ?? initial
+        let focus = brush ?? lens.selection
+        let map = TimelineViewport(window: window, domain: domain)
+        let plot = TimelinePlot(series: lines, viewport: map, width: width, range: focus, hover: origin == nil && live == nil ? hover : nil)
+        VStack(spacing: 5) {
+            MemoryZoomBar(lens: $lens, focus: focus, window: window, domain: domain, shift: { amount in
+                if let range = lens.selection {
+                    var next = lens
+                    let first = Dates.shift(range.start, amount)
+                    let last = Dates.shift(range.end.addingTimeInterval(-0.001), amount)
+                    if last < domain.end { next.selectRange(from: first, through: last); lens = next }
                 } else {
-                    observations(placed)
+                    commit(map.transform(scale: 1, at: 0.5, pan: 0.5 * Double(amount)), at: 0.5)
                 }
-                if rect.width > 38 {
-                    Text(verbatim: item.name).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color.ink).lineLimit(1).padding(.horizontal, 7)
+            }, frame: { span in
+                var next = MemoryLens()
+                next.frame(span, focus: span.end.addingTimeInterval(-0.001))
+                lens = next
+            }, collapsed: $collapsed)
+            if !collapsed {
+                TimelineChartBase(plot: plot).equatable()
+                    .overlay { Canvas { context, _ in plot.renderSelection(&context) } }
+                    .frame(maxWidth: .infinity).frame(height: plot.height)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+                    .overlay { TimelineSurface { input($0, plot) } }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("记忆时间分布")
+                    .accessibilityValue(lens.title)
+                    .accessibilityHint("点选一天，拖选多天。双指上下滑动缩放，左右滑动平移。")
+                    .accessibilityAdjustableAction { direction in
+                        lens.selectDay(Dates.shift(lens.anchor, direction == .increment ? 1 : -1))
+                    }
+                legend(lines, plot)
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .posPaper()
+        .onDisappear { cancel() }
+    }
+    private func legend(_ lines: [TimelineSeries], _ plot: TimelinePlot) -> some View {
+        let period = plot.legendPeriod
+        let date = (brush ?? lens.interval ?? plot.window).end.addingTimeInterval(-0.001)
+        let counts = lines.compactMap { line -> (TimelineSeries, Int)? in
+            let count = line.count(in: period)
+            return count > 0 ? (line, count) : nil
+        }
+        let labels = HStack(spacing: 13) {
+            if plot.hovered != nil || plot.range != nil || plot.close {
+                Text(verbatim: plot.legendLabel).font(.posTime).foregroundStyle(TimelinePlot.ink)
+            }
+            ForEach(counts, id: \.0.id) { item in
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: item.0.kind == .change ? 4 : 2)
+                        .fill(item.0.kind.color).frame(width: 8, height: 8)
+                    Text(verbatim: item.0.kind.title + " " + item.1.formatted()).monospacedDigit()
                 }
-                if item.duration { Capsule().fill(placed.color).frame(width: 3, height: 11).padding(.leading, 2) }
-            }.frame(width: rect.width, height: rect.height)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? placed.color : .clear))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(item.label).accessibilityLabel(item.label)
-            .offset(x: rect.minX, y: rect.minY)
+            }
+            if unavailable { Text("本机原件暂时无法读取") }
+            else if counts.isEmpty && !lines.isEmpty { Text("此时段暂无记录") }
+        }.font(.posMeta).foregroundStyle(POS.posTextSecond).lineLimit(1).fixedSize()
+        return HStack(spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                labels
+                ScrollView(.horizontal) { labels }.scrollIndicators(.never)
+            }
+            Spacer(minLength: 0)
+            if let showDay {
+                Button {
+                    showDay(date)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("查看 \(Dates.cal.component(.month, from: date))/\(Dates.cal.component(.day, from: date)) 原件").font(.posControl)
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
+                }.buttonStyle(.plain).foregroundStyle(TimelinePlot.ink).fixedSize()
+                    .help("打开 " + Dates.day(date) + " 的原件")
+            }
+        }.frame(height: 18)
     }
 
-    private func observations(_ placed: Placed) -> some View {
-        Canvas { context, size in
-            let item = placed.mark, lineY = size.height - 2
-            var line = Path()
-            line.move(to: CGPoint(x: 3, y: lineY))
-            line.addLine(to: CGPoint(x: size.width - 3, y: lineY))
-            context.stroke(line, with: .color(placed.color.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-            let values = item.observations.isEmpty ? [item.start, item.end] : item.observations
-            let span = max(1, item.end.timeIntervalSince(item.start))
-            for day in values {
-                let x = day.timeIntervalSince(item.start) / span * (size.width - 6)
-                let y = size.width < 36 ? size.height / 2 - 3 : lineY - 4
-                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 6, height: 6)), with: .color(placed.color))
+    private func cancel() {
+        pending?.cancel()
+        pending = nil
+        live = nil
+        origin = nil
+        brush = nil
+        preview?.wrappedValue = nil
+    }
+    private func transform(_ plot: TimelinePlot, scale: Double, at p: Double, pan: Double = 0) {
+        // Each event may arrive before SwiftUI has rendered the preceding one.
+        let map = TimelineViewport(window: live ?? plot.window, domain: plot.viewport.domain)
+        let next = map.transform(scale: scale, at: p, pan: pan)
+        let basis = lens
+        live = next
+        pending?.cancel()
+        pending = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(145)) } catch { return }
+            guard basis == lens else { cancel(); return }
+            commit(next, at: p)
+        }
+    }
+    private func commit(_ window: DateInterval, at fraction: Double) {
+        cancel()
+        let date = TimelineViewport(window: window, domain: window).date(fraction)
+        var next = lens
+        next.frame(window, focus: date)
+        lens = next
+    }
+    private func input(_ event: TimelineSurface.Event, _ plot: TimelinePlot) {
+        switch event {
+        case .hover(let pt):
+            if let pt, pt.y < plot.bottom {
+                if plot.hovered != plot.interval(at: pt) { hover = pt }
+            } else if hover != nil { hover = nil }
+        case .transform(let pt, let factor, let dx):
+            guard origin == nil else { return }
+            hover = nil
+            transform(plot, scale: factor, at: plot.fraction(pt.x), pan: dx / plot.span)
+        case .down(let pt, let count):
+            hover = nil
+            pending?.cancel()
+            if count == 2 && pt.y < plot.bottom {
+                transform(plot, scale: 0.33, at: plot.fraction(pt.x))
+            } else {
+                origin = pt
+                if pt.y >= plot.bottom { navigate(pt, plot) }
+            }
+        case .drag(let pt):
+            guard let start = origin else { return }
+            if start.y >= plot.bottom { navigate(pt, plot); return }
+            let span = drag(from: start, to: pt, plot)
+            if span != brush {
+                brush = span
+                preview?.wrappedValue = span
+            }
+        case .up(let pt):
+            guard let start = origin else { return }
+            origin = nil
+            if start.y >= plot.bottom {
+                if let live { commit(live, at: 0.5) }
+                return
+            }
+            let interval = drag(from: start, to: pt, plot)
+            let click = abs(pt.x - start.x) < 3
+            let at = plot.viewport.date(plot.fraction(pt.x))
+            var next = lens
+            if live != nil || lens.scale == .all { next.frame(plot.window, focus: at) }
+            cancel()
+            if click {
+                next.selectDay(at)
+                lens = next
+            } else {
+                next.selectRange(from: interval.start, through: interval.end.addingTimeInterval(-0.001))
+                lens = next
             }
         }
     }
-
-    private func grid(_ map: ContextMap, width: CGFloat, marks: [Placed]) -> some View {
-        let scale = lens.scale
-        return Canvas { context, size in
-            var bins = [Int: Int]()
-            for day in map.days {
-                let x = width * (day.at - map.interval.start.timeIntervalSince1970) / map.interval.duration
-                bins[Int(x / 4), default: 0] += day.count
-            }
-            let top = log1p(Double(bins.values.max() ?? 1))
-            for (index, count) in bins {
-                let height = 1 + 9 * log1p(Double(count)) / top
-                context.fill(Path(CGRect(x: Double(index * 4), y: 73 - height, width: 3, height: height)),
-                             with: .color(Color.iris.opacity(0.42)))
-            }
-            let steps = scale == .week ? 7 : 6
-            let formatter = DateFormatter()
-            formatter.calendar = MemoryLens.calendar
-            formatter.dateFormat = scale == .day || map.interval.duration <= 86400 ? "HH:mm" : map.interval.duration > 31536000 ? "yy/MM" : "M月d日"
-            for i in 0..<steps {
-                let fraction = Double(i) / Double(steps)
-                let x = width * fraction
-                context.fill(Path(CGRect(x: x, y: 0, width: 1, height: 74)), with: .color(Color.line))
-                let text = Text(formatter.string(from: map.date(at: fraction))).font(.system(size: 10))
-                    .foregroundColor(Color.muted)
-                context.draw(text, at: CGPoint(x: x + 2, y: 78), anchor: .topLeading)
-            }
-            for child in marks {
-                for parent in marks where child.mark.parents.contains(parent.id) {
-                    let a = CGPoint(x: child.rect.midX, y: child.rect.midY)
-                    let b = CGPoint(x: parent.rect.midX, y: parent.rect.midY)
-                    var line = Path()
-                    line.move(to: a)
-                    line.addCurve(to: b, control1: CGPoint(x: a.x, y: b.y), control2: CGPoint(x: b.x, y: a.y))
-                    context.stroke(line, with: .color(child.color.opacity(0.65)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                }
+    private func navigate(_ point: CGPoint, _ plot: TimelinePlot) {
+        let map = plot.viewport
+        let date = map.domain.start.addingTimeInterval(max(0, min(1, (point.x - 40) / max(1, plot.span - 80))) * map.domain.duration)
+        let offset = map.position(date) - 0.5
+        live = map.transform(scale: 1, at: 0.5, pan: offset)
+    }
+    private func drag(from start: CGPoint, to point: CGPoint, _ plot: TimelinePlot) -> DateInterval {
+        let cal = MemoryLens.calendar
+        let map = plot.viewport
+        var first = map.date(plot.fraction(start.x))
+        var end = map.date(plot.fraction(point.x))
+        if !plot.close, let prior = lens.selection {
+            let last = prior.end.addingTimeInterval(-0.001)
+            let a = plot.center(prior.start), b = plot.center(last)
+            if min(abs(a-start.x), abs(b-start.x)) <= 6 {
+                first = a == b ? end : (abs(a-start.x) < abs(b-start.x) ? last : prior.start)
             }
         }
-        .accessibilityLabel("时间轴，双指缩放，横向拖动翻期")
+        if abs(point.x - start.x) < 3 { end = first }
+        return DateInterval(start: cal.startOfDay(for: min(first, end)),
+                            end: cal.dateInterval(of: .day, for: max(first,end))?.end ?? map.window.end)
     }
 }

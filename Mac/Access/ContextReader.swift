@@ -98,6 +98,10 @@ extension LocalStore {
                            source: scope == .library ? entry.names : scope.title + " · 自动整理", created: entry.at)
             }
         }
+        if let topic = AgentQuery.topic(term) {
+            guard !sharedOnly, offset == 0 else { throw LinkFailure() }
+            return try await semanticCandidates(scope: scope, topic: topic, limit: limit).items
+        }
         return try originalPage(scope: scope, term: term, limit: limit, offset: offset, originalID: nil,
                                 phone: false, sharedOnly: sharedOnly)
     }
@@ -189,28 +193,36 @@ extension LocalStore {
             """, values + [String(limit), String(offset)])
         return try rows.map { row in
             try Task.checkCancellation()
-            let kind: ContextScope = switch row["kind"] {
-            case "journal": .note
-            case "conversation": .session
-            case "audio": .audio
-            case "file": .file
-            default: .web
-            }
-            let text = [row["note"], row["body"]].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            var item = LinkedItem(id: row["id"], kind: kind.rawValue, title: row["title"],
-                                  text: LinkedItem.excerpt(text, matching: term), source: row["source"],
-                                  created: Double(row["at"]) ?? 0)
-            if phone {
-                item.originalURL = row.values["original_url"]
-                // Archive.index has already combined explicit tags and owner-authored annotations.
-                let tags = try JSONDecoder().decode([String].self, from: Data(row["tags"].utf8))
-                item.ownerTags = Array(tags.lazy.filter { !$0.isEmpty && $0.utf16.count <= 256 }.prefix(16))
-                if let seconds = Double(row["duration"]), seconds.isFinite, seconds > 0 {
-                    item.durationSeconds = seconds
-                }
-            }
-            return item
+            return try Self.originalItem(row, term: term, phone: phone)
         }
+    }
+
+    static func originalText(_ row: DBRow) -> String {
+        [row["note"], row["body"]].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    static func originalItem(_ row: DBRow, term: String, phone: Bool, passage: String? = nil) throws -> LinkedItem {
+        let kind: ContextScope = switch row["kind"] {
+        case "journal": .note
+        case "conversation": .session
+        case "audio": .audio
+        case "file": .file
+        default: .web
+        }
+        let text = passage ?? originalText(row)
+        var item = LinkedItem(id: row["id"], kind: kind.rawValue, title: row["title"],
+                              text: LinkedItem.excerpt(text, matching: term), source: row["source"],
+                              created: Double(row["at"]) ?? 0)
+        if phone {
+            item.originalURL = row.values["original_url"]
+            // Archive.index has already combined explicit tags and owner-authored annotations.
+            let tags = try JSONDecoder().decode([String].self, from: Data(row["tags"].utf8))
+            item.ownerTags = Array(tags.lazy.filter { !$0.isEmpty && $0.utf16.count <= 256 }.prefix(16))
+            if let seconds = Double(row["duration"]), seconds.isFinite, seconds > 0 {
+                item.durationSeconds = seconds
+            }
+        }
+        return item
     }
 
     private func memoryEntries() throws -> [MemoryEntry] {

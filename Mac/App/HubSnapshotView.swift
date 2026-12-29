@@ -4,6 +4,15 @@ import UniformTypeIdentifiers
 
 extension HubEntry {
     private static let descriptions = [
+        "instapaper": "稍后读文章和阅读进度", "zotero": "个人文献、作者、摘要和标签",
+        "miniflux": "星标文章和订阅来源", "karakeep": "未归档的链接收藏与手动标签",
+        "devto": "我发布的技术文章和标签", "mastodon": "在 mastodon.social 公开发布的原创帖",
+        "wordpress": "我在授权站点发布的文章与摘要，包括受限站点",
+        "listenbrainz": "最近收听的歌曲和音乐人", "bangumi": "番剧收藏、评分和进度",
+        "lichess": "国际象棋战术训练记录", "hevy": "力量训练时长、动作数和组数",
+        "rescuetime": "过去两周的每日时长和专注情况（不含今天）", "habitica": "最近完成的个人待办及完成时间（最多 30 条）",
+        "amazingmarvin": "今天安排的任务和项目", "habitify": "今天的习惯及完成状态",
+        "beeminder": "近七天新增或更新的目标测量记录",
         "dart": "本人负责的任务", "capsulecrm": "我的待办事项", "zoom": "本人近七天的会议日程", "webex": "我主持的近期会议",
         "bitbucket": "指定仓库中我发起的拉取请求",
         "slack-live": "自动同步指定 Slack 频道消息", "discord-live": "通过机器人同步指定频道",
@@ -65,7 +74,12 @@ extension HubEntry {
         if snapshotUsesCLIAccount && package.sources.contains("calendar") {
             return AppIcon(logo: nil, symbol: "calendar", tint: .orange, size: size, scale: 0.74)
         }
-        let symbols = ["googlechat": "message.fill", "readwise": "highlighter", "readwisereader": "book.fill",
+        let symbols = ["instapaper": "text.book.closed", "zotero": "books.vertical", "miniflux": "newspaper",
+                       "karakeep": "bookmark", "devto": "chevron.left.forwardslash.chevron.right", "mastodon": "bubble.left",
+                       "wordpress": "square.and.pencil", "listenbrainz": "headphones", "bangumi": "tv",
+                       "lichess": "checkerboard.rectangle", "hevy": "dumbbell", "rescuetime": "timer",
+                       "habitica": "checklist", "amazingmarvin": "calendar", "habitify": "repeat", "beeminder": "target",
+                       "googlechat": "message.fill", "readwise": "highlighter", "readwisereader": "book.fill",
                        "pinboard": "pin.fill", "linkhut": "bookmark.fill", "raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
                        "harvest": "timer", "telegram": "paperplane.fill", "spotify": "waveform.circle.fill", "chrome": "bookmark",
                        "safari": "safari.fill", "strava": "figure.run", "googlecontacts": "person.crop.circle.fill"]
@@ -126,9 +140,46 @@ private struct SnapshotSetup: View {
     @State private var zohoFeeds: Set<String> = []
     private let zohoChoices = [("mail", "邮件"), ("calendar", "日程"), ("tasks", "任务"), ("notes", "笔记")]
 
+    // Keep credential destinations independent of catalog-provided metadata.
+    private static let grantHelp: [String: (title: String, address: String, hint: String)] = [
+        "instapaper": ("注册 Instapaper 应用", "https://www.instapaper.com/developers/applications/create",
+                       "用本人账号注册应用，再打开应用选择 Generate access token。"),
+        "zotero": ("创建 Zotero 私钥", "https://www.zotero.org/settings/keys/new",
+                   "只勾选个人文库读取权限，无需笔记、文件、群组或写入权限。"),
+        "karakeep": ("创建 Karakeep 密钥", "https://cloud.karakeep.com/settings/api-keys",
+                     "仅支持 Karakeep Cloud。密钥需允许读取本人账号和收藏。"),
+        "miniflux": ("创建 Miniflux 密钥", "https://reader.miniflux.app/keys/create",
+                     "仅支持官方托管版。密钥创建后只显示一次，请及时复制。"),
+        "devto": ("打开 DEV 扩展设置", "https://dev.to/settings/extensions",
+                  "在 API Keys 下创建个人密钥。只采集本人已发布的文章。"),
+        "wordpress": ("注册 WordPress.com 应用", "https://developer.wordpress.com/apps/new/",
+                      "需先在 WordPress.com 完成 OAuth 授权，申请 users 和 posts 权限。请粘贴 access_token，勿填应用密码。"),
+        "mastodon": ("打开 Mastodon 开发设置", "https://mastodon.social/settings/applications",
+                     "仅支持 mastodon.social。令牌只用于核验身份，选择 profile 或 read:accounts 即可。"),
+        "listenbrainz": ("获取 ListenBrainz 令牌", "https://listenbrainz.org/settings/",
+                         "播放器需已向 ListenBrainz 提交收听记录。请复制本人账号的 User Token。"),
+        "bangumi": ("生成 Bangumi 令牌", "https://next.bgm.tv/demo/access-token",
+                    "请使用本人账号的访问令牌。私密收藏会跳过，进度变化可能未反映在更新时间中。"),
+        "lichess": ("创建 Lichess 令牌", "https://lichess.org/account/oauth/token",
+                    "选择 puzzle:read 即可。只采集本人的战术题练习记录。"),
+        "amazingmarvin": ("打开 Marvin API 设置", "https://app.amazingmarvin.com/pre?api",
+                          "需开启云同步。只复制普通 API Token，无需完整访问令牌或数据库密码。"),
+        "beeminder": ("打开 Beeminder 授权设置", "https://www.beeminder.com/settings/account#account-permissions",
+                      "在 Apps & API 中复制个人 Auth Token。自动记录的测量值也可能包含在内。"),
+        "habitify": ("打开 Habitify 网页版", "https://app.habitify.me/",
+                     "需付费方案。在「设置 → API」生成密钥。不同账号请用不同代号，换密钥时保留原代号。"),
+        "hevy": ("获取 Hevy 密钥", "https://developers.hevy.com/api-key",
+                 "需 Hevy Pro。请使用本人账号的个人密钥，仅在自己的 Mac 上使用。"),
+        "habitica": ("打开 Habitica API 设置", "https://habitica.com/user/settings/api",
+                     "从同一账号复制 User ID 和 API Token。跳过小组和挑战任务。"),
+        "rescuetime": ("管理 RescueTime 密钥", "https://www.rescuetime.com/rtx/settings/api/key_management",
+                       "请为本机单独生成密钥。不同账号请用不同代号，换密钥时保留原代号。")
+    ]
+
     private var accountHint: String? {
         switch slug {
-        case "readwise", "readwisereader", "linkhut", "wakatime": "固定账号代号（用于区分账号）"
+        case "readwise", "readwisereader", "linkhut", "wakatime", "habitify", "rescuetime": "固定账号代号（用于区分账号）"
+        case "habitica": "用户 ID（User ID）"
         case "fathom": "本人录制会议的邮箱"
         case "sentry": "组织标识（slug）"
         case "monday": "看板 ID"
@@ -163,7 +214,12 @@ private struct SnapshotSetup: View {
         switch slug {
         case "discord-live": "Discord Bot Token（仅限机器人）"
         case "slack-live": "已获频道授权的 Slack Token"
-        case "wakatime": "OAuth 令牌"
+        case "wakatime", "wordpress": "OAuth 访问令牌"
+        case "habitica", "amazingmarvin": "API Token"
+        case "zotero", "hevy", "rescuetime", "devto", "habitify", "miniflux", "karakeep": "API Key"
+        case "listenbrainz": "User Token"
+        case "mastodon": "mastodon.social 访问令牌"
+        case "beeminder": "个人授权令牌（auth_token）"
         case "pinboard": "用户名:API 令牌"
         default: "访问令牌（Token）"
         }
@@ -315,7 +371,17 @@ private struct SnapshotSetup: View {
                 }
             }
             if item.source.isDefault {
-                Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let help = Self.grantHelp[slug] {
+                        Text(help.hint).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 18) {
+                        if let help = Self.grantHelp[slug], let destination = URL(string: help.address) {
+                            Link(help.title, destination: destination)
+                        }
+                        Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
+                    }
+                }
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: 10) {

@@ -160,21 +160,48 @@ struct MemoryEntry: Identifiable, Codable {
     }
 }
 
-enum MemoryTab: Equatable {
-    case stories, insights, manual(Perspective), knowledge
+enum MemoryTab: Hashable {
+    case stories, insights, manual(Perspective), knowledge, summaries, changes
 
-    static let all: [Self] = [.stories, .insights] + Perspective.visible.map(Self.manual) + [.knowledge]
+    // Keep deep links to the individual views independent of their place in the header.
+    static let sections: [(title: String, tabs: [Self])] = [
+        ("画像", [.manual(.profile), .manual(.person)]),
+        ("项目", [.manual(.project)]),
+        ("目标", [.manual(.goal)]),
+        ("知识", [.knowledge, .manual(.cognition)]),
+        ("摘要", [.summaries]),
+        ("变化", [.changes]),
+        ("回顾", [.stories, .insights])
+    ]
+    var section: Int {
+        Self.sections.firstIndex { $0.tabs.contains(self) } ?? 0
+    }
     var title: String {
         switch self {
+        case .summaries: "会话摘要"
+        case .changes: "变化"
         case .stories: "主线"
         case .insights: "洞察"
+        case .manual(.profile): "本人"
+        case .manual(.person): "其他人"
+        case .manual(.cognition): "认知记录"
         case .manual(let category): category.name
-        case .knowledge: "知识"
+        case .knowledge: "知识库"
         }
     }
 }
 
 extension PersonModel {
+    var memoryAsOf: Date? {
+        get { readingLens.interval?.end.addingTimeInterval(-0.001) }
+        set {
+            if let date = newValue { readingLens.selectDay(date) }
+            else { showCurrentMemory() }
+        }
+    }
+
+    func showCurrentMemory() { readingLens = MemoryLens() }
+
     func openMemoryInsights() {
         memoryTab = .insights
         route(.memory)
@@ -185,19 +212,25 @@ extension PersonModel {
         case .stories: timeStories.findFocus += 1
         case .insights: timeStories.reviewFindFocus += 1
         case .knowledge: knowledge.findFocus += 1
-        case .manual: memoryFindFocus += 1
+        case .manual, .changes, .summaries: memoryFindFocus += 1
         }
     }
 }
 
 @MainActor
 struct InsightsMemoryView: View {
-    static let tabs = MemoryTab.all.map(\.title)
+    static let tabs = MemoryTab.sections.map { $0.title }
     static func tabWidth(compact: Bool) -> CGFloat { compact ? 54 : 68 }
     @ObservedObject private var owner: PersonModel
     private var manualSearchFocus: Int { owner.memoryFindFocus }
     @ObservedObject private var timeStories: TimeStories
-    private var tab: MemoryTab { owner.memoryTab }
+    @ObservedObject private var readings: TimelineReadingStore
+    @State private var useLibrary = Set<Perspective>()
+    @State private var brushing: DateInterval?
+    private var tab: MemoryTab {
+        if case .manual(let kind) = owner.memoryTab { return .manual(kind.tab) }
+        return owner.memoryTab
+    }
     @ObservedObject private var knowledge: KnowledgeShelf
     private let search: POInsightSearch
     private let open: (String) -> Void
@@ -207,6 +240,8 @@ struct InsightsMemoryView: View {
         return .project
     }
     @State private var selections = [Perspective: UUID]()
+    @State private var topicIDs = [Perspective: String]()
+    @State private var linkedRecord: UUID?
     @State private var editing: MemoryEntry?
     @State private var preview: MemorySnapshot?
     @State private var previewError: String?
@@ -221,33 +256,36 @@ struct InsightsMemoryView: View {
     init(m: PersonModel, file: POInsightFile<[MemoryEntry]>, search: @escaping POInsightSearch, open: @escaping (String) -> Void) {
         owner = m
         timeStories = m.timeStories
+        readings = m.sessionReadingStore
         knowledge = m.knowledge
         self.file = file
         self.search = search
         self.open = open
     }
 
-    @State private var pastOnly = false
-
     private var past: Bool {
-        if case .manual = tab { return pastOnly && !discovering && owner.memoryLens.interval != nil }
+        if case .manual = tab { return owner.memoryAsOf != nil }
         return false
     }
 
     private var context: PersonalContext {
-        PersonalContext(file.value, knownAt: past ? owner.memoryLens.interval?.end : nil)
+        PersonalContext(file.value, knownAt: (brushing ?? owner.readingLens.interval)?.end)
     }
 
     private func matching(_ context: PersonalContext) -> [MemoryEntry] {
         guard case .manual(let category) = tab else { return [] }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let inScope = owner.memoryLens.matcher()
+        var lens = owner.readingLens
+        if let brushing { lens.selectRange(from: brushing.start, through: brushing.end.addingTimeInterval(-0.001)) }
+        let interval = comparison
         return context.entries.filter {
-            let f = $0.latest
-            return $0.category.tab == category && inScope($0) && (term.isEmpty ||
-                [f.name, f.summary, f.state, f.focus, f.context, f.pending].contains { $0.localizedStandardContains(term) }
-                || f.links.contains { $0.title.localizedStandardContains(term) })
+            $0.category.tab == category && (lens.matches($0) || $0.id == linkedRecord) &&
+                $0.matchesText(term, during: interval)
         }
+    }
+
+    private var comparison: DateInterval? {
+        brushing ?? owner.readingLens.interval
     }
 
     /// Suggested material is a separate reading of current originals. Saving it always takes an explicit edit.
@@ -260,7 +298,7 @@ struct InsightsMemoryView: View {
     private var scope: MemoryScope {
         guard let facet else { return .saved }
         if let chosen = scopes[category], chosen != .history || facet.hasHistory { return chosen }
-        if category == .goal { return .discovered }
+        if owner.readingLens.interval != nil && context.entries.contains(where: { $0.category.tab == category && owner.readingLens.matches($0) }) { return .saved }
         return file.value.contains { $0.category.tab == category } ? .saved : .discovered
     }
 
@@ -274,8 +312,8 @@ struct InsightsMemoryView: View {
 
     private func add(_ kind: Perspective, parent: MemoryEntry? = nil, scale: MemoryScale? = nil) {
         var value = MemoryEntry(kind)
-        let lens = owner.memoryLens
-        if lens.scale != .all && kind != .goal { value.latest.date = lens.anchor }
+        let lens = owner.readingLens
+        if lens.interval != nil && kind != .goal { value.latest.date = lens.anchor }
         if kind == .goal, let scale = scale ?? (lens.scale == .all ? nil : lens.scale) {
             var anchor = lens.anchor
             if let parentPeriod = parent?.latest.horizon, !parentPeriod.lens.includes(anchor) { anchor = parentPeriod.anchor }
@@ -287,12 +325,12 @@ struct InsightsMemoryView: View {
 
     private func select(_ entry: MemoryEntry) {
         query = ""
+        useLibrary.insert(entry.category.tab)
         scopes[entry.category.tab] = .saved
         selections[entry.category.tab] = entry.id
         owner.memoryTab = .manual(entry.category.tab)
-        if !owner.memoryLens.matches(entry) {
-            owner.memoryLens = entry.latest.horizon?.lens ?? MemoryLens(anchor: entry.latest.date)
-        }
+        // A related goal can have a different horizon. Opening it must never advance the cutoff.
+        linkedRecord = owner.readingLens.matches(entry) ? nil : entry.id
     }
 
     private func prepare(_ value: MemoryEntry) {
@@ -310,30 +348,39 @@ struct InsightsMemoryView: View {
     }
 
     private var workspace: some View {
-        let context = context
-        let matches = matching(context)
-        let active = matches.first { $0.id == selections[category] } ?? matches.first
-        let showsDirectory = active != nil || !query.isEmpty || facet != nil || owner.memoryLens.scale != .all
         return VStack(spacing: POS.posSpace12) {
-            header(showsDirectory: showsDirectory)
+            header()
                 .onGeometryChange(for: Bool.self) { $0.size.width < 940 } action: { compactActions = $0 }
-            MemoryAxis(lens: $owner.memoryLens, model: timeStories, entries: context.entries, historical: past,
-                       selected: active?.id, select: select, open: open)
+            MemoryTimeBand(owner: owner, brushing: $brushing)
             switch tab {
+            case .summaries, .changes:
+                TimelineReadings(owner: owner, store: readings, layer: tab == .summaries ? .summaries : .changes)
+                    .id(tab)
             case .knowledge:
-                KnowledgeCardCollection(shelf: knowledge, lens: owner.memoryLens)
+                KnowledgeCardCollection(shelf: knowledge, lens: owner.readingLens)
             case .stories:
                 TimeStoriesView(model: timeStories, open: open, compose: { owner.compose() },
-                                connect: { owner.route(.sources) }, prepare: prepare, lens: owner.memoryLens)
+                                connect: { owner.route(.sources) }, prepare: prepare, lens: owner.readingLens)
             case .insights:
                 ContextInsightsView(owner: owner, model: timeStories, reload: insightReload, open: open, prepare: prepare)
             case .manual(let kind):
-                if let facet, discovering {
+                let context = context
+                let matches = matching(context)
+                if !useLibrary.contains(kind) {
+                    PerspectiveReader(owner: owner, snapshot: readings.snapshot, category: kind,
+                                      preview: brushing, entries: matches, selection: $topicIDs[kind], query: $query, select: select,
+                                      explore: facet == nil ? nil : {
+                                          scopes[kind] = .discovered
+                                          useLibrary.insert(kind)
+                                      }).id(kind)
+                } else if let facet, discovering {
                     TimeStoriesView(model: timeStories, open: open, compose: { owner.compose() },
                                     connect: { owner.route(.sources) }, prepare: prepare,
-                                    facet: facet, scopeSelection: scopeSelection, findFocus: manualSearchFocus, lens: owner.memoryLens)
+                                    facet: facet, scopeSelection: scopeSelection, findFocus: manualSearchFocus, lens: owner.readingLens)
                         .id(kind.rawValue + "/" + scope.rawValue)
                 } else {
+                    let active = matches.first { $0.id == selections[category] } ?? matches.first
+                    let showsDirectory = active != nil || !query.isEmpty || facet != nil || past
                     POSSplitView(showsDirectory: showsDirectory) {
                         directory(entries: matches, active: active)
                     } detail: {
@@ -347,9 +394,15 @@ struct InsightsMemoryView: View {
                 if let issue = file.issue { Text(issue).foregroundStyle(POS.posTextDanger).padding(.bottom, 16) }
             }
         }
-        .onChange(of: owner.memoryLens.scale) { _, next in if next == .all { pastOnly = false } }
+        .frame(maxWidth: TimelineFeed.maximumWidth)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: owner.readingLens.key) { _, _ in linkedRecord = nil }
         .onChange(of: tab) { _, _ in
             query = ""
+        }
+        .onExitCommand {
+            if !query.isEmpty { query = "" }
+            else if case .manual(let kind) = tab { useLibrary.remove(kind) }
         }
         .foregroundStyle(Palette.ink).tint(Palette.violet)
         .sheet(item: $preview) { data in
@@ -368,6 +421,7 @@ struct InsightsMemoryView: View {
             MemoryEditor(original: draft, importing: importing, records: file.value, search: search) { revised in
                 if let issue = PersonalContext(file.value).validate(revised) { return issue }
                 guard file.save([revised] + file.value.filter { $0.id != revised.id }) else { return file.issue }
+                if owner.readingLens.interval != nil { showLatest() }
                 select(revised)
                 return nil
             }
@@ -380,15 +434,20 @@ struct InsightsMemoryView: View {
         } message: { _ in Text("这条记忆及其修订记录会从本机移除。已关联的原件会保留。") }
     }
 
-    private func header(showsDirectory: Bool) -> some View {
+    @ViewBuilder private func header() -> some View {
         POSPageHeader(SectionID.memory.rawValue) {
-            POSSegments(labels: Self.tabs, selected: MemoryTab.all.firstIndex(of: tab) ?? 0,
+            POSSegments(labels: Self.tabs, selected: tab.section,
                         width: Self.tabWidth(compact: compactActions)) { index in
-                owner.memoryTab = MemoryTab.all[index]
+                if let first = MemoryTab.sections[index].tabs.first {
+                    if case .manual(let kind) = first { useLibrary.remove(kind) }
+                    owner.memoryTab = first
+                }
             }
         } actions: {
             HStack(spacing: POS.posSpace8) {
                 switch tab {
+                case .changes, .summaries:
+                    EmptyView()
                 case .stories:
                     POSIconButton(symbol: "arrow.clockwise", label: "核对主线来源") { timeStories.refresh() }
                 case .insights:
@@ -398,11 +457,9 @@ struct InsightsMemoryView: View {
                     }
                 case .knowledge:
                     KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil)
-                case .manual(let category):
-                    if showsDirectory && !past {
-                        Button { add(category) } label: {
-                            Label("添加" + category.noun, systemImage: "plus")
-                        }.buttonStyle(POSChoice())
+                case .manual(let kind):
+                    if !past {
+                        POSIconButton(symbol: "plus", label: "添加" + kind.noun) { add(kind) }
                     }
                 }
                 Menu {
@@ -413,7 +470,23 @@ struct InsightsMemoryView: View {
                         .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("更多记忆操作").help("整理文件夹或打开记忆预览")
+                .accessibilityLabel("更多记忆操作")
+            }
+        }
+        let choices = MemoryTab.sections[tab.section].tabs
+        if case .manual(let kind) = tab, useLibrary.contains(kind) {
+            HStack {
+                Button { useLibrary.remove(kind); query = "" } label: {
+                    Label("返回" + Self.tabs[tab.section], systemImage: "chevron.left")
+                }.buttonStyle(.plain).foregroundStyle(Color.iris)
+                Spacer()
+            }.font(.posControl).padding(.leading, POS.posSpace8)
+        } else if tab == .stories || tab == .insights || tab == .knowledge {
+            HStack {
+                POSSegments(labels: choices.map(\.title), selected: choices.firstIndex(of: tab) ?? 0, width: 86) {
+                    owner.memoryTab = choices[$0]
+                }
+                Spacer()
             }
         }
     }
@@ -430,12 +503,13 @@ struct InsightsMemoryView: View {
     private func directory(entries: [MemoryEntry], active: MemoryEntry?) -> some View {
         VStack(spacing: POS.posSpace12) {
             if let facet { MemoryScopePicker(facet: facet, selection: scopeSelection) }
-            if owner.memoryLens.scale != .all {
-                Picker("显示版本", selection: $pastOnly) {
-                    Text("最新状态").tag(false)
-                    Text("截至当时").tag(true)
-                }.pickerStyle(.segmented).labelsHidden()
-                    .help("截至当时只显示这段时间结束前已保存的版本。缺少保存时间的旧版不参与回看。")
+            if past {
+                HStack {
+                    Text("已保存").foregroundStyle(Palette.muted)
+                    Spacer()
+                    Button("回到当前", action: showLatest).buttonStyle(.plain).foregroundStyle(Palette.violet)
+                        .help("返回全部时间，查看或编辑最新版本")
+                }.font(.posControl).padding(.horizontal, POS.posSpace8)
             }
             MemorySearchField(title: "查找" + category.noun, query: $query, findFocus: manualSearchFocus)
             ScrollViewReader { proxy in
@@ -465,15 +539,20 @@ struct InsightsMemoryView: View {
         let fact = item.latest
         let excerpt = fact.horizon?.lens.title ?? (fact.summary.isEmpty ? fact.focus : fact.summary)
         let dates = [fact.date] + fact.links.map(\.date) + item.prior.map(\.date)
-        let matched = dates.filter(owner.memoryLens.includes).max() ?? fact.horizon?.anchor ?? fact.date
+        let matched = past ? (fact.savedAt ?? fact.date) :
+            (dates.filter(owner.readingLens.includes).max() ?? fact.horizon?.anchor ?? fact.date)
         return Button {
             selections[category] = item.id
+            if linkedRecord != item.id { linkedRecord = nil }
         } label: {
             VStack(alignment: .leading, spacing: POS.posSpace4) {
                 HStack(spacing: POS.posSpace8) {
                     Text(verbatim: fact.name).font(.posControl.weight(.medium))
                     Spacer(minLength: 0)
-                    Text(matched, format: .dateTime.month().day())
+                    if linkedRecord == item.id {
+                        Text("关联项").font(.posMeta).foregroundStyle(Palette.muted)
+                    }
+                    Text(matched, format: .dateTime.year(.twoDigits).month().day())
                         .font(.posTime).foregroundStyle(Palette.muted).fixedSize()
                 }
                 HStack(spacing: POS.posSpace8) {
@@ -500,12 +579,15 @@ struct InsightsMemoryView: View {
         }
     }
 
+    private func showLatest() {
+        owner.showCurrentMemory()
+    }
+
     private var emptyState: some View {
         VStack(spacing: POS.posSpace16) {
             if past && query.isEmpty {
-                Text("这段时间没有可核对的版本").font(.posSection)
+                Text("截至所选日期还没有可核对的版本").font(.posSection)
                 Text("旧记录缺少保存时间时，仅能在最新状态中查看。").font(.posBody).foregroundStyle(Palette.muted)
-                Button("查看最新状态") { pastOnly = false }.buttonStyle(POSChoice())
             } else if query.isEmpty {
                 POInsightSymbol(icon: category.icon, fill: category.color, side: POS.posSpace48)
                     .accessibilityHidden(true)
@@ -533,7 +615,12 @@ struct InsightsMemoryView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: POS.posSpace12) {
                             Label(fact.state, systemImage: entry.category.icon).foregroundStyle(Palette.violet)
-                            Text(fact.date, format: .dateTime.year().month().day()).foregroundStyle(Palette.muted)
+                            if past, let saved = fact.savedAt {
+                                Text("保存于 \(saved, format: .dateTime.year().month().day().hour().minute())")
+                                    .foregroundStyle(Palette.muted)
+                            } else {
+                                Text(fact.date, format: .dateTime.year().month().day()).foregroundStyle(Palette.muted)
+                            }
                         }.font(.posMeta)
                     }
                     Spacer(minLength: 0)
@@ -549,6 +636,9 @@ struct InsightsMemoryView: View {
                         .accessibilityLabel("更多操作").help("更多操作")
                     }
                 }
+                if let comparison, MemoryPeriod(entry, during: comparison).revisionCount > 0 {
+                    MemoryPeriodSummary(entry: entry, interval: comparison)
+                }
                 ContextRelationsView(entry: entry, context: context, readOnly: past, select: select) { scale in
                     add(entry.category, parent: entry, scale: scale)
                 }
@@ -563,7 +653,7 @@ struct InsightsMemoryView: View {
                     Rule()
                     memoryFields(fact, in: entry.category)
                 }
-                MemoryChronology(entry: entry, open: open, historical: past)
+                MemoryChronology(entry: entry, open: open, historical: past, interval: comparison)
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, POS.posSpace48)
         }.scrollBounceBehavior(.basedOnSize)

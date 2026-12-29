@@ -11,7 +11,14 @@ struct OriginalPassage: Identifiable {
     let focused: Bool
 
     static func blocks(_ text: String, query: String) async throws -> [Self] {
-        let hit = query.isEmpty ? nil : text.range(of: query, options: .caseInsensitive)
+        var hit = query.isEmpty ? nil : text.range(of: query, options: .caseInsensitive)
+        if hit == nil {
+            for word in OriginalText.components(query) {
+                try Task.checkCancellation()
+                hit = text.range(of: word, options: .caseInsensitive)
+                if hit != nil { break }
+            }
+        }
         var result = [Self]()
         var start = text.startIndex
         while start < text.endIndex {
@@ -41,7 +48,10 @@ struct OriginalPassage: Identifiable {
 
     static func marked(_ text: String, query: String) -> AttributedString {
         var value = AttributedString(text)
-        if !query.isEmpty, let match = value.range(of: query, options: .caseInsensitive) {
+        guard !query.isEmpty else { return value }
+        let parts = value.range(of: query, options: .caseInsensitive) == nil ? OriginalText.components(query) : [query]
+        for part in parts {
+            guard let match = value.range(of: part, options: .caseInsensitive) else { continue }
             value[match].backgroundColor = Color.iris.opacity(0.14)
             value[match].foregroundColor = Color.ink
         }

@@ -77,15 +77,17 @@ enum InsightCheck {
 
         let lens = MemoryLens(scale: .week, anchor: Date(timeIntervalSince1970: 1_700_000_000))
         let interval = lens.interval!
-        let matches = lens.matcher()
-        var item = MemoryEntry(.project)
-        item.latest.date = interval.end
-        guard !matches(item) else { throw LocalFailure("Included the first instant of next week") }
-        item.latest.links = [POReference(POEvidence(id: "link", title: "Test", text: "", source: "note",
-                                                   date: interval.start))]
-        let map = ContextMap(lens: lens, entries: [item], selected: nil, spans: [], days: [])
-        guard matches(item), map.marks.first?.observations == [interval.start] else {
-            throw LocalFailure("Directory and time axis must honor the same date boundaries for links")
+        var fact = InsightFact(date: interval.start, name: "Item", state: "Draft")
+        let first = MemoryEntry(.project).corrected(fact, savedAt: interval.start)
+        fact.focus = "Next week"
+        let next = first.corrected(fact, savedAt: interval.end)
+        let entries = PersonalContext([next], knownAt: interval.end).entries
+        let map = ContextMap(lens: lens, days: [interval.start, interval.end].map {
+            ContextDay(at: $0.timeIntervalSince1970, count: 1)
+        })
+        guard entries.count == 1, entries[0].latest.id == first.latest.id, lens.matches(entries[0]),
+              map.counts[interval.start] == 1, map.counts[interval.end] == nil else {
+            throw LocalFailure("The projection and time axis must use the same exclusive end")
         }
     }
 

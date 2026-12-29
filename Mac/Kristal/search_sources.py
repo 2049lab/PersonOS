@@ -1,0 +1,357 @@
+"""Incremental, authorized inputs for local retrieval. See docs/search-sources.md."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import stat
+import sqlite3
+import time
+from collections import deque
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Iterable, Iterator
+
+from kristal.api.capture.items import ItemsGetRequest
+from kristal.api.common import Access, Caller
+from kristal.domain.access.reading import Decision, ReadContext, judge_item
+from kristal.domain.models import App, ItemRecord, PermissionRecord
+from kristal.starter.config import Settings
+from kristal.starter.infra import build_infra
+from kristal.starter.runtime import build_runtime
+
+from archive import APP, USER, RevisionChanged, key as external_key, web_turns
+import session_readings
+from session_readings import digest
+import story_sources
+
+DOMAIN = "default"
+CHANNELS = ("manual", "browser", "files", "agents")
+BATCH = 32
+CHARS = 768
+CHUNKS = 64
+FORMAT = "local-original-1"
+
+
+class _LocalSettings(Settings):
+    """The owner archive is a local SQLite store, independent of shell and development settings."""
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, **unused):
+        return (init_settings,)
+
+
+@lru_cache(maxsize=1)
+def _policy(support, generation):
+    with closing(story_sources.readonly(support / "PersonOS.sqlite3")) as db:
+        db.execute("begin")
+        disabled = story_sources._paused_inputs(db)
+        disabled.update(k for k, in db.execute("select key from policy where value='off' and key glob 'restore:*'"))
+        return frozenset(disabled)
+
+
+def _permissions(db):
+    app = db.execute("""select app_id,name,owner,account_domain,read_scopes,trust,status from kristal_apps
+                        where app_id=? and account_domain=?""", (APP, DOMAIN)).fetchone()
+    grants = db.execute("""select permission_id,account_domain,user_id,owner_app_id,grantee_app_id,level,
+                                  set_by,updated_at,scope,item_ids,session_id
+                           from kristal_permissions where account_domain=? and user_id=? order by permission_id""",
+                        (DOMAIN, USER)).fetchall()
+    return app, grants
+
+
+def _guard(disabled, app, grants):
+    # The archive's lease and .personos/revision change on duplicate writes too.
+    return digest([FORMAT, sorted(disabled), app, grants])
+
+
+def _current_guard(support, root, generation):
+    with closing(story_sources.readonly(root / "kristal.db")) as db:
+        db.execute("begin")
+        return _guard(_policy(support, generation[0]), *_permissions(db))
+
+
+@dataclass(frozen=True)
+class _Catalog:
+    guard: str
+    stamp: str
+    metadata: dict
+    fingerprints: dict
+    has_sessions: bool = False
+
+
+@lru_cache(maxsize=1)
+def _catalog(root, disabled, generation):
+    """Apply Kristal's own item-level decision to a payload-free owner catalog."""
+    with closing(story_sources.readonly(root / "kristal.db")) as db:
+        db.execute("begin")
+        app, grants = _permissions(db)
+        guard = _guard(disabled, app, grants)
+        if not app or app[-1] != "active":
+            return _Catalog(guard, guard, {}, {})
+        # Older Kristal archives predate pending-deletion tombstones.
+        columns = {r[1] for r in db.execute("pragma table_info(kristal_items)")}
+        live = "and deleted_ms is null" if "deleted_ms" in columns else ""
+        db.row_factory = sqlite3.Row
+        rows = tuple(db.execute(f"""
+            select item_id,account_domain,user_id,owner_app_id,kind,subtype,external_id,schema_version,
+                   kind_version,visibility,visibility_source,created_at,updated_at,occurred_at,version,
+                   json_extract(metadata,'$.id') as id, json_extract(metadata,'$.channel') as channel,
+                   json_extract(metadata,'$.kind') as original_kind
+            from kristal_items where account_domain=? and user_id=? and owner_app_id=?
+              {live} and visibility in ('app','domain') order by item_id
+        """, (DOMAIN, USER, APP)))
+    return _select(disabled, guard, app, tuple(grants), rows)
+
+
+@lru_cache(maxsize=1)
+def _select(disabled, guard, app, grants, rows):
+    # The SDK logs audited reads to the same database. A new WAL generation
+    # requires new lightweight rows, but identical rows need no new decisions.
+    metadata, fingerprints, seen = {}, {}, set()
+    context = ReadContext(App(*app[:4], json.loads(app[4] or "[]"), *app[5:]))
+    permissions = [PermissionRecord(*p[:9], json.loads(p[9]) if p[9] else None, p[10]) for p in grants]
+    policies = {p[0]: digest(p) for p in grants}
+    for row in rows:
+        fields = dict(row)
+        key, channel, kind = fields.pop("id"), fields.pop("channel"), fields.pop("original_kind")
+        if (not key or not kind or channel not in CHANNELS or channel in disabled
+                or "restore:" + key in disabled or "local-journal:" + key in disabled):
+            continue
+        item = ItemRecord(**fields, payload={})
+        decision, setting = judge_item(item, permissions, context)
+        if decision is not Decision.ALLOW or item.external_id != external_key(key):
+            continue
+        if key in seen:
+            raise RevisionChanged("Ambiguous PersonOS original")
+        seen.add(key)
+        metadata[item.item_id] = dict(id=key, channel=channel, kind=kind, subtype=item.subtype, version=item.version)
+        policy = policies[setting.permission_id] if setting else None
+        fingerprints[item.item_id] = digest([FORMAT, tuple(row), policy])
+    sessions = any(m["subtype"] == "agent.session" for m in metadata.values())
+    return _Catalog(guard, digest([guard, fingerprints]), metadata, fingerprints, sessions)
+
+
+def _files(support, root):
+    if support.is_symlink() or root.is_symlink() or (root / ".personos").is_symlink():
+        raise PermissionError("Unexpected archive location")
+    return (session_readings._files(support / "PersonOS.sqlite3"),
+            session_readings._files(root / "kristal.db"))
+
+
+@contextmanager
+def _lease(root, *, write):
+    """Coordinate a short catalog read with archive.py and SDK audit writes."""
+    lock = root / ".personos/.lock"
+    if root.is_symlink() or lock.parent.is_symlink() or lock.is_symlink():
+        raise PermissionError("Unexpected archive coordination folder")
+    if not write and not lock.exists():
+        yield
+        return
+    if write:
+        lock.parent.mkdir(mode=0o700, exist_ok=True)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    operation = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+    with os.fdopen(os.open(lock, flags | (os.O_CREAT if write else 0), 0o600), "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise PermissionError("Unexpected archive lock")
+        end = time.monotonic() + 2
+        while True:
+            try:
+                fcntl.flock(handle, operation | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RevisionChanged("Archive is busy") from None
+                time.sleep(0.005)
+        yield
+
+
+def _view(support, root, enabled, *, rows):
+    with _lease(root, write=False):
+        return _inspect(support, root, enabled, rows)
+
+
+def _inspect(support, root, enabled, rows):
+    for _ in range(2):
+        try:
+            files = _files(support, root)
+        except FileNotFoundError:
+            return "", _Catalog("", "", {}, {}), []
+        disabled = _policy(support, files[0])
+        catalog = _catalog(root, disabled, files[1])
+        version, l2 = "", []
+        if enabled and catalog.has_sessions:
+            if rows:
+                try:
+                    version, l2 = session_readings.snapshot(support, root)
+                except session_readings.ReadingChanged as exc:
+                    raise RevisionChanged("Reading input is changing") from exc
+            else:
+                version = session_readings.stamp(support, root)
+        after = _files(support, root)
+        if files[1] != after[1]:
+            continue
+        if files[0] != after[0]:
+            # Routine audits share the policy database. A concurrent audit
+            # need not restart a full scan if the actual approvals still match.
+            if disabled != _policy(support, after[0]):
+                continue
+            if enabled and catalog.has_sessions and version != session_readings.stamp(support, root):
+                continue
+        return digest([catalog.stamp, version]), catalog, l2
+    raise RevisionChanged("Originals changed during enumeration")
+
+
+def stamp(support: Path, archive: Path, *, readings: bool = True) -> str:
+    """Compare this value again before publishing a generation or serving hits."""
+    return _view(support, archive, readings, rows=False)[0]
+
+
+def snapshot(support: Path, archive: Path, *, readings: bool = True) -> Snapshot:
+    version, catalog, rows = _view(support, archive, readings, rows=True)
+    items = catalog.fingerprints.copy()
+    approved = {}
+    for reading in rows:
+        item = reading["item"]
+        meta = catalog.metadata.get(item)
+        if (meta and meta["channel"] == "agents" and meta["subtype"] == "agent.session"
+                and meta["id"] == reading["key"] and meta["version"] == reading["item_version"]):
+            if item in approved:
+                raise RevisionChanged("Ambiguous session reading")
+            approved[item] = reading
+            items[item] = digest([items[item], reading])
+    view = Snapshot(version, items, {k: v.copy() for k, v in catalog.metadata.items()},
+                    approved, support, archive, readings, catalog.guard)
+    view._check()
+    return view
+
+
+@dataclass
+class Snapshot:
+    stamp: str
+    items: dict[str, str]
+    metadata: dict[str, dict]
+    readings: dict[str, dict]
+    _support: Path
+    _root: Path
+    _enabled: bool
+    _guard: str
+
+    def _check(self):
+        if self.stamp != stamp(self._support, self._root, readings=self._enabled):
+            raise RevisionChanged("Search inputs changed")
+
+    def documents(self, ids: Iterable[str]) -> Iterator[dict]:
+        keys = list(dict.fromkeys(ids))
+        if not keys:
+            return
+        if not set(keys) <= self.items.keys():
+            raise RevisionChanged("Unapproved source")
+        self._check()
+        generation = _files(self._support, self._root)
+        for offset in range(0, len(keys), BATCH):
+            if offset and _files(self._support, self._root) != generation:
+                self._check()
+            batch = keys[offset:offset + BATCH]
+            originals = _read(self._root, batch)
+            generation = _files(self._support, self._root)
+            if _current_guard(self._support, self._root, generation) != self._guard:
+                raise RevisionChanged("Read permissions changed")
+            for item in originals:
+                key = item["item_id"]
+                doc = _document(item, self.metadata[key], self.readings.get(key))
+                # The caller may spend time building the previous document.
+                # Never release the next one under an approval that changed meanwhile.
+                live = _files(self._support, self._root)
+                if live != generation or doc["reading"] is not None:
+                    self._check()
+                    generation = live
+                yield doc
+        self._check()
+
+
+def _read(root, keys):
+    """Use the exact service behind Kristal.get_items without installing process-wide log sinks."""
+    from loguru import logger
+
+    try:
+        logger.remove(0)  # The default stderr handler prints private SDK diagnostics.
+    except ValueError:
+        pass
+    settings = _LocalSettings(_env_file=None, data_dir=root, storage="sqlite", pipeline="off",
+                              db_auto_schema=False, llm_provider="mock", log_level="ERROR")
+    caller = Caller(APP, DOMAIN, USER, None, "aksk")
+    request = ItemsGetRequest(item_ids=keys, access=Access(purpose="更新本机原件检索"))
+    with _lease(root, write=True), closing(build_infra(settings)) as infra:
+        runtime = build_runtime(settings, infra, settings.public_base_url.rstrip("/"))
+        try:
+            result = runtime.services.items.get_many(caller, request)
+        finally:
+            runtime.stop()
+    items = result["items"]
+    if result["not_found"] or [item["item_id"] for item in items] != keys:
+        raise RevisionChanged("Incomplete original read")
+    if not result["complete"]:
+        # Kristal marks the whole response incomplete when just one message
+        # is withheld. Only the visible remainder of those sessions is usable.
+        masked = sum(any(m.get("withheld") for m in item["payload"].get("messages", ())) for item in items)
+        if not masked or masked != sum(group["count"] for group in result["withheld"]):
+            raise RevisionChanged("Unexpected partial original read")
+    return items
+
+
+def _passages(item):
+    payload = item["payload"]
+    if item["kind"] == "conversation":
+        for message in payload["messages"]:
+            content = message.get("content", ())
+            role = message.get("role")
+            if (role not in ("user", "assistant") or message.get("withheld")
+                    or any(block.get("withheld") for block in content)):
+                continue
+            text = story_sources.plain([b for b in content if b.get("type") == "text"])
+            if not story_sources._AGENT_WRAPPER.match(text):
+                yield text, role, message.get("id"), message.get("at")
+        return
+    if item["metadata"]["channel"] == "browser" and item["metadata"]["kind"] == "conversation":
+        if any(b.get("withheld") for b in payload.get("content", [])):
+            return
+        turns = web_turns(payload)
+        if turns:
+            for turn in turns:
+                if turn.get("role") in ("user", "assistant") and not turn.get("withheld"):
+                    yield turn["text"], turn["role"], None, None
+            return
+    text = "".join(block["text"] for block in payload.get("content", [])
+                   if block["type"] == "text" and not block.get("withheld"))
+    yield text, None, None, None
+
+
+def _chunks(item):
+    head, tail = [], deque(maxlen=CHUNKS // 2)
+    for text, role, message, at in _passages(item):
+        for offset in range(0, len(text), CHARS):
+            value = text[offset:offset + CHARS]
+            if value.strip():
+                target = head if len(head) < CHUNKS // 2 else tail
+                target.append(dict(text=value, role=role, message=message, at=at, offset=offset))
+    return head + list(tail)
+
+
+def _document(item, expected, reading):
+    meta = item["metadata"]
+    if (
+        item["owner_app_id"] != APP or item["visibility"] not in ("app", "domain")
+        or item.get("withheld") or item["external_id"] != external_key(expected["id"])
+        or item["version"] != expected["version"] or item["subtype"] != expected["subtype"]
+        or any(meta[k] != expected[k] for k in ("id", "kind", "channel"))
+    ):
+        raise RevisionChanged("Original changed after selection")
+    return dict(expected, item=item["item_id"], title=item["payload"].get("title", ""),
+                source=meta.get("source", ""), note=meta.get("note", ""), tags=meta.get("tags", []),
+                created=meta["created"], updated=meta["updated"], chunks=_chunks(item), reading=reading)

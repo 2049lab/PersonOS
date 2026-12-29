@@ -4,6 +4,7 @@ struct ConnectorGallery: View {
     @ObservedObject var m: PersonModel
     @ObservedObject var folders: FolderConnector
     @ObservedObject var appActivity: AppActivityStore
+    @ObservedObject var planner: PlannerStore
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
     @ObservedObject var hi: HiConnector
@@ -375,6 +376,7 @@ struct ConnectorGallery: View {
         } else if item == .health { health.lastContact == nil && health.lastReceived == nil }
         else if item == .folder { folders.folders.isEmpty && active }
         else if item == .appActivity { !appActivity.enabled }
+        else if item == .applePlanner { !planner.enabled }
         else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
         return Button { cloud.clearIssue(); selected = item } label: {
             HStack(spacing: POS.posSpace12) {
@@ -440,6 +442,13 @@ struct ConnectorGallery: View {
             }
             return (health.lastContact == nil ? "从 iPhone 同步" : "等待健康记录", nil)
         case .folder: return (folders.status, folders.folders.isEmpty ? nil : (folders.issue.isEmpty ? POS.posTextSuccess : POS.posTextWarning))
+        case .applePlanner:
+            if planner.busy { return ("正在同步", nil) }
+            if planner.enabled {
+                let revoked = PlannerKind.allCases.contains { !(planner.selections[$0] ?? []).isEmpty && !planner.authorized($0) }
+                return revoked ? ("需要重新授权", POS.posTextWarning) : ("已开启同步", POS.posTextSuccess)
+            }
+            return ("同步选定的日历和清单", nil)
         case .appActivity:
             if !appActivity.issue.isEmpty { return ("采集异常", POS.posTextWarning) }
             return appActivity.enabled ? ("已开启时长统计", POS.posTextSuccess) : ("按天统计前台应用时长", nil)

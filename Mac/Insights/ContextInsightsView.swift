@@ -18,7 +18,7 @@ struct ContextInsightsView: View {
     @State private var retry = 0
     @State private var count = 0
 
-    private var request: String { "\(model.stamp ?? "")/\(owner.revision)/\(reload)/\(retry)/\(owner.memoryLens.key)" }
+    private var request: String { "\(model.stamp ?? "")/\(owner.revision)/\(reload)/\(retry)/\(owner.readingLens.key)" }
     private var filtered: [InsightTopic] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if term.isEmpty { return topics }
@@ -118,7 +118,7 @@ struct ContextInsightsView: View {
         topics = []
         guard let stamp = model.stamp else { return }
         do {
-            let result = try await owner.local.insightSources(in: owner.memoryLens.interval)
+            let result = try await owner.local.insightSources(in: owner.readingLens.interval)
             guard !Task.isCancelled, request == token else { return }
             guard result.status == "ready", result.stamp == stamp else {
                 failed = true
@@ -126,13 +126,11 @@ struct ContextInsightsView: View {
                 return
             }
             let rows = result.steps ?? []
-            let discovery = Task.detached(priority: .userInitiated) { InsightTopic.discover(rows) }
-            let found = await withTaskCancellationHandler(operation: { await discovery.value },
-                                                           onCancel: { discovery.cancel() })
+            let found = await Task.detached(priority: .userInitiated) { InsightTopic.discover(rows) }.value
             guard !Task.isCancelled, request == token else { return }
             topics = found
             count = rows.count
-            hasHistory = owner.memoryLens.scale == .all && result.stats?["hasSavedReviews"] == 1
+            hasHistory = owner.readingLens.interval == nil && result.stats?["hasSavedReviews"] == 1
             loaded = token
         } catch { if !Task.isCancelled { failed = true } }
     }
@@ -270,7 +268,7 @@ struct InsightDetail: View {
 
     private func verify(_ revision: UUID, samples: [InsightTopic.Sample]) async throws {
         try Task.checkCancellation()
-        let current = try await owner.local.insightSources(in: owner.memoryLens.interval)
+        let current = try await owner.local.insightSources(in: owner.readingLens.interval)
         let live = Set((current.steps ?? []).map(\.source))
         try Task.checkCancellation()
         guard owner.canPresent, pa.revision == revision, current.status == "ready", current.stamp == stamp,

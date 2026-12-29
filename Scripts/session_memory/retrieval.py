@@ -1,10 +1,12 @@
-"""Read the combined L2 format through TiMem, including evidence-only matches."""
+"""Map Kristal passage hits back to the exact parts of an authorized L2 reading."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-CHANNEL = "readings"
+from kristal.starter.passages import PassageMemory, PassageSource
+
+RESULT_LIMIT = 10
 
 
 def parts(row):
@@ -33,55 +35,80 @@ def parts(row):
             yield dict(kind="引文", path=f"$.evidence.{name}", text=text, refs=[name])
 
 
-def search(rows, term):
-    from timem import Change, Finding, Memory, Stream
+def _source(row):
+    end = max(datetime.fromisoformat(c["at"]) for c in row["citations"].values())
+    return PassageSource(at=end, parts=tuple(part["text"] for part in parts(row)), order=row["id"])
 
-    def findings(event, context):
-        for part in event.data["parts"]:
-            yield Finding(part["text"], locator=part["path"])
 
-    visible = {}
-    changes = []
-    for row in rows:
-        sid = row["id"]
-        if sid in visible:
+class ReadingIndex:
+    """One Kristal memory for standalone text or desktop text and vector retrieval."""
+
+    def __init__(self, rows=None, revisions=None):
+        self.memory = PassageMemory()
+        self._scope = {}
+        self._items = {}
+        if rows is None:
+            return
+        try:
+            if not isinstance(rows, dict):
+                material = {}
+                for row in rows:
+                    key = row.get("item", row["id"])
+                    if key in material:
+                        raise ValueError("Ambiguous material")
+                    material[key] = row
+                rows = material
+            self.sync(rows, revisions)
+        except BaseException:
+            self.close()
+            raise
+
+    def sync(self, rows, revisions, *, versions=None):
+        if len({r["id"] for r in rows.values()}) != len(rows):
             raise ValueError("Ambiguous material")
-        visible[sid] = row
-        dates = [datetime.fromisoformat(c["at"]) for c in row["citations"].values()]
-        changes.append(
-            Change(
-                CHANNEL,
-                sid,
-                1,
-                at=min(dates),
-                end=max(dates),
-                topic=sid,
-                data=dict(parts=list(parts(row))),
-            )
+        # The CLI receives only completed readings. Desktop scope also includes
+        # originals without a reading, which have no prepared text passages.
+        if revisions is None:
+            revisions = {key: row["id"] for key, row in rows.items()}
+        if versions is None:
+            versions = {key: row.get("item_version", 1) for key, row in rows.items()}
+            revisions = {key: revisions[key] for key in rows}
+        self.memory.prepare(
+            revisions, versions, lambda key: _source(rows[key]) if key in rows else None
         )
-    if not changes:
-        return []
-    results = {}
-    with Memory(streams=[Stream(CHANNEL, processor=findings, limit=0)]) as mem:
-        mem.ingest(changes)
-        hits = mem.search(term, stream=CHANNEL, limit=25)
-        links = [hit.link for hit in hits]
-        if (
-            not any(term.casefold() in h.text.casefold() for h in hits)
-            and len({h.ref for h in hits}) < 3
-        ):
-            links.extend(
-                p.link
-                for p in mem.recall(
-                    term, stream=CHANNEL, limit=12, budget=3200
-                ).passages
-            )
-        for link in links:
-            sid = link.ref.source
-            if sid in results:
-                continue
-            match = mem.get(link.ref).data["parts"][link.part]
-            results[sid] = dict(visible[sid], match=match)
-            if len(results) == 10:
-                break
-    return list(results.values())
+        self._scope = dict(revisions)
+        self._items = rows.copy()
+
+    def row(self, item_id):
+        return self._items.get(item_id)
+
+    def match(self, hit):
+        row = self._items[hit.item]
+        return dict(row, match=list(parts(row))[hit.part])
+
+    def search(self, term, allowed=None):
+        scope = self._scope if allowed is None else {
+            i: self._scope[i] for i in allowed if i in self._scope
+        }
+        hits = self.memory.context(term, allowed=scope, limit=RESULT_LIMIT)
+        return [
+            self.match(hit) for hit in hits
+            if hit.item in scope and hit.part is not None
+            and hit.version == self._items[hit.item].get("item_version", 1)
+        ]
+
+    def close(self):
+        self.memory.close()
+        self._scope.clear()
+        self._items.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def search(rows, term):
+    with ReadingIndex(rows) as index:
+        return index.search(term)

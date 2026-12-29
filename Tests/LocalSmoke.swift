@@ -828,7 +828,7 @@ enum LocalSmoke {
                   SectionID(storedTitle: "洞察") == .memory && SectionID(rawValue: "洞察") == nil &&
                   SectionID(storedTitle: "使用与授权") == .access &&
                   SectionID.allCases == [.timeline, .memory, .sources, .access, .audit, .settings] &&
-                  InsightsMemoryView.tabs == ["主线","洞察","项目","目标","人物","认知","画像","知识"], "Memory and knowledge navigation")
+                  MemoryTab.sections.map(\.title) == ["画像","项目","目标","知识","摘要","变化","回顾"], "Memory and knowledge navigation")
         for original in [Perspective.idea, .change, .cognition, .profile] {
             var item = MemoryEntry(original)
             item.latest.pending = "仅作解释"
@@ -845,7 +845,7 @@ enum LocalSmoke {
         #else
         let optional: [Connector] = []
         #endif
-        let local: [Connector] = [.wechat, .browser, .folder, .health, .appActivity] + optional
+        let local: [Connector] = [.wechat, .browser, .folder, .health, .appActivity, .applePlanner] + optional
         let connections = LocalAgent.allCases.map(Connector.agent) + local
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
@@ -859,6 +859,11 @@ enum LocalSmoke {
         let native = HubBrowser().listing([], query: "")
         try check(Set(native.standalone) == Set(local) && native.agents == LocalAgent.allCases.map(Connector.agent),
                   "Native fallback must preserve existing connections without a catalog")
+        let organizer = HubBrowser(category: .organize, installedOnly: true)
+        try check(organizer.listing([], query: "提醒事项").standalone == [.applePlanner] &&
+                  organizer.listing([], query: "Apple Calendar").standalone == [.applePlanner] &&
+                  organizer.listing([], query: "iCloud Reminders").standalone == [.applePlanner],
+                  "Missing native calendar and reminder settings without a catalog")
         try check(HubBrowser(category: .devices, installedOnly: true).listing([], query: "").isEmpty,
                   "Upcoming hardware surfaced as an installed connection")
         let apps = Connector.Filter.apps
@@ -888,6 +893,7 @@ enum LocalSmoke {
         try check(Connector.Filter.agents.items(matching: "chrome").isEmpty, "Category leaked")
         let paused = ["agents": false, "browser": true, "files": false, "media": true]
         try check(!Connector.agent(.claude).enabled(paused) && Connector.browser.enabled(paused) &&
+                  !Connector.applePlanner.enabled(paused) && Connector.applePlanner.enabled(["files": true]) &&
                   imports.compactMap(\.channel).allSatisfy { paused[$0] == false }, "Shared permissions")
         print("PASS  connector groups, discovery vs sync, hardware boundary, aliases and shared permissions")
     }
@@ -1172,7 +1178,7 @@ enum LocalSmoke {
         var image = Event(Capture(id: "file", kind: "file", url: "", title: "Moon", text: "", source: "文件"))
         image.path = "moon.jpg"
         image.timeSource = "文件创建"
-        let fileRow = TimelineRow(first: image, items: [image], showsClock: true)
+        let fileRow = TimelineRow(items: [image], showsClock: true)
         try check(image.inGallery && fileRow.displayLabel == "文件 · 文件创建",
                   "Gallery metadata should identify the file source only once")
         let moments = TimelineRow.rows(sequence, columns: 5)

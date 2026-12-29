@@ -90,7 +90,7 @@ struct AgentIdentity: Codable, Identifiable, Equatable, Sendable {
 extension AgentQuery {
     var eligibleForGrant: Bool {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return valid && ["note", "web", "file", "audio", "session", "all"].contains(scope) && !term.isEmpty &&
+        return valid && topic == nil && ["note", "web", "file", "audio", "session", "all"].contains(scope) && !term.isEmpty &&
             (!term.hasPrefix("#") && !term.hasPrefix("＃") || ContextTags.filter(term) != nil)
     }
 

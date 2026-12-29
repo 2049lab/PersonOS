@@ -46,8 +46,10 @@ struct PreviewImage: View {
 
 /// The feed is newest first. A timestamp can have several independently actionable nodes.
 struct TimelineRow: Identifiable {
-    let first: Event
-    var items: [Event]
+    // Rows are nonempty contiguous runs in a single day or search result.
+    // Share that immutable page instead of allocating an array per original.
+    let items: ArraySlice<Event>
+    var first: Event { items[items.startIndex] }
     var id: String { first.id }
     let showsClock: Bool
     var spansAbove = [Category]()
@@ -71,6 +73,7 @@ struct TimelineRow: Identifiable {
 
     // Search shows the same groups without the feed's duration rails.
     static func grouped(_ events: [Event], columns: Int) -> [TimelineRow] {
+        guard !events.isEmpty else { return [] }
         var rows = [TimelineRow]()
         // A burst often has thousands of files of the same type. Consult UTType
         // once per extension, only when an adjacent pair can actually be joined.
@@ -83,19 +86,22 @@ struct TimelineRow: Identifiable {
             movieExtensions[ext] = isMovie
             return isMovie
         }
-        for event in events {
-            let previous = rows.last?.first
-            let sameMinute = previous?.day == event.day && previous?.clock == event.clock
-            if sameMinute, let i = rows.indices.last, rows[i].items.count < columns,
-               let previous, previous.kind == event.kind, previous.source == event.source,
+        var start = events.startIndex
+        var showsClock = true
+        for index in events.indices.dropFirst() {
+            let previous = events[start], event = events[index]
+            let sameMinute = previous.day == event.day && previous.clock == event.clock
+            if sameMinute, index - start < columns,
+               previous.kind == event.kind, previous.source == event.source,
                previous.timeSource == event.timeSource, event.inGallery, previous.inGallery,
                !movie(event), !movie(previous) {
-                rows[i].items.append(event)
-            } else {
-                rows.append(TimelineRow(first: event, items: [event], showsClock: !sameMinute))
+                continue
             }
+            rows.append(TimelineRow(items: events[start..<index], showsClock: showsClock))
+            start = index
+            showsClock = !sameMinute
         }
-
+        rows.append(TimelineRow(items: events[start...], showsClock: showsClock))
         return rows
     }
 
@@ -182,7 +188,7 @@ struct Timeline: View {
             if m.showingSearch {
                 searchPanel
             } else {
-                TimelineFeed(m: m, records: m.timelineRecords)
+                TimelineContextFeed(owner: m, context: m.timelineContext)
             }
         }
         .frame(maxWidth: m.showingSearch ? .infinity : TimelineFeed.maximumWidth)
@@ -190,7 +196,10 @@ struct Timeline: View {
         .onGeometryChange(for: Int.self, of: { $0.size.width < 740 ? 2 : $0.size.width > 1390 ? 4 : 3 }) {
             gridColumns = $0
         }
-        .onExitCommand { if m.showingSearch { m.endSearch() } }
+        .onExitCommand {
+            if m.showingSearch { m.endSearch() }
+            else { m.returnToTimelineList() }
+        }
         .background {
             HStack {
                 Button("") { m.choose(Dates.shift(m.selected, -1)) }.keyboardShortcut(.leftArrow, modifiers: .command)
@@ -201,6 +210,11 @@ struct Timeline: View {
 
     private var toolbar: some View {
         POSPageHeader(SectionID.timeline.rawValue, actions: {
+            if !m.showingSearch, m.timelineSource != nil || m.expandedDay != nil {
+                Button { m.returnToTimelineList() } label: {
+                    Label(m.timelineSource == nil ? "收起当天" : "返回列表", systemImage: "chevron.left")
+                }.buttonStyle(.plain).font(.posControl).foregroundStyle(Color.iris).help("返回列表  Esc")
+            }
             JournalBinButton(m: m)
             TagDirectoryButton(m: m)
             if m.showingSearch {
@@ -251,6 +265,7 @@ struct Timeline: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(e.source).lineLimit(1)
                     Text(e.clock).monospacedDigit()
+                    if let hit = e.searchMatch { Text(hit.label) }
                 }.frame(width: 100, alignment: .leading).font(.posMeta).foregroundStyle(Color.hint)
                 VStack(alignment: .leading, spacing: 10) {
                     Text(OriginalPassage.marked(e.title, query: m.searchTerm)).font(.posControl).lineLimit(1)
@@ -280,6 +295,7 @@ struct Timeline: View {
                     HStack {
                         Button(e.dated ? e.day : "时间待定") {
                             m.endSearch()
+                            m.timelineSource = nil
                             m.choose(e.date)
                         }.disabled(!e.dated).foregroundStyle(Color.iris).frame(width: 106)
                         dayLine(row)

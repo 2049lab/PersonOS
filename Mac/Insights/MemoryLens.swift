@@ -32,6 +32,14 @@ enum MemoryScale: String, CaseIterable, Codable, Sendable {
 struct MemoryLens: Equatable, Sendable {
     var scale: MemoryScale = .all
     var anchor: Date = Date()
+    private(set) var selection: DateInterval?
+    // Scroll gestures use a continuous viewport. The shared filter stays on civil days.
+    private(set) var chartWindow: DateInterval?
+
+    init(scale: MemoryScale = .all, anchor: Date = Date()) {
+        self.scale = scale
+        self.anchor = anchor
+    }
 
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -41,12 +49,85 @@ struct MemoryLens: Equatable, Sendable {
         return calendar
     }
 
-    var interval: DateInterval? {
+    /// The ruler stays in place when the reader brushes a smaller interval.
+    var viewport: DateInterval? {
         scale.component.flatMap { Self.calendar.dateInterval(of: $0, for: anchor) }
     }
+    private var displayedDays: DateInterval? {
+        guard let chartWindow else { return viewport }
+        let cal = Self.calendar
+        if chartWindow.duration <= 86400 { return cal.dateInterval(of: .day, for: anchor) }
+        let first = cal.startOfDay(for: chartWindow.start)
+        let last = chartWindow.end.addingTimeInterval(-0.001)
+        return cal.dateInterval(of: .day, for: last).map { DateInterval(start: first, end: $0.end) }
+    }
+    var interval: DateInterval? { selection ?? displayedDays }
+    /// The unfiltered feed still has a visible day. Interpretations follow that cursor.
+    var axisInterval: DateInterval? {
+        interval ?? Self.calendar.dateInterval(of: .day, for: anchor)
+    }
+    var isPoint: Bool {
+        guard let interval else { return false }
+        return interval == Self.calendar.dateInterval(of: .day, for: interval.start)
+    }
 
-    var key: String { scale.rawValue + "/" + String(interval?.start.timeIntervalSince1970 ?? 0) }
+    mutating func selectDay(_ date: Date) {
+        selectRange(from: date, through: date)
+    }
+
+    mutating func selectRange(from a: Date, through b: Date) {
+        let cal = Self.calendar
+        let first = cal.startOfDay(for: min(a, b))
+        let last = max(a, b)
+        guard let end = cal.dateInterval(of: .day, for: last)?.end else { return }
+        if let chartWindow, let days = displayedDays, first < days.start || end > days.end {
+            let duration = max(chartWindow.duration, end.timeIntervalSince(first))
+            self.chartWindow = DateInterval(start: end.addingTimeInterval(-duration), end: end)
+        }
+        anchor = last
+        // A week can straddle two months. Find the nearest containing scale.
+        while let window = viewport, first < window.start || end > window.end {
+            guard let larger = MemoryScale.allCases.last(where: { $0.narrower.contains(scale) }) else { break }
+            scale = larger
+        }
+        selection = DateInterval(start: first, end: end)
+    }
+
+    mutating func resetSelection() {
+        selection = nil
+        if let chartWindow, chartWindow.duration > 86400 {
+            anchor = chartWindow.end.addingTimeInterval(-0.001)
+        }
+    }
+
+    mutating func setScale(_ value: MemoryScale) {
+        chartWindow = nil
+        scale = value
+        resetSelection()
+    }
+
+    mutating func frame(_ window: DateInterval, focus: Date) {
+        scale = .all
+        chartWindow = window
+        if let selection, window.duration > 86400, let days = displayedDays,
+           selection.start >= days.start, selection.end <= days.end {
+            return
+        }
+        selection = nil
+        anchor = window.duration <= 86400 ? focus : window.end.addingTimeInterval(-0.001)
+    }
+
+    var key: String {
+        guard let interval else { return scale.rawValue }
+        return "\(scale.rawValue)/\(interval.start.timeIntervalSince1970)/\(interval.end.timeIntervalSince1970)"
+    }
     var title: String {
+        if let selection = selection ?? (chartWindow != nil ? displayedDays : nil) {
+            let first = Dates.day(selection.start)
+            let last = Dates.day(selection.end.addingTimeInterval(-1))
+            if first == last { return first }
+            return first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
+        }
         let day = Dates.day(anchor)
         switch scale {
         case .all: return "全部时间"
@@ -61,8 +142,15 @@ struct MemoryLens: Equatable, Sendable {
     }
 
     mutating func move(_ amount: Int) {
-        guard let unit = scale.component, let date = Self.calendar.date(byAdding: unit, value: amount, to: anchor) else { return }
-        anchor = date
+        guard let unit = scale.component else { return }
+        let cal = Self.calendar
+        if let selection,
+           let start = cal.date(byAdding: unit, value: amount, to: selection.start),
+           let end = cal.date(byAdding: unit, value: amount, to: selection.end.addingTimeInterval(-1)) {
+            selectRange(from: start, through: end)
+        } else if let date = cal.date(byAdding: unit, value: amount, to: anchor) {
+            anchor = date
+        }
     }
 
     func includes(_ date: Date) -> Bool {
@@ -70,21 +158,27 @@ struct MemoryLens: Equatable, Sendable {
         return interval.start <= date && date < interval.end
     }
 
-    func matches(_ entry: MemoryEntry) -> Bool { matcher()(entry) }
+    func feedDays(_ keys: [String]) -> [String] {
+        guard let range = interval else { return keys }
+        let first = Dates.day(range.start), last = Dates.day(range.end.addingTimeInterval(-1))
+        return keys.filter { first <= $0 && $0 <= last }
+    }
 
-    /// Resolve calendar boundaries once per directory pass, including all links and revisions.
-    func matcher() -> (MemoryEntry) -> Bool {
-        guard let interval else { return { _ in true } }
-        let allowed = [scale] + scale.narrower
-        func includes(_ date: Date) -> Bool { interval.start <= date && date < interval.end }
-        return { entry in
-            if let horizon = entry.latest.horizon, entry.category == .goal {
-                return allowed.contains(horizon.scale) && horizon.overlaps(interval)
-            }
-            // Legacy goals have no declared horizon. Show activity without inferring a period.
-            return includes(entry.latest.date) || entry.latest.links.contains { includes($0.date) }
-                || entry.prior.contains { includes($0.date) }
+    // The knowledge catalog records first collection, not a revision for every day.
+    var collectionInterval: DateInterval? {
+        guard let interval else { return nil }
+        return DateInterval(start: .distantPast, end: interval.end)
+    }
+
+    func matches(_ entry: MemoryEntry) -> Bool {
+        guard let interval else { return true }
+        if let horizon = entry.latest.horizon, entry.category == .goal {
+            if selection == nil && horizon.scale != scale && !scale.narrower.contains(horizon.scale) { return false }
+            return horizon.overlaps(interval)
         }
+        // The caller has already projected saved versions at the exclusive end.
+        // Unchanged facts remain visible even when nothing was posted on that day.
+        return true
     }
 }
 

@@ -12,6 +12,7 @@ enum HubDestination {
         case "local-folder": self = .settings(.folder)
         case "apple-health": self = .settings(.health)
         case "app-activity": self = .settings(.appActivity)
+        case "apple-planner": self = .settings(.applePlanner)
         case "weflow": self = .settings(.wechat)
         case "hi": self = .settings(.hi)
         case "redoc": self = .settings(.redoc)
@@ -57,6 +58,7 @@ enum HubLabels {
     ]
     static let sources = [
         "scheduled_tasks": "Agent 或脚本的任务结果", "app-activity": "本机前台应用",
+        "apple-planner": "Apple 日历与提醒事项", "reminders": "提醒事项",
         "codex": "Codex", "claude": "Claude Code", "dsh": "DeepSeek Harness", "hermes": "Hermes",
         "gemini": "Gemini CLI", "kimi": "Kimi CLI",
         "openclaw": "OpenClaw", "chatgpt": "ChatGPT", "chrome": "Chrome", "dia": "Dia",
@@ -168,16 +170,16 @@ enum HubCategory: String, CaseIterable {
 
     private static let sources: [String: Self] = {
         let groups: [Self: [String]] = [
-            .messages: ["slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
+            .messages: ["mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
                         "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
-            .organize: ["calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
-            .reading: ["readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
+            .organize: ["apple-planner", "habitica", "habitify", "amazingmarvin", "beeminder", "calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
+            .reading: ["instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
                        "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
             .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
-            .work: ["zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
+            .work: ["rescuetime", "zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
                     "airtable", "figma", "git-activity", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
-            .life: ["eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
+            .life: ["listenbrainz", "bangumi", "lichess", "hevy", "eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
             .automation: ["file-import", "folder", "scheduled_tasks", "app-activity"]
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { group, ids in ids.map { ($0, group) } })
@@ -197,6 +199,7 @@ enum HubCategory: String, CaseIterable {
         case .redoc, .browser: .reading
         case .health: .life
         case .folder, .appActivity: .automation
+        case .applePlanner: .organize
         }
     }
 
@@ -204,7 +207,7 @@ enum HubCategory: String, CaseIterable {
     var preview: [String] {
         switch self {
         case .messages: ["weflow", "gmail", "slack-live", "discord-live"]
-        case .organize: ["googlecalendar", "todoist", "trello", "googletasks"]
+        case .organize: ["apple-planner", "googlecalendar", "todoist", "trello"]
         case .reading: ["notion", "microsoft-365", "browser", "googledrive"]
         case .work: ["github", "gitlab", "linear", "toggl"]
         default: []
@@ -527,6 +530,7 @@ extension HubEntry {
         case "local-folder": return "跟踪文件夹中的变动"
         case "apple-health": return "同步 iPhone 健康记录"
         case "app-activity": return "按天统计前台应用时长"
+        case "apple-planner": return "同步选定的日历和清单"
         case "browser": return "剪藏网页，按站点记录新增访问"
         case "weflow": return "同步选定的微信对话"
         case "file-import": return "一次导入文件、照片和录音"
@@ -541,6 +545,7 @@ extension HubEntry {
         switch package.id {
         case "task-feed": return "每分钟检查所选文件夹。任何程序都能写入 .posfeed 文件，无需 Agent 或 SDK。"
         case "agent-sessions": return "默认每 5 分钟同步一次。Codex 和 Claude Code 也能在每轮对话结束时通知 PersonOS。"
+        case "apple-planner": return "分别授权并选择日历或清单。仅保存过去 7 天至未来 14 天的标题和时间。"
         case "app-activity": return "手动开启后，在 PersonOS 运行且已解锁时统计，跳过锁屏、睡眠和空闲时间。"
         default:
             if folderProfile { return "每分钟读取所选文件夹中的导出文件，跳过子目录和隐藏文件。" }
@@ -573,6 +578,7 @@ struct HubBadge: View {
         case "local-folder": ("folder", 0x3581A8)
         case "apple-health": ("heart", 0xC65170)
         case "app-activity": ("chart.bar.fill", 0xBE641E)
+        case "apple-planner": ("calendar", 0xC25349)
         case "file-import": ("square.and.arrow.down", 0x556783)
         case "weflow": ("bubble.left.and.bubble.right", 0x27845E)
         default: ("puzzlepiece.extension", 0x586286)
@@ -581,7 +587,7 @@ struct HubBadge: View {
 
     // Use only local system artwork. A repository cannot supply an icon path or a URL.
     private static let artwork: [String: NSImage] = {
-        let apps = ["mail-exports": "Mail", "note-exports": "Notes", "contact-exports": "Contacts",
+        let apps = ["apple-planner": "Calendar", "mail-exports": "Mail", "note-exports": "Notes", "contact-exports": "Contacts",
                     "calendar-exports": "Calendar", "agent-sessions": "Utilities/Terminal",
                     "file-import": "Preview", "task-feed": "Shortcuts"]
         return apps.compactMapValues { name in

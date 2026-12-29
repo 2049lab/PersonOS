@@ -35,24 +35,36 @@ struct TimelineFilter: Equatable, Sendable {
 /// The scroll extent is independent of which months are resident. Empty months cost no rows.
 struct TimelineIndex: Sendable {
     let days: [String]
+    let dayCounts: [String: Int]
+    let activity: [ContextDay]
+    let series: [TimelineSeries]
     let sessions: [String: [Event]]
     let filter: TimelineFilter
     private let monthRanges: [String: Range<Int>]
 
-    init(days: Set<String>, sessions: [Event] = [], filter: TimelineFilter = TimelineFilter()) {
+    init(days: Set<String>, sessions: [Event] = [], filter: TimelineFilter = TimelineFilter(),
+         counts: [String: Int] = [:], series: [TimelineSeries] = []) {
         self.filter = filter
+        self.series = series
         var keys = days
+        var totals = counts
         var byMonth = [String: [Event]]()
         if !filter.liveOnly && (filter.category == .all || filter.category == .session) {
             for item in sessions where item.dated {
                 for activity in [item] + item.continuations(item.session?.userTimes ?? []) {
                     keys.insert(activity.day)
+                    totals[activity.day, default: 0] += 1
                     byMonth[String(activity.stamp.prefix(7)), default: []].append(activity)
                 }
             }
         }
         self.sessions = byMonth
         self.days = keys.sorted(by: >)
+        self.dayCounts = totals
+        self.activity = self.days.reversed().compactMap { day in
+            guard let date = Dates.sql.date(from: day + "T00:00:00") ?? Dates.sql.date(from: day + "T12:00:00") else { return nil }
+            return ContextDay(at: date.timeIntervalSince1970, count: totals[day] ?? 1)
+        }
         var ranges = [String: Range<Int>]()
         for (i, day) in self.days.enumerated() {
             let month = String(day.prefix(7))
@@ -113,7 +125,8 @@ struct TimelineWindow {
 
     init(_ events: [Event]) {
         let groups = Dictionary(grouping: events) { String($0.day.prefix(7)) }
-        self.init(index: TimelineIndex(days: Set(events.map(\.day))), pages: groups.mapValues(TimelineRecords.init),
+        let counts = Dictionary(grouping: events, by: \.day).mapValues(\.count)
+        self.init(index: TimelineIndex(days: Set(counts.keys), counts: counts), pages: groups.mapValues(TimelineRecords.init),
                   center: groups.keys.max() ?? "", anchor: nil)
     }
 
@@ -144,7 +157,7 @@ extension LocalStore {
         return fallback
     }
 
-    func timelineSearch(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event]) throws -> [Event] {
+    func literalMatches(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event]) throws -> [Event] {
         var hits = try search(term, limit: limit, category: filter.category, liveOnly: filter.liveOnly, forTimeline: true)
         guard !sessions.isEmpty, filter.category == .all || filter.category == .session,
               ContextTags.filter(term) == nil, try archive().allowed("agents") else { return hits }
@@ -163,43 +176,93 @@ extension LocalStore {
 
     /// No capture bodies, media paths or thumbnails are needed to establish scroll positions.
     private func timelineIndex(filter: TimelineFilter, sessions: [Event], library: Archive, media: SQL?) throws -> TimelineIndex {
-        var keys = Set<String>()
+        var counts: [String: Int] = [:]
+        var times = [Category: [Double]]()
+        // Keep the query result to one row per kind and day, even in large photo libraries.
+        func collect(_ row: DBRow, kind: Category) throws {
+            try Task.checkCancellation()
+            let day = row["day"]
+            guard day.count == 10 else { return }
+            counts[day, default: 0] += Int(row["total"]) ?? 0
+            let lane = filter.category == .all ? kind : filter.category
+            times[lane, default: []].append(contentsOf: row["times"].split(separator: ",").compactMap { Double($0) })
+        }
         if let predicate = filter.capturePredicate {
             let query = """
-                SELECT DISTINCT date(\(Archive.eventTime),'unixepoch','localtime') AS day
+                SELECT date(\(Archive.eventTime),'unixepoch','localtime') AS day, kind, COUNT(*) AS total,
+                       group_concat(\(Archive.eventTime)) FILTER (
+                           WHERE NOT (channel='agents' AND kind='conversation' AND user_times IS NOT NULL)
+                       ) AS times
                 FROM originals WHERE \(Archive.eventTime) IS NOT NULL
                 """
-            for row in try library.db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate))
-                where row["day"].count == 10 { keys.insert(row["day"]) }
+            for row in try library.db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate) + " GROUP BY 1,2") {
+                let kind: Category = switch row["kind"] {
+                case "conversation": .session
+                case "audio": .audio
+                case "journal": .journal
+                case "file": .file
+                default: .web
+                }
+                try collect(row, kind: kind)
+            }
         }
         try Task.checkCancellation()
         if let predicate = filter.mediaPredicate, let db = media {
-            let query = "SELECT DISTINCT substr(local_time,1,10) AS day FROM temp.visible_media WHERE local_time IS NOT NULL"
-            for row in try db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate))
-                where row["day"].count == 10 { keys.insert(row["day"]) }
+            let query = """
+                SELECT substr(local_time,1,10) AS day, COUNT(*) AS total,
+                       group_concat(unixepoch(substr(local_time,1,19),'utc')) AS times
+                FROM temp.visible_media WHERE local_time IS NOT NULL
+                """
+            for row in try db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate) + " GROUP BY 1") {
+                try collect(row, kind: .photo)
+            }
         }
         var displayed = sessions
         if !filter.liveOnly && (filter.category == .session || filter.category == .all) {
             if !displayed.isEmpty {
                 if try library.allowed("agents") {
-                    let hidden = try hiddenSessionIDs(using: library)
-                    displayed.removeAll { hidden.contains($0.id) }
+                    var excluded = try hiddenSessionIDs(using: library)
+                    displayed.removeAll { !excluded.insert($0.id).inserted }
+                    for item in displayed where item.dated {
+                        guard let preview = item.session, let start = preview.started else { continue }
+                        times[.session, default: []] += preview.userTimes.isEmpty ? [start.timeIntervalSince1970] : preview.userTimes
+                    }
                 } else { displayed = [] }
             }
+            // The feed counts a session once per active day. The chart counts
+            // its inputs individually and never adds the generated continuations.
             let rows = try library.db.cancellableRead("""
                 SELECT id,title,source,occurred,user_times FROM originals
-                WHERE channel='agents' AND occurred IS NOT NULL AND user_times IS NOT NULL
+                WHERE channel='agents' AND kind='conversation' AND occurred IS NOT NULL AND user_times IS NOT NULL
                 """)
             let decoder = JSONDecoder()
-            for row in rows where row["user_times"] != "[]" {
+            for row in rows {
                 try Task.checkCancellation()
-                let times = try decoder.decode([Double].self, from: Data(row["user_times"].utf8))
+                let inputs = try decoder.decode([Double].self, from: Data(row["user_times"].utf8))
+                guard !inputs.isEmpty else {
+                    if let start = Double(row["occurred"]) { times[.session, default: []].append(start) }
+                    continue
+                }
+                times[.session, default: []] += inputs
                 let original = Event(Capture(id: row["id"], kind: "conversation", url: "", title: row["title"],
                     text: "", source: row["source"], occurred: Double(row["occurred"])))
-                displayed += original.continuations(times)
+                displayed += original.continuations(inputs)
             }
         }
-        return TimelineIndex(days: keys, sessions: displayed, filter: filter)
+        let series = Category.allCases.compactMap { kind -> TimelineSeries? in
+            guard let values = times[kind], !values.isEmpty else { return nil }
+            return TimelineSeries(kind: .original(kind), times: values)
+        }
+        return TimelineIndex(days: Set(counts.keys), sessions: displayed, filter: filter, counts: counts, series: series)
+    }
+
+    /// Reuse timeline data only after rechecking the library, media and session versions.
+    /// A filtered feed is never the source of the overall memory distribution.
+    func memorySeries(sessions: [Event], version: UUID, previous: TimelineWindow) throws -> [TimelineSeries] {
+        let all = TimelineFilter()
+        let (library, media, current) = try timelineSources(filter: all, sessions: sessions.isEmpty ? nil : version)
+        if previous.index.filter == all && previous.version == current { return previous.index.series }
+        return try timelineIndex(filter: all, sessions: sessions, library: library, media: media).series
     }
 
     func timeline(around day: String, filter: TimelineFilter, sessions: [Event],

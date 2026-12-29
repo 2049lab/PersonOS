@@ -20,7 +20,7 @@ enum HubChecks {
                              "Installed view leaked uninstalled collectors or previews")
         let examples: [HubCategory: Set<String>] = [
             .messages: ["weflow", "gmail", "slack-live", "discord-live", "googlechat"],
-            .organize: ["googlecalendar", "googleclassroom", "todoist"],
+            .organize: ["apple-planner", "googlecalendar", "googleclassroom", "todoist"],
             .reading: ["browser", "googledocs", "microsoft-365", "notion", "raindrop"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "telegram", "slack", "chatgpt", "strava"],
             .work: ["github", "git-activity", "clockify", "linear", "jira"],
@@ -34,6 +34,16 @@ enum HubChecks {
             let search = HubBrowser().listing(hub.entries, query: category.rawValue)
             try LocalSmoke.check(search.groups[category] == group.groups[category],
                                  "Searching a group must include entries beyond its preview")
+        }
+        for listing in [home, installed] {
+            let cards = listing.cards(in: .organize, order: .featured)
+            guard case .package(let planner) = cards.first, planner.package.id == "apple-planner" else {
+                throw LocalFailure("Apple Calendar and Reminders missing from the first organizer row")
+            }
+            try LocalSmoke.check(planner.bundled && !planner.canInstall && planner.native == .applePlanner &&
+                                 !planner.needsExport && !planner.snapshotProfile && planner.matchesMarket("提醒事项") &&
+                                 cards.filter { $0.name == planner.displayName }.count == 1,
+                                 "Native calendar collector duplicated, routed as an import or unavailable")
         }
         let localGit = hub.entries.filter { $0.snapshotUsesRepositories }
         try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
@@ -133,11 +143,12 @@ enum HubChecks {
         let summary = hub.entries.first(where: { $0.id == worker.id })?.status ?? ""
         try LocalSmoke.check(summary.contains("新增或更新 1 条"), "Snapshot import \(summary) \(hub.issue)")
         guard let job = HubSnapshot.grant(worker) else { throw LocalFailure("Missing job permission") }
+        try LocalSmoke.check(HubSnapshot.Report().summary.contains("没有符合条件"), "Empty feed was reported as up to date")
         let duplicate = try await job.scan(worker)
-        try LocalSmoke.check(duplicate == 0, "Snapshot replay duplicated a record")
+        try LocalSmoke.check(duplicate.checked == 1 && duplicate.writes == 0 && duplicate.summary.contains("已是最新"), "Snapshot replay duplicated a record")
         try Data(payload.replacingOccurrences(of: "basil", with: "mint").utf8).write(to: source)
         let changed = try await job.scan(worker)
-        try LocalSmoke.check(changed == 1, "Snapshot edit was not applied")
+        try LocalSmoke.check(changed.checked == 1 && changed.writes == 1, "Snapshot edit was not applied")
         let module = HubStore.root.appendingPathComponent("packages/telegram/\(worker.digest)/collect.py")
         try Data("raise SystemExit(0)".utf8).write(to: module)
         do {

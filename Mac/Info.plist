@@ -7,12 +7,14 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>PersonOS.icns</string>
 <key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundleExecutable</key><string>PersonOS</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>读取你勾选的日历，将日程标题和起止时间保存到时间线。不会修改日历。</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>读取你勾选的清单，将提醒标题、到期时间和完成情况保存到时间线。不会修改提醒事项。</string>
 <key>NSLocalNetworkUsageDescription</key><string>与已配对的 Mac 和 iPhone 连接，同步资料、浏览记忆和处理授权。</string>
 <key>NSPicturesFolderUsageDescription</key><string>从这台 Mac 读取已导入的照片和视频，以便在时间线中浏览。</string>
 <key>CFBundleURLTypes</key><array><dict>

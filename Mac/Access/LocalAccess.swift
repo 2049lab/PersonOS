@@ -16,6 +16,7 @@ import LocalAuthentication
         var automaticPlugin: LocalAgent?
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
+        var references = [String: AgentReference]()
         var loading = false
         var deciding = false
         var timeout: Task<Void, Never>?
@@ -235,7 +236,7 @@ import LocalAuthentication
     }
 
     private func permitsAutomaticRead(_ ticket: Ticket, by plugin: LocalAgent) -> Bool {
-        studio.config.upstream?.mcp != true && ticket.signedPlugin == plugin &&
+        ticket.query.topic == nil && studio.config.upstream?.mcp != true && ticket.signedPlugin == plugin &&
             AutomaticReadRules.permits(ticket.query.scope, within: automaticScopes(for: plugin))
     }
 
@@ -251,7 +252,7 @@ import LocalAuthentication
             identity = verified
         }
         let ticket = Ticket(id: id, query: query, pid: pid, lifetime: lifetime, identity: identity)
-        if let identity, sessionActive() {
+        if let identity, query.topic == nil, sessionActive() {
             permissions.removeAll { !$0.active }
             ticket.autoID = permissions.first(where: { $0.matches(query, identity: identity) })?.summary.id
         }
@@ -282,7 +283,11 @@ import LocalAuthentication
                     guard permitsAutomaticRead(ticket, by: plugin), let scope = ContextScope(rawValue: q.scope)
                     else { finish(ticket, .denied); return }
                     items = try await local.linkedItems(scope: scope, query: q.query, limit: q.limit, sharedOnly: true)
-                } else { items = try await candidates(q) }
+                } else {
+                    let result = try await candidates(q)
+                    items = result.items
+                    ticket.references = result.references
+                }
                 guard valid(ticket) else { return }
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
                     scope: q.scope, expires: ticket.expires.timeIntervalSince1970, items: items,
@@ -313,18 +318,25 @@ import LocalAuthentication
         }
     }
 
-    private func candidates(_ query: AgentQuery) async throws -> [LinkedItem] {
+    private func candidates(_ query: AgentQuery) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
+        if let topic = query.topic {
+            guard studio.config.upstream?.mcp != true else { throw LinkFailure("语义检索仅支持本机原件。") }
+            let result = try await local.semanticCandidates(scope: scope, topic: topic, limit: query.limit)
+            guard studio.config.upstream?.mcp != true else { throw LinkFailure() }
+            return result
+        }
         if studio.config.upstream?.mcp == true {
             let reply = try await studio.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
                                                        limit: min(24, query.limit)))
             guard let items = reply.items else { throw LinkFailure() }
-            return items.map {
+            return AgentCandidates(items: items.map {
                 LinkedItem(id: "studio-" + Library.hash($0.id), kind: $0.kind, title: $0.title, text: $0.text,
                            source: "个人主机 · " + $0.source, created: $0.created)
-            }
+            })
         }
-        return try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
+        let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
+        return AgentCandidates(items: items)
     }
 
     private func valid(_ ticket: Ticket) -> Bool {
@@ -361,7 +373,7 @@ import LocalAuthentication
                 canReview: original && !items.isEmpty, identity: ticket.identity?.label,
                 grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
             do {
-                try AccessHistory.record(event, items: items)
+                try AccessHistory.record(event, items: items, references: ticket.references)
                 revision += 1
                 issue = ""
             } catch {
@@ -482,7 +494,8 @@ import LocalAuthentication
             let latest = try await candidates(ticket.query)
             guard valid(ticket) else { throw ended }
             guard device == "Mac" || phone.generation == generation else { throw ended }
-            guard reportEmpty ? latest.isEmpty : Set(selected).isSubset(of: Set(latest)) else {
+            guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
+                  selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
                 throw LinkFailure("资料已变化，请重新申请。")
             }
             var grant: AgentGrant?

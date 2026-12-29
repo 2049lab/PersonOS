@@ -113,7 +113,9 @@ struct SessionOriginal: View {
                     }
                 } else if let turns {
                     ConversationTranscript(turns: turns, source: event.source,
-                                           query: m.showingSearch ? m.searchTerm : "") {
+                                           query: m.showingSearch ? m.searchTerm : "",
+                                           citedTurn: current.readingCitation?.citedTurn(in: turns)
+                                               ?? current.searchMatch?.citedTurn(in: turns)) {
                         issue = "暂时无法显示这段对话。"
                     }
                 } else {
@@ -155,12 +157,14 @@ struct ConversationTranscript: View {
     let turns: [SessionTurn]
     let source: String
     var query = ""
+    var citedTurn: Int?
     let failed: () -> Void
 
     var body: some View {
         TranscriptSurface(source: source, query: query, history: {
-            turns.map { message in
+            turns.enumerated().map { index, message in
                 var row: [String: Any] = ["role": message.role, "text": message.caption]
+                if citedTurn == index { row["cited"] = true }
                 if let count = message.imageCount {
                     row["imageCount"] = count
                     row["images"] = message.images ?? []

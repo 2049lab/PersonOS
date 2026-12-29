@@ -79,7 +79,7 @@ struct KnowledgeCardCollection: View {
     @State private var readerFindFocus = 0
 
     var body: some View {
-        let window = lens.interval.map { KnowledgeCardWindow($0, catalog: shelf.catalog, library: shelf.library) }
+        let window = lens.collectionInterval.map { KnowledgeCardWindow($0, catalog: shelf.catalog, library: shelf.library) }
         VStack(spacing: POS.posSpace8) {
             if let outline = shelf.outline {
                 if window != nil {
@@ -91,8 +91,8 @@ struct KnowledgeCardCollection: View {
                 if !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
                     KnowledgeLibraryBar(shelf: shelf, window: window) { browsing = $0 }
                     if let window, window.visible > 0 {
-                        Text(window.undated == 0 ? "按首次收录时间显示" :
-                            "按首次收录时间显示，另有 \(window.undated) 张收录时间未知，可在「全部」中查看。")
+                        Text("截至所选日期已收录 · 正文为当前版本" +
+                             (window.undated == 0 ? "" : "，另有 \(window.undated) 张收录时间未知，可在「全部」中查看。"))
                             .font(.posMeta).foregroundStyle(POS.posTextMuted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, POS.posSpace8)
                     }

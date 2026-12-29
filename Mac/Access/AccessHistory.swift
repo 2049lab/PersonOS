@@ -7,9 +7,11 @@ enum AccessHistory {
     private struct Proof: Codable {
         let id: String
         let digest: String
+        let reference: AgentReference?
 
-        init(_ item: LinkedItem) throws {
+        init(_ item: LinkedItem, reference: AgentReference? = nil) throws {
             id = item.id
+            self.reference = reference
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             digest = Library.hash(String(decoding: try encoder.encode(item), as: UTF8.self))
@@ -22,9 +24,9 @@ enum AccessHistory {
 
         enum Keys: String, CodingKey { case proofs }
 
-        init(_ event: LinkedAudit, items: [LinkedItem]) throws {
+        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference]) throws {
             self.event = event
-            proofs = event.canReview == true ? try items.map(Proof.init) : []
+            proofs = event.canReview == true ? try items.map { try Proof($0, reference: references[$0.id]) } : []
         }
 
         init(from decoder: Decoder) throws {
@@ -53,9 +55,9 @@ enum AccessHistory {
 
     static func digest(_ item: LinkedItem) throws -> String { try Proof(item).digest }
 
-    static func record(_ event: LinkedAudit, items: [LinkedItem]) throws {
+    static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:]) throws {
         let db = try open()
-        let receipt = try StoredReceipt(event, items: items)
+        let receipt = try StoredReceipt(event, items: items, references: references)
         let encoded = String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
         try db.run("INSERT INTO access_history VALUES(?,?,?)", [event.id, String(event.created), encoded])
     }
@@ -69,7 +71,15 @@ enum AccessHistory {
               saved.proofs.indices.contains(position) else { throw LinkFailure("这条记录无法核对。") }
         let proof = saved.proofs[position]
         let term = saved.event.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
+        let items: [LinkedItem]
+        if let reference = proof.reference {
+            guard let topic = AgentQuery.topic(term), AgentQuery.permitsTopic(topic, in: scope),
+                  let row = try store.agentOriginals(scope: scope, items: [reference.item])[reference.item],
+                  row["id"] == proof.id else { throw LinkFailure() }
+            items = [try reference.excerpt(row, topic: topic)]
+        } else {
+            items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
+        }
         guard let item = items.first, try Proof(item).digest == proof.digest else {
             throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。")
         }
