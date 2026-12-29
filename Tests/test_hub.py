@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,9 @@ class MarketTest(unittest.TestCase):
         for name, output in [("Mac/Kristal/hub.py", "hub.py"), ("Hub/scripts/catalog.py", "hub_catalog.py"),
                              ("Hub/index.json", "hub-index.json"), ("Mac/Kristal/sync_defaults.json", "sync_defaults.json")]:
             shutil.copyfile(ROOT / name, self.base / output)
+        with patch.dict(sys.modules), patch.object(sys, "path", [str(self.base), *sys.path]):
+            import hub
+            self.hub = hub
         self.package = json.loads((ROOT / "Hub/connectors/mail-exports/connector.json").read_bytes())
         self.package.update(id="sample", name="Example")
         self.publish()
@@ -120,9 +124,26 @@ class MarketTest(unittest.TestCase):
         for path in ("shared/collect.py", "shared/nested/collect.py"):
             self.package["runtime"]["files"][path] = hashlib.sha256(runner).hexdigest()
             self.publish()
-            result = self.call("refresh")
-            self.assertTrue(result["sources"][1]["issue"] or not self.find(result, "sample")["canInstall"])
+            market = self.hub.Market(self.store)
+            with patch.object(self.hub, "request_public", return_value=(self.base / "hub-index.json").read_bytes()):
+                market.run({"op": "refresh"})
+            result = {"entries": list(market.listing())}
+            self.assertTrue(market.feeds[1]["source"]["issue"] or not self.find(result, "sample")["canInstall"])
             del self.package["runtime"]["files"][path]
+
+    def test_public_git_fallback_only_for_transport_errors(self):
+        hub = self.hub
+        official = hub.source(hub.PUBLIC)
+        files = {"connectors/sample/collect.py": "unused"}
+        with patch.object(hub, "request_public", side_effect=subprocess.CalledProcessError(28, "curl")), \
+                patch.object(hub, "from_git", return_value={"verified": True}) as fetch:
+            for wanted in (None, files):
+                self.assertEqual(hub.remote(official, wanted), {"verified": True})
+                fetch.assert_called_with(hub.PUBLIC, wanted)
+        with patch.object(hub, "request_public", return_value=b"{}"), patch.object(hub, "from_git") as fetch:
+            with self.assertRaises(hub.Issue):
+                hub.remote(official)
+            fetch.assert_not_called()
 
     def test_tampered_worker_is_never_activated(self):
         root = ROOT / "Hub/connectors/weflow"

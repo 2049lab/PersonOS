@@ -92,8 +92,9 @@ def catalog(data):
 
 def request_public(path):
     url = "https://raw.githubusercontent.com/2049lab/personos-hub/main/" + path
-    result = subprocess.run(["/usr/bin/curl", "-q", "--proto", "=https", "-fsS", "--max-time", "20",
-                             "--max-filesize", str(LIMIT), url], capture_output=True, timeout=23, check=True)
+    result = subprocess.run(["/usr/bin/curl", "-q", "--proto", "=https", "-fsS", "--connect-timeout", "4",
+                             "--max-time", "12",
+                             "--max-filesize", str(LIMIT), url], capture_output=True, timeout=15, check=True)
     if len(result.stdout) > LIMIT:
         raise ValueError("Too large")
     return result.stdout
@@ -128,9 +129,14 @@ def from_git(address, wanted=None):
 def remote(src, files=None):
     try:
         if src["isDefault"]:
-            if files is None:
-                return catalog(request_public("index.json"))
-            return {path: request_public(path) for path in files}
+            try:
+                if files is None:
+                    return catalog(request_public("index.json"))
+                return {path: request_public(path) for path in files}
+            except (OSError, subprocess.SubprocessError):
+                # GitHub's raw host may be unavailable even when Git works.
+                # Read the whole request from one checkout, never mix partial responses.
+                return from_git(PUBLIC, files)
         if src["address"].startswith("/"):
             root = Path(src["address"])
             if files is not None:
