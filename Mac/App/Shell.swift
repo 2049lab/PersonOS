@@ -116,6 +116,9 @@ struct POShell: View {
     }
     .padding(.top, POS.posSizeTitlebar)
     .padding(.leading, POS.posSpace12).padding(.trailing, POS.posSpace20)
+    .overlay(alignment: .top) {
+      QuickSearch(m: m, placement: .titlebar(editingResults: !remote && m.page == .timeline && m.showingSearch))
+    }
     .environmentObject(pa)
     .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
     .background { POSBackdrop() }
@@ -199,9 +202,6 @@ struct POShell: View {
           .contentShape(Rectangle())
         }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
           .onHover { hoverBrand = $0 }
-        SidebarItem(title: "搜索", icon: "magnifyingglass", compact: compact, selected: false) {
-          m.openSearch()
-        }.help("搜索本机原件")
         nav(.timeline, help: "时间线  ⌘ 1")
         nav(.memory, help: "记忆  ⌘ 2 打开洞察")
         if studio.browsing || studio.config.hosting {

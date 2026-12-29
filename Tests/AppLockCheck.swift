@@ -405,7 +405,7 @@ import WebKit
             isARepeat: false, keyCode: 53)!)
         try await wait { desktop.setupPanel == nil && model.setupStage == nil }
         model.setupStage = .select
-        desktop.search()
+        desktop.showSearch()
         guard model.setupStage == nil, model.page == .timeline, model.actionPanel == .search else {
             throw LocalFailure("Search remained hidden behind agent setup")
         }
@@ -477,6 +477,13 @@ import WebKit
         desktop.applicationWillResignActive(notification)
         desktop.applicationDidBecomeActive(notification)
         try await wait { lock.unlocked }
+        let pageBeforeFocus = model.page
+        desktop.search()
+        try await wait { window.firstResponder is NSTextView }
+        let titlebar = window.firstResponder as! NSTextView
+        precondition(model.actionPanel == .closed && model.page == pageBeforeFocus)
+        titlebar.insertText("回到海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { titlebar.string == "回到海岸" }
         time += 50
         lastHardwareInput = time
         precondition(timeout.check())
@@ -489,6 +496,10 @@ import WebKit
         try await wait { !lock.busy }
         lock.unlock()
         try await wait { lock.unlocked }
+        desktop.search()
+        try await wait { (window.firstResponder as? NSTextView)?.string == "" }
+        precondition(!model.showingSearch && model.actionPanel == .closed)
+        print("PASS  workspace shortcut focuses the titlebar and locking discards its preview")
         desktop.applicationWillResignActive(notification)
         device.finger = .lockedOut
         desktop.applicationDidBecomeActive(notification)
@@ -758,6 +769,19 @@ import WebKit
         let newer = try await m.local.save("拍摄清单\n带上三脚架，记得拍一张灯塔的全景。", file: nil)
         let matches = try await m.local.timelineSearch("灯塔", filter: TimelineFilter(), limit: 10, sessions: [])
         precondition(matches.count == 2)
+        try await wait { panel.frame.height < 100 }
+        field()?.insertText(" 　", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(220))
+        precondition(panel.frame.height < 100 && m.query.isEmpty)
+        field()?.selectAll(nil)
+        field()?.insertText("海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { panel.frame.height > 100 }
+        field()?.selectAll(nil)
+        field()?.deleteBackward(nil)
+        try await press(36, "\r")
+        try await wait { panel.frame.height < 100 }
+        precondition(m.query.isEmpty && m.detail == nil && panel.isVisible)
+        print("PASS  whitespace and clearing a pending search keep the quick window compact")
         field()?.insertText("灯塔", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await wait { panel.frame.height > 260 }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -785,7 +809,7 @@ import WebKit
         try await m.local.access("chat", enable: true)
         print("PASS  local search with external analysis off, keyboard selection and original")
         try await Task.sleep(for: .milliseconds(450))
-        desktop.search()
+        desktop.showSearch()
         try await wait { panel.contentView.flatMap { child($0, NSTextView.self) }?.string == "" }
         precondition(m.actionPanel == .search && child(panel.contentView!, WKWebView.self) == nil)
         try await Task.sleep(for: .milliseconds(150))

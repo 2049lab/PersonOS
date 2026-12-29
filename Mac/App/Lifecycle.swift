@@ -635,8 +635,7 @@ private final class QuickPanel: NSPanel {
             case .sources: m.connectorFindFocus += 1
             case .memory: m.findInMemory()
             case .audit: m.auditFindFocus += 1
-            case .timeline where m.showingSearch: m.quickFind()
-            default: m.openSearch()
+            default: m.findFocus += 1
             }
         }
     }

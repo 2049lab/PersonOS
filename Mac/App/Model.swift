@@ -739,17 +739,23 @@ final class PersonModel: ObservableObject {
         }
     }
     func browseSessions() {
-        quickFind()
+        route(.timeline)
+        endSearch()
         category = .session
-        query = ""
+        browsingCategory = true
         lookup()
     }
-    var browsingCategory: Bool { showingSearch && searchTerm.isEmpty }
+    // Only an explicit “View all” can list originals without a keyword.
+    @Published private var browsingCategory = false
     @Published var collapsed = false
     @Published var query = "" {
-        didSet { if query != oldValue { lookup() } }
+        didSet {
+            guard query != oldValue else { return }
+            browsingCategory = false
+            lookup()
+        }
     }
-    var showingSearch: Bool { findFocus > 0 || !query.isEmpty }
+    var showingSearch: Bool { browsingCategory || !searchTerm.isEmpty }
     var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @Published private(set) var finding = false
     @Published private(set) var hasMoreSearch = false
@@ -1109,7 +1115,7 @@ final class PersonModel: ObservableObject {
         endSearch()
         liveOnly = false
         self.category = category
-        if term.isEmpty { quickFind() } else { query = term }
+        query = term
         if let original { open(original) }
     }
 
@@ -1134,7 +1140,7 @@ final class PersonModel: ObservableObject {
         notify("已保存到这台 Mac")
     }
     func endSearch() {
-        findFocus = 0
+        browsingCategory = false
         query = ""
         find?.cancel()
         found = []
@@ -1144,7 +1150,6 @@ final class PersonModel: ObservableObject {
     func quickFind() {
         route(.timeline)
         findFocus += 1
-        if browsingCategory { lookup() }
     }
     func deepLink(_ url: URL) {
         guard url.scheme == "personos" else { return }

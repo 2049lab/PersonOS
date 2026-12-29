@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The quick panel owns its search state. Closing or locking discards the query and results.
@@ -22,7 +23,7 @@ struct QuickSurface: View {
             if recording {
                 Composer(m: m, quick: true) { m.actionPanel = .closed }
             } else if m.actionPanel == .search {
-                QuickSearch(m: m, availableHeight: availableHeight)
+                QuickSearch(m: m, placement: .panel(availableHeight))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,16 +49,22 @@ struct QuickSurface: View {
     }
 }
 
-private struct QuickSearch: View {
+/// Each surface owns its preview. Only opening a hit or choosing all results changes the page.
+struct QuickSearch: View {
+    enum Placement {
+        case panel(CGFloat)
+        case titlebar(editingResults: Bool)
+    }
+
     @ObservedObject var m: PersonModel
-    let availableHeight: CGFloat
+    let placement: Placement
     @State private var query = ""
     @State private var category = Category.all
     @State private var selected = 0
     @State private var results = [Event]()
     @State private var completed: Request?
     @State private var failure = false
-    @State private var retry = 0
+    @State private var generation = 0
     private let rowHeight: CGFloat = 59
 
     private struct Request: Equatable {
@@ -65,26 +72,93 @@ private struct QuickSearch: View {
         let category: Category
         let revision: Int
         let previewRevision: Int
-        let retry: Int
+        let generation: Int
     }
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var request: Request {
-        Request(term: query.trimmingCharacters(in: .whitespacesAndNewlines), category: category,
-                revision: m.revision, previewRevision: category == .all || category == .session ? m.previewRevision : 0, retry: retry)
+        Request(term: term, category: category, revision: m.revision,
+                previewRevision: category == .all || category == .session ? m.previewRevision : 0, generation: generation)
     }
-    private var ready: Bool { completed == request }
+    private var ready: Bool { !term.isEmpty && completed == request }
     private var count: Int { results.count }
 
     var body: some View {
+        switch placement {
+        case .panel:
+            panel
+        case .titlebar(let editingResults):
+            titlebar(editingResults: editingResults)
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Color.muted)
                 QuickField(text: query, placeholder: "搜索标题、正文、来源或 #标签", canSubmit: ready && count > 0,
-                           focus: m.searchFocus, navigate: move, change: { query = $0 }, submit: { open(selected) },
+                           focus: m.searchFocus, navigate: move, change: updateQuery, submit: { open(selected) },
                            leave: { m.actionPanel = .closed }, switchMode: { m.actionPanel = .record })
                 if !query.isEmpty {
-                    POSIconButton(symbol: "xmark.circle.fill", label: "清除搜索") { query = "" }
+                    POSIconButton(symbol: "xmark.circle.fill", label: "清除搜索") { updateQuery("") }
                 }
             }.padding(.horizontal, 19).padding(.vertical, 10)
+            if !term.isEmpty { matches }
+        }
+    }
+
+    private func titlebar(editingResults: Bool) -> some View {
+        let showingPreview = !editingResults && !term.isEmpty
+        return ZStack(alignment: .top) {
+            if showingPreview {
+                Color.clear.contentShape(Rectangle()).onTapGesture {
+                    dismissPreview()
+                    m.mainWindow?.makeFirstResponder(nil)
+                }
+            }
+            VStack(spacing: POS.posSpace4) {
+                TitlebarField(
+                    text: editingResults ? m.query : query, focus: m.findFocus,
+                    change: { value in
+                        if editingResults { m.query = value } else { updateQuery(value) }
+                    },
+                    navigate: move,
+                    submit: {
+                        if !editingResults { open(selected) }
+                        else if let first = m.found.first { m.open(first.id) }
+                    },
+                    cancel: {
+                        if editingResults { m.endSearch() }
+                        dismissPreview()
+                    },
+                    endEditing: dismissPreview
+                )
+                .frame(width: 360, height: POS.posSizeTitlebar)
+                if showingPreview {
+                    let shape = RoundedRectangle(cornerRadius: POS.posRadiusPanel, style: .continuous)
+                    matches.padding(.top, 10)
+                        .frame(width: 568)
+                        .background { shape.fill(.white).posFloating() }
+                        .overlay(shape.strokeBorder(Color.line).allowsHitTesting(false))
+                }
+            }
+        }
+        .onChange(of: m.page) { dismissPreview() }
+        .onChange(of: m.actionPanel) { dismissPreview() }
+        .onChange(of: m.setupStage != nil) { dismissPreview() }
+        .onDisappear { dismissPreview() }
+    }
+
+    private func dismissPreview() {
+        if !query.isEmpty { updateQuery("") }
+        category = .all
+    }
+
+    private var matches: some View {
+        searchResults.task(id: request) { [request] in await search(request) }
+    }
+
+    private var searchResults: some View {
+        VStack(spacing: 0) {
             HStack(spacing: 2) {
                 ForEach(Category.allCases) { scope in
                     let active = scope == category
@@ -106,9 +180,7 @@ private struct QuickSearch: View {
                     if !ready { ProgressView().controlSize(.small) }
                     else if failure {
                         Text("暂时无法读取本机原件")
-                        Button("重试") { retry += 1 }.foregroundStyle(Color.iris)
-                    } else if request.term.isEmpty {
-                        Text(category == .all ? "保存第一条记录后，就能在这里找到它。" : "还没有\(category.rawValue)，试试其他类型。")
+                        Button("重试") { generation += 1 }.foregroundStyle(Color.iris)
                     } else {
                         Text("没有匹配的原件，试试更短的关键词或其他类型。")
                     }
@@ -116,31 +188,38 @@ private struct QuickSearch: View {
             }
             Rule()
             HStack(spacing: 12) {
-                Text(request.term.isEmpty ? "最近记录" : "搜索结果")
+                Text("搜索结果")
                 Spacer()
                 if ready && count > 0 {
                     Text("↑ ↓  选择     ↩  打开")
-                    Button("查看全部") { m.revealSearch(request.term, category: category) }
-                        .foregroundStyle(Color.iris)
+                    Button("查看全部") {
+                        if ready { reveal() }
+                    }.foregroundStyle(Color.iris)
                 }
             }.font(.posMeta).foregroundStyle(Color.muted).padding(.horizontal, 20).frame(height: 36)
         }
-        .task(id: request) { [request] in await search(request) }
+    }
+
+    private var listHeight: CGFloat {
+        let height = CGFloat(min(5, count)) * rowHeight
+        if case let .panel(availableHeight) = placement {
+            return min(height, max(rowHeight, availableHeight - 285))
+        }
+        return height
     }
 
     private var resultList: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(0..<count, id: \.self) { i in
-                        let item = results[i]
+                    ForEach(Array(results.enumerated()), id: \.offset) { i, item in
                         Button { open(i) } label: {
                             result(item, active: selected == i)
                         }.id(i).accessibilityAddTraits(selected == i ? [.isSelected] : [])
                     }
                 }
             }
-            .frame(height: min(CGFloat(min(5, count)) * rowHeight, max(rowHeight, availableHeight - 285)))
+            .frame(height: listHeight)
             .padding(7)
             .onChange(of: selected) { _, index in scroll.scrollTo(index) }
             .onChange(of: completed) { _, _ in scroll.scrollTo(0, anchor: .top) }
@@ -182,26 +261,40 @@ private struct QuickSearch: View {
 
     private func marked(_ text: String) -> Text {
         var line = AttributedString(text.split(whereSeparator: \.isNewline).joined(separator: " "))
-        if !request.term.isEmpty, let range = line.range(of: request.term, options: .caseInsensitive) {
+        if !term.isEmpty, let range = line.range(of: term, options: .caseInsensitive) {
             line[range].foregroundColor = Color.iris
             line[range].inlinePresentationIntent = .stronglyEmphasized
         }
         return Text(line)
     }
 
-    private func search(_ key: Request) async {
+    private func updateQuery(_ value: String) {
+        query = value
+        guard term.isEmpty else { return }
+        // Invalidate even a same-term retype before SwiftUI cancels the old task.
+        generation += 1
+        resetResults()
+    }
+
+    private func resetResults() {
         completed = nil
+        results = []
         selected = 0
         failure = false
+    }
+
+    private func search(_ key: Request) async {
+        guard !key.term.isEmpty, !Task.isCancelled, key == request else { return }
+        resetResults()
         do {
-            if !key.term.isEmpty { try await Task.sleep(for: .milliseconds(140)) }
+            try await Task.sleep(for: .milliseconds(140))
+            guard key == request else { return }
             let rows = try await m.local.timelineSearch(key.term, filter: TimelineFilter(category: key.category),
                                                         limit: 12, sessions: m.sessionPreviews)
-            try Task.checkCancellation()
+            guard !Task.isCancelled, key == request else { return }
             results = rows
         } catch {
-            guard !Task.isCancelled else { return }
-            results = []
+            guard !Task.isCancelled, key == request else { return }
             failure = true
         }
         completed = key
@@ -214,6 +307,80 @@ private struct QuickSearch: View {
 
     private func open(_ index: Int) {
         guard ready, results.indices.contains(index) else { return }
-        m.revealSearch(request.term, category: category, original: results[index].id)
+        reveal(original: results[index].id)
+    }
+
+    private func reveal(original: String? = nil) {
+        m.revealSearch(term, category: category, original: original)
+        dismissPreview()
+    }
+}
+
+/// Keep the field in the workspace so it leaves the window with the rest of the unlocked UI.
+private struct TitlebarField: NSViewRepresentable {
+    let text: String
+    let focus: Int
+    let change: (String) -> Void
+    let navigate: (Int) -> Void
+    let submit: () -> Void
+    let cancel: () -> Void
+    let endEditing: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "搜索本机原件"
+        field.setAccessibilityLabel("搜索本机原件")
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: POS.posFontControl)
+        field.maximumRecents = 0
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.owner = self
+        guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        if field.stringValue != text { field.stringValue = text }
+        if coordinator.focus != focus {
+            coordinator.focus = focus
+            DispatchQueue.main.async { [weak field] in
+                guard let field, let window = field.window, window.attachedSheet == nil else { return }
+                window.makeFirstResponder(field)
+                field.selectText(nil)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var owner: TitlebarField
+        var focus = 0
+        init(_ owner: TitlebarField) { self.owner = owner }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSSearchField,
+                  (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+            owner.change(field.stringValue)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            owner.endEditing()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else { return false }
+            switch selector {
+            case #selector(NSResponder.moveUp(_:)): owner.navigate(-1)
+            case #selector(NSResponder.moveDown(_:)): owner.navigate(1)
+            case #selector(NSResponder.insertNewline(_:)): owner.submit()
+            case #selector(NSResponder.cancelOperation(_:)):
+                owner.cancel()
+                control.window?.makeFirstResponder(nil)
+            default: return false
+            }
+            return true
+        }
     }
 }

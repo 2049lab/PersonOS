@@ -204,7 +204,6 @@ struct Timeline: View {
     }
 
     @ObservedObject var m: PersonModel
-    @FocusState private var searchFocus: Bool
     var body: some View {
         VStack(spacing: POS.posSpace12) {
             toolbar
@@ -240,7 +239,6 @@ struct Timeline: View {
                 }
                 .buttonStyle(POSChoice()).fixedSize().help("导入资料或查看导入记录")
                 POSIconButton(symbol: "square.and.pencil", label: "写记录  ⌘ N") { m.compose() }
-                POSIconButton(symbol: "magnifyingglass", label: "搜索本机原件  ⌘ F") { m.openSearch() }
             }
         })
     }
@@ -248,23 +246,8 @@ struct Timeline: View {
     private var searchPanel: some View {
         VStack(spacing: POS.posSpace12) {
             HStack(spacing: POS.posSpace16) {
-                HStack(spacing: POS.posSpace8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-                    TextField("查找原件", text: $m.query).textFieldStyle(.plain)
-                        .focused($searchFocus)
-                        .onSubmit { if let first = m.found.first { m.open(first.id) } }
-                        .onChange(of: m.findFocus, initial: true) { _, _ in searchFocus = true }
-                        .onExitCommand { m.endSearch() }
-                    if !m.query.isEmpty {
-                        Button { m.query = ""; searchFocus = true } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(Color.muted)
-                        }.accessibilityLabel("清空搜索")
-                    }
-                }
-                .font(.posBody).padding(.horizontal, POS.posSpace12).frame(height: POS.posSpace36)
-                .background(POS.posSurfaceSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
-                .overlay(RoundedRectangle(cornerRadius: POS.posRadiusControl)
-                    .strokeBorder(searchFocus ? POS.posLineFocus.opacity(POS.posOpacityFocus) : .clear).allowsHitTesting(false))
+                Text(m.searchTerm.isEmpty ? "浏览记录" : "搜索结果").font(.posSection)
+                Spacer()
                 Text("全部日期").font(.posControl).foregroundStyle(POS.posTextMuted)
                 TimelineTypePicker(m: m) {}
             }

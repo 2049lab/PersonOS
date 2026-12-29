@@ -102,10 +102,12 @@ struct TabHitTests {
         for width in [CGFloat(760), 1020] {
             if try await !checkTimeline(width: width) { failures += 1 }
         }
+        try await checkEmptySearch()
         if try await !checkConnectors() { failures += 1 }
         if try await !checkContinuousFeed() { failures += 1 }
         if try await !checkComposerBlur() { failures += 1 }
         if try await !checkTranscript() { failures += 1 }
+        try await checkTitlebar()
         if failures > 0 { print("FAIL", failures); exit(1) }
     }
 
@@ -507,7 +509,7 @@ struct TabHitTests {
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
         try await browse()
         try screenshot("market-discover")
-        for (row, page) in [(5, SectionID.access), (6, .audit), (3, .memory)] {
+        for (row, page) in [(4, SectionID.access), (5, .audit), (2, .memory)] {
             try await click(w, x: 96, top: railY + step * CGFloat(row))
             guard m.page == page else { print("Unreachable sidebar row", page); return false }
         }
@@ -528,13 +530,8 @@ struct TabHitTests {
             try bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("launcher.png"))
         }
         try await click(w, x: 96, top: railY + step)
-        guard m.actionPanel == .search, m.page == .memory, renderer(host) == nil else {
-            print("Launcher did not request the shared search window", m.actionPanel)
-            return false
-        }
-        m.actionPanel = .closed
-        guard m.actionPanel == .closed, m.page == .memory else { return false }
-        print("PASS  sidebar search opens a separate panel without replacing the page")
+        guard m.actionPanel == .closed, m.page == .timeline else { return false }
+        print("PASS  first sidebar item opens the timeline without a search panel")
         await m.agents.disconnect(.dsh)
         print("PASS  connector discovery, opt-in, pause, resume, hardware state, search and disconnect")
         return try await m.local.activeAgents().isEmpty
@@ -768,5 +765,126 @@ struct TabHitTests {
         let restored = window.firstResponder === editor && editor.string == "draft"
         print("Composer outside click", blurred, "refocus with draft", restored)
         return blurred && restored
+    }
+
+    @MainActor private static func wait(_ reason: String, until ready: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while try await !ready() {
+            guard ContinuousClock.now < deadline else { throw LocalFailure(reason) }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    @MainActor private static func show(_ host: NSView, width: CGFloat, height: CGFloat,
+                             style: NSWindow.StyleMask = .borderless) -> WorkspaceWindow {
+        let rect = NSRect(x: -9000, y: -9000, width: width, height: height)
+        let window = WorkspaceWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.contentView = host
+        window.setContentSize(rect.size)
+        window.orderBack(nil)
+        host.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    @MainActor private static func child<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+        if let match = view as? T { return match }
+        for subview in view.subviews {
+            if let result = child(type, in: subview) { return result }
+        }
+        return nil
+    }
+
+    @MainActor private static func checkEmptySearch() async throws {
+        let model = PersonModel()
+        model.quickFind()
+        guard !model.finding, !model.showingSearch else { throw LocalFailure("Focus started an empty search") }
+        model.query = "  "
+        guard !model.finding, !model.showingSearch else { throw LocalFailure("Whitespace started a search") }
+        model.query = "sample"
+        precondition(model.finding)
+        model.query = ""
+        guard !model.finding, !model.showingSearch, model.found.isEmpty, !model.hasMoreSearch else {
+            throw LocalFailure("Clearing a search left results active")
+        }
+        model.browseSessions()
+        precondition(model.showingSearch && model.category == .session && model.finding)
+        model.query = "test"
+        model.query = ""
+        precondition(!model.showingSearch && !model.finding)
+        print("PASS  empty search, clearing a pending query and explicit session browsing")
+    }
+
+    @MainActor private static func checkTitlebar() async throws {
+        let m = PersonModel()
+        let archive = try Archive()
+        for (index, title) in ["灯塔边的栈道", "看灯塔日落"].enumerated() {
+            try archive.save(Capture(id: "coast-\(index)", kind: "journal", url: "", title: title,
+                                     text: title, source: "手记", created: Date().timeIntervalSince1970 - Double(index * 60)),
+                             channel: "manual")
+        }
+        m.page = .memory
+        let host = NSHostingView(rootView: POShell(m: m))
+        host.sizingOptions = []
+        let window = show(host, width: 1000, height: 660, style: [.titled, .resizable, .fullSizeContentView])
+        defer { window.orderOut(nil) }
+        try await wait("Missing titlebar field") { child(NSSearchField.self, in: host) != nil }
+        let field = child(NSSearchField.self, in: host)!
+        let frame = field.convert(field.bounds, to: nil)
+        let top = host.bounds.height - frame.midY
+        precondition(abs(frame.midX - host.bounds.midX) < 1 && top > 0 && top <= POS.posSizeTitlebar)
+        window.makeFirstResponder(nil)
+        // AppKit tracks the matching mouse-up synchronously inside NSTextField.mouseDown.
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: frame.midX, y: frame.midY),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        window.sendEvent(mouse(.leftMouseDown))
+        try await wait("Clicking the titlebar did not focus the field") { field.currentEditor() != nil }
+        let editor = field.currentEditor() as! NSTextView
+        let caret = NSRange(location: NSNotFound, length: 0)
+        func key(_ code: UInt16, _ value: String) {
+            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false, keyCode: code)!)
+        }
+        func hasMatches(_ view: NSView) -> Bool {
+            if let scroll = view as? NSScrollView, scroll.bounds.width > 500,
+               scroll.bounds.height == 2 * 59 { return true }
+            return view.subviews.contains { hasMatches($0) }
+        }
+        editor.setMarkedText("灯塔", selectedRange: .init(location: 2, length: 0), replacementRange: caret)
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(editor.hasMarkedText() && !hasMatches(host))
+        editor.setMarkedText("", selectedRange: .init(location: 0, length: 0), replacementRange: caret)
+        editor.unmarkText()
+        editor.insertText(" 　", replacementRange: caret)
+        try await Task.sleep(for: .milliseconds(240))
+        precondition(!hasMatches(host) && m.page == .memory && !m.showingSearch && m.actionPanel == .closed)
+        editor.selectAll(nil)
+        editor.insertText("灯塔", replacementRange: caret)
+        try await wait("Titlebar matches did not appear") { hasMatches(host) }
+        precondition(m.page == .memory && m.query.isEmpty)
+        let cell = field.cell as! NSSearchFieldCell
+        cell.cancelButtonCell?.performClick(field)
+        try await wait("Clearing the titlebar left matches") { !hasMatches(host) }
+        key(36, "\r")
+        precondition(m.page == .memory && m.detail == nil)
+        editor.insertText("灯塔", replacementRange: caret)
+        try await wait("Retyping the same query failed") { hasMatches(host) }
+        key(125, "\u{f701}")
+        key(36, "\r")
+        try await wait("Opening the second titlebar hit failed") { m.detail?.title == "看灯塔日落" }
+        precondition(m.page == .timeline && m.query == "灯塔" && m.actionPanel == .closed)
+        m.detail = nil
+        try await wait("Detail did not close") { window.attachedSheet == nil }
+        m.findFocus += 1
+        try await wait("Titlebar did not select the result query") { field.currentEditor()?.selectedRange.length == 2 }
+        field.currentEditor()?.deleteBackward(nil)
+        try await wait("Clearing the result query did not restore the timeline") { !m.showingSearch && m.found.isEmpty }
+        print("PASS  titlebar clicks, IME composition, blank queries, keyboard selection and clearing all results")
     }
 }

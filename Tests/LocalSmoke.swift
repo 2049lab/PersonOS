@@ -1040,8 +1040,10 @@ enum LocalSmoke {
         }
         model.category = .photo
         model.quickFind()
+        try check(!model.finding && model.found.isEmpty, "Focus started an empty media search")
+        model.query = "iPhone"
         try await settle()
-        try check(model.found.map(\.id) == ["media-c", "media-b", "media-a"], "Empty photo search hid recent images")
+        try check(model.found.map(\.id) == ["media-c", "media-b", "media-a"], "Photo search hid recent images")
         model.liveOnly = true
         try await settle()
         try check(model.found.map(\.id) == ["media-c"], "Blank live-only search reused non-live results")
