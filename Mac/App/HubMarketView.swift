@@ -120,290 +120,192 @@ extension HubEntry {
 private struct HubActionStyle: ButtonStyle {
     let primary: Bool
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 16, weight: .semibold))
+        configuration.label.font(.system(size: 15, weight: .semibold))
             .foregroundStyle(primary ? Color.white : Color.ink)
-            .padding(.horizontal, 24).frame(height: 40)
+            .padding(.horizontal, 24).frame(height: 34)
             .background(primary ? Color.ink : Color.soft, in: Capsule())
             .opacity(configuration.isPressed ? 0.65 : 1)
     }
 }
 
-struct HubMarketView: View {
-    @ObservedObject var hub: HubStore
-    var initialSelection: String? = nil
-    var initialPackage: URL? = nil
-    @Binding var findRequest: Int
-    let open: (HubDestination) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var installedOnly = false
-    @State private var sourceID: String?
-    @State private var selectedID: String?
-    @State private var managing = false
-    @State private var review: HubReview?
-    @State private var targeted = false
-    @State private var dropIssue = ""
-    @FocusState private var searching: Bool
+struct HubBrowser {
+    var visible = false
+    var installedOnly = false
+    var sourceID: String?
+    var selectedID: String?
+    var managing = false
+    var review: HubReview?
+    var hovered: String?
+    var position = ScrollPosition(edge: .top)
+}
 
-    private var sources: [HubSource] {
-        // A removed source can still own installed packages. Keep it selectable.
+/// The market uses the gallery's search, navigation, columns and native settings.
+extension ConnectorGallery {
+    var marketSources: [HubSource] {
         var list = hub.sources
         var seen = Set(list.map(\.id))
         for entry in hub.entries where seen.insert(entry.source.id).inserted { list.append(entry.source) }
         return list
     }
 
-    private var visible: [HubEntry] {
+    private var marketEntries: [HubEntry] {
         let installed = Set(hub.entries.filter(\.installed).map { $0.package.id })
         return hub.entries.filter { entry in
-            // A local replacement owns the settings until it is uninstalled.
-            if !entry.installed && installed.contains(entry.package.id) && (sourceID == nil || installedOnly) {
-                return false
-            }
-            return (!installedOnly || entry.bundled || entry.installed) &&
-                (sourceID == nil || sourceID == entry.source.id) && entry.matchesMarket(query)
+            if !entry.installed && installed.contains(entry.package.id)
+                && (market.sourceID == nil || market.installedOnly) { return false }
+            return (!market.installedOnly || entry.bundled || entry.installed) &&
+                (market.sourceID == nil || market.sourceID == entry.source.id) && entry.matchesMarket(query)
         }
     }
 
-    private var featured: HubEntry? {
-        guard !installedOnly, sourceID == nil, query.isEmpty else { return nil }
-        return visible.first { $0.source.isDefault && $0.package.id == "agent-sessions" && $0.bundled }
-    }
-
-    private var results: [HubEntry] {
-        let omit = featured?.id
-        let order = ["task-feed", "browser", "note-exports", "calendar-exports", "mail-exports", "local-folder",
-                     "weflow", "contact-exports", "table-exports", "transcript-exports", "apple-health", "file-import"]
-        return visible.filter { $0.id != omit }.sorted {
-            let left = order.firstIndex(of: $0.package.id) ?? -1
-            let right = order.firstIndex(of: $1.package.id) ?? -1
-            return left < right
-        }
-    }
-
-    var body: some View {
-        let current = hub.entries.first { $0.id == selectedID }
-        VStack(spacing: 0) {
-            header(current)
-            if let current {
-                detail(current).id(current.id)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let featured { spotlight(featured).padding(.bottom, 18) }
-                        filters
-                        if results.isEmpty { empty.frame(minHeight: 160) }
-                        else {
-                            LazyVGrid(columns: [.init(.flexible(), spacing: 32), .init(.flexible())], spacing: 0) {
-                                ForEach(results) { item in tile(item) }
-                            }
-                        }
-                    }.padding(.horizontal, 28).padding(.bottom, 22)
-                }.scrollBounceBehavior(.basedOnSize)
-            }
-            if !dropIssue.isEmpty || !hub.issue.isEmpty { warning }
-        }
-        .frame(width: 844, height: 598)
-        .background(Color.white).foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
-        .onAppear {
-            hub.start()
-            selectedID = initialSelection
-            if let initialPackage { inspect(initialPackage) }
-        }
-        .onChange(of: findRequest) { _, _ in selectedID = nil; searching = true }
-        .onChange(of: query) { _, _ in selectedID = nil }
-        .overlay {
-            if targeted {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 20).fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 20).strokeBorder(Color.iris, style: StrokeStyle(lineWidth: 2, dash: [8]))
-                    Label("松开以查看插件", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.iris)
-                }.padding(12).allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard !hub.busy, !managing, review == nil else { return false }
-            guard urls.count == 1, let url = urls.first, url.isFileURL else {
-                dropIssue = "请一次拖入一个本地插件。"
-                return false
-            }
-            inspect(url)
-            return true
-        } isTargeted: { targeted = $0 }
-        .sheet(isPresented: $managing) {
-            HubSourceManager(hub: hub) { id in
-                sourceID = id
-                resetFilter()
-            }
-        }
-        .sheet(item: $review) { change in
-            HubReviewView(change: change) {
-                review = nil
-                apply(change)
-            }
-        }
-        .onChange(of: sources.map(\.id)) { _, ids in
-            if let sourceID, !ids.contains(sourceID) { self.sourceID = nil }
-        }
-    }
-
-    private func header(_ current: HubEntry?) -> some View {
-        HStack(spacing: 16) {
-            if current != nil {
-                Button { selectedID = nil } label: {
-                    Label("插件市场", systemImage: "chevron.left").font(.system(size: 18, weight: .semibold))
-                }
-            } else {
-                Text("插件市场").font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
-            }
-            Spacer()
-            search.frame(width: 236)
-            Button { dropIssue = ""; hub.clearIssue(); managing = true } label: {
-                Label("管理源", systemImage: hub.sources.contains { !$0.issue.isEmpty }
-                      ? "exclamationmark.triangle.fill" : "externaldrive")
-                    .foregroundStyle(hub.sources.contains { !$0.issue.isEmpty } ? POS.posTextWarning : Color.ink)
-            }.disabled(hub.busy)
-            Button {
-                if let url = HubPicker.choose(.package) { inspect(url) }
-            } label: {
-                Label("本地安装", systemImage: "plus")
-                    .padding(.horizontal, 14).frame(height: 36)
-                    .background(Color.soft, in: Capsule())
-            }.disabled(hub.busy).help("选择或直接拖入 ZIP、插件文件夹或 connector.json")
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .medium))
-                    .frame(width: 32, height: 32).background(Color.soft, in: Circle())
-            }.accessibilityLabel("关闭插件市场").keyboardShortcut(.cancelAction)
-        }
-        .font(.system(size: 15, weight: .medium)).padding(.horizontal, 28).frame(height: 78)
-    }
-
-    private var search: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.hint)
-            TextField("搜索插件", text: $query).textFieldStyle(.plain).focused($searching)
-            if !query.isEmpty {
-                Button { query = ""; searching = true } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.muted)
-                }.accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, 13).font(.system(size: 16)).frame(height: 36)
-        .background(Color.soft, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(searching ? Color.iris.opacity(0.65) : .clear))
-    }
-
-    private var filters: some View {
-        HStack(spacing: 22) {
-            ForEach([false, true], id: \.self) { installed in
-                Button { installedOnly = installed } label: {
-                    Text(installed ? "已安装" : "全部插件")
-                        .font(.system(size: 18, weight: installedOnly == installed ? .bold : .medium))
-                        .foregroundStyle(installedOnly == installed ? Color.ink : Color.hint)
-                        .frame(height: 46)
-                        .overlay(alignment: .bottom) {
-                            if installedOnly == installed { Capsule().fill(Color.ink).frame(height: 3) }
-                        }
-                }.accessibilityAddTraits(installedOnly == installed ? .isSelected : [])
-            }
-            Spacer()
+    @ViewBuilder var marketFilters: some View {
+        if market.selectedID != nil {
+            Button { market.selectedID = nil } label: {
+                Label("返回市场", systemImage: "chevron.left").font(.posTitle)
+            }.buttonStyle(.plain)
+        } else {
             Menu {
-                Picker("筛选插件源", selection: $sourceID) {
+                Picker("插件源", selection: $market.sourceID) {
                     Text("全部来源").tag(nil as String?)
-                    ForEach(sources) { source in Text(source.name).tag(Optional(source.id)) }
+                    ForEach(marketSources) { source in Text(source.name).tag(Optional(source.id)) }
                 }.labelsHidden().pickerStyle(.inline)
+                Divider()
+                Button("管理插件源…") { market.managing = true }
             } label: {
-                HStack(spacing: 6) {
-                    Text(sources.first { $0.id == sourceID }?.name ?? "全部来源")
-                        .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 5) {
+                    Text(marketSources.first { $0.id == market.sourceID }?.name ?? "全部来源")
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
                     Image(systemName: "chevron.down").imageScale(.small)
                 }
-            }
-            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("筛选插件源")
-            if hub.busy { ProgressView().controlSize(.small) }
-            else {
-                Button { dropIssue = ""; Task { await hub.refresh() } } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 26, height: 34)
-                }.accessibilityLabel("刷新插件源").help("刷新插件源")
-            }
-        }.font(.system(size: 15, weight: .medium)).foregroundStyle(Color.hint)
-            .overlay(alignment: .bottom) { Rule() }
-    }
-
-    private func spotlight(_ item: HubEntry) -> some View {
-        ZStack(alignment: .leading) {
-            HubCover()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Agent 会话").font(.system(size: 28, weight: .bold))
-                Text("同步 Codex、Claude Code 等工具的本机对话")
-                    .font(.system(size: 16)).foregroundStyle(.white.opacity(0.90))
-                Button { open(.agents) } label: {
-                    Text("选择 Agent").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(po: 0x26274F)).padding(.horizontal, 20)
-                        .frame(height: 35).background(.white, in: Capsule())
-                }.padding(.top, 9)
-            }.foregroundStyle(.white).padding(.leading, 28)
-        }
-        .frame(height: 166).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .contentShape(Rectangle()).onTapGesture { selectedID = item.id }
-        .accessibilityElement(children: .contain)
-    }
-
-    private func tile(_ item: HubEntry) -> some View {
-        HStack(spacing: 14) {
-            Button { selectedID = item.id } label: {
-                HStack(spacing: 14) {
-                    HubBadge(item: item, size: 52)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(item.displayName).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-                        Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint).lineLimit(1)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.contentShape(Rectangle())
-            }.help(item.summary)
-            Button {
-                if item.canInstall { review = .install(item) }
-                else if item.bundled && !item.installed,
-                        let target = HubDestination(packageID: item.package.id) { open(target) }
-                else { selectedID = item.id }
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).font(.posControl)
+                .foregroundStyle(Color.hint).accessibilityLabel("筛选插件源")
+            Button { hub.clearIssue(); market.managing = true } label: {
+                HStack(spacing: 4) {
+                    Text("管理源")
+                    Image(systemName: hub.sources.contains { !$0.issue.isEmpty } ? "exclamationmark.triangle" : "arrow.up.right")
+                        .imageScale(.small)
+                }.font(.posControl).foregroundStyle(Color.hint)
+            }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
+            Divider().frame(height: POS.posSpace16)
+            Menu {
+                Picker("安装状态", selection: $market.installedOnly) {
+                    Text("全部插件").tag(false)
+                    Text("已安装").tag(true)
+                }.labelsHidden().pickerStyle(.inline)
             } label: {
-                Text(item.quickAction).font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(item.canInstall ? Color.iris : Color.ink)
-                    .frame(width: 68, height: 34)
-                    .background(item.canInstall ? Color.iris.opacity(0.09) : Color.soft, in: Capsule())
-            }.disabled(hub.busy).accessibilityLabel(item.quickAction + item.displayName)
-        }.frame(height: 96)
-            .overlay(alignment: .bottom) { Rule().padding(.leading, 66) }
+                Image(systemName: market.installedOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    .font(.posSection).foregroundStyle(market.installedOnly ? Color.iris : Color.hint)
+                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().accessibilityLabel("筛选安装状态")
+        }
     }
 
-    private var empty: some View {
-        VStack(spacing: 14) {
-            if hub.busy { ProgressView().controlSize(.small) }
-            else {
-                Text("没有匹配的插件").font(.system(size: 18, weight: .semibold))
-                Button("查看全部") { sourceID = nil; resetFilter() }.foregroundStyle(Color.iris)
+    var marketContent: some View {
+        let items = marketEntries
+        let current = hub.entries.first { $0.id == market.selectedID }
+        return VStack(spacing: 0) {
+            if !hub.issue.isEmpty {
+                HStack {
+                    Text(hub.issue).foregroundStyle(POS.posTextWarning).font(.system(size: 14))
+                    Spacer()
+                    POSIconButton(symbol: "xmark", label: "清除提示") { hub.clearIssue() }
+                }.padding(.horizontal, 32).padding(.top, 8)
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let current {
+                detail(current).id(current.id).padding(.horizontal, 10)
+            } else if items.isEmpty {
+                VStack(spacing: 12) {
+                    Text("没有匹配的插件").font(.posSection)
+                    Button("查看全部") { showMarket() }.buttonStyle(POSChoice())
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 30) {
+                        marketGroup("可更新", items.filter(\.isUpdate))
+                        marketGroup("可安装", items.filter { !$0.isUpdate && !$0.installed && !$0.bundled && $0.canInstall })
+                        marketGroup("已安装", items.filter { !$0.isUpdate && $0.installed })
+                        marketGroup("内置", items.filter { !$0.isUpdate && !$0.installed && $0.bundled })
+                        marketGroup("暂不可用", items.filter { !$0.installed && !$0.bundled && !$0.canInstall })
+                    }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 32)
+                }
+                .scrollPosition($market.position)
+                .scrollBounceBehavior(.basedOnSize)
+                .onChange(of: query) { _, _ in market.position.scrollTo(edge: .top) }
+                .onChange(of: market.sourceID) { _, _ in market.position.scrollTo(edge: .top) }
+                .onChange(of: market.installedOnly) { _, _ in market.position.scrollTo(edge: .top) }
+            }
+        }.buttonStyle(.plain)
     }
 
-    private var warning: some View {
-        HStack(spacing: 12) {
-            Text(dropIssue.isEmpty ? hub.issue : dropIssue).foregroundStyle(POS.posTextWarning)
-            Spacer()
-            Button { dropIssue = ""; hub.clearIssue() } label: { Image(systemName: "xmark") }
-                .accessibilityLabel("清除提示")
-        }.font(.system(size: 15)).padding(.horizontal, 28).padding(.vertical, 12)
+    @ViewBuilder private func marketGroup(_ title: String, _ entries: [HubEntry]) -> some View {
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(title).font(.system(size: 16, weight: .semibold)).padding(.leading, 8)
+                    .frame(height: 24).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(entries) { entry in marketTile(entry) }
+                }
+            }
+        }
+    }
+
+    private func marketTile(_ item: HubEntry) -> some View {
+        let target = HubDestination(packageID: item.package.id)
+        let canOpen = (item.bundled || item.installed) && !item.folderProfile &&
+            !hub.entries.contains { $0.installed && $0.id != item.id && $0.package.id == item.package.id }
+        return HStack(spacing: 12) {
+            Button {
+                if canOpen, let target { open(target) } else { market.selectedID = item.id }
+            } label: {
+                HStack(spacing: 12) {
+                    HubBadge(item: item, size: 36)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.displayName).font(.system(size: 15, weight: .medium))
+                        Text(item.summary).font(.system(size: 14)).foregroundStyle(Color.muted)
+                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: 58).contentShape(Rectangle())
+            }.help(item.summary)
+            if item.canInstall {
+                Button { market.review = .install(item) } label: {
+                    Image(systemName: item.isUpdate ? "arrow.down.circle" : "plus")
+                        .font(.system(size: 16)).frame(width: 28, height: 32).contentShape(Rectangle())
+                }.accessibilityLabel(item.quickAction + item.displayName).help(item.quickAction).disabled(hub.busy)
+            } else {
+                Menu {
+                    if canOpen, let target { Button(target.action) { open(target) } }
+                    if item.installed && item.folderProfile {
+                        Button(item.active ? "更换文件夹…" : "选择文件夹…") {
+                            if let url = HubPicker.choose(.folder) { market.review = .connect(item, url) }
+                        }
+                        if item.active { Button("停止采集") { market.review = .disconnect(item) } }
+                    }
+                    Button("插件详情") { market.selectedID = item.id }
+                    if item.installed {
+                        Divider()
+                        Button("卸载…", role: .destructive) { market.review = .remove(item) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .medium))
+                        .frame(width: 28, height: 32).contentShape(Rectangle())
+                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                    .accessibilityLabel(item.displayName + "选项").disabled(hub.busy)
+            }
+        }.padding(.horizontal, 8)
+            .background(market.hovered == item.id ? Color.soft : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .onHover { inside in
+                if inside { market.hovered = item.id } else if market.hovered == item.id { market.hovered = nil }
+            }
     }
 
     private func detail(_ item: HubEntry) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 12) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 23) {
-                    HStack(spacing: 20) {
-                        HubBadge(item: item, size: 80)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 14) {
+                        HubBadge(item: item, size: 46)
                         VStack(alignment: .leading, spacing: 7) {
-                            Text(item.displayName).font(.system(size: 26, weight: .bold))
-                            Text(item.summary).font(.system(size: 17)).foregroundStyle(Color.hint)
+                            Text(item.displayName).font(.system(size: 20, weight: .semibold))
+                            Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint)
                         }
                     }
                     Rule()
@@ -427,69 +329,61 @@ struct HubMarketView: View {
                             fact("校验值", item.digest)
                         }.padding(.top, 10)
                     }.font(.system(size: 16, weight: .medium))
-                }.padding(.top, 20).padding(.bottom, 10).padding(.horizontal, 34)
+                }.padding(.top, 20).padding(.bottom, 10).padding(.horizontal, 22)
             }.scrollBounceBehavior(.basedOnSize)
             Rule()
-            actions(item).disabled(hub.busy).padding(.horizontal, 34).padding(.bottom, 24)
-        }.font(.system(size: 16))
+            actions(item).disabled(hub.busy).padding(.horizontal, 22).padding(.bottom, 15)
+        }.font(.system(size: 15))
     }
 
     private func fact(_ title: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Text(title).foregroundStyle(Color.hint).frame(width: 84, alignment: .leading)
+            Text(title).foregroundStyle(Color.hint).frame(width: 68, alignment: .leading)
             Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }.font(.system(size: 16)).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func actions(_ item: HubEntry) -> some View {
         HStack(spacing: POS.posSpace8) {
             if item.installed {
-                Button("卸载") { review = .remove(item) }.foregroundStyle(POS.posTextDanger).font(.system(size: 16))
+                Button("卸载") { market.review = .remove(item) }.foregroundStyle(POS.posTextDanger).font(.system(size: 15))
             }
             Spacer()
             if item.installed && item.folderProfile {
                 if item.active {
-                    Button("停止采集") { review = .disconnect(item) }.buttonStyle(HubActionStyle(primary: false))
+                    Button("停止采集") { market.review = .disconnect(item) }.buttonStyle(HubActionStyle(primary: false))
                 }
                 Button(item.active ? "更换文件夹" : "选择文件夹") {
-                    if let folder = HubPicker.choose(.folder) { review = .connect(item, folder) }
+                    if let folder = HubPicker.choose(.folder) { market.review = .connect(item, folder) }
                 }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
             } else if item.installed || (item.bundled && !hub.entries.contains { $0.installed && $0.package.id == item.package.id }),
                       let target = HubDestination(packageID: item.package.id) {
                 Button(target.action) { open(target) }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
             }
             if item.canInstall {
-                Button(item.isUpdate ? "更新" : "安装") { review = .install(item) }
+                Button(item.isUpdate ? "更新" : "安装") { market.review = .install(item) }
                     .buttonStyle(HubActionStyle(primary: true))
             }
         }
     }
 
-    private func resetFilter() {
-        query = ""
-        installedOnly = false
-        selectedID = nil
-    }
-
-    private func inspect(_ url: URL) {
-        dropIssue = ""
+    func inspect(_ url: URL) {
         Task {
-            if let item = await hub.local(url) { review = .install(item, localURL: url) }
+            if let item = await hub.local(url) { market.review = .install(item, localURL: url) }
+            else if !hub.issue.isEmpty { showMarket() }
         }
     }
 
-    private func apply(_ change: HubReview) {
-        dropIssue = ""
+    func apply(_ change: HubReview) {
         Task {
             switch change {
             case .install(let entry, _):
                 await hub.install(entry)
-                if hub.issue.isEmpty {
-                    sourceID = nil
-                    resetFilter()
-                    selectedID = entry.id
-                }
-            case .remove(let entry): await hub.remove(entry)
+                if hub.issue.isEmpty { showMarket(selection: entry.id) }
+                else if !market.visible { showMarket() }
+            case .remove(let entry):
+                await hub.remove(entry)
+                if hub.issue.isEmpty { market.selectedID = nil }
             case .connect(let entry, let folder): await hub.connect(entry, folder: folder)
             case .disconnect(let entry): await hub.disconnect(entry)
             }
@@ -509,10 +403,10 @@ extension HubEntry {
         switch package.id {
         case "agent-sessions": return "保存本机编程助手的对话"
         case "task-feed": return "接收脚本和应用的定时导出"
-        case "mail-exports": return "从邮件文件提取正文"
+        case "mail-exports": return "从 EML 和 MBOX 读取邮件正文"
         case "note-exports": return "同步 Markdown 和印象笔记"
-        case "calendar-exports": return "从日历文件同步日程"
-        case "contact-exports": return "同步 vCard 名片"
+        case "calendar-exports": return "从 ICS 文件同步日程"
+        case "contact-exports": return "从 vCard 文件导入联系人"
         case "table-exports": return "按行保存 CSV 和 TSV 表格"
         case "transcript-exports": return "导入带时间的字幕和逐字稿"
         case "local-folder": return "跟踪文件夹中的变动"
@@ -547,87 +441,50 @@ struct HubBadge: View {
     let item: HubEntry
     let size: CGFloat
 
-    private var look: (String, Int, Int) {
+    private var mark: (String, Int) {
         switch item.package.id {
-        case "agent-sessions": ("terminal.fill", 0x505267, 0x181928)
-        case "task-feed": ("clock.arrow.circlepath", 0xA68BFD, 0x6943D4)
-        case "browser": ("safari.fill", 0x4AC7FC, 0x2072DC)
-        case "calendar-exports": ("calendar", 0xFF9377, 0xED464E)
-        case "contact-exports": ("person.crop.rectangle", 0xAB96DB, 0x725DA4)
-        case "table-exports": ("tablecells", 0x71D4AC, 0x159970)
-        case "mail-exports": ("envelope.fill", 0x73ADF9, 0x3268D8)
-        case "note-exports": ("note.text", 0xFFC85C, 0xEB902A)
-        case "transcript-exports": ("waveform", 0x4DCEE0, 0x1491B5)
-        case "local-folder": ("folder.fill", 0x65CFEA, 0x328CC7)
-        case "apple-health": ("heart.fill", 0xFF849D, 0xDE315E)
-        case "file-import": ("square.and.arrow.down.fill", 0x8797AD, 0x51637F)
-        case "weflow": ("bubble.left.and.bubble.right.fill", 0x55D28D, 0x139E5B)
-        default: ("puzzlepiece.extension.fill", 0x8797AD, 0x51637F)
+        case "agent-sessions": ("terminal", 0x40445A)
+        case "task-feed": ("clock.arrow.circlepath", 0x7255BE)
+        case "browser": ("safari", 0x3976C2)
+        case "calendar-exports": ("calendar", 0xC25349)
+        case "contact-exports": ("person.crop.rectangle", 0x7758A4)
+        case "table-exports": ("tablecells", 0x29896D)
+        case "mail-exports": ("envelope", 0x416CBD)
+        case "note-exports": ("note.text", 0xA87425)
+        case "transcript-exports": ("waveform", 0x218492)
+        case "local-folder": ("folder", 0x3581A8)
+        case "apple-health": ("heart", 0xC65170)
+        case "file-import": ("square.and.arrow.down", 0x556783)
+        case "weflow": ("bubble.left.and.bubble.right", 0x27845E)
+        default: ("puzzlepiece.extension", 0x586286)
         }
     }
 
+    // Use only local system artwork. A repository cannot supply an icon path or a URL.
+    private static let artwork: [String: NSImage] = {
+        let apps = ["mail-exports": "Mail", "note-exports": "Notes", "contact-exports": "Contacts",
+                    "calendar-exports": "Calendar", "agent-sessions": "Utilities/Terminal",
+                    "file-import": "Preview", "task-feed": "Shortcuts"]
+        return apps.compactMapValues { name in
+            let path = "/System/Applications/" + name + ".app"
+            guard FileManager.default.fileExists(atPath: path) else { return nil }
+            return NSWorkspace.shared.icon(forFile: path)
+        }
+    }()
+
     var body: some View {
-        let style = look
-        let shape = RoundedRectangle(cornerRadius: size * 0.235, style: .continuous)
-        if ["hi", "redoc"].contains(item.package.id) {
+        let style = mark
+        let tint = Color(po: style.1)
+        if item.source.isDefault, let icon = Self.artwork[item.package.id] {
+            Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else if ["hi", "redoc"].contains(item.package.id) {
             item.marketIcon(size: size)
         } else {
-            Image(systemName: style.0)
-                .font(.system(size: size * 0.50, weight: .medium)).foregroundStyle(.white)
+            Image(systemName: style.0).font(.system(size: size * 0.54, weight: .medium)).foregroundStyle(tint)
                 .frame(width: size, height: size)
-                .background(LinearGradient(colors: [Color(po: style.1), Color(po: style.2)],
-                                           startPoint: .top, endPoint: .bottom), in: shape)
-                .overlay(shape.strokeBorder(.black.opacity(0.04)))
+                .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
                 .accessibilityHidden(true)
         }
-    }
-}
-
-/// Resource-only artwork. Catalog text and remote URLs cannot inject images into the market.
-private struct HubCover: View {
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            LinearGradient(colors: [Color(po: 0x1F2246), Color(po: 0x3D4080), Color(po: 0x8788D7)],
-                           startPoint: .leading, endPoint: .trailing)
-            RadialGradient(colors: [Color(po: 0xC1D5FF).opacity(0.7), .clear],
-                           center: UnitPoint(x: 0.8, y: 1.5), startRadius: 0, endRadius: 300)
-            Canvas { context, size in
-                for step in 0..<36 {
-                    let d = CGFloat(step)
-                    var path = Path()
-                    path.move(to: CGPoint(x: 240, y: size.height + 18 + d * 3))
-                    path.addCurve(to: CGPoint(x: size.width + 10, y: -30 + d * 5.5),
-                                  control1: CGPoint(x: 440, y: size.height + 30 - d * 6),
-                                  control2: CGPoint(x: 540 + d * 4, y: -120 + d * 12))
-                    context.stroke(path, with: .color(.white.opacity(0.17)), lineWidth: 0.65)
-                }
-            }
-            ZStack {
-                icon("opencode.png", fallback: "chevron.left.forwardslash.chevron.right", size: 54)
-                    .rotationEffect(.degrees(-12)).offset(x: -120, y: 25)
-                icon("claude.svg", fallback: "asterisk", size: 70)
-                    .rotationEffect(.degrees(-8)).offset(x: -55, y: -28)
-                icon("codex.png", fallback: "terminal", size: 83)
-                    .rotationEffect(.degrees(9)).offset(x: 28, y: 17)
-                icon("hermes.png", fallback: "paperplane.fill", size: 58)
-                    .rotationEffect(.degrees(11)).offset(x: 112, y: -26)
-            }
-            .frame(width: 368)
-        }.accessibilityHidden(true)
-    }
-
-    private func icon(_ asset: String, fallback: String, size: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-        return Group {
-            if let image = AppIcon.image(at: "AgentIcons/" + asset) {
-                Image(nsImage: image).resizable().scaledToFit().padding(size * 0.15)
-            } else {
-                Image(systemName: fallback).font(.system(size: size * 0.48)).foregroundStyle(Color.ink)
-            }
-        }.frame(width: size, height: size)
-            .background(LinearGradient(colors: [.white, Color(po: 0xF5F5FF)], startPoint: .top, endPoint: .bottom),
-                        in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.9), lineWidth: 1.2))
-            .shadow(color: Color(po: 0x131341).opacity(0.24), radius: 10, y: 8)
     }
 }

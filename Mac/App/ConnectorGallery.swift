@@ -10,21 +10,20 @@ struct ConnectorGallery: View {
     @ObservedObject var redoc: HiConnector
     @Binding var permissions: [String: Bool]
     let allow: (String, Bool) -> Void
-    @State private var query = ""
+    @State var query = ""
     @State private var filter: Connector.Filter = .all
     @State private var purpose: AppCategory?
     @State private var selected: Connector?
-    @ObservedObject private var hub = HubStore.shared
-    @State private var marketOpen = false
-    @State private var marketSelection: String?
-    @State private var droppedPackage: URL?
+    @ObservedObject var hub = HubStore.shared
+    @State var market = HubBrowser()
     @State private var targetingMarket = false
-    @State private var marketDestination: HubDestination?
     @State private var health = MacHealthStore.Summary()
     @FocusState private var searching: Bool
 
     @State private var position = ScrollPosition(edge: .top)
     private func browse(_ tab: Connector.Filter, purpose: AppCategory? = nil, search: String = "") {
+        market.visible = false
+        market.selectedID = nil
         filter = tab
         self.purpose = purpose
         query = search
@@ -45,11 +44,13 @@ struct ConnectorGallery: View {
             controls
                 .padding(.horizontal, POS.posSpace32)
                 .padding(.top, POS.posSpace16)
-            if (filter == .apps || filter == .all) && !cloud.issue.isEmpty && selected == nil {
+            if !market.visible && (filter == .apps || filter == .all) && !cloud.issue.isEmpty && selected == nil {
                 Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
                     .padding(.horizontal, POS.posSpace32)
             }
-            if permissions.isEmpty {
+            if market.visible {
+                marketContent
+            } else if permissions.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if matches.isEmpty && devices.isEmpty && profiles.isEmpty {
                 empty
@@ -67,7 +68,14 @@ struct ConnectorGallery: View {
             browse(.apps, search: target.name)
             selected = target
         }
-        .onChange(of: m.connectorFindFocus) { _, _ in if !marketOpen { searching = true } }
+        .onAppear { hub.start() }
+        .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
+        .onChange(of: query) { _, value in
+            if !value.isEmpty { market.selectedID = nil }
+        }
+        .onChange(of: marketSources.map(\.id)) { _, ids in
+            if let id = market.sourceID, !ids.contains(id) { market.sourceID = nil }
+        }
         .task(id: permissions["agents"]) {
             if permissions["agents"] == true { await sync.discover() }
         }
@@ -78,18 +86,22 @@ struct ConnectorGallery: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !marketOpen, !hub.busy, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
-            droppedPackage = url
-            marketOpen = true
+            guard !hub.busy, !market.managing, market.review == nil,
+                  urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+            inspect(url)
             return true
         } isTargeted: { targetingMarket = $0 }
-        .sheet(isPresented: $marketOpen, onDismiss: openMarketDestination) {
-            HubMarketView(hub: hub, initialSelection: marketSelection, initialPackage: droppedPackage,
-                          findRequest: $m.connectorFindFocus) { destination in
-                marketDestination = destination
-                marketOpen = false
-            }
-            .preferredColorScheme(.light)
+        .sheet(isPresented: $market.managing) {
+            HubSourceManager(hub: hub) { id in
+                showMarket()
+                market.sourceID = id
+            }.preferredColorScheme(.light)
+        }
+        .sheet(item: $market.review) { change in
+            HubReviewView(change: change) {
+                market.review = nil
+                apply(change)
+            }.preferredColorScheme(.light)
         }
         .sheet(item: $selected) { item in
             if item == .folder {
@@ -101,21 +113,24 @@ struct ConnectorGallery: View {
         }
     }
 
-    // Wait for the market to dismiss before presenting a second sheet on the same window.
-    private func openMarketDestination() {
-        defer {
-            marketDestination = nil
-            marketSelection = nil
-            droppedPackage = nil
-        }
-        switch marketDestination {
+    func showMarket(selection: String? = nil) {
+        market.visible = true
+        market.selectedID = selection
+        market.installedOnly = false
+        market.sourceID = nil
+        query = ""
+        purpose = nil
+        market.position.scrollTo(edge: .top)
+    }
+
+    func open(_ destination: HubDestination) {
+        switch destination {
         case .agents: browse(.agents)
         case .fileImport: m.showImport = true
         case .settings(let item):
             guard Connector.all.contains(item) else { return }
             cloud.clearIssue()
             selected = item
-        case nil: break
         }
     }
 
@@ -124,31 +139,57 @@ struct ConnectorGallery: View {
             Text(SectionID.sources.rawValue).font(.system(size: 22, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button { marketOpen = true } label: {
-                Label("插件市场", systemImage: "puzzlepiece.extension")
-            }.buttonStyle(POSChoice()).fixedSize()
             search
-            if filter == .all || filter == .agents {
-                if sync.scanning {
-                    ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
-                } else {
-                    POSIconButton(symbol: "arrow.clockwise", label: "重新查找本机 Agent") {
-                        Task { await sync.discover() }
-                    }.disabled(permissions["agents"] != true)
+            if hub.busy || (!market.visible && sync.scanning) {
+                ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
+            } else {
+                POSIconButton(symbol: "arrow.clockwise", label: market.visible ? "刷新插件源" : "重新查找本机连接器") {
+                    Task {
+                        if market.visible { await hub.refresh() }
+                        else {
+                            if permissions["agents"] == true { await sync.discover() }
+                            if let snapshot = try? await MacHealthStore.shared.summary() { health = snapshot }
+                        }
+                    }
                 }
             }
-        }
-        .frame(height: POS.posSizeButton)
+            Menu {
+                Button("浏览插件市场") { showMarket() }
+                Button("本地安装…") { if let url = HubPicker.choose(.package) { inspect(url) } }
+                Divider()
+                Button("添加或管理插件源…") { hub.clearIssue(); market.managing = true }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("添加").font(.system(size: 14, weight: .medium))
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium))
+                }
+                .foregroundStyle(.white).padding(.horizontal, 14).frame(height: POS.posSizeButton)
+                .background(Color.ink, in: Capsule()).contentShape(Capsule())
+            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .disabled(hub.busy).accessibilityLabel("添加插件")
+        }.frame(height: POS.posSizeButton)
     }
 
     private var controls: some View {
         let tabs = Connector.Filter.choices
         return HStack(spacing: POS.posSpace12) {
-            POSSegments(labels: tabs.map(\.title), selected: tabs.firstIndex(of: filter) ?? 0,
-                        width: Connector.Filter.width, capsule: true) {
-                if tabs[$0] != filter || purpose != nil { browse(tabs[$0]) }
+            POSSegments(labels: tabs.map(\.title) + ["插件市场"],
+                        selected: market.visible ? tabs.count : tabs.firstIndex(of: filter) ?? 0,
+                        width: Connector.Filter.width, capsule: true) { index in
+                if index == tabs.count { showMarket() }
+                else if market.visible || tabs[index] != filter || purpose != nil { browse(tabs[index]) }
             }
             Spacer(minLength: 0)
+            if market.visible {
+                marketFilters
+            } else {
+                galleryFilters
+            }
+        }.lineLimit(1)
+    }
+
+    @ViewBuilder private var galleryFilters: some View {
+        Group {
             if let purpose {
                 Button {
                     self.purpose = nil
@@ -202,7 +243,8 @@ struct ConnectorGallery: View {
     }
 
     private var placeholder: String {
-        switch filter {
+        if market.visible { return "搜索插件" }
+        return switch filter {
         case .all: "搜索连接器"
         case .apps: "搜索应用"
         case .agents: "搜索 Agent"
@@ -229,7 +271,7 @@ struct ConnectorGallery: View {
         .clipShape(Capsule())
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
+    let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
     private func directory(_ visible: [Connector], devices: [SmartHardware], profiles: [HubEntry]) -> some View {
         let sections = Dictionary(grouping: visible, by: \.category)
@@ -302,11 +344,10 @@ struct ConnectorGallery: View {
                 }
                 ForEach(profiles.prefix(sample ? max(0, 6 - items.count) : profiles.count)) { entry in
                     Button {
-                        marketSelection = entry.id
-                        marketOpen = true
+                        showMarket(selection: entry.id)
                     } label: {
                         HStack(spacing: POS.posSpace12) {
-                            entry.marketIcon(size: POS.posSizeTile)
+                            HubBadge(item: entry, size: POS.posSizeTile)
                             VStack(alignment: .leading, spacing: POS.posSpace4) {
                                 Text(entry.marketName).font(.posTitle)
                                 Text(entry.active ? (entry.status.isEmpty ? "正在采集" : entry.status) : "选择文件夹")

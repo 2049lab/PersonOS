@@ -115,7 +115,8 @@ struct POShell: View {
         }
       }
       .overlay(alignment: .bottomTrailing) {
-        if !remote { WorkspaceActions(m: m) }
+        // Keep the trailing connector controls reachable, including the last row in compact windows.
+        if !remote && m.page != .sources { WorkspaceActions(m: m) }
       }
       .padding(.bottom, POS.posSpace16)
     }

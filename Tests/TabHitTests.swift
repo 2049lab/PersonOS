@@ -380,35 +380,64 @@ struct TabHitTests {
             try await Task.sleep(for: .milliseconds(450))
         }
         guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
-        // Opening the market must read the bundled index offline and never opt into collection.
-        try await click(w, x: rect.width - 394, top: 80)
-        guard let market = w.attachedSheet, market.contentView!.bounds.width >= 760,
-              HubStore.shared.sources.first?.isDefault == true,
+        // The market shares the gallery's canvas and search. Browsing never starts collection.
+        func screenshot(_ name: String) throws {
+            guard let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
+                  let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            try bitmap.representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+        }
+        try screenshot("connectors")
+        let tabStart = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
+        try await click(w, x: tabStart + 4.5 * Connector.Filter.width, top: 134)
+        try screenshot("market")
+        guard w.attachedSheet == nil, HubStore.shared.sources.first?.isDefault == true,
               HubStore.shared.entries.contains(where: { $0.package.id == "browser" && $0.bundled }),
               !HubStore.shared.busy, m.cloud.busy == nil, try await m.local.activeAgents().isEmpty else {
             print("Market did not open offline or started collection", HubStore.shared.issue)
             return false
         }
-        try await click(market, x: 597, top: 39)
-        guard let manager = market.attachedSheet else { print("Source manager missing"); return false }
+        if ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"] != nil {
+            w.setContentSize(NSSize(width: 1000, height: 660))
+            try await Task.sleep(for: .milliseconds(300))
+            try screenshot("market-compact")
+            w.setContentSize(rect.size)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        // A row's add control opens review. Installing it still requires a separate folder grant.
+        try await click(w, x: 622, top: 246)
+        guard let confirmation = w.attachedSheet, !HubStore.shared.entries.contains(where: \.installed)
+        else { print("Package review missing or install ran before consent"); return false }
+        try await click(confirmation, x: 440, top: confirmation.contentView!.bounds.height - 40)
+        for _ in 0..<50 where HubStore.shared.busy { try await Task.sleep(for: .milliseconds(100)) }
+        guard let installed = HubStore.shared.entries.first(where: \.installed),
+              installed.folderProfile, !installed.active, installed.folder == nil else {
+            print("Unexpected package activation", HubStore.shared.issue); return false
+        }
+        try screenshot("market-installed")
+        await HubStore.shared.remove(installed)
+        try await click(w, x: tabStart + 4.5 * Connector.Filter.width, top: 134)
+        try await click(w, x: rect.width - 133, top: 134)
+        guard let manager = w.attachedSheet else { print("Source manager missing"); return false }
         try await click(manager, x: 472, top: 38)
-        guard market.attachedSheet == nil else { print("Source manager did not close"); return false }
+        guard w.attachedSheet == nil else { print("Source manager did not close"); return false }
         m.connectorFindFocus += 1
         try await Task.sleep(for: .milliseconds(200))
-        guard let marketSearch = market.firstResponder as? NSTextView else {
+        guard let marketSearch = w.firstResponder as? NSTextView else {
             print("Missing market search"); return false
         }
         marketSearch.insertText("Chrome", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(150))
-        try await click(market, x: 371, top: 172)
-        try await Task.sleep(for: .milliseconds(350))
-        guard let connection = w.attachedSheet, connection !== market,
-              connection.contentView!.bounds.width < 760,
+        try await Task.sleep(for: .milliseconds(200))
+        try screenshot("market-search")
+        try await click(w, x: 356, top: 240)
+        guard let connection = w.attachedSheet, connection.contentView!.bounds.width < 760,
               m.cloud.busy == nil, try await m.local.activeAgents().isEmpty else {
             print("Market did not route to browser settings"); return false
         }
         try await click(connection, x: 482, top: 46)
         guard w.attachedSheet == nil else { print("Browser settings did not close"); return false }
+        try await click(w, x: tabStart + 0.5 * Connector.Filter.width, top: 134)
         print("PASS  market offline browse, source management, search and native settings")
         try await click(w, x: 356, top: 308)
         guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
