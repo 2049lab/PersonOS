@@ -55,6 +55,7 @@ struct SessionOriginal: View {
     let event: Event
     @Environment(\.dismiss) private var dismiss
     @State private var turns: [SessionTurn]?
+    @State private var evidence = [ChatEvidence]()
     @State private var issue = ""
     @State private var attempt = 0
 
@@ -112,11 +113,8 @@ struct SessionOriginal: View {
                         Button("重新加载") { attempt += 1 }.buttonStyle(POSChoice())
                     }
                 } else if let turns {
-                    let pointer = current.readingCitation?.citedTurn(in: turns)
                     ConversationTranscript(turns: turns, source: event.source,
-                                           query: m.showingSearch ? m.searchTerm : "",
-                                           citedTurns: pointer.map { [$0] }
-                                               ?? current.searchMatch?.citedTurns(in: turns) ?? []) {
+                                           query: m.showingSearch ? m.searchTerm : "", evidence: evidence) {
                         issue = "暂时无法显示这段对话。"
                     }
                 } else {
@@ -145,6 +143,9 @@ struct SessionOriginal: View {
                 }
                 try Task.checkCancellation()
                 guard !messages.isEmpty else { throw LocalFailure("这段对话没有可显示的消息。") }
+                evidence = await ChatEvidence.locate(in: messages, query: m.showingSearch ? m.searchTerm : "",
+                                                     hit: current.searchMatch, reading: current.readingCitation)
+                try Task.checkCancellation()
                 turns = messages
             } catch {
                 if !Task.isCancelled { issue = error.localizedDescription }
@@ -158,25 +159,38 @@ struct ConversationTranscript: View {
     let turns: [SessionTurn]
     let source: String
     var query = ""
-    var citedTurns: [Int] = []
+    var evidence = [ChatEvidence]()
     let failed: () -> Void
     @State private var selection = 0
 
     var body: some View {
-        let index = min(selection, max(0, citedTurns.count - 1))
+        let index = min(selection, max(0, evidence.count - 1))
+        let cited = evidence.isEmpty ? nil : evidence[index]
         VStack(spacing: 0) {
-            if citedTurns.count > 1 {
-                HStack(spacing: POS.posSpace8) {
-                    Text("相关引文 \(index + 1) / \(citedTurns.count)").font(.posMeta).monospacedDigit()
-                    POSIconButton(symbol: "chevron.up", label: "上一条引文") { selection = index - 1 }
-                        .disabled(index == 0)
-                    POSIconButton(symbol: "chevron.down", label: "下一条引文") { selection = index + 1 }
-                        .disabled(index + 1 == citedTurns.count)
+            if let cited {
+                let message = turns[cited.index]
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    HStack(spacing: POS.posSpace8) {
+                        Text(message.role == "user" ? "我" : message.role == "assistant" ? source : "原文")
+                            .foregroundStyle(Color.iris)
+                        if let time = message.at {
+                            Text(Date(timeIntervalSince1970: time), format: .dateTime.year().month().day().hour().minute().second())
+                        }
+                        Spacer()
+                        if evidence.count > 1 {
+                            Text("引文 \(index + 1) / \(evidence.count)").monospacedDigit()
+                            POSIconButton(symbol: "chevron.up", label: "上一条引文") { selection = index - 1 }
+                                .disabled(index == 0)
+                            POSIconButton(symbol: "chevron.down", label: "下一条引文") { selection = index + 1 }
+                                .disabled(index + 1 == evidence.count)
+                        }
+                    }.font(.posMeta).foregroundStyle(Color.muted)
+                    Text(verbatim: cited.text).font(.posBody).lineLimit(3).textSelection(.enabled).help(cited.text)
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, POS.posSpace24).padding(.vertical, POS.posSpace4)
+                .padding(.horizontal, POS.posSpace24).padding(.vertical, POS.posSpace8)
+                .background(Color.lavender)
             }
-            let turn = citedTurns.isEmpty ? nil : citedTurns[index]
+            let turn = cited?.index
             // Each jump starts the renderer's bounded page at the selected evidence.
             transcript(citedTurn: turn).id(turn)
         }

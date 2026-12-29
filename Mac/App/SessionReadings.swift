@@ -43,11 +43,16 @@ enum SessionReadings {
         var date: Date { end }
     }
 
+    struct PathInfo: Sendable, Hashable {
+        let stage, background, next: String
+    }
+
     struct Change: Identifiable, Sendable, Hashable {
         let id, topic, kind, title, summary: String
         let date: Date
         let reviewed: Bool
         let refs: [Reference]
+        var path: PathInfo? = nil
     }
 
     struct Snapshot: Sendable {
@@ -143,6 +148,7 @@ enum SessionReadings {
         struct Event: Decodable {
             let id, topic, kind, title, summary: String
             let refs: [[String]]
+            let stage, background, next: String?
         }
         let sessions: [Row]
         let reviewed, automatic: [Event]
@@ -219,6 +225,23 @@ enum SessionReadings {
         sessions.sort { ($0.end, $0.id) > ($1.end, $1.id) }
         changes.sort { ($0.date, $0.id) > ($1.date, $1.id) }
         let perspectives = (input.perspectives ?? []).compactMap { row -> Change? in
+            if row.id.hasPrefix("path-") {
+                guard row.id.count > 5, ["project", "goal"].contains(row.kind),
+                      [row.title, row.topic, row.summary].allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                      let stage = row.stage, let background = row.background, let next = row.next,
+                      ["起因", "目标", "决定", "进展", "调整", "暂停", "完成", "待办", "约束"].contains(stage),
+                      (1...3).contains(row.refs.count) else { return nil }
+                // Generated paths cite the original timeline ordinals, never renumbered L2 labels.
+                let refs = row.refs.compactMap { resolve($0) }.sorted { $0.date < $1.date }
+                guard let last = refs.last, refs.count == row.refs.count,
+                      let session = byID[last.sessionID], Set(refs.map(\.label)).count == refs.count,
+                      refs.allSatisfy({ $0.sessionID == last.sessionID && $0.date.timeIntervalSince1970 >= floor(session.first)
+                          && $0.date.timeIntervalSince1970 <= session.end }),
+                      seen.insert(row.id).inserted else { return nil }
+                return Change(id: row.id, topic: row.topic, kind: row.kind, title: row.title, summary: row.summary,
+                              date: last.date, reviewed: false, refs: refs,
+                              path: PathInfo(stage: stage, background: background, next: next))
+            }
             guard ["profile", "project", "goal"].contains(row.kind), !row.topic.isEmpty,
                   !row.title.isEmpty, row.refs.count == 1,
                   let ref = resolve(row.refs[0], extended: true), seen.insert(row.id).inserted else { return nil }
@@ -247,11 +270,18 @@ enum SessionReadings {
         return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                 and not info.st_mode & 0o077 and info.st_nlink == 1)
 
-    def enabled(name):
+    def revision(name):
         try:
-            return private((folder / name).lstat())
+            info = (folder / name).lstat()
+            if private(info):
+                return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
         except OSError:
-            return False
+            return None
+
+    def generation():
+        names = ("timeline.enabled", "l3.enabled", "timeline.js", "changes.js", "l3-history.json")
+        recipe, model, files, *_ = scope._generation(support, archive, folder / "reading.sqlite3")
+        return tuple(map(revision, names)) + (recipe, model, files)
 
     def read(name, variable=None):
         try:
@@ -272,12 +302,26 @@ enum SessionReadings {
         except (OSError, ValueError):
             return {}
 
-    def events(payload):
-        for event in payload.get("events") or []:
+    def events(payload, field="events"):
+        values = payload.get(field)
+        if not isinstance(values, list):
+            return
+        for event in values:
             if (isinstance(event, dict) and isinstance(event.get("refs"), list) and event["refs"]
                     and all(isinstance(event.get(k), str) for k in ("id","topic","kind","title","summary"))
                     and all(isinstance(r, list) and len(r) == 4 and all(isinstance(s, str) for s in r)
                             for r in event["refs"])):
+                yield event
+
+    def paths(raw, sid):
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return
+        for event in events({"events": data}):
+            if (event["id"].startswith("path-") and event["kind"] in ("project", "goal")
+                    and all(isinstance(event.get(k), str) for k in ("stage","background","next"))
+                    and len(event["refs"]) <= 3 and all(r[0] == sid for r in event["refs"])):
                 yield event
 
     def project(row, card, source):
@@ -308,16 +352,18 @@ enum SessionReadings {
                     summary=row["summary"], count=row["count"], first=first, end=last,
                     refs=refs, turns=card["turns"])
 
-    def load():
-        stamp, rows = scope.snapshot(support, archive)
-        if not stamp or not enabled("timeline.enabled"):
-            return
-        cards = read("timeline.js", "personosSessions").get("sessions", [])
-        index = {c["id"]: c for c in cards}
-        if len(cards) != len(index) or len({r["id"] for r in rows}) != len(rows):
-            return
-        allowed = json.dumps([[r["key"], r["item"], r["item_version"]] for r in rows])
+    def snapshot(inventory, model, l3):
+        # Read the authorized L2 and L3 rows from a single SQLite snapshot.
+        if inventory.access == "paused" or not inventory.versions:
+            return [], {}, {}
+        path_rows = {}
         with closing(scope.readonly(folder / "reading.sqlite3")) as db:
+            db.execute("begin")
+            current = scope.read_scope(db, inventory, model)
+            if current is None:
+                return [], {}, {}
+            rows = list(scope.readings(db, inventory, model, current))
+            allowed = json.dumps([[r["key"], r["item"], r["item_version"]] for r in rows])
             sources = {key: data for key, *data in db.execute("""
                 select s.id, s.version, s.at, t.data, c.events
                 from json_each(?) a join sessions s on s.id=json_extract(a.value,'$[0]')
@@ -325,13 +371,35 @@ enum SessionReadings {
                 join timeline_inputs t on s.id=t.id and s.version=t.version and t.schema_version=1
                 left join session_changes c on c.id=s.id and c.version=s.version and c.state='done'
             """, (allowed,))}
+            # Older workers have no path table. Keep their summaries and reviewed history readable.
+            if l3 and db.execute("select 1 from sqlite_master where type='table' and name='session_paths'").fetchone():
+                path_rows = dict(db.execute("""
+                    select p.id, p.events from json_each(?) a join session_paths p
+                        on p.id=json_extract(a.value,'$[0]') and p.version=json_extract(a.value,'$[2]')
+                    where p.state='done' and p.events!='[]'
+                """, (allowed,)))
+        return rows, sources, path_rows
+
+    def load():
+        before = generation()
+        timeline, l3 = before[:2]
+        if not timeline:
+            return
+        inventory = scope.state(support, archive)
+        rows, sources, path_rows = snapshot(inventory, before[-2], l3)
+        if not rows:
+            return
+        cards = read("timeline.js", "personosSessions").get("sessions", [])
+        index = {c["id"]: c for c in cards}
+        if len(cards) != len(index) or len({r["id"] for r in rows}) != len(rows):
+            return
         history = read("l3-history.json")
-        views = list(events({"events": history.get("perspectives", [])}))
+        views = [e for e in events(history, "perspectives") if not e["id"].startswith("path-")]
         labels = {}
         for e in views:
             for sid, at, label, quote in e["refs"]:
                 labels.setdefault(sid, set()).add(label)
-        accepted, sessions = {}, []
+        accepted, accepted_paths, sessions = {}, {}, []
         for row in rows:
             source, card = sources.get(row["key"]), index.get(row["id"])
             if source and card and (result := project(row, card, source)):
@@ -350,16 +418,28 @@ enum SessionReadings {
                 for event in json.loads(source[3] or "[]"):
                     if all(ref[0] == row["id"] for ref in event["refs"]):
                         accepted[event["id"]] = event
-        automatic = []
-        if enabled("l3.enabled"):
-            automatic = [e for e in events(read("changes.js", "personosChanges")) if accepted.get(e["id"]) == e]
+                if row["key"] in path_rows:
+                    for event in paths(path_rows[row["key"]], row["id"]):
+                        accepted_paths[row["id"], event["id"]] = event
+        exported = read("changes.js", "personosChanges") if l3 else {}
+        automatic = [e for e in events(exported) if accepted.get(e["id"]) == e]
         current = {s["id"] for s in sessions}
         reviewed = [e for e in events(history) if all(r[0] in current for r in e["refs"])]
         perspectives = [e for e in views if all(r[0] in current for r in e["refs"])]
+        perspectives.extend(e for e in events(exported, "perspectives")
+                            if accepted_paths.get((e["refs"][0][0], e["id"])) == e)
         payload = json.dumps(dict(sessions=sessions, automatic=automatic, reviewed=reviewed, perspectives=perspectives),
                              ensure_ascii=False, separators=(",",":"), allow_nan=False)
-        if (enabled("timeline.enabled") and (not automatic or enabled("l3.enabled"))
-                and scope.stamp(support, archive) == stamp):
+        # Model audits and not-yet-published results may commit continuously during a backfill.
+        # If the WAL moved, check the actual inputs again, including withdrawals and edits.
+        after = generation()
+        if after[:-1] != before[:-1]:
+            return
+        if after[-1] != before[-1]:
+            latest, inputs, paths_now = snapshot(inventory, before[-2], l3)
+            if latest != rows or inputs != sources or any(paths_now.get(k) != v for k,v in path_rows.items()):
+                return
+        if scope.state(support, archive).stamp == inventory.stamp and generation()[:-1] == before[:-1]:
             print(payload)
 
     load()

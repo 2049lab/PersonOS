@@ -46,8 +46,8 @@ distribution or standalone inbox build. These commands assume both artifacts
 are in `.build/retrieval-wheel`.
 
 ```sh
-export KRISTAL_WHEEL="$PWD/.build/retrieval-wheel/kristal-0.2.3-3hybrid-py3-none-any.whl"
-export TIMEM_WHEEL="$PWD/.build/retrieval-wheel/timem_core-0.6.1-3hybrid-py3-none-any.whl"
+export KRISTAL_WHEEL="$PWD/.build/retrieval-wheel/kristal-0.2.3-4warm-py3-none-any.whl"
+export TIMEM_WHEEL="$PWD/.build/retrieval-wheel/timem_core-0.6.1-4warm-py3-none-any.whl"
 ```
 
 The Mac development build and `Scripts/session_memory/install.sh` share

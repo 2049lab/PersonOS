@@ -258,24 +258,30 @@ struct WeChatMessage: Identifiable, Sendable {
         return page
     }
 
-    private static func read(_ db: SQL, _ query: String, chat: SourceDirectory.Entry?, before: Self?, imported: Bool) throws -> [Self] {
-        let relation = imported ? "chats" : "eligible"
-        var sql = """
-            SELECT m.chat,c.title,m.mid,m.sent,m.sender,m.body
-            FROM messages m JOIN \(relation) c ON m.chat=c.id WHERE 1
-            """
+    static func read(_ db: SQL, _ query: String, chat: SourceDirectory.Entry?, before: Self?,
+                     imported: Bool, limit: Int = 51) throws -> [Self] {
+        var sql = "1"
         var args = [String]()
+        if !query.isEmpty {
+            let words = OriginalText.components(query)
+            args = words.isEmpty ? [query] : words
+            sql = OriginalText(words: args).predicate(in: ["m.body", "m.sender", "c.title"])
+        }
         if let chat { sql += " AND m.chat=?"; args.append(chat.id) }
         if let before {
             sql += " AND (m.sent,m.chat,m.mid)<(CAST(? AS INTEGER),?,?)"
             args += [String(before.sent), before.chat, before.mid]
         }
-        if !query.isEmpty {
-            sql += " AND (instr(lower(m.body),lower(?)) OR instr(lower(m.sender),lower(?)) OR instr(lower(c.title),lower(?)))"
-            args += [query, query, query]
-        }
-        sql += " ORDER BY m.sent DESC,m.chat DESC,m.mid DESC LIMIT 51"
-        let rows = try db.run(sql, args)
+        sql += " ORDER BY m.sent DESC,m.chat DESC,m.mid DESC LIMIT \(limit)"
+        return try select(db, imported: imported, where: sql, args)
+    }
+
+    static func select(_ db: SQL, imported: Bool, where condition: String, _ args: [String]) throws -> [Self] {
+        let relation = imported ? "chats" : "eligible"
+        let rows = try db.cancellableRead("""
+            SELECT m.chat,c.title,m.mid,m.sent,m.sender,m.body
+            FROM messages m JOIN \(relation) c ON m.chat=c.id WHERE \(condition)
+            """, args)
         return rows.map { Self(chat: $0["chat"], title: $0["title"], mid: $0["mid"],
                                sender: $0["sender"], body: $0["body"], sent: Int64($0["sent"]) ?? 0) }
     }
@@ -330,8 +336,7 @@ struct WeChatMessages: View {
                                      format: .dateTime.year().month().day().hour().minute().second())
                                     .font(.posMeta).foregroundStyle(Color.muted)
                             }
-                            Text(verbatim: row.body).font(.posReading).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+                            WeChatMessageText(row: row, term: query.trimmingCharacters(in: .whitespacesAndNewlines))
                             Rule()
                         }
                         if more {
@@ -345,8 +350,9 @@ struct WeChatMessages: View {
         }
         .font(.posControl).padding(POS.posSpace24).frame(width: 620, height: 560)
         .background(Color.white).foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
-        .onChange(of: query) { request = UUID() }
-        .onChange(of: link.report.updated) { if rows.isEmpty { request = UUID() } }
+        .onChange(of: query) { rows = []; request = UUID() }
+        .onChange(of: link.report.updated) { if !imported { request = UUID() } }
+        .onChange(of: link.connected) { if !imported { rows = []; request = UUID() } }
         .task(id: request) { await load(append: false) }
     }
 
@@ -366,7 +372,7 @@ struct WeChatMessages: View {
             rows.append(contentsOf: result.prefix(50))
             more = result.count > 50
         } catch {
-            if identity == request && !Task.isCancelled { issue = "未能读取本机微信记录。" }
+            if identity == request && !Task.isCancelled { rows = []; issue = "未能读取本机微信记录。" }
         }
     }
 }

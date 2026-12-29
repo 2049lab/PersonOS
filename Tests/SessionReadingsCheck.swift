@@ -19,12 +19,13 @@ import Foundation
         func event(_ id: String, _ refs: [[String]]) -> [String: Any] {
             ["id": id, "kind": "决定", "topic": "出行", "title": "周末路线", "summary": "路线调整。", "refs": refs]
         }
-        func project(_ rows: [[String: Any]], _ refs: [[String]]) throws -> SessionReadings.Snapshot {
+        func project(_ rows: [[String: Any]], _ refs: [[String]],
+                     paths: [[String: Any]] = []) throws -> SessionReadings.Snapshot {
             var perspective = event("topic-reading", [lastRef])
             perspective["kind"] = "profile"
             let data = try JSONSerialization.data(withJSONObject: [
                 "sessions": rows, "reviewed": [event("checked", refs)],
-                "perspectives": [perspective],
+                "perspectives": [perspective] + paths,
                 "automatic": [event("candidate", [lastRef]), event("older", [firstRef])]
             ])
             return try SessionReadings.decode(data)
@@ -45,6 +46,52 @@ import Foundation
         precondition(change.refs[1].citedTurn(in: source) == 1)
         precondition(change.refs[1].citedTurn(in: source + [source[1]]) == nil)
         precondition(result.perspectives.count == 1 && !result.perspectives[0].reviewed)
+        precondition(result.perspectives[0].path == nil && change.path == nil)
+        var path = event("path-trip", [lastRef, firstRef])
+        path["kind"] = "project"
+        path["stage"] = "调整"
+        path["background"] = "原定东线。"
+        path["next"] = "确认西线。"
+        var goal = event("path-goal", [firstRef])
+        goal["kind"] = "goal"
+        goal["stage"] = "目标"
+        goal["background"] = ""
+        goal["next"] = ""
+        let paths = try project([reading], [lastRef, firstRef], paths: [path, goal, path])
+        precondition(paths.perspectives.count == 3 && paths.changes == result.changes)
+        guard let step = paths.perspectives.first(where: { $0.id == "path-trip" }) else {
+            fatalError("Missing project path")
+        }
+        precondition(!step.reviewed && step.date == item.end && step.refs.map(\.label) == ["U5", "U7"])
+        precondition(step.path == SessionReadings.PathInfo(stage: "调整", background: "原定东线。", next: "确认西线。"))
+        let earlier = DateInterval(start: item.first, end: item.end)
+        precondition(paths.directory.tracks(for: "project", reviewedOnly: false, in: earlier, query: "").isEmpty)
+        precondition(paths.directory.tracks(for: "goal", reviewedOnly: false, in: earlier, query: "")
+            .first?.steps.first?.path?.stage == "目标")
+        var other = reading
+        other["id"] = "another-session"
+        other["key"] = "another-key"
+        other["item"] = "another-item"
+        for refs in [[], [firstRef, firstRef], [firstRef, lastRef, firstRef, lastRef],
+                     [firstRef, ["another-session", last, "U7", lastRef[3]]],
+                     [firstRef, [sid, last, "U7", "已修改的原文"]], [firstRef, [sid]]] {
+            var bad = path
+            bad["refs"] = refs
+            let rejected = try project([reading, other], [lastRef, firstRef], paths: [bad])
+            precondition(rejected.perspectives == result.perspectives)
+        }
+        for field in ["stage", "background", "next"] {
+            var missing = goal
+            missing.removeValue(forKey: field)
+            let rejected = try project([reading], [lastRef], paths: [missing])
+            precondition(rejected.perspectives == result.perspectives)
+        }
+        for (key, value) in [("kind", "profile"), ("stage", "未知"), ("summary", " ")] {
+            var bad = goal
+            bad[key] = value
+            let rejected = try project([reading], [lastRef], paths: [bad])
+            precondition(rejected.perspectives == result.perspectives)
+        }
         precondition(item.activityTimes == [item.first, item.end])
         precondition(item.readingDate(in: nil) == item.first)
         precondition(item.readingDate(in: DateInterval(start: item.end, duration: 60)) == item.end)

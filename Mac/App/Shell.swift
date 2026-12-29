@@ -165,6 +165,9 @@ struct POShell: View {
       if e.kind == .session { SessionOriginal(m: m, event: e).preferredColorScheme(.light) }
       else { OriginalView(m: m, e: e).preferredColorScheme(.light) }
     }
+    .sheet(item: $m.wechatDetail) { hit in
+      WeChatSearchDetail(hit: hit, link: m.wechat).preferredColorScheme(.light)
+    }
     .sheet(isPresented: $m.showImport) { ImportCenter(m: m).preferredColorScheme(.light) }
     .alert(
       "PersonOS", isPresented: Binding(get: { !m.error.isEmpty }, set: { if !$0 { m.error = "" } })

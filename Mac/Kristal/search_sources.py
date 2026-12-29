@@ -11,7 +11,8 @@ import time
 from collections import deque
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
+from inspect import signature
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -296,7 +297,12 @@ def _reader(root):
         with _lease(root, write=True):
             runtime = build_runtime(settings, infra, settings.public_base_url.rstrip("/"))
         try:
-            yield runtime.services.items
+            # Older local runtimes return person data unconditionally. The
+            # projection needs only authorized payloads and native locations.
+            read = runtime.services.items.get_many
+            if "include_attributions" in signature(read).parameters:
+                read = partial(read, include_attributions=False)
+            yield read
         finally:
             runtime.stop()
 
@@ -305,7 +311,7 @@ def _read(root, keys, service):
     caller = Caller(APP, DOMAIN, USER, None, "aksk")
     request = ItemsGetRequest(item_ids=keys, access=Access(purpose="更新本机原件检索"))
     with _lease(root, write=True):
-        result = service.get_many(caller, request)
+        result = service(caller, request)
     items = result["items"]
     if result["not_found"] or [item["item_id"] for item in items] != keys:
         raise RevisionChanged("Incomplete original read")
@@ -327,9 +333,16 @@ def _passages(item):
             if (role not in ("user", "assistant") or message.get("withheld")
                     or any(block.get("withheld") for block in content)):
                 continue
-            text = story_sources.plain([b for b in content if b.get("type") == "text"])
+            # Preserve the established trimmed windows and vector coordinates.
+            # Only the citation origin moves back into the untrimmed message.
+            if len(content) == 1 and content[0].get("type") == "text":
+                source = content[0].get("text") or content[0].get("description") or ""
+            else:
+                source = "\n".join(b.get("text") or b.get("description") or ""
+                                   for b in content if b.get("type") == "text")
+            text = source.strip()
             if not story_sources._AGENT_WRAPPER.match(text):
-                yield text, role, message.get("id"), message.get("at")
+                yield text, role, message.get("id"), message.get("at"), len(source) - len(source.lstrip())
         return
     if item["metadata"]["channel"] == "browser" and item["metadata"]["kind"] == "conversation":
         if any(b.get("withheld") for b in payload.get("content", [])):
@@ -338,21 +351,21 @@ def _passages(item):
         if turns:
             for turn in turns:
                 if turn.get("role") in ("user", "assistant") and not turn.get("withheld"):
-                    yield turn["text"], turn["role"], None, None
+                    yield turn["text"], turn["role"], None, None, 0
             return
     text = "".join(block["text"] for block in payload.get("content", [])
                    if block["type"] == "text" and not block.get("withheld"))
-    yield text, None, None, None
+    yield text, None, None, None, 0
 
 
 def _chunks(item):
     head, tail = [], deque(maxlen=CHUNKS // 2)
-    for text, role, message, at in _passages(item):
+    for text, role, message, at, base in _passages(item):
         for offset in range(0, len(text), CHARS):
             value = text[offset:offset + CHARS]
             if value.strip():
                 target = head if len(head) < CHUNKS // 2 else tail
-                target.append(dict(text=value, role=role, message=message, at=at, offset=offset))
+                target.append(dict(text=value, role=role, message=message, at=at, offset=base + offset))
     return head + list(tail)
 
 

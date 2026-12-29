@@ -6,6 +6,7 @@ import os
 import re
 import select
 import signal
+import sqlite3
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for
@@ -56,7 +57,8 @@ class DesktopSearch:
         self.support = support
         self.catalog = ReadingCatalog()
         self.shared = SharedIndex(support, embedder, catalog=self.catalog)
-        self.pool = ThreadPoolExecutor(2, thread_name_prefix="retrieval")
+        self.pool = ThreadPoolExecutor(3, thread_name_prefix="retrieval")
+        self.preparation = self.encoder_start = self.cache_load = None
         self.pending = self.view = None
         self.warming = False
         self.initial_deadline = 0.0
@@ -83,10 +85,65 @@ class DesktopSearch:
             return self.shared.acquire()
         except PermissionError:
             raise
-        except (OSError, RuntimeError, ValueError):
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
             if wait:
                 raise
             return False
+
+    def _load_cache(self):
+        try:
+            return self.shared.memory.warm()
+        except (OSError, ValueError, sqlite3.Error):
+            return False
+
+    def _first_snapshot(self):
+        # Opening the leased SQLite directory and reading the authorized
+        # archive use distinct databases. Do not serialize those two reads.
+        connection = self.pool.submit(self.connect, wait=False)
+        try:
+            view = self.snapshot()
+        finally:
+            connected = connection.result()
+        return view, connected
+
+    def _prepare_reader(self):
+        view, connected = self._first_snapshot()
+        if self.stopping or not view.items:
+            return False
+        if connected and self.shared.embedder.installed:
+            self.encoder_start = self.pool.submit(self.shared.embedder.warm)
+            self.cache_load = self.pool.submit(self._load_cache)
+        self.shared.prepare(view)
+        return view.stamp == search_sources.stamp(self.support, self.archive)
+
+    def _prepared(self):
+        if self.preparation is None:
+            return False
+        try:
+            return self.preparation.result()
+        except (search_sources.RevisionChanged, OSError, ValueError, sqlite3.Error):
+            # Never rely on an incomplete snapshot. The request path retries
+            # against the current grant, archive version and vector lease.
+            self.view = None
+            return False
+        finally:
+            self.preparation = None
+
+    def wait_warm(self):
+        """Wait for explicit preparation. Interactive reads only join the source loader."""
+        prepared = self._prepared() if self.preparation is not None else self.view is not None
+        for pending in (self.encoder_start, self.cache_load):
+            if pending is not None:
+                pending.result()
+        return prepared
+
+    def idle(self):
+        if self.preparation is not None:
+            if not self.preparation.done():
+                return
+            self._prepared()
+        if self.view is not None:
+            self.maintain(self.snapshot())
 
     def finish_pending(self):
         try:
@@ -95,8 +152,9 @@ class DesktopSearch:
             self.pending = None
             self.warming = False
 
-    def maintain(self, view, *, wait=False):
-        connected = self.connect(wait=wait)
+    def maintain(self, view, *, wait=False, connected=None):
+        if connected is None:
+            connected = self.connect(wait=wait)
         self.shared.prepare(view)
         if self.shared.waiting:
             # The scheduled writer may have yielded while text was being prepared.
@@ -149,6 +207,13 @@ class DesktopSearch:
         if self.archive is not None and self.archive != archive:
             raise ValueError("Cannot switch archive within a search session")
         self.archive = archive
+        if request.get("warm") is True:
+            if self.preparation is None and self.view is None and not self.stopping:
+                self.preparation = self.pool.submit(self._prepare_reader)
+            pending = (self.preparation, self.encoder_start, self.cache_load)
+            if any(job and not job.done() for job in pending):
+                return dict(ready=False)
+            return dict(ready=self.wait_warm())
         if request.get("story") is not None:
             if self.stories is None:
                 from stories import StoryReader
@@ -158,10 +223,15 @@ class DesktopSearch:
         limit = min(20, request["limit"])
         if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
             return dict(hits=[])
+        self._prepared()
         for _ in range(2):
             try:
-                view = self.snapshot()
-                self.maintain(view)
+                if self.view is None and not self.shared.memory.connected:
+                    view, connected = self._first_snapshot()
+                    self.maintain(view, connected=connected)
+                else:
+                    view = self.snapshot()
+                    self.maintain(view)
                 allowed = {k for k, v in request["allowed"].items()
                            if k in view.metadata and view.metadata[k]["version"] == v}
                 allowed.difference_update(request["excluded"])
@@ -231,11 +301,10 @@ def serve():
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             if not select.select([sys.stdin.buffer], [], [], min(45, max(0, deadline-time.monotonic())))[0]:
-                if worker.view is not None:
-                    try:
-                        worker.maintain(worker.snapshot())
-                    except search_sources.RevisionChanged:
-                        worker.view = None
+                try:
+                    worker.idle()
+                except search_sources.RevisionChanged:
+                    worker.view = None
                 continue
             line = sys.stdin.buffer.readline()
             if not line:

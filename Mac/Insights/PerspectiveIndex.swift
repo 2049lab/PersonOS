@@ -80,13 +80,14 @@ struct PerspectiveIndex: Sendable {
         activity = TimelineSeries(kind: .activity, times: (observed + views).map { $0.date.timeIntervalSince1970 })
     }
 
-    func tracks(for kind: String, reviewedOnly: Bool, in span: DateInterval?, query: String) -> [Track] {
+    func tracks(for kind: String, reviewedOnly: Bool, in span: DateInterval?, query: String,
+                newestFirst: Bool = true) -> [Track] {
         let source = (reviewedOnly ? reviewed : suggested)[kind] ?? []
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if span == nil && term.isEmpty { return source }
         let result = source.compactMap { $0.restricted(to: span, matching: term) }
         // A past revision can change the relative order of two topics.
-        return span == nil ? result : result.sorted(by: Track.newest)
+        return span != nil && newestFirst ? result.sorted(by: Track.newest) : result
     }
 }
 

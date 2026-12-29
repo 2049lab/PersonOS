@@ -40,6 +40,18 @@ class LocalEmbeddings:
     def installed(self):
         return (self.root / "model.gguf").is_file() and (self.root / "llama/llama-server").is_file()
 
+    def warm(self):
+        """Start the local server without sending any user text or a synthetic query."""
+        with self._lock:
+            if not self.installed:
+                return False
+            try:
+                self._start()
+                return True
+            except (OSError, RuntimeError, ValueError, http.client.HTTPException):
+                self.close()
+                return False
+
     def _start(self):
         if self._process and self._process.poll() is None:
             return
@@ -49,10 +61,11 @@ class LocalEmbeddings:
         self._directory = TemporaryDirectory(prefix="po-embed-", dir="/tmp")
         self._socket = str(Path(self._directory.name) / "encoder.sock")
         # No TCP listener, no request log, no shell, no model hub or token environment.
+        # Keep 2048 tokens per slot and bound the idle Metal KV allocation.
         args = [self.root / "llama/llama-server", "-m", self.root / "model.gguf",
                 "--offline", "--embedding", "--pooling", "last", "--host", self._socket,
                 "--no-webui", "--log-disable", "--no-warmup", "--no-cache-prompt", "--timeout", "15",
-                "-np", "8", "-c", "16384", "-b", "2048", "-ub", "2048", "-t", "4"]
+                "-np", "2", "-c", "4096", "-b", "2048", "-ub", "2048", "-t", "4"]
         self._process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, cwd=self._directory.name,
                                          env={"PATH": "/usr/bin:/bin", "HOME": self._directory.name,

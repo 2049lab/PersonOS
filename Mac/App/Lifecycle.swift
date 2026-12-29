@@ -289,6 +289,7 @@ private final class QuickPanel: NSPanel {
         guard lock.unlocked, let m = model else { return }
         if !isTest { m.appActivity.resume() }
         if !isTest { m.planner.resume() }
+        m.local.vectors.resume()
         access.studio.resume()
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
@@ -306,6 +307,7 @@ private final class QuickPanel: NSPanel {
         if !firstOpen { m.agents.refreshAfterWake() }
         m.hosted.start()
         m.appleSync.start()
+        m.prepareSearch()
         updateApprovals()
     }
 
@@ -434,6 +436,7 @@ private final class QuickPanel: NSPanel {
     }
     func applicationWillTerminate(_ notification: Notification) {
         lock.lock()
+        model?.suspendReads()
         updateSetup()
         approvals.reset()
         journalCleanup?.cancel()

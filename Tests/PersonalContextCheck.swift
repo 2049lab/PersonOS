@@ -84,6 +84,7 @@ enum PersonalContextCheck {
         let cyclic = ProjectTimeline(entries: [malformed, coast], snapshot: .empty, interval: nil)
         try check(cyclic.rows(collapsed: [], query: "").count == 2, "Cycle in historical data lost a lane")
         try checkClues(start: older, end: now)
+        try checkAutomaticHistory(start: older, end: now)
         let graph = PersonalContext(records)
         try check(graph.upstream(of: today.id).map(\.id) == [walk.id, coast.id, album.id, life.id],
                   "Two branches meeting at one goal should return it exactly once")
@@ -186,6 +187,69 @@ enum PersonalContextCheck {
         guard marks.count == 1, marks[0].steps.map(\.id) == ["shared", "project"],
               snapshot.directory.activity.count(in: period) == 2 else { throw LocalFailure("Dense or boundary event dropped") }
         print("PASS  nested project and goal lanes, rollups, shared changes, dated links, folding and search")
+    }
+
+    private static func checkAutomaticHistory(start: Date, end: Date) throws {
+        typealias Change = SessionReadings.Change
+        func event(_ id: String, _ stage: String, at date: Date, topic: String = "Field work",
+                   kind: String = "project", background: String = "", next: String = "") -> Change {
+            let source = SessionReadings.Reference(sessionID: id, originalID: "note-" + id, agent: "Notes",
+                label: "U1", quote: "Excerpt " + id, date: date, item: id, version: 1, pointer: nil, role: "user")
+            return Change(id: id, topic: topic, kind: kind, title: "Observation " + id,
+                          summary: "Summary " + id, date: date, reviewed: false, refs: [source],
+                          path: .init(stage: stage, background: background, next: next))
+        }
+        let origin = event("origin", "目标", at: start, background: "Unmapped beaches", next: "Check tides")
+        let choice = event("choice", "决定", at: Dates.shift(start, 2), next: "Rent cameras")
+        let update = event("update", "进展", at: Dates.shift(start, 5), next: "Print charts")
+        let finished = event("future", "完成", at: end)
+        let other = event("other", "约束", at: Dates.shift(start, -1), topic: "Harbor")
+        let snapshot = SessionReadings.Snapshot(sessions: [], changes: [],
+                                                perspectives: [finished, update, other, origin, choice])
+        let past = ProjectTimeline(entries: [], snapshot: snapshot,
+                                   interval: DateInterval(start: Dates.shift(start, 3), end: end))
+        guard let lane = past.rows(collapsed: [], query: "").first?.lane else {
+            throw LocalFailure("Missing project history")
+        }
+        let brief = ProjectBrief(lane: lane, timeline: past)
+        let text = brief.fields.map(\.text)
+        try check(lane.steps.map(\.id) == ["origin", "choice", "update"] &&
+                  lane.steps.last?.label == "进展" && brief.sourceCount == 3 &&
+                  brief.fields.allSatisfy { $0.stepID != nil } &&
+                  Set(brief.fields.compactMap(\.stepID)) == ["origin", "choice", "update"],
+                  "Order the visible path by evidence and point each field back to its step")
+        try check(text.contains("Unmapped beaches") && text.contains("Print charts") &&
+                  !text.contains("Rent cameras") && !text.contains("Check tides") &&
+                  past.rows(collapsed: [], query: "future").isEmpty &&
+                  lane.matchingStep("beaches")?.id == "origin" && lane.matchingStep("cameras")?.id == "choice",
+                  "Keep historical actions searchable without promoting them to current work")
+        let window = DateInterval(start: update.date, end: end)
+        let plot = TimelinePlot(series: [], viewport: .init(window: window, domain: window),
+                                width: 800, range: nil, hover: nil, compact: true)
+        let marks = ProjectMark.positions(lane.steps, in: plot)
+        try check(marks.count == 1 && marks[0].caption.hasPrefix("进展") &&
+                  ProjectMark.previous(lane.steps, before: update.date)?.id == choice.id,
+                  "Narrowed timeline must retain the prior event and show the stage at its left boundary")
+        let current = ProjectTimeline(entries: [], snapshot: snapshot, interval: nil)
+        let latest = ProjectBrief(lane: current.lanes[lane.id]!, timeline: current)
+        try check(!latest.fields.contains { $0.text == "Print charts" } &&
+                  latest.fields.contains { $0.stepID == "future" }, "An old next step survived completion")
+        let goal = event("aim", "目标", at: start, kind: "goal")
+        let grouped = ProjectTimeline(entries: [], snapshot: .init(sessions: [], changes: [],
+                                      perspectives: [goal, origin, choice]), interval: nil)
+        let topic = grouped.rows(collapsed: [], query: "")[0].lane
+        try check(topic.isTopic && topic.children.count == 2 && grouped.saved == 0 &&
+                  ProjectBrief(lane: topic, timeline: grouped).related.isEmpty,
+                  "A shared topic must not create a project-to-goal relationship")
+        let overview = ProjectBrief(lane: topic, timeline: grouped)
+        try check(overview.fields.contains { $0.text == "Unmapped beaches" && $0.stepID == "origin" } &&
+                  overview.fields.contains { $0.text == "Rent cameras" && $0.stepID == "choice" },
+                  "A parent lane should explain the project without claiming the goal is its purpose")
+        let sameDay = event("other-detail", "决定", at: other.date, topic: "Harbor")
+        let board = ProjectTimeline(entries: [], snapshot: .init(sessions: [], changes: [],
+                                    perspectives: [other, sameDay, goal, origin, choice]), interval: nil)
+        try check(board.roots.first == topic.id && board.roots.count == 2,
+                  "Keep sustained histories ahead of isolated conversations while retaining both")
     }
 
     private static func checkHistory(in interval: DateInterval, edit: Date, originalDate: Date) throws {

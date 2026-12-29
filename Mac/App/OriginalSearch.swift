@@ -64,7 +64,9 @@ extension LocalStore {
         if tag != nil {
             conditions.append(Archive.tagPredicate)
         } else if !words.isEmpty {
-            conditions.append(text.predicate(in: ["title", "source", "body", "note", "url", "tags"]))
+            var fields = ["title", "source", "body", "note", "url", "tags"]
+            if excerpts { fields.append("attachment") }
+            conditions.append(text.predicate(in: fields))
         }
         let clause = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
         let snippet = excerpts && tag == nil && !words.isEmpty
@@ -76,7 +78,7 @@ extension LocalStore {
         return hits.map { row in
             var event = Event(Archive.decode(row))
             if snippet {
-                event.searchExcerpt = [row["note_hit"], row["body_hit"]].first { line in
+                event.searchExcerpt = [row["note_hit"], row["body_hit"], row["attachment"]].first { line in
                     words.contains { line.localizedCaseInsensitiveContains($0) }
                 }
             } else if excerpts, tag != nil {
@@ -106,6 +108,7 @@ extension LocalStore {
             hits += matches.lazy.filter { !seen.contains($0.id) }.prefix(limit - hits.count)
         }
         guard query.unicodeScalars.count <= 256, let revision = try archive().revision else { return hits }
+        let mediaVersion = try hits.contains(where: \.media) ? timelineSources(filter: filter, sessions: nil).2 : nil
         try Task.checkCancellation()
         if !hits.isEmpty { await onLiteral?(hits) }
         try Task.checkCancellation()
@@ -130,6 +133,16 @@ extension LocalStore {
         let library = try archive()
         guard library.revision == revision else {
             return try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
+        }
+        if let mediaVersion {
+            let generation = MediaMatch.stamp("TiMem/vision.sqlite3")
+            let publication = MediaMatch.publicationStamp()
+            let changed = hits.compactMap(\.mediaMatch).contains {
+                $0.generation != generation || ($0.publication != nil && $0.publication != publication)
+            }
+            if try changed || timelineSources(filter: filter, sessions: nil).2 != mediaVersion {
+                return try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
+            }
         }
         guard !related.isEmpty else { return hits }
         let scope = predicate.isEmpty ? "" : " AND " + predicate

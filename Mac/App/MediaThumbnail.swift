@@ -83,10 +83,10 @@ actor ThumbPool {
         return "\(file.st_dev):\(file.st_ino):\(changed.tv_sec):\(changed.tv_nsec)"
     }
 
-    func load(_ url: URL, size: ThumbnailSize, movie: Bool = false, mime: String? = nil) async -> CGImage? {
+    func load(_ url: URL, size: ThumbnailSize, movie: Bool = false, mime: String? = nil, seconds: Double? = nil) async -> CGImage? {
         guard !Task.isCancelled, let identity = fileIdentity(url) else { return nil }
         let format = movie ? "movie:\(mime ?? "")" : "image:\(size.fill)"
-        let key = "\(identity):\(size.limit):\(format)" as NSString
+        let key = "\(seconds ?? 0):\(identity):\(size.limit):\(format)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
         let result: CGImage?
         if movie {
@@ -95,10 +95,14 @@ actor ThumbPool {
             guard !Task.isCancelled, fileIdentity(url) == identity else { return nil }
             if let cached = cache.object(forKey: key) { return cached }
             let generator = AVAssetImageGenerator(asset: playbackAsset(url, mime: mime))
+            if seconds != nil {
+                generator.requestedTimeToleranceBefore = .zero
+                generator.requestedTimeToleranceAfter = .zero
+            }
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: size.limit, height: size.limit)
             result = await withTaskCancellationHandler {
-                try? await generator.image(at: .zero).image
+                try? await generator.image(at: CMTime(seconds: seconds ?? 0, preferredTimescale: 600)).image
             } onCancel: {
                 generator.cancelAllCGImageGeneration()
             }

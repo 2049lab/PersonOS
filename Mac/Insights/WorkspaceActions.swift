@@ -58,6 +58,29 @@ struct QuickSearch: View {
 
     @ObservedObject var m: PersonModel
     let placement: Placement
+    @ObservedObject private var wechat: HiConnector
+
+    init(m: PersonModel, placement: Placement) {
+        self.m = m
+        self.placement = placement
+        self.wechat = m.wechat
+    }
+
+    private enum Preview: Identifiable {
+        case original(Event)
+        case message(WeChatSearch.Hit)
+
+        var id: String {
+            switch self {
+            case .original(let event): "original:" + event.id
+            case .message(let hit): "message:" + hit.id
+            }
+        }
+    }
+
+    @State private var messages = [WeChatSearch.Hit]()
+    @State private var messagesFor: Request?
+    @State private var messagesOnly = false
     @State private var query = ""
     @State private var category = Category.all
     @State private var selected = 0
@@ -74,14 +97,26 @@ struct QuickSearch: View {
         let revision: Int
         let previewRevision: Int
         let generation: Int
+        let chatRevision: TimeInterval?
+        let chatEnabled: Bool
     }
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var request: Request {
         Request(term: term, category: category, revision: m.revision,
-                previewRevision: category == .all || category == .session ? m.previewRevision : 0, generation: generation)
+                previewRevision: category == .all || category == .session ? m.previewRevision : 0,
+                generation: generation, chatRevision: category == .all ? wechat.report.updated : nil,
+                chatEnabled: category == .all && wechat.connected && !wechat.paused)
     }
-    private var ready: Bool { !term.isEmpty && completed == request }
-    private var count: Int { results.count }
+    private var ready: Bool { !term.isEmpty && (completed == request || hasMessages) }
+    private var hasMessages: Bool { messagesFor == request && !messages.isEmpty }
+    private var previews: [Preview] {
+        let events = completed == request ? results.map(Preview.original) : []
+        guard hasMessages else { return events }
+        let chats = messages.map(Preview.message)
+        if messagesOnly || events.isEmpty { return chats }
+        return Array(events.prefix(2)) + chats.prefix(2) + events.dropFirst(2) + chats.dropFirst(2)
+    }
+    private var count: Int { previews.count }
 
     var body: some View {
         switch placement {
@@ -119,6 +154,7 @@ struct QuickSearch: View {
             VStack(spacing: POS.posSpace4) {
                 TitlebarField(
                     text: editingResults ? m.query : query, focus: m.findFocus,
+                    beginEditing: { m.prepareSearch(onFocus: true) },
                     change: { value in
                         if editingResults { m.query = value } else { updateQuery(value) }
                     },
@@ -155,7 +191,18 @@ struct QuickSearch: View {
     }
 
     private var matches: some View {
-        searchResults.task(id: request) { [request] in await search(request) }
+        searchResults
+            .task(id: request) { [request] in await search(request) }
+            .task(id: request) { [request] in
+                guard request.category == .all, !request.term.isEmpty else { return }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+                let hits = await WeChatSearch.search(request.term, limit: 12)
+                guard !Task.isCancelled, self.request == request else { return }
+                keepSelection {
+                    messages = hits
+                    messagesFor = request
+                }
+            }
     }
 
     private var searchResults: some View {
@@ -193,9 +240,17 @@ struct QuickSearch: View {
                 Spacer()
                 if ready && count > 0 {
                     Text("↑ ↓  选择     ↩  打开")
-                    Button("查看全部") {
-                        if ready { reveal() }
-                    }.foregroundStyle(Color.iris)
+                    if hasMessages && !results.isEmpty {
+                        Button(messagesOnly ? "全部来源" : "只看微信") {
+                            messagesOnly.toggle()
+                            selected = 0
+                        }.foregroundStyle(Color.iris)
+                    }
+                    if !messagesOnly && !results.isEmpty {
+                        Button(hasMessages ? "查看原件" : "查看全部") {
+                            if ready { reveal() }
+                        }.foregroundStyle(Color.iris)
+                    }
                 }
             }.font(.posMeta).foregroundStyle(Color.muted).padding(.horizontal, 20).frame(height: 36)
         }
@@ -213,10 +268,13 @@ struct QuickSearch: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(Array(results.enumerated()), id: \.offset) { i, item in
-                        Button { open(i) } label: {
-                            result(item, active: selected == i)
-                        }.id(i).accessibilityAddTraits(selected == i ? [.isSelected] : [])
+                    ForEach(Array(previews.enumerated()), id: \.element.id) { index, row in
+                        Button { open(row) } label: {
+                            switch row {
+                            case .original(let event): result(event, active: selected == index)
+                            case .message(let hit): message(hit, active: selected == index)
+                            }
+                        }.id(index).accessibilityAddTraits(selected == index ? [.isSelected] : [])
                     }
                 }
             }
@@ -227,11 +285,38 @@ struct QuickSearch: View {
         }
     }
 
+    private func message(_ hit: WeChatSearch.Hit, active: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(Color.muted)
+                .frame(width: 34, height: 34).background(Color.soft, in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 4) {
+                marked(hit.title).font(.system(size: 14, weight: .medium))
+                HStack(spacing: 6) {
+                    Text("微信").fixedSize()
+                    if !hit.sender.isEmpty { marked(hit.sender).frame(maxWidth: 90, alignment: .leading) }
+                    marked(hit.excerpt).layoutPriority(1)
+                }.font(.posMeta).foregroundStyle(Color.muted)
+            }.lineLimit(1)
+            Spacer(minLength: 0)
+            Text(hit.date, format: .dateTime.month().day().hour().minute())
+                .font(.posMeta).monospacedDigit().foregroundStyle(Color.muted).fixedSize()
+        }
+        .padding(.horizontal, 13).frame(height: rowHeight)
+        .background(active ? Color.lavender : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+        .contentShape(Rectangle())
+    }
+
     private func result(_ item: Event, active: Bool) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: item.kind.icon).font(.system(size: 15, weight: .medium))
-                .foregroundStyle(item.kind.marker).frame(width: 34, height: 34)
-                .background(item.kind.fill, in: RoundedRectangle(cornerRadius: 9))
+            if item.inGallery || item.isImage || item.isMovie {
+                PreviewImage(event: item, size: 96).frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+            } else {
+                Image(systemName: item.kind.icon).font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(item.kind.marker).frame(width: 34, height: 34)
+                    .background(item.kind.fill, in: RoundedRectangle(cornerRadius: 9))
+            }
             VStack(alignment: .leading, spacing: 4) {
                 marked(item.title.isEmpty ? item.kind.rawValue : item.title).font(.system(size: 14, weight: .medium))
                 HStack(spacing: 6) {
@@ -283,6 +368,9 @@ struct QuickSearch: View {
     private func resetResults() {
         completed = nil
         results = []
+        messages = []
+        messagesFor = nil
+        messagesOnly = false
         selected = 0
         failure = false
         refining = false
@@ -300,16 +388,17 @@ struct QuickSearch: View {
                 guard !Task.isCancelled, key == request else { return }
                 // Leave room for the leading context rows so a selected preview
                 // cannot fall off the end when the full page arrives.
-                results = Array(hits.prefix(limit - OriginalResults.highlights))
-                refining = true
-                completed = key
+                keepSelection {
+                    results = Array(hits.prefix(limit - OriginalResults.highlights))
+                    refining = true
+                    completed = key
+                }
             }
             guard !Task.isCancelled, key == request else { return }
-            if results.indices.contains(selected) {
-                let id = results[selected].id
-                selected = rows.firstIndex { $0.id == id } ?? -1
+            keepSelection {
+                results = rows
+                completed = key
             }
-            results = rows
         } catch {
             guard !Task.isCancelled, key == request else { return }
             failure = true
@@ -318,14 +407,32 @@ struct QuickSearch: View {
         completed = key
     }
 
+    private func keepSelection(_ update: () -> Void) {
+        let current = previews
+        let id = current.indices.contains(selected) ? current[selected].id : nil
+        update()
+        if let id { selected = previews.firstIndex { $0.id == id } ?? -1 }
+    }
+
     private func move(_ delta: Int) {
         guard ready && count > 0 else { return }
         selected = min(max(0, selected + delta), count - 1)
     }
 
     private func open(_ index: Int) {
-        guard ready, results.indices.contains(index) else { return }
-        reveal(original: results[index])
+        let rows = previews
+        guard ready, rows.indices.contains(index) else { return }
+        open(rows[index])
+    }
+
+    private func open(_ row: Preview) {
+        guard ready, let current = previews.first(where: { $0.id == row.id }) else { return }
+        switch current {
+        case .original(let event): reveal(original: event)
+        case .message(let hit):
+            dismissPreview()
+            m.revealWeChat(hit)
+        }
     }
 
     private func reveal(original: Event? = nil) {
@@ -338,6 +445,7 @@ struct QuickSearch: View {
 private struct TitlebarField: NSViewRepresentable {
     let text: String
     let focus: Int
+    let beginEditing: () -> Void
     let change: (String) -> Void
     let navigate: (Int) -> Void
     let submit: () -> Void
@@ -346,8 +454,18 @@ private struct TitlebarField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    private final class Field: NSSearchField {
+        var focused: (() -> Void)?
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            focused?()
+            return true
+        }
+    }
+
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = Field()
+        field.focused = { [weak coordinator = context.coordinator] in coordinator?.owner.beginEditing() }
         field.placeholderString = "搜索本机原件"
         field.setAccessibilityLabel("搜索本机原件")
         field.controlSize = .large

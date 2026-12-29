@@ -4,7 +4,7 @@ import SwiftUI
 extension ThumbPool {
     func load(_ event: Event, size: ThumbnailSize) async -> CGImage? {
         guard !Task.isCancelled, let url = event.url else { return nil }
-        return await load(url, size: size, movie: event.isMovie, mime: event.capture?.mimeType)
+        return await load(url, size: size, movie: event.isMovie, mime: event.capture?.mimeType, seconds: event.mediaMatch?.seconds)
     }
 }
 
@@ -20,12 +20,13 @@ struct PreviewImage: View {
         let id: String
         let path: String
         let version: Int?
+        let match: String?
         let size: ThumbnailSize
     }
 
     var body: some View {
         let request = Request(id: event.id, path: event.capture?.blobPath ?? event.path,
-                              version: event.capture?.itemVersion,
+                              version: event.capture?.itemVersion, match: event.mediaMatch.map { $0.sha + String($0.seconds ?? 0) },
                               size: ThumbnailSize(limit: size, edge: fillEdge, scale: scale))
         ZStack {
             if let loaded, loaded.0 == request {

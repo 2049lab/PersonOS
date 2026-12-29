@@ -131,22 +131,24 @@ final class KristalJSONPipe {
         return p
     }
 
-    func disconnect() {
+    func disconnect(alreadySignalled: Process? = nil) {
         try? input?.close()
         try? output?.close()
-        if let worker, worker.isRunning { worker.terminate() }
+        if let worker, worker !== alreadySignalled, worker.isRunning { worker.terminate() }
         input = nil
         output = nil
         worker = nil
     }
 
     func send<Request: Encodable, Reply: Decodable>(
-        _ request: Request, as: Reply.Type, shouldSend: () -> Bool = { true }
+        _ request: Request, as: Reply.Type, connected: (Process) -> Void = { _ in },
+        shouldSend: () -> Bool = { true }
     ) throws -> Response<Reply> {
         guard shouldSend() else { throw CancellationError() }
         var body = try JSONEncoder().encode(request)
         body.append(10)
         let p = try connect()
+        connected(p)
         guard shouldSend() else { throw CancellationError() }
         let deadline = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)

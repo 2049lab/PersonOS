@@ -30,6 +30,19 @@ struct TimelineFilter: Equatable, Sendable {
     func accepts(_ event: Event) -> Bool {
         (category == .all || category == event.kind) && (!liveOnly || !event.live.isEmpty)
     }
+
+    // An attachment can match a media search while keeping its journal or file identity.
+    var searchCapturePredicate: String? {
+        guard !liveOnly, category == .photo || category == .video else { return capturePredicate }
+        let type = category == .photo ? "image" : "video"
+        return "kind IN ('journal','file') AND attachment<>'' AND mime_type LIKE '\(type)/%'"
+    }
+
+    func acceptsSearch(_ event: Event) -> Bool {
+        if accepts(event) { return true }
+        guard !liveOnly, [.journal, .file].contains(event.kind), let mime = event.capture?.mimeType else { return false }
+        return (category == .photo && mime.hasPrefix("image/")) || (category == .video && mime.hasPrefix("video/"))
+    }
 }
 
 /// The scroll extent is independent of which months are resident. Empty months cost no rows.
@@ -148,9 +161,12 @@ struct TimelineWindow {
 }
 
 extension LocalStore {
-    func original(_ id: String, fallback: Event?) throws -> Event? {
+    func original(_ id: String, fallback: Event?, media: MediaMatch? = nil) throws -> Event? {
         try Task.checkCancellation()
-        if let stored = try one(id) { return stored }
+        if var stored = try one(id) {
+            if stored.media, let media, try currentMediaMatch(media, for: id) { stored.mediaMatch = media }
+            return stored
+        }
         guard let fallback, fallback.id == id, fallback.session != nil else { return nil }
         let library = try archive()
         guard try library.allowed("agents"), try library.allowed("restore:" + id) else { return nil }
@@ -159,6 +175,12 @@ extension LocalStore {
 
     func literalMatches(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event]) throws -> [Event] {
         var hits = try search(term, limit: limit, category: filter.category, liveOnly: filter.liveOnly, forTimeline: true)
+        if !term.isEmpty, ContextTags.filter(term) == nil, filter.mediaPredicate != nil {
+            let media = try mediaContent(term, filter: filter, limit: limit)
+            if !media.isEmpty {
+                hits = OriginalResults.ordered(literal: hits, context: media, limit: limit)
+            }
+        }
         guard !sessions.isEmpty, filter.category == .all || filter.category == .session,
               ContextTags.filter(term) == nil, try archive().allowed("agents") else { return hits }
         try Task.checkCancellation()

@@ -151,6 +151,7 @@ struct Event: Identifiable, Sendable {
     var mediaNote = ""
     var searchExcerpt: String?
     var searchMatch: OriginalVectors.Hit?
+    var mediaMatch: MediaMatch?
     var readingCitation: SessionReadings.Reference?
     var inGallery: Bool { viewingAttachment || media || (kind == .file && (isImage || isMovie)) }
     var isVideoMoment: Bool { capture?.kind == "page" && id.hasPrefix("video-") }
@@ -268,6 +269,17 @@ actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
     let vectors = OriginalVectors()
+
+    /// A speculative warm-up must never open or rebuild an archive for itself.
+    func hasSearchSources() -> Bool {
+        guard let local, local.revision != nil, !Task.isCancelled else { return false }
+        let rows = try? local.db.run("""
+            SELECT 1 FROM originals WHERE \(Self.visibleSource) AND \(Self.sharedOriginal)
+            AND NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')
+            LIMIT 1
+            """)
+        return rows?.isEmpty == false
+    }
     private var photos: SQL?
     private var mediaTime: Date?
     private var mediaFile: AnyHashable?
@@ -406,7 +418,7 @@ actor LocalStore {
         var result = [Event]()
         // Apply the same type constraint before each limit, including the web fallback in Event.init.
         let scope = TimelineFilter(category: category, liveOnly: liveOnly)
-        if let predicate = scope.capturePredicate {
+        if let predicate = forTimeline ? scope.searchCapturePredicate : scope.capturePredicate {
             result = try matchingOriginals(q.isEmpty ? [] : [q], tag: tag, predicate: predicate, limit: limit,
                                            excerpts: forTimeline)
         }
@@ -599,6 +611,7 @@ final class PersonModel: ObservableObject {
             UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
         }
         setupStage = nil
+        prepareSearch()
     }
     let agents = AgentSync()
     let folders = FolderConnector()
@@ -634,6 +647,7 @@ final class PersonModel: ObservableObject {
         didSet {
             guard oldValue != actionPanel else { return }
             panelChanged?()
+            if actionPanel == .search { prepareSearch(onFocus: true) }
         }
     }
     // The originals list follows the visible day independently of the memory reader.
@@ -799,7 +813,26 @@ final class PersonModel: ObservableObject {
     private var pendingReload = false
     private var requestedFilter: TimelineFilter?
 
+    private var searchWarmup: Task<Void, Never>?
+
+    func prepareSearch(onFocus: Bool = false) {
+        guard canPresent, setupStage == nil else { return }
+        searchWarmup?.cancel()
+        searchWarmup = Task(priority: .utility) { [weak self] in
+            do { try await Task.sleep(for: onFocus ? .milliseconds(160) : .seconds(2)) }
+            catch { return }
+            guard let self, canPresent, setupStage == nil, !finding,
+                  await local.hasSearchSources(), !Task.isCancelled, canPresent, setupStage == nil,
+                  !finding, localAccess.waitingCount == 0 else { return }
+            local.vectors.warm()
+        }
+    }
+
     func suspendReads() {
+        wechatDetail = nil
+        searchWarmup?.cancel()
+        searchWarmup = nil
+        local.vectors.clear()
         timelineContext.clear()
         timelineSource = nil
         sessionReadingStore.clear()
@@ -815,7 +848,6 @@ final class PersonModel: ObservableObject {
         opening?.cancel()
         find?.cancel()
         widgetRefresh?.cancel()
-        Task { await local.vectors.clear() }
         stopFollowing()
         if fetching { fetching = false }
         if finding { finding = false }
@@ -908,14 +940,19 @@ final class PersonModel: ObservableObject {
         if let cachedSearchRows, cachedSearchRows.filter == filter, cachedSearchRows.columns == columns {
             return cachedSearchRows.rows
         }
-        let rows = TimelineRow.grouped(found.filter(filter.accepts), columns: columns)
+        let rows = TimelineRow.grouped(found.filter(filter.acceptsSearch), columns: columns)
         cachedSearchRows = (filter, columns, rows)
         return rows
     }
 
     private var opening: Task<Void, Never>?
+    @Published var wechatDetail: WeChatSearch.Hit?
     @Published var detail: Event? {
-        didSet { opening?.cancel(); opening = nil }
+        didSet {
+            opening?.cancel()
+            opening = nil
+            if detail != nil { wechatDetail = nil }
+        }
     }
     @Published var editor: Capture?
     @Published var composeFocus = 0
@@ -1069,13 +1106,17 @@ final class PersonModel: ObservableObject {
         i += direction
         while records.indices.contains(i) {
             let candidate = records[i]
-            if candidate.inGallery && accepts(candidate) { return candidate }
+            if candidate.inGallery && (showingSearch ? currentFilter.acceptsSearch(candidate) : accepts(candidate)) {
+                return candidate
+            }
             i += direction
         }
         return nil
     }
     func moveMedia(_ direction: Int) {
-        if let next = adjacentMedia(direction) { detail = next }
+        guard let next = adjacentMedia(direction) else { return }
+        if showingSearch { open(next.id, attachment: false, media: next.mediaMatch) }
+        else { detail = next }
     }
     func open(_ id: String) {
         if id.hasPrefix("knowledge:") {
@@ -1092,15 +1133,16 @@ final class PersonModel: ObservableObject {
         }
     }
 
-    func open(_ id: String, attachment: Bool, match: OriginalVectors.Hit? = nil,
+    func open(_ id: String, attachment: Bool, match: OriginalVectors.Hit? = nil, media: MediaMatch? = nil,
               citation: SessionReadings.Reference? = nil) {
         let origin = match ?? found.first { $0.id == id }?.searchMatch
+        let mediaOrigin = media ?? found.first { $0.id == id }?.mediaMatch
         opening?.cancel()
         opening = Task {
             do {
                 // An indexed session may have been saved or removed since the last source scan.
                 let preview = sessionPreviews.first { $0.id == id }
-                let event = try await SQL.retryRead { try await local.original(id, fallback: preview) }
+                let event = try await SQL.retryRead { try await local.original(id, fallback: preview, media: mediaOrigin) }
                 guard !Task.isCancelled, appLock == nil || canPresent else { return }
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
                     notify("原件已移除或未接入")
@@ -1132,6 +1174,7 @@ final class PersonModel: ObservableObject {
         if setupStage != nil { setupStage = nil }
         stopFollowing()
         detail = nil
+        wechatDetail = nil
         editor = nil
         page = p
     }
@@ -1139,6 +1182,16 @@ final class PersonModel: ObservableObject {
     func openSearch() {
         if actionPanel == .search { searchFocus += 1 }
         else { actionPanel = .search }
+    }
+
+    func revealWeChat(_ hit: WeChatSearch.Hit) {
+        guard appLock == nil || canPresent else { return }
+        actionPanel = .closed
+        revealResult?()
+        localAccess.studio.remoteView = false
+        route(.timeline)
+        endSearch()
+        wechatDetail = hit
     }
 
     func revealSearch(_ term: String, category: Category, original: Event? = nil) {
@@ -1151,7 +1204,7 @@ final class PersonModel: ObservableObject {
         liveOnly = false
         self.category = category
         query = term
-        if let original { open(original.id, attachment: false, match: original.searchMatch) }
+        if let original { open(original.id, attachment: false, match: original.searchMatch, media: original.mediaMatch) }
     }
 
     func compose(_ prior: Capture? = nil) {

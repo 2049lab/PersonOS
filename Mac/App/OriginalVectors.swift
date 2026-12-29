@@ -71,7 +71,9 @@ actor OriginalVectors {
 
     private let pipe = KristalSearchPipe()
 
-    func clear() { pipe.close() }
+    nonisolated func resume() { pipe.resume() }
+    nonisolated func warm() { pipe.warm() }
+    nonisolated func clear() { pipe.close() }
 
     func story(request: StoryWorker.Request) async throws -> StoryReply {
         let reply = try await pipe.call(StoryRequest(story: request), as: StoryReply.self)

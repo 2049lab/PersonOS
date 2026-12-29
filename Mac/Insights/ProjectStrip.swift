@@ -12,12 +12,44 @@ struct ProjectMark {
     var step: ProjectTimeline.Step?
     var latest: ProjectTimeline.Step { steps[steps.count - 1] }
 
+    /// Evidence histories are chronological. Owner revisions may have no save timestamp.
+    private static func lowerBound(_ date: Date, in steps: [ProjectTimeline.Step]) -> Int {
+        var low = 0, high = steps.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if (steps[mid].date ?? .distantPast) < date { low = mid + 1 }
+            else { high = mid }
+        }
+        return low
+    }
+
+    static func previous(_ steps: [ProjectTimeline.Step], before date: Date) -> ProjectTimeline.Step? {
+        guard steps.first?.change != nil else { return steps.last { ($0.date ?? .distantFuture) < date } }
+        let first = lowerBound(date, in: steps)
+        return first > 0 ? steps[first - 1] : nil
+    }
+
+    private static func label(_ step: ProjectTimeline.Step, width: CGFloat) -> String {
+        guard let change = step.change else { return step.label }
+        if let stage = change.path?.stage {
+            if width < 100 { return stage }
+            return change.title.hasPrefix(stage) ? change.title : stage + " · " + change.title
+        }
+        return width < 94 && change.reviewed ? change.kind : change.title
+    }
+
     static func positions(_ steps: [ProjectTimeline.Step], in plot: TimelinePlot, selected: String? = nil) -> [Self] {
         var result = [Self]()
-        for step in steps {
-            guard let date = step.date, date >= plot.window.start, date < plot.window.end else { continue }
+        let ordered = steps.first?.change != nil
+        let first = ordered ? lowerBound(plot.window.start, in: steps) : 0
+        for step in steps[first...] {
+            guard let date = step.date, date >= plot.window.start else { continue }
+            if date >= plot.window.end {
+                if ordered { break }
+                continue
+            }
             let x = min(plot.span - 10, max(10, plot.x(date)))
-            if let last = result.last, x - last.x < 21 {
+            if let lastX = result.last?.x, x - lastX < 21 {
                 result[result.count - 1].steps.append(step)
             } else {
                 result.append(Self(x: x, steps: [step]))
@@ -26,7 +58,7 @@ struct ProjectMark {
         var reserved = 3.0
         for i in result.indices {
             var mark = result[i]
-            let chosen = mark.steps.first { $0.id == selected }
+            let chosen = selected.flatMap { id in mark.steps.first { $0.id == id } }
             let step = chosen ?? mark.latest
             mark.step = step
             mark.radius = mark.steps.count > 1 ? 9 : chosen == nil ? 4.6 : 6
@@ -37,7 +69,7 @@ struct ProjectMark {
             let reverse = before > after && (after < 92 || i == result.count - 1)
             let room = reverse ? before : after
             if room >= 32 {
-                let label = step.change.map { room < 94 && $0.reviewed ? $0.kind : $0.title } ?? step.label
+                let label = Self.label(step, width: room)
                 let total = min(24, max(2, Int((room - 8) / 12.5)))
                 var text = String(label.prefix(total + 1)).replacingOccurrences(of: "\n", with: " ")
                 if text.count > total { text = String(text.prefix(total - 1)) + "…" }
@@ -69,7 +101,7 @@ struct ProjectStrip: View {
 
     var body: some View {
         let points = ProjectMark.positions(lane.steps, in: plot, selected: selected)
-        let prior = lane.steps.last { ($0.date ?? .distantFuture) < plot.window.start }
+        let prior = points.isEmpty ? ProjectMark.previous(lane.steps, before: plot.window.start) : nil
         return Canvas { context, size in
             let y = size.height * 0.5
             let tint = lane.tint

@@ -27,7 +27,16 @@ struct MediaTile: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if event.isMovie {
+                    if let match = event.mediaMatch {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(match.heading).font(.posMeta).monospacedDigit()
+                            Text(match.excerpt).font(.posControl).lineLimit(2)
+                        }
+                        .foregroundStyle(.white).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.72)],
+                                                   startPoint: .top, endPoint: .center))
+                    } else if event.isMovie {
                         LinearGradient(
                             colors: [.clear, .black.opacity(0.42)], startPoint: .top, endPoint: .bottom
                         )
@@ -45,7 +54,8 @@ struct MediaTile: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((event.live.isEmpty ? event.kind.rawValue : "实况照片") + " " + event.clock)
+        .accessibilityLabel((event.live.isEmpty ? event.kind.rawValue : "实况照片") + " " + event.clock
+                            + " " + (event.searchExcerpt ?? ""))
         .overlay(alignment: .topTrailing) {
             if showsActions {
                 RecordActions(m: m, event: event, onImage: true)

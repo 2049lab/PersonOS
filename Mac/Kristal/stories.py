@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from story_index import (PUBLISHED_SUMMARIES, SUMMARY_LIMIT, insight_sources, memory_axis, publish,
                          question_memories, read, related_page)
-from story_media import evidence, scan, visible
+from story_media import evidence, refresh_publication, scan, visible
 from story_sources import APP, MEMORY_ROUTING, USER, digest, inputs, owner_display_name, signature
 
 
@@ -362,8 +362,10 @@ def dispatch(support, archive, media, helper, request, *, related=None):
         return dict(status="changed")
     if found is not None:
         # A previous sync may have stopped after publishing the index, before cleanup.
-        if request["action"] == "sync" and not prune_reflections():
-            return dict(status="changed")
+        if request["action"] == "sync":
+            refresh_publication(root, visible(support, media, videos_only=True))
+            if not prune_reflections():
+                return dict(status="changed")
         return found
     if request["action"] != "sync":
         status = json.loads(progress.read_bytes()) if progress.exists() else {}

@@ -42,12 +42,7 @@ struct AgentReference: Codable, Equatable, Sendable {
             var quote: Range<Int>?
             let scalars = source.text.unicodeScalars
             if hit.raw == true {
-                // The raw locator counts Unicode scalars in the trimmed message.
-                let start = scalars.prefix(while: { $0.properties.isWhitespace }).count
-                let count = source.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
-                guard let offset = citation.offset, let length = citation.length,
-                      offset >= 0, length > 0, offset <= count, length <= count - offset else { continue }
-                let range = (start + offset)..<(start + offset + length)
+                guard let range = citation.rawRange(in: source.text) else { continue }
                 if sources.isEmpty, let excerpt = hit.excerpt,
                    try Self.slice(source.text, range).range(of: excerpt, options: .literal) == nil { continue }
                 quote = range

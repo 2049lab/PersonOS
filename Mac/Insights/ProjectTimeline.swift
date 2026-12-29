@@ -22,8 +22,8 @@ struct ProjectTimeline {
         init(_ row: SessionReadings.Change) {
             id = row.id
             date = row.date
-            label = row.reviewed ? row.kind : row.title
-            detail = row.title
+            label = row.path?.stage ?? (row.reviewed ? row.kind : row.title)
+            detail = row.path != nil && !row.summary.isEmpty ? row.summary : row.title
             change = row
             fact = nil
         }
@@ -35,6 +35,8 @@ struct ProjectTimeline {
                     fact.links.contains { $0.title.localizedStandardContains(term) }
             }
             guard let change else { return false }
+            if let path = change.path, path.background.localizedStandardContains(term)
+                || path.next.localizedStandardContains(term) { return true }
             return label.localizedStandardContains(term) || change.title.localizedStandardContains(term) ||
                 change.summary.localizedStandardContains(term) ||
                 change.refs.contains { $0.quote.localizedStandardContains(term) }
@@ -46,6 +48,7 @@ struct ProjectTimeline {
         let kind: Perspective?
         let steps: [Step]
         var entry: MemoryEntry?
+        var hasPath = false
         var parents: [String] = []
         var relations: [String] = []
         var supports = false
@@ -106,24 +109,39 @@ struct ProjectTimeline {
         }
 
         addClues(snapshot.directory, interval: interval)
-        count = Set(lanes.values.lazy.filter { !$0.isTopic }.flatMap { $0.steps.map(\.id) }).count
+        var observations = Set<String>()
+        for lane in lanes.values where !lane.isTopic { observations.formUnion(lane.steps.lazy.map(\.id)) }
+        count = observations.count
         let ids = Array(lanes.keys)
         for id in ids {
             guard let children = lanes[id]?.children, children.count > 1 else { continue }
             let sorted = children.sorted(by: earlier)
             lanes[id]?.children = sorted
         }
-        roots = ids.filter { lanes[$0]?.parents.isEmpty == true }.sorted(by: earlier)
+        // Count days once per visible history. Many turns on one day shouldn't
+        // bury a project that has been developing across multiple sessions.
+        let calendar = MemoryLens.calendar
+        let top = ids.filter { lanes[$0]?.parents.isEmpty == true }
+        var days = [String: Int]()
+        for id in top {
+            guard let lane = lanes[id], lane.hasPath, lane.steps.count > 1 else { continue }
+            days[id] = Set(lane.steps.compactMap { $0.date.map(calendar.startOfDay(for:)) }).count
+        }
+        roots = top.sorted { a, b in
+            if let left = days[a], let right = days[b], left != right { return left > right }
+            return earlier(a, b)
+        }
     }
 
     private func earlier(_ a: String, _ b: String) -> Bool {
         guard let left = lanes[a], let right = lanes[b] else { return a < b }
         func rank(_ lane: Lane) -> Int {
             if lane.entry != nil { return lane.kind == .goal ? 0 : 1 }
-            return lane.isTopic ? 2 : 3
+            guard lane.steps.count > 1 else { return 4 }
+            return lane.hasPath ? 2 : 3
         }
         if rank(left) != rank(right) { return rank(left) < rank(right) }
-        // A new step must not reshuffle the lanes during a comparison.
+        // Keep the order stable within each group as histories grow.
         if left.firstDate != right.firstDate { return left.firstDate < right.firstDate }
         return (left.title, a) < (right.title, b)
     }
@@ -132,12 +150,14 @@ struct ProjectTimeline {
         var byTopic = [String: [String]]()
         for reviewed in [false, true] {
             for kind in [Perspective.goal, .project] {
-                let tracks = index.tracks(for: kind.rawValue, reviewedOnly: reviewed, in: interval, query: "")
+                let tracks = index.tracks(for: kind.rawValue, reviewedOnly: reviewed, in: interval,
+                                          query: "", newestFirst: false)
                 for track in tracks {
                     let topic = (reviewed ? "change/" : "view/") + track.id
                     let id = kind.rawValue + "/" + topic
                     let steps = track.steps.reversed().map(Step.init)
-                    lanes[id] = Lane(id: id, title: track.label, kind: kind, steps: steps)
+                    lanes[id] = Lane(id: id, title: track.label, kind: kind, steps: steps,
+                                     hasPath: track.steps.contains { $0.path != nil })
                     byTopic[topic, default: []].append(id)
                 }
             }
@@ -147,7 +167,8 @@ struct ProjectTimeline {
             var seen = Set<String>()
             let events = ids.compactMap { lanes[$0] }.flatMap(\.steps).filter { seen.insert($0.id).inserted }
                 .sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }
-            lanes[topic] = Lane(id: topic, title: first.title, kind: nil, steps: events, children: ids)
+            lanes[topic] = Lane(id: topic, title: first.title, kind: nil, steps: events,
+                                hasPath: ids.contains { lanes[$0]?.hasPath == true }, children: ids)
             for id in ids { lanes[id]?.parents = [topic] }
         }
     }

@@ -6,6 +6,8 @@ import SwiftUI
 struct ProjectBrief {
     struct Field: Identifiable {
         let title, text: String
+        let stepID: String?
+        let date: Date?
         var id: String { title }
     }
 
@@ -17,13 +19,16 @@ struct ProjectBrief {
 
     init(lane: ProjectTimeline.Lane, timeline: ProjectTimeline) {
         var fields = [Field]()
-        func add(_ label: String, _ value: String?) {
+        func add(_ label: String, _ value: String?, from step: ProjectTimeline.Step? = nil) {
             guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty, text != lane.title, !fields.contains(where: { $0.text == text }) else { return }
-            fields.append(Field(title: label, text: text))
+            fields.append(Field(title: label, text: text, stepID: step?.id, date: step?.date))
         }
-        let first = lane.steps.first
-        let last = lane.steps.last
+        // A shared subject is a navigation aid. A goal cannot supersede project progress.
+        let shared = lane.isTopic && lane.hasPath
+        let history = shared ? lane.steps.filter { $0.change?.kind == "project" } : lane.steps
+        let first = history.first
+        let last = history.last
         if let entry = lane.entry {
             let fact = entry.latest
             // The meaning of context and focus depends on the original editor.
@@ -44,10 +49,41 @@ struct ProjectBrief {
                     PersonalContext.accepts($0.kind, from: $0.entry.category, to: entry.category) :
                     PersonalContext.accepts($0.kind, from: entry.category, to: $0.entry.category))
             }.sorted { ($0.incoming ? 1 : 0, $0.entry.latest.name) < ($1.incoming ? 1 : 0, $1.entry.latest.name) }
+        } else if lane.hasPath, let last, let latest = last.change {
+            // Use only the already truncated history. Each claim has one source step.
+            if let origin = history.first(where: { $0.change?.path?.background.isEmpty == false }) {
+                add(shared ? "项目背景" : "背景", origin.change?.path?.background, from: origin)
+            } else if let cause = history.first(where: { $0.change?.path?.stage == "起因" }) {
+                add("起因", cause.detail, from: cause)
+            }
+            if shared, let goal = lane.steps.last(where: { $0.change?.kind == "goal" }) {
+                add("同主题目标", goal.change?.title, from: goal)
+            } else if let goal = history.first(where: { $0.change?.path?.stage == "目标" }) {
+                add("最初目标", goal.change?.title, from: goal)
+            }
+            if let decision = history.last(where: { $0.change?.path?.stage == "决定" }) {
+                add("最近决定", decision.change?.title, from: decision)
+            }
+            if let adjustment = history.last(where: { $0.change?.path?.stage == "调整" }) {
+                add("最近调整", adjustment.change?.title, from: adjustment)
+            }
+            let stage = latest.path?.stage
+            if stage == "待办" || stage == "约束",
+               let progress = history.last(where: { $0.change?.path?.stage == "进展" }) {
+                add("进展记录", progress.change?.title, from: progress)
+            }
+            let taskOnly = stage == "待办" && latest.path?.next.isEmpty == true
+            let recent = taskOnly ? "当时待办" : stage == "进展" ? "最近进展" : "最近记录"
+            add(recent, last.detail, from: last)
+            // A former task belongs to its historical record, not the latest state.
+            if let path = latest.path, !taskOnly && path.stage != "完成" && path.stage != "暂停" {
+                add("当时待办", path.next, from: last)
+            }
+            related = []
         } else {
-            if first?.id != last?.id { add("最早线索", first?.change?.title) }
-            add("最近线索", last?.change?.title)
-            add("相关背景", last?.change?.summary)
+            if first?.id != last?.id { add("最早线索", first?.change?.title, from: first) }
+            add("最近线索", last?.change?.title, from: last)
+            add("相关背景", last?.change?.summary, from: last)
             related = []
         }
         self.fields = fields
@@ -100,6 +136,7 @@ private struct ProjectPage: View {
     let follow: (String) -> Void
     @State private var preview = false
     @State private var copied = false
+    @State private var focusedStep: String?
 
     var body: some View {
         let brief = ProjectBrief(lane: lane, timeline: board.timeline)
@@ -114,6 +151,7 @@ private struct ProjectPage: View {
                     HStack(spacing: 9) {
                         Text(lane.entry == nil ? (lane.isTopic ? "同主题线索" : (lane.kind?.name ?? "") + "线索") :
                                 lane.kind?.name ?? "").foregroundStyle(lane.tint)
+                        if lane.hasPath { Text("自动整理 · 待核对") }
                         if let fact = lane.entry?.latest {
                             Text(verbatim: fact.state)
                             if let horizon = fact.horizon { Text(verbatim: horizon.title) }
@@ -129,13 +167,20 @@ private struct ProjectPage: View {
                 POSIconButton(symbol: "xmark", label: "关闭来龙去脉", run: close)
             }.padding(.horizontal, 24).padding(.vertical, 18)
             Rule()
-            HStack(spacing: 0) {
-                ScrollView {
-                    overview(brief)
+            ScrollViewReader { proxy in
+                HStack(spacing: 0) {
+                    ScrollView {
+                        overview(brief) { id in
+                            focusedStep = id
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading).padding(23)
-                }.frame(width: 296).background(lane.tint.opacity(0.043))
-                Divider()
-                history(brief)
+                    }.frame(width: 296).background(lane.tint.opacity(0.043))
+                    Divider()
+                    history(brief)
+                }.onAppear {
+                    if let highlight { proxy.scrollTo(highlight, anchor: .center) }
+                }
             }
             Rule()
             HStack(spacing: 18) {
@@ -179,12 +224,24 @@ private struct ProjectPage: View {
         .onExitCommand { close() }
     }
 
-    private func overview(_ brief: ProjectBrief) -> some View {
+    private func overview(_ brief: ProjectBrief, reveal: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 19) {
             Text(lane.entry == nil ? "线索概览" : (lane.kind?.name ?? "") + "概览").font(.posSection)
             ForEach(brief.fields) { field in
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: field.title).font(.posControl).foregroundStyle(lane.tint)
+                    HStack(spacing: 6) {
+                        Text(verbatim: field.title).font(.posControl.weight(.medium))
+                        if let id = field.stepID, let date = field.date {
+                            Spacer(minLength: 0)
+                            Button { reveal(id) } label: {
+                                HStack(spacing: 4) {
+                                    Text(verbatim: Dates.day(date)).font(.posTime)
+                                    Image(systemName: "arrow.right").font(.caption)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain).help("定位到对应记录与依据")
+                                .accessibilityLabel("查看" + field.title + "的依据，" + Dates.day(date))
+                        }
+                    }.foregroundStyle(lane.tint)
                     Text(verbatim: field.text).font(.posReading).lineSpacing(4).textSelection(.enabled)
                 }
             }
@@ -215,22 +272,18 @@ private struct ProjectPage: View {
                 if brief.sourceCount > 0 { Text("·  \(brief.sourceCount) 份原件") }
             }.font(.posControl).foregroundStyle(POS.posTextSecond)
                 .padding(.horizontal, 24).padding(.top, 23).padding(.bottom, 14)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lane.steps) { step in
-                            record(step).id(step.id)
-                        }
-                    }.padding(.horizontal, 15).padding(.bottom, 16)
-                }.onAppear {
-                    if let highlight { proxy.scrollTo(highlight, anchor: .center) }
-                }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lane.steps) { step in
+                        record(step).id(step.id)
+                    }
+                }.padding(.horizontal, 15).padding(.bottom, 16)
             }
         }
     }
 
     private func record(_ step: ProjectTimeline.Step) -> some View {
-        let selected = step.id == highlight
+        let selected = step.id == (focusedStep ?? highlight)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
                 Text(step.date.map(Dates.day) ?? "保存日期未知")
@@ -238,7 +291,10 @@ private struct ProjectPage: View {
                 if let fact = step.fact {
                     Text(verbatim: fact.state).foregroundStyle(lane.tint)
                 } else if let change = step.change {
-                    Text(change.reviewed ? change.kind : "待核对").foregroundStyle(lane.tint)
+                    if lane.isTopic && change.path != nil {
+                        Text(change.kind == "goal" ? "目标线索" : "项目线索").foregroundStyle(POS.posTextSecond)
+                    }
+                    Text(change.path?.stage ?? (change.reviewed ? change.kind : "待核对")).foregroundStyle(lane.tint)
                 }
             }.font(.posControl.weight(.medium))
             if let fact = step.fact {
@@ -248,6 +304,14 @@ private struct ProjectPage: View {
                 if !change.summary.isEmpty && change.summary != change.title {
                     Text(verbatim: change.summary).foregroundStyle(POS.posTextSecond)
                 }
+                if let path = change.path {
+                    if !path.background.isEmpty && path.background != change.summary && path.background != change.title {
+                        Text(verbatim: "背景  " + path.background).foregroundStyle(POS.posTextSecond)
+                    }
+                    if !path.next.isEmpty && path.next != change.summary && path.next != change.title {
+                        Text(verbatim: "当时的下一步  " + path.next).foregroundStyle(POS.posTextSecond)
+                    }
+                }
                 ForEach(change.refs) { ref in
                     Button {
                         close()
@@ -255,11 +319,13 @@ private struct ProjectPage: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Text(verbatim: "“" + ref.quote + "”").multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 6)
                             Text(verbatim: ref.agent).font(.posMeta).fixedSize()
                             Image(systemName: "arrow.up.right").font(.posMeta)
                         }
-                    }.buttonStyle(.plain).foregroundStyle(lane.tint).help("查看引用的原件")
+                    }.buttonStyle(.plain).foregroundStyle(lane.tint)
+                        .help("查看 " + Dates.day(ref.date) + " 的原件")
                 }
             }
         }
