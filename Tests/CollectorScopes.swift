@@ -4,10 +4,10 @@ enum CollectorScopes {
     static func check(_ entries: [HubEntry]) throws {
         let official = entries.filter { $0.source.isDefault && !$0.isLocal }
         let groups: [(SnapshotScope, Set<String>)] = [
-            (.account, ["dida", "ticktick", "siyuan", "joplin", "anki", "yuque", "linkding", "memos", "home-assistant", "simpread"]),
+            (.account, ["audiobookshelf", "dida", "ticktick", "siyuan", "joplin", "anki", "yuque", "linkding", "memos", "home-assistant", "simpread"]),
             (.local, ["apple-notes", "things", "bear"]),
             (.session, ["feishu", "tencent-meeting", "dingtalk", "wecom"]),
-            (.directory, ["obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre", "koreader"])
+            (.directory, ["vnote", "gadgetbridge", "obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre", "koreader"])
         ]
         for (scope, ids) in groups {
             let matches = official.filter { ids.contains($0.package.id) }

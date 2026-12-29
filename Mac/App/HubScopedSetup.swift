@@ -3,7 +3,7 @@ import SwiftUI
 extension HubEntry {
     var scopedHint: String? {
         switch package.id {
-        case "memos": "Memos 实例的 HTTPS 根地址"
+        case "memos", "audiobookshelf": nil
         case "linkding": "固定账号代号，换账号时请更换代号"
         case "home-assistant": "实体 ID，用英文逗号分隔（最多 8 个）"
         case "apple-notes": "唯一的文件夹名称或文件夹 ID"
@@ -22,6 +22,9 @@ extension HubEntry {
 
     var scopedMethod: String {
         switch package.id {
+        case "audiobookshelf": return "填写可信服务器的 HTTPS 根地址和绑定本人账号的 API 密钥。读取近 30 天的收听记录。"
+        case "gadgetbridge": return "支持小米手环 1–6 标准版。请将 Gadgetbridge.db 自动同步到以 Gadgetbridge- 和 12 位设备地址命名的目录，再选中它。"
+        case "vnote": return "选择直接包含 .todo 文件的目录。同步未完成任务和近 30 天完成的任务，跳过备注和子步骤。"
         case "koreader": return "选择含 statistics.sqlite3 的 KOReader 设置目录或已自动同步的副本。统计按书和日期汇总。"
         case "calibre": return "选择包含 metadata.db 的书库根目录。只读书目和阅读进度，不复制电子书。"
         case "zotero-local": return "选择包含 zotero.sqlite 的数据目录。只读个人书目和批注统计，不读取附件正文。"

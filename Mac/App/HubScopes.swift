@@ -67,9 +67,12 @@ enum GitLabServer {
 
 /// Keep the instance address separate from its optional non-secret scope in the UI.
 enum InstanceGrant {
+    static let serverOnly: Set<String> = ["memos", "audiobookshelf"]
+    static let supported = serverOnly.union(["linkding", "home-assistant"])
+
     static func account(_ slug: String, base: String, scope: String) -> String? {
         guard !base.isEmpty, let address = try? GitLabServer.normalized(base) else { return nil }
-        if slug == "memos" { return scope.isEmpty ? address : nil }
+        if serverOnly.contains(slug) { return scope.isEmpty ? address : nil }
         if slug == "linkding", scope.range(of: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$", options: .regularExpression) == nil {
             return nil
         }

@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 extension HubEntry {
     private static let descriptions = [
+        "wanikani": "日语复习和易错词", "vnote": "待办、截止日期和完成记录",
+        "audiobookshelf": "有声书和播客的收听时长", "gadgetbridge": "小米手环的每日步数",
         "zotero-local": "本机个人文库的书目、作者和批注统计",
         "koreader": "每天每本书的阅读时长和页数", "logseq": "文件图谱中的日记、页面和任务状态",
         "calibre": "本地电子书、阅读位置和批注统计",
@@ -98,7 +100,9 @@ extension HubEntry {
         if snapshotUsesCLIAccount && package.sources.contains("calendar") {
             return AppIcon(logo: nil, symbol: "calendar", tint: .orange, size: size, scale: 0.74)
         }
-        let symbols = ["zotero-local": "books.vertical", "calibre": "book", "koreader": "clock", "logseq": "list.bullet.indent",
+        let symbols = ["vnote": "checklist", "wanikani": "character.book.closed",
+                       "audiobookshelf": "headphones", "gadgetbridge": "figure.walk",
+                       "zotero-local": "books.vertical", "calibre": "book", "koreader": "clock", "logseq": "list.bullet.indent",
                        "linkding": "bookmark", "home-assistant": "house", "memos": "note.text",
                        "simpread": "book.pages", "v2ex": "bubble.left", "instapaper": "text.book.closed", "zotero": "books.vertical", "miniflux": "newspaper",
                        "karakeep": "bookmark", "devto": "chevron.left.forwardslash.chevron.right", "mastodon": "bubble.left",
@@ -166,7 +170,7 @@ private struct SnapshotSetup: View {
     @State private var selfManaged = false
     @State private var server = ""
     private var usesServer: Bool {
-        item.scope == .account && ["memos", "linkding", "home-assistant"].contains(slug)
+        item.scope == .account && InstanceGrant.supported.contains(slug)
     }
     private var multipleAuthors: Bool {
         slug == "git-activity" && (item.installedVersion ?? "0").compare("0.2.0", options: .numeric) != .orderedAscending
@@ -182,6 +186,8 @@ private struct SnapshotSetup: View {
 
     // Keep credential destinations independent of catalog-provided metadata.
     private static let grantHelp: [String: (title: String, address: String, hint: String)] = [
+        "wanikani": ("创建 WaniKani 令牌", "https://www.wanikani.com/settings/personal_access_tokens",
+                      "使用只读个人令牌。同步近七天更新的复习统计，最多保存 100 项。"),
         "github": ("创建 GitHub 令牌", "https://github.com/settings/personal-access-tokens/new",
                    "选择需要同步的仓库，使用细粒度令牌，无需授予写入权限。"),
         "githubnotifications": ("创建通知令牌", "https://github.com/settings/tokens/new",
@@ -491,7 +497,7 @@ private struct SnapshotSetup: View {
                             Text("请核对 HTTPS 地址，不要填写账号或查询参数。").foregroundStyle(POS.posTextDanger)
                         }
                     }
-                    if let accountHint, !usesServer || slug != "memos" { TextField(accountHint, text: $account) }
+                    if let accountHint { TextField(accountHint, text: $account) }
                     if let resourceHint { TextField(resourceHint, text: $resource) }
                     if let rangeHint { TextField(rangeHint, text: $range) }
                     if channelAPI { TextField("已获授权的频道 ID", text: $channel) }

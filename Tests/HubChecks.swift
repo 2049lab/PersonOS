@@ -21,11 +21,11 @@ enum HubChecks {
                              "Installed view leaked uninstalled collectors or previews")
         let examples: [HubCategory: Set<String>] = [
             .messages: ["weflow", "gmail", "slack-live", "discord-live", "googlechat"],
-            .organize: ["apple-planner", "googlecalendar", "googleclassroom", "todoist"],
-            .reading: ["browser", "googledocs", "microsoft-365", "notion", "raindrop"],
+            .organize: ["vnote", "apple-planner", "googlecalendar", "googleclassroom", "todoist"],
+            .reading: ["audiobookshelf", "wanikani", "browser", "googledocs", "microsoft-365", "notion", "raindrop"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "telegram", "slack", "chatgpt", "strava"],
             .work: ["github", "git-activity", "clockify", "linear", "jira"],
-            .life: ["apple-health", "splitwise"], .automation: ["task-feed", "local-folder", "app-activity"]
+            .life: ["gadgetbridge", "apple-health", "splitwise"], .automation: ["task-feed", "local-folder", "app-activity"]
         ]
         for (category, expected) in examples {
             let group = HubBrowser(category: category).listing(hub.entries, query: "")

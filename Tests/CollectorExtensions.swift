@@ -11,6 +11,10 @@ import Foundation
             try check(!HubRepositories.validAuthors(invalid, multiple: true), "Invalid author set")
         }
         try check(!HubRepositories.validAuthors("a@b,c@d", multiple: false), "Legacy accepts one address")
+        try check(InstanceGrant.account("audiobookshelf", base: "https://audio.example.org/listen", scope: "") ==
+                  "https://audio.example.org/listen", "Audiobookshelf needs a server only")
+        try check(InstanceGrant.account("audiobookshelf", base: "https://audio.example.org", scope: "user") == nil,
+                  "Audiobookshelf must derive the account from the signed-in listener")
         try check(InstanceGrant.account("linkding", base: "https://Example.org:443/sub/", scope: "desk") ==
             "https://example.org/sub#desk", "Normalized instance and label")
         for base in ["", "https://abc#new", "http://host", "https://user@server", "https://host/?secret"] {

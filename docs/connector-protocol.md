@@ -68,7 +68,7 @@ Cursor and TRAE ask for a separate opt-in before installing editor hooks. New pr
 
 Mac build 23 accepts one to five comma-separated addresses for Git Activity 0.2 and later. Matching uses the exact author email and each address keeps its original identity. Older packages retain a single-address form.
 
-For Memos, linkding and Home Assistant the Mac asks for an HTTPS instance. Use the exact base address including any path prefix. Changing it clears the token. For linkding supply a stable account label and for Home Assistant specify the permitted entity IDs. Build 22 takes the combined value in the account field. See the [instance contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#instance-connections).
+For Memos, Audiobookshelf, linkding and Home Assistant the Mac asks for an HTTPS instance. Use the exact base address including any path prefix. Changing it clears the token. For linkding supply a stable account label and for Home Assistant specify the permitted entity IDs. Build 22 takes the combined value in the account field. See the [instance contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#instance-connections).
 
 ### Account credentials
 
