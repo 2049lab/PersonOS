@@ -186,6 +186,17 @@ def verify(row, files):
         raise Issue("文件校验失败，请重新获取插件。")
 
 
+def snapshot(row):
+    """A scheduled Python collector writes snapshots to a private, single-run outbox."""
+    spec = row.get("runtime", {})
+    files = spec.get("files", {})
+    names = {Path(path).name for path in files}
+    return (row["id"] not in WORKERS and spec.get("type") == "python-worker-v1"
+            and row["collection"] == ["scheduled"] and row["capabilities"] == ["sync"]
+            and set(row["permissions"]) in ({"local-client", "network"}, {"local-client", "selected-files"})
+            and len(names) == len(files) and "collect.py" in names)
+
+
 def version(row):
     return tuple(map(int, row["version"].split(".")))
 
@@ -228,7 +239,7 @@ class Market:
         current = self.installed.get(slug)
         same = bool(current and current["source"]["id"] == src["id"])
         seed = self.seed.get(slug)
-        bundled = bool(seed and seed.get("runtime", {}).get("type") != "file-profile-v1")
+        bundled = bool(seed and ("runtime" not in seed or slug == "weflow"))
         reason = ""
         if row["kind"] != "collector":
             reason = "此包不提供采集功能。"
@@ -240,6 +251,9 @@ class Market:
             reason = "随客户端提供。" if bundled else "需要客户端原生支持。"
         elif seed and not src["isDefault"] and src != LOCAL:
             reason = "其他源不能覆盖官方插件。"
+        elif snapshot(row):
+            if bundled:
+                reason = "无法覆盖内置插件。"
         elif slug in WORKERS or spec["type"] == "python-worker-v1":
             if spec["type"] != "python-worker-v1" or set(spec["files"]) != WORKERS.get(slug):
                 reason = "客户端不支持此执行入口。"
@@ -330,9 +344,8 @@ class Market:
             if slug in ("hi", "redoc"):
                 atomic(stage / "sync_defaults.json", (RESOURCES / "sync_defaults.json").read_bytes())
         receipt = dict(source=entry["source"], package=row, digest=digest)
-        if not entry["installed"]:
-            grant.unlink(missing_ok=True)
         atomic(dest, encoded(receipt))
+        grant.unlink(missing_ok=True)
         self.installed[slug] = receipt
         if files:
             for folder in packages.iterdir():

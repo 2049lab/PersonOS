@@ -11,32 +11,28 @@ struct ConnectorGallery: View {
     @Binding var permissions: [String: Bool]
     let allow: (String, Bool) -> Void
     @State var query = ""
-    @State private var filter: Connector.Filter = .all
-    @State private var purpose: AppCategory?
     @State private var selected: Connector?
     @ObservedObject var hub = HubStore.shared
     @State var market = HubBrowser()
     @State private var targetingMarket = false
-    @State private var health = MacHealthStore.Summary()
+    @State var health = MacHealthStore.Summary()
     @FocusState private var searching: Bool
 
-    @State private var position = ScrollPosition(edge: .top)
-    private func browse(_ tab: Connector.Filter, purpose: AppCategory? = nil, search: String = "") {
-        market.visible = false
+    private func browse(_ category: HubCategory? = nil, installed: Bool = false, search: String = "") {
+        market.category = category
+        market.installedOnly = installed
         market.selectedID = nil
-        filter = tab
-        self.purpose = purpose
         query = search
-        position.scrollTo(edge: .top)
+        market.position.scrollTo(edge: .top)
+    }
+
+    private func switchMarket(_ source: HubSource?) {
+        market.sourceID = source?.isDefault == false ? source?.id : nil
+        market.order = .featured
+        browse()
     }
 
     var body: some View {
-        let matches = filter.items(matching: query, category: purpose)
-        let devices = filter.devices(matching: query)
-        let profiles = hub.entries.filter {
-            (filter == .all || filter == .apps) && (purpose == nil || purpose == .documents) &&
-            $0.folderProfile && $0.installed && $0.matchesMarket(query)
-        }
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, POS.posSpace32)
@@ -44,18 +40,23 @@ struct ConnectorGallery: View {
             controls
                 .padding(.horizontal, POS.posSpace32)
                 .padding(.top, POS.posSpace16)
-            if !market.visible && (filter == .apps || filter == .all) && !cloud.issue.isEmpty && selected == nil {
+            if !cloud.issue.isEmpty && selected == nil {
                 Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
                     .padding(.horizontal, POS.posSpace32)
             }
-            if market.visible {
-                marketContent
+            if !hub.issue.isEmpty {
+                HStack {
+                    Text(hub.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
+                    Spacer()
+                    POSIconButton(symbol: "xmark", label: "清除提示") { hub.clearIssue() }
+                }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace8)
+            }
+            if let current = market.selection(in: hub.entries) {
+                detail(current).id(current.id).padding(.horizontal, 10)
             } else if permissions.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if matches.isEmpty && devices.isEmpty && profiles.isEmpty {
-                empty
             } else {
-                directory(matches, devices: devices, profiles: profiles)
+                directory
             }
         }
         .frame(maxWidth: 1100)
@@ -65,16 +66,17 @@ struct ConnectorGallery: View {
             guard let target else { return }
             m.requestedConnector = nil
             guard Connector.all.contains(target) else { return }
-            browse(.apps, search: target.name)
+            browse(installed: true, search: target.name)
             selected = target
         }
         .onAppear { hub.start() }
         .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
         .onChange(of: query) { _, value in
             if !value.isEmpty { market.selectedID = nil }
+            market.position.scrollTo(edge: .top)
         }
         .onChange(of: marketSources.map(\.id)) { _, ids in
-            if let id = market.sourceID, !ids.contains(id) { market.sourceID = nil }
+            if let id = market.sourceID, !ids.contains(id) { switchMarket(nil) }
         }
         .task(id: permissions["agents"]) {
             if permissions["agents"] == true { await sync.discover() }
@@ -93,8 +95,7 @@ struct ConnectorGallery: View {
         } isTargeted: { targetingMarket = $0 }
         .sheet(isPresented: $market.managing) {
             HubSourceManager(hub: hub) { id in
-                showMarket()
-                market.sourceID = id
+                switchMarket(marketSources.first { $0.id == id })
             }.preferredColorScheme(.light)
         }
         .sheet(item: $market.review) { change in
@@ -113,19 +114,9 @@ struct ConnectorGallery: View {
         }
     }
 
-    func showMarket(selection: String? = nil) {
-        market.visible = true
-        market.selectedID = selection
-        market.installedOnly = false
-        market.sourceID = nil
-        query = ""
-        purpose = nil
-        market.position.scrollTo(edge: .top)
-    }
-
     func open(_ destination: HubDestination) {
         switch destination {
-        case .agents: browse(.agents)
+        case .agents: browse(.assistant, installed: market.installedOnly)
         case .fileImport: m.showImport = true
         case .settings(let item):
             guard Connector.all.contains(item) else { return }
@@ -134,122 +125,135 @@ struct ConnectorGallery: View {
         }
     }
 
+    private var marketSources: [HubSource] {
+        var list = hub.sources
+        if let local = hub.entries.first(where: \.isLocal) { list.append(local.source) }
+        return list
+    }
+
+    private var marketMenu: some View {
+        let sources = marketSources
+        let current = sources.first { $0.id == market.sourceID } ?? sources.first(where: \.isDefault)
+        let title = current?.marketTitle ?? "PersonOS Hub"
+        let address = current?.address ?? ""
+        return Menu {
+            ForEach(sources) { source in
+                Button { switchMarket(source) } label: {
+                    if source.id == current?.id { Label(source.name, systemImage: "checkmark") }
+                    else { Text(source.name) }
+                }
+            }
+            Divider()
+            Button("管理市场…") { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
+            Link("开发采集器…", destination: URL(string: "https://github.com/2049lab/personos-hub/blob/main/docs/develop.md")!)
+        } label: {
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 22, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Color.hint)
+                if hub.sources.contains(where: { !$0.issue.isEmpty }) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(POS.posTextWarning)
+                }
+            }.contentShape(Rectangle())
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+        .accessibilityLabel("切换插件市场").accessibilityValue(title).accessibilityAddTraits(.isHeader)
+        .help(address.isEmpty ? "切换或管理插件市场" : address)
+    }
+
     private var header: some View {
         HStack(spacing: POS.posSpace12) {
-            Text(SectionID.sources.rawValue).font(.system(size: 22, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
+            marketMenu
+            Spacer(minLength: POS.posSpace8)
             search
-            if hub.busy || (!market.visible && sync.scanning) {
+            Menu {
+                Picker("排序", selection: $market.order) {
+                    ForEach(HubOrder.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
+                }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                Image(systemName: market.order == .featured ? "line.3.horizontal.decrease" : "arrow.up.arrow.down")
+                    .font(.posSection).foregroundStyle(Color.hint)
+                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                .accessibilityLabel("排序").help("排序")
+            if hub.busy || sync.scanning {
                 ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
             } else {
-                POSIconButton(symbol: "arrow.clockwise", label: market.visible ? "刷新插件源" : "重新查找本机连接器") {
+                POSIconButton(symbol: "arrow.clockwise", label: "刷新插件市场") {
                     Task {
-                        if market.visible { await hub.refresh() }
-                        else {
-                            if permissions["agents"] == true { await sync.discover() }
-                            if let snapshot = try? await MacHealthStore.shared.summary() { health = snapshot }
-                        }
+                        if permissions["agents"] == true { await sync.discover() }
+                        await hub.refresh()
                     }
                 }
             }
-            Menu {
-                Button("浏览插件市场") { showMarket() }
-                Button("本地安装…") { if let url = HubPicker.choose(.package) { inspect(url) } }
-                Divider()
-                Button("添加或管理插件源…") { hub.clearIssue(); market.managing = true }
+            Button {
+                if let url = HubPicker.choose(.package) { inspect(url) }
             } label: {
-                HStack(spacing: 6) {
-                    Text("添加").font(.system(size: 14, weight: .medium))
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium))
-                }
-                .foregroundStyle(.white).padding(.horizontal, 14).frame(height: POS.posSizeButton)
-                .background(Color.ink, in: Capsule()).contentShape(Capsule())
-            }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                .disabled(hub.busy).accessibilityLabel("添加插件")
+                Text("本地安装").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white).padding(.horizontal, 15).frame(height: POS.posSizeButton)
+                    .background(Color.ink, in: Capsule()).contentShape(Capsule())
+            }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
         }.frame(height: POS.posSizeButton)
     }
 
-    private var controls: some View {
-        let tabs = Connector.Filter.choices
-        return HStack(spacing: POS.posSpace12) {
-            POSSegments(labels: tabs.map(\.title) + ["插件市场"],
-                        selected: market.visible ? tabs.count : tabs.firstIndex(of: filter) ?? 0,
-                        width: Connector.Filter.width, capsule: true) { index in
-                if index == tabs.count { showMarket() }
-                else if market.visible || tabs[index] != filter || purpose != nil { browse(tabs[index]) }
-            }
-            Spacer(minLength: 0)
-            if market.visible {
-                marketFilters
-            } else {
-                galleryFilters
-            }
-        }.lineLimit(1)
+    private func chooseCategory(_ category: HubCategory?) {
+        browse(category, installed: market.installedOnly, search: query)
     }
 
-    @ViewBuilder private var galleryFilters: some View {
-        Group {
-            if let purpose {
-                Button {
-                    self.purpose = nil
-                    position.scrollTo(edge: .top)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(purpose.title)
-                        Image(systemName: "xmark").font(.caption2)
-                    }.font(.posControl).padding(.horizontal, 10).frame(height: POS.posSizeBadge)
-                        .background(Color.soft, in: Capsule())
-                }.help("清除筛选")
-            }
-            if filter == .all || filter == .apps {
-                CloudAccountMenu(cloud: cloud)
-            }
-            Button { m.route(.access) } label: {
-                HStack(spacing: 5) {
-                    Text(SectionID.access.rawValue)
-                    Image(systemName: "arrow.up.right").font(.caption)
-                }.font(.posControl).foregroundStyle(Color.hint)
-            }
-            if filter == .all || filter == .apps {
-                Divider().frame(height: POS.posSpace16)
-                categories
-            }
-        }.lineLimit(1)
-    }
-
-    private var categories: some View {
-        Menu {
-            Section("应用分类") {
-                Picker("应用分类", selection: Binding(get: { purpose }, set: { next in
-                    filter = .apps
-                    purpose = next
-                    position.scrollTo(edge: .top)
-                })) {
-                    Text("全部应用").tag(nil as AppCategory?)
-                    ForEach(AppCategory.allCases, id: \.self) { category in
-                        Text(category.title).tag(Optional(category))
-                    }
-                }.pickerStyle(.inline).labelsHidden()
+    private var categoryMenu: some View {
+        var all = market
+        all.category = nil
+        let categories = all.listing(hub.entries, query: "").categories
+        let title = market.category?.rawValue ?? "全部分类"
+        return Menu {
+            Button("全部分类") { chooseCategory(nil) }
+            Divider()
+            ForEach(categories, id: \.self) { group in
+                Button { chooseCategory(group) } label: {
+                    if market.category == group { Label(group.rawValue, systemImage: "checkmark") }
+                    else { Text(group.rawValue) }
+                }
             }
         } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.posSection).foregroundStyle(Color.hint)
-                .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
-                .contentShape(Rectangle())
+            HStack(spacing: 5) {
+                Text(title).font(.posControl)
+                Image(systemName: "chevron.down").font(.caption)
+            }.foregroundStyle(market.category == nil ? Color.hint : Color.ink).contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-        .accessibilityLabel("筛选应用").help("按用途筛选应用")
+        .accessibilityLabel("选择分类").accessibilityValue(title)
+    }
+
+    private var controls: some View {
+        HStack(spacing: POS.posSpace12) {
+            POSSegments(labels: ["发现", "已安装"], selected: market.installedOnly ? 1 : 0,
+                        width: Connector.Filter.width, capsule: true) { index in
+                browse(installed: index == 1)
+            }
+            Spacer(minLength: 0)
+            if market.selection(in: hub.entries) != nil {
+                Button { market.selectedID = nil } label: {
+                    Label("返回列表", systemImage: "chevron.left").font(.posControl)
+                }.buttonStyle(.plain)
+            } else {
+                CloudAccountMenu(cloud: cloud)
+                categoryMenu
+                Divider().frame(height: POS.posSpace16)
+                Button { m.route(.access) } label: {
+                    HStack(spacing: 5) {
+                        Text(SectionID.access.rawValue)
+                        Image(systemName: "arrow.up.right").font(.caption)
+                    }.font(.posControl).foregroundStyle(Color.hint)
+                }
+            }
+        }.lineLimit(1)
     }
 
     private var placeholder: String {
-        if market.visible { return "搜索插件" }
-        return switch filter {
-        case .all: "搜索连接器"
-        case .apps: "搜索应用"
-        case .agents: "搜索 Agent"
-        case .hardware: "搜索智能硬件"
-        }
+        if market.installedOnly { return "搜索已安装的插件" }
+        if let group = market.category { return "搜索" + group.rawValue }
+        return "搜索插件"
     }
 
     private var search: some View {
@@ -265,7 +269,7 @@ struct ConnectorGallery: View {
             }
         }
         .font(.posControl).padding(.horizontal, POS.posSpace12)
-        .frame(width: 240, height: POS.posSizeButton)
+        .frame(minWidth: 134, idealWidth: 224, maxWidth: 224, minHeight: POS.posSizeButton, maxHeight: POS.posSizeButton)
         .background(Color.white, in: Capsule())
         .overlay(Capsule().strokeBorder(searching ? POS.posLineFocus.opacity(POS.posOpacityFocus) : Color.ink.opacity(0.13)))
         .clipShape(Capsule())
@@ -273,106 +277,77 @@ struct ConnectorGallery: View {
 
     let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
-    private func directory(_ visible: [Connector], devices: [SmartHardware], profiles: [HubEntry]) -> some View {
-        let sections = Dictionary(grouping: visible, by: \.category)
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
-                if let agents = sections[nil] {
-                    group(.agents, items: agents)
-                }
-                if !devices.isEmpty {
-                    VStack(alignment: .leading, spacing: POS.posSpace12) {
-                        if filter == .all {
-                            sectionTitle(.hardware, canOpen: query.isEmpty)
-                        }
-                        LazyVGrid(columns: columns, spacing: POS.posSpace12) {
-                            ForEach(devices, id: \.self) { device in
-                                deviceTile(device)
-                            }
-                        }
-                    }
-                }
-                ForEach(AppCategory.allCases, id: \.self) { category in
-                    let apps = sections[category] ?? []
-                    let installed = category == .documents ? profiles : []
-                    if !apps.isEmpty || !installed.isEmpty {
-                        group(.apps, items: apps, category: category, profiles: installed)
-                    }
-                }
-            }
-            .padding(.horizontal, POS.posSpace24)
-            .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollPosition($position)
-        .onChange(of: query) { _, _ in position.scrollTo(edge: .top) }
-    }
-
-    @ViewBuilder private func sectionTitle(_ tab: Connector.Filter, category: AppCategory? = nil, canOpen: Bool) -> some View {
-        let title = category?.title ?? tab.title
-        let text = Text(title).font(.posSection.weight(.semibold)).padding(.leading, POS.posSpace8)
-            .frame(height: POS.posSpace24)
-        if canOpen {
-            Button { browse(tab, purpose: category) } label: {
-                HStack(spacing: POS.posSpace8) {
-                    text
-                    Image(systemName: "chevron.right").font(.posMeta).foregroundStyle(Color.muted)
-                }
-            }.accessibilityLabel("查看全部" + title).accessibilityAddTraits(.isHeader)
+    @ViewBuilder private var directory: some View {
+        let list = market.listing(hub.entries, query: query)
+        if list.isEmpty {
+            empty
         } else {
-            text.accessibilityAddTraits(.isHeader)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
+                    marketGroup("可更新", list.updates)
+                    ForEach(list.categories, id: \.self) { group in
+                        let cards = list.cards(in: group, order: market.order)
+                        if !cards.isEmpty { categorySection(group, cards: cards) }
+                    }
+                    marketGroup("暂不可用", list.unavailable)
+                }
+                .padding(.horizontal, POS.posSpace24)
+                .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollPosition($market.position)
+            .onChange(of: market.order) { _, _ in market.position.scrollTo(edge: .top) }
         }
     }
 
-    private func group(_ tab: Connector.Filter, items: [Connector], category: AppCategory? = nil,
-                       profiles: [HubEntry] = []) -> some View {
-        let sample = filter == .all && query.isEmpty && items.count + profiles.count > 6
-        return VStack(alignment: .leading, spacing: POS.posSpace12) {
-            if filter == .all || (filter == .apps && purpose == nil) {
-                sectionTitle(tab, category: category, canOpen: sample || (tab == .agents && query.isEmpty))
-            }
-            LazyVGrid(columns: columns, spacing: POS.posSpace12) {
-                ForEach(items.prefix(sample ? 6 : items.count)) { item in
-                    if item == .health {
-                        tile(item).task {
-                            while !Task.isCancelled {
-                                if let snapshot = try? await MacHealthStore.shared.summary() { health = snapshot }
-                                do { try await Task.sleep(for: .seconds(3)) } catch { break }
-                            }
-                        }
-                    } else { tile(item) }
-                }
-                ForEach(profiles.prefix(sample ? max(0, 6 - items.count) : profiles.count)) { entry in
-                    Button {
-                        showMarket(selection: entry.id)
-                    } label: {
-                        HStack(spacing: POS.posSpace12) {
-                            HubBadge(item: entry, size: POS.posSizeTile)
-                            VStack(alignment: .leading, spacing: POS.posSpace4) {
-                                Text(entry.marketName).font(.posTitle)
-                                Text(entry.active ? (entry.status.isEmpty ? "正在采集" : entry.status) : "选择文件夹")
-                                    .font(.posControl).foregroundStyle(Color.muted)
-                            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: entry.active ? "ellipsis" : "plus")
-                                .font(.posTitle).frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
-                        }
-                        .padding(.horizontal, POS.posSpace8)
-                        .frame(maxWidth: .infinity, minHeight: POS.posSizeEntry, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }.buttonStyle(ConnectorTileStyle())
+    private func categorySection(_ group: HubCategory, cards: [HubCard]) -> some View {
+        let preview = market.category == nil && !market.installedOnly && market.order == .featured &&
+            query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && cards.count > 4
+        return section(group.rawValue, category: group, total: preview ? cards.count : nil) {
+            ForEach(cards.prefix(preview ? 4 : cards.count)) { card in
+                switch card {
+                case .package(let item): marketTile(item)
+                case .connector(let item): tile(item)
+                case .device(let item): deviceTile(item)
                 }
             }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, category: HubCategory? = nil, total: Int? = nil,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
+            let heading = Text(title).font(.posSection.weight(.semibold)).padding(.leading, POS.posSpace8)
+                .frame(height: POS.posSpace24)
+            if let category, market.category == nil {
+                Button { chooseCategory(category) } label: {
+                    HStack(spacing: POS.posSpace8) {
+                        heading
+                        if let total { Text(String(total)).font(.posControl).foregroundStyle(Color.hint) }
+                        Image(systemName: "chevron.right").font(.posMeta).foregroundStyle(Color.muted)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("查看全部" + title).accessibilityAddTraits(.isHeader)
+            } else {
+                heading.accessibilityAddTraits(.isHeader)
+            }
+            LazyVGrid(columns: columns, spacing: POS.posSpace12, content: content)
+        }
+    }
+
+    @ViewBuilder private func marketGroup(_ title: String, _ entries: [HubEntry]) -> some View {
+        if !entries.isEmpty {
+            section(title) { ForEach(entries) { marketTile($0) } }
         }
     }
 
     private var empty: some View {
         VStack(spacing: POS.posSpace16) {
             Image(systemName: "magnifyingglass").font(.posPage).foregroundStyle(Color.muted)
-            Text("没有匹配的结果").font(.posTitle)
-            if filter != .all && !query.isEmpty {
-                Button("在全部中搜索") { browse(.all, search: query) }.buttonStyle(POSChoice())
+            Text("没有匹配的插件").font(.posTitle)
+            if market.category != nil && !query.isEmpty {
+                Button("在全部中搜索") { chooseCategory(nil) }.buttonStyle(POSChoice())
             } else {
-                Button("查看全部") { browse(.all) }.buttonStyle(POSChoice())
+                Button("查看全部") { browse() }.buttonStyle(POSChoice())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -424,7 +399,7 @@ struct ConnectorGallery: View {
         .accessibilityLabel(item.name).accessibilityValue(summary.caption)
     }
 
-    private func summary(_ item: Connector, active: Bool) -> (caption: String, dot: Color?) {
+    func summary(_ item: Connector, active: Bool) -> (caption: String, dot: Color?) {
         if !active {
             if case .agent(let agent) = item, sync.connected.contains(agent) {
                 return ("已连接 · 同步已暂停", POS.posTextWarning)

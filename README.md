@@ -90,7 +90,7 @@ Run `Scripts/install.sh --app-only` to install in your user Applications directo
 
 ### Install a collector
 
-In this branch's Mac build, open **Connectors → Plugin Market** to use the public Hub, add an HTTPS Git repository or install a local package. The [runtime contract](docs/connector-protocol.md#mac-plugin-market) describes permission prompts, scheduled jobs and supported formats.
+**Connectors** opens PersonOS Hub. Choose the market name to switch or add a Git repository or a local folder. Drop a ZIP to install offline. Review the [market contract](docs/connector-protocol.md#mac-plugin-market) or [build a connector](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md).
 
 ### Collect sessions from another Mac
 

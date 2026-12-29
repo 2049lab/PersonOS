@@ -1,7 +1,7 @@
 #!/bin/bash
-# Only local builds may opt into a trusted checkout. Never discover one by path.
+# Only isolated test fixtures may opt into a trusted checkout. App builds always strip private workers.
 set -euo pipefail
-if [[ $# != 1 || ! -d "$1" || -L "$1" ]]; then
+if [[ $# -lt 1 || $# -gt 2 || ! -d "$1" || -L "$1" || ( $# == 2 && "$2" != --test-fixtures ) ]]; then
     echo "Usage: $0 <Kristal-resource-directory>" >&2
     exit 2
 fi
@@ -19,7 +19,7 @@ for worker in "${workers[@]}"; do
         unlink "$dest/$worker"
     fi
 done
-if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 || -z "${PERSONOS_PRIVATE_HUB:-}" ]]; then
+if [[ "${2:-}" != --test-fixtures || "$dest" == *.app/* || "${PERSONOS_DISTRIBUTION:-0}" == 1 || -z "${PERSONOS_PRIVATE_HUB:-}" ]]; then
     exit 0
 fi
 

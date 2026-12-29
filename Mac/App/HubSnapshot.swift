@@ -1,0 +1,168 @@
+import CryptoKit
+import Foundation
+
+extension HubEntry {
+    var snapshotProfile: Bool {
+        package.runtime?.type == "python-worker-v1"
+            && package.runtime?.files?.keys.contains(where: { $0.hasSuffix("/collect.py") }) == true
+    }
+    var snapshotUsesFile: Bool { package.permissions.contains("selected-files") }
+    var snapshotUsesGoogle: Bool { ["gmail", "googlecalendar", "googledrive", "googletasks", "googlecontacts"].contains(package.id) }
+}
+
+/// This marker contains no credentials. Grants expire when either the source or package bytes change.
+struct HubSnapshot: Codable, Sendable {
+    let digest: String
+    let files: [String: String]
+    let options: [String: String]
+    let secret: Bool
+
+    var inputStamp: String? {
+        guard let path = options["input"],
+              let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let modified = attrs[.modificationDate] as? Date,
+              let size = attrs[.size] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber else { return nil }
+        return "\(modified.timeIntervalSince1970)/\(size)/\(inode)"
+    }
+
+    private static func marker(_ item: HubEntry) -> URL {
+        HubStore.root.appendingPathComponent("grants/\(Library.hash(item.id)).json")
+    }
+
+    private static func vault(_ item: HubEntry) -> PAKeychain {
+        PAKeychain(account: Library.hash(HubStore.root.path + "/" + item.id),
+                   service: "com.personos.local.hub", label: "PersonOS · " + item.package.name)
+    }
+
+    static func grant(_ item: HubEntry) -> Self? {
+        guard item.installed, item.snapshotProfile,
+              let data = try? Data(contentsOf: marker(item)),
+              let saved = try? JSONDecoder().decode(Self.self, from: data),
+              saved.digest == item.installedDigest else { return nil }
+        return saved
+    }
+
+    static func allow(_ item: HubEntry, options: [String: String], credentials: [String: String]) throws {
+        guard item.installed, item.snapshotProfile, item.installedDigest == item.digest,
+              let files = item.package.runtime?.files else { throw LocalFailure("请先更新插件。") }
+        let grant = Self(digest: item.digest, files: files, options: options, secret: !credentials.isEmpty)
+        let url = marker(item)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if grant.secret {
+            try vault(item).replace(JSONEncoder().encode(credentials))
+        }
+        do {
+            try JSONEncoder().encode(grant).write(to: url, options: .atomic)
+        } catch {
+            if grant.secret { try vault(item).remove() }
+            throw error
+        }
+    }
+
+    static func revoke(_ item: HubEntry, hadSecret: Bool) throws {
+        do { try FileManager.default.removeItem(at: marker(item)) }
+        catch CocoaError.fileNoSuchFile { }
+        if hadSecret { try vault(item).remove() }
+    }
+
+    /// Execute only an immutable copy of the files just verified against the reviewed grant.
+    private func stage(_ item: HubEntry, in directory: URL) throws -> URL {
+        let root = HubStore.root.appendingPathComponent("packages/\(item.package.id)/\(digest)")
+        let fm = FileManager.default
+        let invalid = LocalFailure("插件内容已变化，请重新安装。")
+        guard digest.count == 64, digest.allSatisfy(\.isHexDigit), !files.isEmpty, files.count <= 12,
+              let found = try? fm.contentsOfDirectory(atPath: root.path), found.count == files.count,
+              Set(found) == Set(files.keys.map { ($0 as NSString).lastPathComponent }),
+              found.contains("collect.py") else { throw invalid }
+        for (relative, hash) in files {
+            let name = (relative as NSString).lastPathComponent
+            let url = root.appendingPathComponent(name)
+            let attrs = try fm.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  let size = attrs[.size] as? NSNumber, size.intValue <= 1_048_576,
+                  let data = try? Data(contentsOf: url),
+                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == hash
+            else { throw invalid }
+            try data.write(to: directory.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+        return directory.appendingPathComponent("collect.py")
+    }
+
+    private func run(_ item: HubEntry, script: URL, output: URL) async throws {
+        var payload = options
+        if secret {
+            guard let data = try Self.vault(item).read() else { throw LocalFailure("请重新连接并填写凭证。") }
+            payload.merge(try JSONDecoder().decode([String: String].self, from: data)) { _, new in new }
+        }
+        payload["id"] = item.package.id
+        payload["output"] = output.path
+        let request = try JSONEncoder().encode(payload)
+        guard request.count <= 12_288 else { throw LocalFailure("请检查配置长度。") }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = WorkerRuntime.python(for: HubStore.script)
+        process.arguments = ["-IB", script.path]
+        process.standardInput = pipe
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.currentDirectoryURL = output
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = item.snapshotUsesGoogle ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:" + home + "/.local/bin" : "/usr/bin:/bin"
+        process.environment = ["HOME": home, "PATH": path, "LANG": "en_US.UTF-8"]
+        try Task.checkCancellation()
+        try process.run()
+        defer {
+            try? pipe.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+        }
+        try pipe.fileHandleForWriting.write(contentsOf: request)
+        try pipe.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(180))
+        while process.isRunning {
+            try await Task.sleep(for: .milliseconds(150))
+            guard ContinuousClock.now < deadline else { throw LocalFailure("同步超时，稍后自动重试。") }
+        }
+        guard process.terminationStatus == 0 else {
+            if item.snapshotUsesFile { throw LocalFailure("无法读取导出，请检查文件格式和账号设置。") }
+            if item.snapshotUsesGoogle { throw LocalFailure("请检查 gws 安装、登录账号和读取权限。") }
+            throw LocalFailure("请检查凭证、读取权限和网络连接。")
+        }
+    }
+
+    func scan(_ item: HubEntry, store: LocalStore = .shared) async throws -> Int {
+        let fm = FileManager.default
+        guard Self.grant(item)?.digest == digest else { throw CancellationError() }
+        try await store.checkImport("files")
+        if item.snapshotUsesFile {
+            guard let file = options["input"], ImportChoice.files.allowsSelection(URL(fileURLWithPath: file)),
+                  fm.isReadableFile(atPath: file) else { throw LocalFailure("找不到原文件，请检查导出位置。") }
+        }
+        let work = fm.temporaryDirectory.appendingPathComponent("PersonOS-\(UUID().uuidString)")
+        let output = work.appendingPathComponent("output")
+        try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: work) }
+        try fm.createDirectory(at: output, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let script = try stage(item, in: work)
+        try await run(item, script: script, output: output)
+        try Task.checkCancellation()
+        let parts = try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            .filter { $0.pathExtension == "posfeed" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard parts.count <= 256 else { throw LocalFailure("导出过大，请分批采集。") }
+        var total = 0
+        for file in parts {
+            try Task.checkCancellation()
+            guard Self.grant(item)?.digest == digest else { throw CancellationError() }
+            let info = try fm.attributesOfItem(atPath: file.path)
+            guard ImportChoice.files.allowsSelection(file), info[.type] as? FileAttributeType == .typeRegular,
+                  (info[.referenceCount] as? NSNumber)?.intValue == 1 else { throw LocalFailure("插件输出无效。") }
+            let plan = try await ImportPlan.prepare(.format(.taskFeed), [file], store: store, singleFile: true)
+            if plan.total > 0 {
+                try Task.checkCancellation()
+                let receipt = try await plan.commit(store: store)
+                total += receipt.added + receipt.updated
+                if receipt.failed > 0 || receipt.skipped > 0 { throw LocalFailure("部分记录未保存，稍后重试。") }
+            }
+        }
+        return total
+    }
+}

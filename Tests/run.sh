@@ -62,7 +62,7 @@ else
     cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json} "$run/Resources/Kristal/"
     cp Hub/connectors/weflow/worker/{wechat_reader,wechat_sync}.py "$run/Resources/Kristal/"
     /bin/bash Scripts/prepare-market.sh "$run/Resources/Kristal"
-    /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal"
+    /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal" --test-fixtures
     mkdir -p "$run/Resources/Kristal/timem_kristal"
     cp Mac/Kristal/timem_kristal/{__init__,production}.py "$run/Resources/Kristal/timem_kristal/"
     # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
@@ -97,7 +97,7 @@ sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then
     sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift Tests/HubChecks.swift)
-    python3 -IB Hub/scripts/package.py --output "$run/fixtures" weflow
+    python3 -IB Hub/scripts/package.py --output "$run/fixtures" weflow telegram
 fi
 if [[ "$entry" == Tests/LocalSmoke.swift && -f "$run/Resources/Kristal/hi_sync.py" ]]; then
     sources+=(-D PERSONOS_INTERNAL_HUB "$PERSONOS_PRIVATE_HUB/Tests/HiConnection.swift")

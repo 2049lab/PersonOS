@@ -82,9 +82,14 @@ enum HubLabels {
 extension HubEntry {
     var folderProfile: Bool { package.runtime?.type == "file-profile-v1" }
 
-    private var destination: HubDestination? {
-        guard !folderProfile else { return nil }
+    var destination: HubDestination? {
+        guard !folderProfile && !snapshotProfile else { return nil }
         return HubDestination(packageID: package.id)
+    }
+
+    var native: Connector? {
+        guard case .settings(let item) = destination else { return nil }
+        return item
     }
 
     var marketName: String {
@@ -96,12 +101,16 @@ extension HubEntry {
         return package.version
     }
 
-    var dataSources: String { HubLabels.text(package.sources, HubLabels.sources) }
+    var dataSources: String {
+        if snapshotProfile && package.sources == [package.id] { return displayName }
+        return HubLabels.text(package.sources, HubLabels.sources)
+    }
     var isUpdate: Bool { updateAvailable || (canInstall && (installed || bundled)) }
 
     func matchesMarket(_ query: String) -> Bool {
         if query.isEmpty { return true }
-        let labels = [marketName, package.name, package.id, source.name, dataSources]
+        if let native, native.matches(query) { return true }
+        let labels = [marketName, displayName, package.name, package.id, source.name, dataSources, summary]
         let index = (labels + package.sources + (package.runtime?.extensions ?? [])).joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             index.localizedCaseInsensitiveContains(String($0))
@@ -109,7 +118,8 @@ extension HubEntry {
     }
 
     @ViewBuilder func marketIcon(size: CGFloat) -> some View {
-        if let destination { destination.icon(size: size) }
+        if snapshotProfile { snapshotIcon(size: size) }
+        else if let destination { destination.icon(size: size) }
         else if folderProfile {
             AppIcon(logo: nil, symbol: HubLabels.icons[package.id] ?? "folder.badge.gearshape", tint: .iris, size: size)
         } else { AppIcon(logo: nil, symbol: "puzzlepiece.extension", size: size) }
@@ -128,8 +138,76 @@ private struct HubActionStyle: ButtonStyle {
     }
 }
 
+extension HubSource {
+    var marketTitle: String {
+        guard !isDefault, let url = URL(string: address), url.scheme == "https" else { return name }
+        return url.path.split(separator: "/").suffix(2).joined(separator: "/")
+    }
+}
+
+enum HubOrder: String, CaseIterable {
+    case featured = "默认排序", name = "按名称排序"
+}
+
+/// Group by the content being collected. An export, account and native integration
+/// for the same kind of content should be discoverable together.
+enum HubCategory: String, CaseIterable {
+    case messages = "聊天与邮件"
+    case organize = "日程与任务"
+    case reading = "文档与阅读"
+    case assistant = "AI 对话"
+    case work = "开发与协作"
+    case life = "生活与健康"
+    case devices = "智能硬件"
+    case automation = "文件与自动化"
+    case other = "更多采集器"
+
+    private static let sources: [String: Self] = {
+        let groups: [Self: [String]] = [
+            .messages: ["wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
+                        "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
+            .organize: ["calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
+            .reading: ["browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
+                       "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
+            .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh"],
+            .work: ["github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
+            .life: ["apple-health", "health", "strava", "spotify", "youtube"],
+            .automation: ["file-import", "folder", "scheduled_tasks"]
+        ]
+        return Dictionary(uniqueKeysWithValues: groups.flatMap { group, ids in ids.map { ($0, group) } })
+    }()
+
+    static func category(for item: HubEntry) -> Self {
+        if let known = sources[item.package.id] { return known }
+        if let first = item.package.sources.compactMap({ sources[$0] }).first { return first }
+        return item.folderProfile ? .automation : .other
+    }
+
+    static func category(for connector: Connector) -> Self {
+        switch connector {
+        case .agent: .assistant
+        case .hi, .wechat: .messages
+        case .redoc, .browser: .reading
+        case .health: .life
+        case .folder: .automation
+        }
+    }
+
+    /// Put recognizable services first in the two-row preview, then show every remaining entry.
+    var preview: [String] {
+        switch self {
+        case .messages: ["weflow", "gmail", "telegram", "slack"]
+        case .organize: ["googlecalendar", "todoist", "trello", "googletasks"]
+        case .reading: ["notion", "googledrive", "browser", "raindrop"]
+        case .work: ["github", "gitlab", "linear", "toggl"]
+        default: []
+        }
+    }
+}
+
 struct HubBrowser {
-    var visible = false
+    var category: HubCategory?
+    var order: HubOrder = .featured
     var installedOnly = false
     var sourceID: String?
     var selectedID: String?
@@ -137,122 +215,132 @@ struct HubBrowser {
     var review: HubReview?
     var hovered: String?
     var position = ScrollPosition(edge: .top)
-}
 
-/// The market uses the gallery's search, navigation, columns and native settings.
-extension ConnectorGallery {
-    var marketSources: [HubSource] {
-        var list = hub.sources
-        var seen = Set(list.map(\.id))
-        for entry in hub.entries where seen.insert(entry.source.id).inserted { list.append(entry.source) }
+    func selection(in entries: [HubEntry]) -> HubEntry? {
+        guard let selectedID else { return nil }
+        return entries.first { $0.id == selectedID }
+    }
+
+    func listing(_ entries: [HubEntry], query: String) -> HubListing {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let includeHost = sourceID == nil || installedOnly
+        func includes(_ group: HubCategory) -> Bool { category == nil || category == group }
+        func matchesTitle(_ group: HubCategory) -> Bool {
+            !search.isEmpty && group.rawValue.localizedCaseInsensitiveContains(search)
+        }
+        var list = HubListing()
+        if includeHost {
+            if includes(.assistant) {
+                list.agents = Connector.Filter.agents.items(matching: matchesTitle(.assistant) ? "" : search)
+            }
+            if !installedOnly && includes(.devices) {
+                list.devices = Connector.Filter.hardware.devices(matching: search)
+            }
+            // A native connection remains manageable after its marketplace is removed.
+            let represented = Set(entries.filter { $0.bundled || $0.installed }.compactMap(\.native))
+            list.standalone = Connector.Filter.apps.items(matching: "").filter { item in
+                let group = HubCategory.category(for: item)
+                return includes(group) && !represented.contains(item) && (matchesTitle(group) || item.matches(search))
+            }
+        }
+
+        let installed = Set(entries.filter(\.installed).map { $0.package.id })
+        for item in entries {
+            if item.source.isDefault && item.package.id == "agent-sessions" { continue }
+            if installedOnly {
+                guard item.installed || (item.bundled && !installed.contains(item.package.id)) else { continue }
+            } else if let sourceID {
+                guard item.source.id == sourceID else { continue }
+            } else if !item.source.isDefault { continue }
+            let group = HubCategory.category(for: item)
+            guard includes(group), matchesTitle(group) || item.matchesMarket(search) else { continue }
+            if item.isUpdate { list.updates.append(item) }
+            else if !item.installed && !item.bundled && !item.canInstall { list.unavailable.append(item) }
+            else { list.groups[group, default: []].append(item) }
+        }
+        if order == .name {
+            list.updates.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            list.unavailable.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+        }
         return list
     }
+}
 
-    private var marketEntries: [HubEntry] {
-        let installed = Set(hub.entries.filter(\.installed).map { $0.package.id })
-        return hub.entries.filter { entry in
-            if !entry.installed && installed.contains(entry.package.id)
-                && (market.sourceID == nil || market.installedOnly) { return false }
-            return (!market.installedOnly || entry.bundled || entry.installed) &&
-                (market.sourceID == nil || market.sourceID == entry.source.id) && entry.matchesMarket(query)
+enum HubCard: Identifiable {
+    case package(HubEntry), connector(Connector), device(SmartHardware)
+
+    var id: String {
+        switch self {
+        case .package(let item): "package:" + item.id
+        case .connector(let item): "connector:" + item.name
+        case .device(let item): "device:" + item.rawValue
         }
     }
 
-    @ViewBuilder var marketFilters: some View {
-        if market.selectedID != nil {
-            Button { market.selectedID = nil } label: {
-                Label("返回市场", systemImage: "chevron.left").font(.posTitle)
-            }.buttonStyle(.plain)
-        } else {
-            Menu {
-                Picker("插件源", selection: $market.sourceID) {
-                    Text("全部来源").tag(nil as String?)
-                    ForEach(marketSources) { source in Text(source.name).tag(Optional(source.id)) }
-                }.labelsHidden().pickerStyle(.inline)
-                Divider()
-                Button("管理插件源…") { market.managing = true }
-            } label: {
-                HStack(spacing: 5) {
-                    Text(marketSources.first { $0.id == market.sourceID }?.name ?? "全部来源")
-                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 150, alignment: .trailing)
-                    Image(systemName: "chevron.down").imageScale(.small)
-                }
-            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).font(.posControl)
-                .foregroundStyle(Color.hint).accessibilityLabel("筛选插件源")
-            Button { hub.clearIssue(); market.managing = true } label: {
-                HStack(spacing: 4) {
-                    Text("管理源")
-                    Image(systemName: hub.sources.contains { !$0.issue.isEmpty } ? "exclamationmark.triangle" : "arrow.up.right")
-                        .imageScale(.small)
-                }.font(.posControl).foregroundStyle(Color.hint)
-            }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
-            Divider().frame(height: POS.posSpace16)
-            Menu {
-                Picker("安装状态", selection: $market.installedOnly) {
-                    Text("全部插件").tag(false)
-                    Text("已安装").tag(true)
-                }.labelsHidden().pickerStyle(.inline)
-            } label: {
-                Image(systemName: market.installedOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-                    .font(.posSection).foregroundStyle(market.installedOnly ? Color.iris : Color.hint)
-                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
-            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize().accessibilityLabel("筛选安装状态")
+    var name: String {
+        switch self {
+        case .package(let item): item.displayName
+        case .connector(let item): item.name
+        case .device(let item): item.name
         }
     }
+}
 
-    var marketContent: some View {
-        let items = marketEntries
-        let current = hub.entries.first { $0.id == market.selectedID }
-        return VStack(spacing: 0) {
-            if !hub.issue.isEmpty {
-                HStack {
-                    Text(hub.issue).foregroundStyle(POS.posTextWarning).font(.system(size: 14))
-                    Spacer()
-                    POSIconButton(symbol: "xmark", label: "清除提示") { hub.clearIssue() }
-                }.padding(.horizontal, 32).padding(.top, 8)
-            }
-            if let current {
-                detail(current).id(current.id).padding(.horizontal, 10)
-            } else if items.isEmpty {
-                VStack(spacing: 12) {
-                    Text("没有匹配的插件").font(.posSection)
-                    Button("查看全部") { showMarket() }.buttonStyle(POSChoice())
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 30) {
-                        marketGroup("可更新", items.filter(\.isUpdate))
-                        marketGroup("可安装", items.filter { !$0.isUpdate && !$0.installed && !$0.bundled && $0.canInstall })
-                        marketGroup("已安装", items.filter { !$0.isUpdate && $0.installed })
-                        marketGroup("内置", items.filter { !$0.isUpdate && !$0.installed && $0.bundled })
-                        marketGroup("暂不可用", items.filter { !$0.installed && !$0.bundled && !$0.canInstall })
-                    }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 32)
-                }
-                .scrollPosition($market.position)
-                .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: query) { _, _ in market.position.scrollTo(edge: .top) }
-                .onChange(of: market.sourceID) { _, _ in market.position.scrollTo(edge: .top) }
-                .onChange(of: market.installedOnly) { _, _ in market.position.scrollTo(edge: .top) }
-            }
-        }.buttonStyle(.plain)
+struct HubListing {
+    var groups = [HubCategory: [HubEntry]]()
+    var updates = [HubEntry]()
+    var unavailable = [HubEntry]()
+    var standalone = [Connector]()
+    var agents = [Connector]()
+    var devices = [SmartHardware]()
+
+    var categories: [HubCategory] {
+        var present = Set(groups.keys)
+        if !devices.isEmpty { present.insert(.devices) }
+        if !agents.isEmpty { present.insert(.assistant) }
+        present.formUnion(standalone.map { HubCategory.category(for: $0) })
+        present.formUnion((updates + unavailable).map { HubCategory.category(for: $0) })
+        return HubCategory.allCases.filter { present.contains($0) }
     }
 
-    @ViewBuilder private func marketGroup(_ title: String, _ entries: [HubEntry]) -> some View {
-        if !entries.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                Text(title).font(.system(size: 16, weight: .semibold)).padding(.leading, 8)
-                    .frame(height: 24).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(entries) { entry in marketTile(entry) }
-                }
-            }
+    func cards(in group: HubCategory, order: HubOrder) -> [HubCard] {
+        var cards = standalone.filter { HubCategory.category(for: $0) == group }.map(HubCard.connector)
+        if group == .assistant { cards += agents.map(HubCard.connector) }
+        if group == .devices { cards += devices.map(HubCard.device) }
+        let priority = group.preview
+        let packages = (groups[group] ?? []).sorted { lhs, rhs in
+            (priority.firstIndex(of: lhs.package.id) ?? priority.count) <
+                (priority.firstIndex(of: rhs.package.id) ?? priority.count)
         }
+        cards += packages.map(HubCard.package)
+        if order == .name { cards.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+        return cards
     }
 
-    private func marketTile(_ item: HubEntry) -> some View {
-        let target = HubDestination(packageID: item.package.id)
-        let canOpen = (item.bundled || item.installed) && !item.folderProfile &&
+    var isEmpty: Bool {
+        groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty && devices.isEmpty
+    }
+}
+
+extension ConnectorGallery {
+    private func rowCaption(_ item: HubEntry, canOpen: Bool) -> String {
+        if item.isUpdate { return "可更新至 " + item.package.version }
+        if item.installed && item.folderProfile {
+            return item.active ? (item.status.isEmpty ? "正在采集" : item.status) : "选择文件夹"
+        }
+        if canOpen, let native = item.native {
+            let state = summary(native, active: native.enabled(permissions))
+            if state.dot != nil || native == .folder || native == .health { return state.caption }
+        }
+        if item.installed && item.snapshotProfile && !item.status.isEmpty { return item.status }
+        return item.summary
+    }
+
+    func marketTile(_ item: HubEntry) -> some View {
+        let target = item.destination
+        let canOpen = (item.bundled || item.installed) && target != nil &&
             !hub.entries.contains { $0.installed && $0.id != item.id && $0.package.id == item.package.id }
+        let caption = rowCaption(item, canOpen: canOpen)
         return HStack(spacing: 12) {
             Button {
                 if canOpen, let target { open(target) } else { market.selectedID = item.id }
@@ -261,10 +349,10 @@ extension ConnectorGallery {
                     HubBadge(item: item, size: 36)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.displayName).font(.system(size: 15, weight: .medium))
-                        Text(item.summary).font(.system(size: 14)).foregroundStyle(Color.muted)
+                        Text(caption).font(.system(size: 14)).foregroundStyle(Color.muted)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: 58).contentShape(Rectangle())
-            }.help(item.summary)
+                }.frame(height: POS.posSizeEntry).contentShape(Rectangle())
+            }.help(caption)
             if item.canInstall {
                 Button { market.review = .install(item) } label: {
                     Image(systemName: item.isUpdate ? "arrow.down.circle" : "plus")
@@ -279,7 +367,7 @@ extension ConnectorGallery {
                         }
                         if item.active { Button("停止采集") { market.review = .disconnect(item) } }
                     }
-                    Button("插件详情") { market.selectedID = item.id }
+                    Button(item.installed && item.snapshotProfile ? "连接设置" : "插件详情") { market.selectedID = item.id }
                     if item.installed {
                         Divider()
                         Button("卸载…", role: .destructive) { market.review = .remove(item) }
@@ -290,14 +378,21 @@ extension ConnectorGallery {
                 }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
                     .accessibilityLabel(item.displayName + "选项").disabled(hub.busy)
             }
-        }.padding(.horizontal, 8)
+        }.buttonStyle(.plain).padding(.horizontal, 8)
+            .task(id: item.id) {
+                guard canOpen, item.native == .health else { return }
+                while !Task.isCancelled {
+                    if let snapshot = try? await MacHealthStore.shared.summary() { health = snapshot }
+                    do { try await Task.sleep(for: .seconds(3)) } catch { break }
+                }
+            }
             .background(market.hovered == item.id ? Color.soft : .clear, in: RoundedRectangle(cornerRadius: 11))
             .onHover { inside in
                 if inside { market.hovered = item.id } else if market.hovered == item.id { market.hovered = nil }
             }
     }
 
-    private func detail(_ item: HubEntry) -> some View {
+    func detail(_ item: HubEntry) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -333,7 +428,7 @@ extension ConnectorGallery {
             }.scrollBounceBehavior(.basedOnSize)
             Rule()
             actions(item).disabled(hub.busy).padding(.horizontal, 22).padding(.bottom, 15)
-        }.font(.system(size: 15))
+        }.buttonStyle(.plain).font(.system(size: 15))
     }
 
     private func fact(_ title: String, _ text: String) -> some View {
@@ -349,7 +444,9 @@ extension ConnectorGallery {
                 Button("卸载") { market.review = .remove(item) }.foregroundStyle(POS.posTextDanger).font(.system(size: 15))
             }
             Spacer()
-            if item.installed && item.folderProfile {
+            if item.installed && item.snapshotProfile {
+                HubSnapshotActions(item: item, hub: hub)
+            } else if item.installed && item.folderProfile {
                 if item.active {
                     Button("停止采集") { market.review = .disconnect(item) }.buttonStyle(HubActionStyle(primary: false))
                 }
@@ -357,7 +454,7 @@ extension ConnectorGallery {
                     if let folder = HubPicker.choose(.folder) { market.review = .connect(item, folder) }
                 }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
             } else if item.installed || (item.bundled && !hub.entries.contains { $0.installed && $0.package.id == item.package.id }),
-                      let target = HubDestination(packageID: item.package.id) {
+                      let target = item.destination {
                 Button(target.action) { open(target) }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
             }
             if item.canInstall {
@@ -370,7 +467,6 @@ extension ConnectorGallery {
     func inspect(_ url: URL) {
         Task {
             if let item = await hub.local(url) { market.review = .install(item, localURL: url) }
-            else if !hub.issue.isEmpty { showMarket() }
         }
     }
 
@@ -379,8 +475,14 @@ extension ConnectorGallery {
             switch change {
             case .install(let entry, _):
                 await hub.install(entry)
-                if hub.issue.isEmpty { showMarket(selection: entry.id) }
-                else if !market.visible { showMarket() }
+                if hub.issue.isEmpty {
+                    if entry.isLocal {
+                        market.installedOnly = true
+                        market.category = nil
+                        query = ""
+                    }
+                    market.selectedID = entry.id
+                }
             case .remove(let entry):
                 await hub.remove(entry)
                 if hub.issue.isEmpty { market.selectedID = nil }
@@ -394,11 +496,14 @@ extension ConnectorGallery {
 extension HubEntry {
     var displayName: String {
         let titles = ["note-exports": "笔记", "table-exports": "表格", "mail-exports": "邮件",
-                      "contact-exports": "通讯录", "calendar-exports": "日历", "transcript-exports": "会议转写"]
+                      "contact-exports": "通讯录", "calendar-exports": "日历", "transcript-exports": "会议转写",
+                      "googlecalendar": "Google 日历", "googlecontacts": "Google 通讯录", "googledrive": "Google 云端硬盘",
+                      "googletasks": "Google Tasks"]
         return source.isDefault ? titles[package.id] ?? marketName : marketName
     }
 
     var summary: String {
+        if snapshotProfile { return snapshotSummary }
         if active { return "正在同步所选文件夹" }
         switch package.id {
         case "agent-sessions": return "保存本机编程助手的对话"
@@ -421,6 +526,7 @@ extension HubEntry {
     }
 
     var method: String {
+        if snapshotProfile { return snapshotMethod }
         switch package.id {
         case "task-feed": return "每分钟检查所选文件夹。任何程序都能写入 .posfeed 文件，无需 Agent 或 SDK。"
         case "agent-sessions": return "默认每 5 分钟同步一次。Codex 和 Claude Code 也能在每轮对话结束时通知 PersonOS。"
@@ -478,7 +584,7 @@ struct HubBadge: View {
         if item.source.isDefault, let icon = Self.artwork[item.package.id] {
             Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
                 .accessibilityHidden(true)
-        } else if ["hi", "redoc"].contains(item.package.id) {
+        } else if item.snapshotProfile || ["hi", "redoc"].contains(item.package.id) {
             item.marketIcon(size: size)
         } else {
             Image(systemName: style.0).font(.system(size: size * 0.54, weight: .medium)).foregroundStyle(tint)

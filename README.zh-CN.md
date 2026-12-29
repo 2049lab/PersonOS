@@ -90,7 +90,7 @@ open .build/PersonOS.app
 
 ### 安装采集器
 
-本分支的 Mac 版在「连接器 → 插件市场」内置公开 Hub。可以自行添加 HTTPS Git 源或本地目录，也可以拖入插件包。安装后再选择采集范围。见[插件市场与授权](docs/local-mac.md#插件市场)。
+「连接器」默认打开公开的 PersonOS Hub。点左上角市场名切换市场或添加 Git 和本地来源，也可以拖入 ZIP。安装后再授权。见[使用指南](docs/local-mac.md#插件市场)和[开发指南](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md)。
 
 ### 从另一台 Mac 采集会话
 

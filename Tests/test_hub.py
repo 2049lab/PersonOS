@@ -100,6 +100,30 @@ class MarketTest(unittest.TestCase):
         self.call("install", self.find(result, "sample"))
         self.call("preview", path=path, ok=False)
 
+    def test_scheduled_workers_are_installable_but_never_execute_at_install(self):
+        import hashlib
+        runner = b"raise SystemExit('do not run this during installation')"
+        entry = "connectors/sample/collect.py"
+        target = self.repo / entry
+        target.parent.mkdir(parents=True)
+        target.write_bytes(runner)
+        self.package.update(permissions=["local-client", "network"],
+                            runtime={"type": "python-worker-v1", "files": {entry: hashlib.sha256(runner).hexdigest()}})
+        self.publish()
+        row = self.find(self.call("add", address=str(self.repo)), "sample")
+        self.assertTrue(row["canInstall"])
+        installed = self.find(self.call("install", row), "sample")
+        self.assertTrue(installed["installed"])
+        self.assertFalse(installed["active"])
+        self.assertFalse(installed["bundled"])
+        self.call("remove", installed)
+        for path in ("shared/collect.py", "shared/nested/collect.py"):
+            self.package["runtime"]["files"][path] = hashlib.sha256(runner).hexdigest()
+            self.publish()
+            result = self.call("refresh")
+            self.assertTrue(result["sources"][1]["issue"] or not self.find(result, "sample")["canInstall"])
+            del self.package["runtime"]["files"][path]
+
     def test_tampered_worker_is_never_activated(self):
         root = ROOT / "Hub/connectors/weflow"
         item = self.call("preview", path=str(root))["preview"]

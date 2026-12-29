@@ -5,6 +5,29 @@ enum HubChecks {
         let hub = HubStore.shared
         hub.start()
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
+        let home = HubBrowser().listing(hub.entries, query: "")
+        let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
+        try LocalSmoke.check(!home.categories.contains(.other) && home.categories.contains(.devices),
+                             "Every official collector should have a purpose")
+        try LocalSmoke.check(installed.devices.isEmpty && installed.groups.values.joined().allSatisfy(\.bundled),
+                             "Installed view leaked uninstalled collectors or previews")
+        let examples: [HubCategory: Set<String>] = [
+            .messages: ["weflow", "gmail", "mail-exports", "telegram"],
+            .organize: ["googlecalendar", "calendar-exports", "todoist"],
+            .reading: ["browser", "note-exports", "notion", "raindrop"],
+            .assistant: ["chatgpt", "claude"], .work: ["github", "clockify", "linear"],
+            .life: ["apple-health", "strava"], .automation: ["task-feed", "local-folder"]
+        ]
+        for (category, expected) in examples {
+            let group = HubBrowser(category: category).listing(hub.entries, query: "")
+            let ids = Set((group.groups[category] ?? []).map { $0.package.id })
+            try LocalSmoke.check(expected.isSubset(of: ids) && group.categories == [category],
+                                 "Incorrect category " + category.rawValue)
+            let search = HubBrowser().listing(hub.entries, query: category.rawValue)
+            try LocalSmoke.check(search.groups[category] == group.groups[category],
+                                 "Searching a group must include entries beyond its preview")
+        }
+        print("PASS  content categories, cross-format discovery, full search and installed scope")
         guard let profile = hub.entries.first(where: { $0.package.id == "note-exports" && $0.canInstall })
         else { throw LocalFailure("Missing offline profile") }
         await hub.install(profile)
@@ -66,6 +89,40 @@ enum HubChecks {
         try LocalSmoke.check(empty.writes == 0 && empty.failures == 0, "Empty task window")
         await hub.remove(active)
         try LocalSmoke.check(HubFolder.grant(active) == nil, "Uninstalled task retained a grant")
+        let fixtures = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
+        let zip = try fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("telegram-") }
+        guard let zip, let preview = await hub.local(zip), preview.snapshotProfile, preview.canInstall
+        else { throw LocalFailure("Missing snapshot preview " + hub.issue) }
+        await hub.install(preview)
+        guard let worker = hub.entries.first(where: { $0.id == preview.id && $0.installed && !$0.active })
+        else { throw LocalFailure("Snapshot activated during installation " + hub.issue) }
+        let source = folder.appendingPathComponent("chat.json")
+        let payload = #"{"type":"personal_chat","name":"Garden","id":331,"messages":[{"type":"message","id":91,"text":"Plant basil.","from":"Botanist","date_unixtime":"1764414000"}]}"#
+        try Data(payload.utf8).write(to: source)
+        hub.connectSnapshot(worker, options: ["input": source.path, "account": "test"], credentials: [:])
+        for _ in 0..<180 {
+            if hub.entries.first(where: { $0.id == worker.id })?.status.contains("已检查") == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let summary = hub.entries.first(where: { $0.id == worker.id })?.status ?? ""
+        try LocalSmoke.check(summary.contains("新增或更新 1 条"), "Snapshot import \(summary) \(hub.issue)")
+        guard let job = HubSnapshot.grant(worker) else { throw LocalFailure("Missing job permission") }
+        let duplicate = try await job.scan(worker)
+        try LocalSmoke.check(duplicate == 0, "Snapshot replay duplicated a record")
+        try Data(payload.replacingOccurrences(of: "basil", with: "mint").utf8).write(to: source)
+        let changed = try await job.scan(worker)
+        try LocalSmoke.check(changed == 1, "Snapshot edit was not applied")
+        let module = HubStore.root.appendingPathComponent("packages/telegram/\(worker.digest)/collect.py")
+        try Data("raise SystemExit(0)".utf8).write(to: module)
+        do {
+            _ = try await job.scan(worker)
+            throw LocalFailure("Tampered snapshot ran")
+        } catch let error as LocalFailure where error.message.contains("插件内容已变化") {}
+        await hub.disconnect(worker)
+        try LocalSmoke.check(HubSnapshot.grant(worker) == nil, "Snapshot grant was not removed")
+        await hub.remove(worker)
+        print("PASS  Snapshot package, explicit consent, local export, edit, replay, tamper and revoke")
         print("PASS  Offline Hub, install, consent, scheduled import, task updates, scope and disconnect")
     }
 }

@@ -903,8 +903,11 @@ enum LocalSmoke {
         }, "Duplicated, missing or market-only import choices")
         try check(SectionID(storedTitle: "智能硬件") == .sources && SectionID(rawValue: "智能硬件") == nil,
                   "Hardware must live inside connectors")
-        try check(Connector.Filter.choices.map(\.title) == ["全部", "Agent", "应用", "智能硬件"],
-                  "Connections are states, not categories")
+        let native = HubBrowser().listing([], query: "")
+        try check(Set(native.standalone) == Set(local) && native.agents == LocalAgent.allCases.map(Connector.agent),
+                  "Native fallback must preserve existing connections without a catalog")
+        try check(HubBrowser(category: .devices, installedOnly: true).listing([], query: "").isEmpty,
+                  "Upcoming hardware surfaced as an installed connection")
         let apps = Connector.Filter.apps
         let groups = AppCategory.allCases.map { apps.items(matching: "", category: $0) }
         try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == local.count &&

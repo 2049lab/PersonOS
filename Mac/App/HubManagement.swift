@@ -14,7 +14,7 @@ enum HubPicker {
         panel.prompt = "选择"
         switch selection {
         case .source:
-            panel.title = "选择本地插件源"
+            panel.title = "选择本地市场"
             panel.message = "请选择包含 index.json 的 Hub 根目录。"
         case .package:
             panel.title = "本地安装"
@@ -53,7 +53,7 @@ struct HubSourceManager: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace24) {
             HStack {
-                Text("管理插件源").font(.system(size: 23, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("管理市场").font(.system(size: 23, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if hub.busy { ProgressView().controlSize(.small) }
                 POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -65,7 +65,7 @@ struct HubSourceManager: View {
             }
             Rule()
             VStack(alignment: .leading, spacing: POS.posSpace12) {
-                Text("添加插件源").font(.system(size: 18, weight: .semibold))
+                Text("添加市场").font(.system(size: 18, weight: .semibold))
                 TextField("粘贴 Git 仓库的 HTTPS 地址", text: $address)
                     .textFieldStyle(.plain).font(.posTitle)
                     .padding(.horizontal, POS.posSpace12).frame(height: POS.posSpace40)
@@ -84,7 +84,7 @@ struct HubSourceManager: View {
                     Label("选择本地目录", systemImage: "folder").font(.posTitle)
                 }.buttonStyle(POSChoice())
                 Spacer()
-                Button(action: add) { Text("添加源").font(.posTitle) }
+                Button(action: add) { Text("添加市场").font(.posTitle) }
                     .buttonStyle(POSChoice(primary: true))
                     .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.disabled(hub.busy)
@@ -92,7 +92,7 @@ struct HubSourceManager: View {
         .padding(POS.posSpace24).frame(width: 510)
         .background(Color.white).buttonStyle(.plain).foregroundStyle(Color.ink)
         .font(.system(size: 15)).tint(Color.iris)
-        .alert("移除插件源？", isPresented: Binding(
+        .alert("移除市场？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { source in
             Button("取消", role: .cancel) {}
@@ -258,7 +258,8 @@ struct HubReviewView: View {
                         Text("Python 脚本拥有你的用户权限，可读写文件、访问网络，实际访问范围可能超出声明。")
                     }
                     Text("插件声明需要访问" + HubLabels.text(item.package.permissions, HubLabels.permissions) + "。")
-                    Text("已有连接会断开，需要重新授权。已采集的数据会保留。").foregroundStyle(Color.hint)
+                    Text(item.isUpdate ? "更新会断开连接，需要重新授权。已采集的数据会保留。" :
+                         "安装后仍需单独连接。确认授权后才会开始采集。").foregroundStyle(Color.hint)
                 } else if item.isUpdate {
                     Text("更新将停止当前采集，已采集的数据会保留。重新授权文件夹后才会恢复。")
                     fileScope

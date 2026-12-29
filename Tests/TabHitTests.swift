@@ -1,12 +1,24 @@
 import AppKit
 import SwiftUI
+import Synchronization
 import WebKit
 
 /// Inject events only into an isolated control in this process, with no global mouse movement.
 @main
 struct TabHitTests {
-    @MainActor static func main() async throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
+    @MainActor static func main() {
+        // AppKit menus use nested event tracking. Keep dispatching after their run loop exits.
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            do { try await run(); exit(0) }
+            catch { print("FAIL", error); exit(1) }
+        }
+        app.run()
+        exit(1)
+    }
+
+    @MainActor private static func run() async throws {
         var failures = 0
         if let menu = Mark.menuImage, menu.isTemplate, menu.isValid,
            NSImage(named: "PersonMark")?.isTemplate == false, NSImage(named: "PersonWord")?.isValid == true {
@@ -20,7 +32,7 @@ struct TabHitTests {
             (InsightsMemoryView.tabs, InsightsMemoryView.tabWidth(compact: false), SectionID.memory.rawValue, "添加目标"),
             (ControlCenterView.accessTabs, ControlCenterView.tabWidth, SectionID.access.rawValue, "查看审计"),
             (ControlCenterView.auditTabs, ControlCenterView.tabWidth, SectionID.audit.rawValue, "管理授权"),
-            (Connector.Filter.choices.map(\.title), Connector.Filter.width, SectionID.sources.rawValue, "授权"),
+            (["发现", "已安装"], Connector.Filter.width, SectionID.sources.rawValue, "授权"),
         ]
         for panelWidth in [CGFloat(760), 1020] {
             for (labels, regularWidth, title, action) in groups {
@@ -312,9 +324,8 @@ struct TabHitTests {
     }
 
     @MainActor private static func checkConnectorIcons() -> Bool {
-        guard Connector.Filter.choices.map(\.title) == ["全部", "Agent", "应用", "智能硬件"],
-              SmartHardware.allCases.map(\.name) == ["Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo"]
-        else { print("Connector sections or hardware placeholders changed"); return false }
+        guard SmartHardware.allCases.map(\.name) == ["Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo"]
+        else { print("Hardware placeholders changed"); return false }
         let missing = Connector.all.filter { item in
             switch item {
             case .agent:
@@ -381,16 +392,52 @@ struct TabHitTests {
         }
         guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
         // The market shares the gallery's canvas and search. Browsing never starts collection.
-        func screenshot(_ name: String) throws {
+        func screenshot(_ name: String, window: NSWindow? = nil) throws {
             guard let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
-                  let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
-            host.cacheDisplay(in: host.bounds, to: bitmap)
+                  let content = (window ?? w).contentView,
+                  let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+            content.cacheDisplay(in: content.bounds, to: bitmap)
             try bitmap.representation(using: .png, properties: [:])?.write(
                 to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
         }
-        try screenshot("connectors")
         let tabStart = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
-        try await click(w, x: tabStart + 4.5 * Connector.Filter.width, top: 134)
+        func browse(installed: Bool = false) async throws {
+            let offset: CGFloat = installed ? 1.5 : 0.5
+            try await click(w, x: tabStart + offset * Connector.Filter.width, top: 134)
+        }
+        func enterSearch(_ value: String) async throws {
+            m.connectorFindFocus += 1
+            try await Task.sleep(for: .milliseconds(200))
+            guard let editor = w.firstResponder as? NSTextView else { throw LocalFailure("Missing search focus") }
+            editor.insertText(value, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        func chooseMarketItem(_ title: String, category: Bool = false) async throws {
+            // Exercise the actual SwiftUI menu without moving the mouse or opening another app.
+            let center = NotificationCenter.default
+            let selected = Mutex(false)
+            let observer = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
+                                              queue: .main) { note in
+                guard let menu = note.object as? NSMenu else { return }
+                let index = menu.indexOfItem(withTitle: title)
+                RunLoop.main.perform(inModes: [.eventTracking, .default]) { menu.cancelTrackingWithoutAnimation() }
+                guard index >= 0 else { return }
+                selected.withLock { $0 = true }
+                menu.performActionForItem(at: index)
+            }
+            defer { center.removeObserver(observer) }
+            try await click(w, x: category ? rect.width - 150 : tabStart + 42, top: category ? 134 : 80)
+            guard selected.withLock({ $0 }) else { throw LocalFailure("Missing menu item " + title) }
+        }
+        // No extra tab click is required to reach the default market.
+        let hub = HubStore.shared
+        let homeList = HubBrowser().listing(hub.entries, query: "")
+        let cards = homeList.groups.values.flatMap { $0 } + homeList.updates + homeList.unavailable
+        guard homeList.agents.count == LocalAgent.allCases.count, homeList.devices.count == 4,
+              Set(cards.map(\.id)) == Set(hub.entries.filter { $0.package.id != "agent-sessions" }.map(\.id)),
+              Set(cards.map(\.id)).count == cards.count else {
+            print("Missing or duplicated market entries"); return false
+        }
         try screenshot("market")
         guard w.attachedSheet == nil, HubStore.shared.sources.first?.isDefault == true,
               HubStore.shared.entries.contains(where: { $0.package.id == "browser" && $0.bundled }),
@@ -405,30 +452,92 @@ struct TabHitTests {
             w.setContentSize(rect.size)
             try await Task.sleep(for: .milliseconds(300))
         }
+        try await click(w, x: tabStart + 44, top: 184)
+        try screenshot("market-category")
+        try await browse()
         // A row's add control opens review. Installing it still requires a separate folder grant.
-        try await click(w, x: 622, top: 246)
+        try await enterSearch("calendar-exports")
+        try await click(w, x: 622, top: 244)
         guard let confirmation = w.attachedSheet, !HubStore.shared.entries.contains(where: \.installed)
         else { print("Package review missing or install ran before consent"); return false }
         try await click(confirmation, x: 440, top: confirmation.contentView!.bounds.height - 40)
         for _ in 0..<50 where HubStore.shared.busy { try await Task.sleep(for: .milliseconds(100)) }
         guard let installed = HubStore.shared.entries.first(where: \.installed),
-              installed.folderProfile, !installed.active, installed.folder == nil else {
+              installed.package.id == "calendar-exports", installed.folderProfile, !installed.active, installed.folder == nil else {
             print("Unexpected package activation", HubStore.shared.issue); return false
         }
         try screenshot("market-installed")
-        await HubStore.shared.remove(installed)
-        try await click(w, x: tabStart + 4.5 * Connector.Filter.width, top: 134)
-        try await click(w, x: rect.width - 133, top: 134)
+        try await chooseMarketItem("管理市场…")
         guard let manager = w.attachedSheet else { print("Source manager missing"); return false }
-        try await click(manager, x: 472, top: 38)
-        guard w.attachedSheet == nil else { print("Source manager did not close"); return false }
-        m.connectorFindFocus += 1
-        try await Task.sleep(for: .milliseconds(200))
-        guard let marketSearch = w.firstResponder as? NSTextView else {
-            print("Missing market search"); return false
+        try await Task.sleep(for: .milliseconds(300))
+        try screenshot("market-manager", window: manager)
+        let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: manager.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        if !manager.performKeyEquivalent(with: escape) { manager.sendEvent(escape) }
+        try await Task.sleep(for: .milliseconds(500))
+        guard w.attachedSheet == nil else { print("Source manager did not close", manager.contentView!.bounds); return false }
+        // Adding an isolated second market must not leak its entries into PersonOS Hub.
+        let repo = home.appendingPathComponent("Example Hub")
+        let script = "raise AssertionError('Installation cannot run the collector')"
+        let file = repo.appendingPathComponent("connectors/sample/collect.py")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(script.utf8).write(to: file)
+        let fixture = """
+        {"format":1,"connectors":[{"format":1,"kind":"collector","id":"sample","name":"Example",
+          "manifest":"connectors/sample/connector.json","version":"0.1.0","platforms":["macos"],
+          "collection":["scheduled"],"capabilities":["sync"],"permissions":["local-client","network"],
+          "sources":["sample"],"runtime":{"type":"python-worker-v1",
+           "files":{"connectors/sample/collect.py":"\(Library.hash(script))"}}}]}
+        """
+        try Data(fixture.utf8).write(to: repo.appendingPathComponent("index.json"))
+        await hub.addSource(repo.path)
+        guard let source = hub.sources.first(where: { !$0.isDefault }),
+              HubBrowser().listing(hub.entries, query: "sample").isEmpty else {
+            print("Market isolation failed", hub.issue); return false
         }
-        marketSearch.insertText("Chrome", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(200))
+        let privateList = HubBrowser(sourceID: source.id).listing(hub.entries, query: "")
+        guard privateList.groups.values.flatMap({ $0 }).map(\.package.id) == ["sample"],
+              privateList.standalone.isEmpty, privateList.agents.isEmpty, privateList.devices.isEmpty,
+              privateList.updates.isEmpty, privateList.unavailable.isEmpty else {
+            print("Market contains unrelated entries"); return false
+        }
+        try await chooseMarketItem(source.name)
+        try screenshot("market-additional")
+        try await click(w, x: 622, top: 244)
+        guard let review = w.attachedSheet else { print("Market did not switch or clear search"); return false }
+        try screenshot("market-review", window: review)
+        try await click(review, x: 440, top: review.contentView!.bounds.height - 40)
+        for _ in 0..<50 where hub.busy { try await Task.sleep(for: .milliseconds(100)) }
+        guard let custom = hub.entries.first(where: { $0.installed && $0.source.id == source.id }),
+              custom.package.id == "sample", custom.snapshotProfile, !custom.active,
+              HubSnapshot.grant(custom) == nil else {
+            print("Wrong market selected", hub.issue); return false
+        }
+        try screenshot("market-snapshot")
+        try await click(w, x: rect.width - 94, top: rect.height - 48)
+        guard let setup = w.attachedSheet, HubSnapshot.grant(custom) == nil else {
+            print("Missing separate collector setup or unexpected authorization"); return false
+        }
+        try screenshot("market-setup", window: setup)
+        try await click(setup, x: 327, top: setup.contentView!.bounds.height - 40)
+        guard w.attachedSheet == nil, HubSnapshot.grant(custom) == nil else {
+            print("Cancelling setup did not leave the collector inactive"); return false
+        }
+        try await chooseMarketItem("PersonOS Hub")
+        await hub.removeSource(source)
+        try await browse(installed: true)
+        try await enterSearch("sample")
+        try await click(w, x: 356, top: 240)
+        guard w.attachedSheet == nil, HubBrowser(installedOnly: true).listing(hub.entries, query: "sample")
+            .groups.values.joined().contains(where: { $0.id == custom.id }) else {
+            print("Removed market hid installed plugin"); return false
+        }
+        try screenshot("market-retained")
+        await hub.remove(custom)
+        await hub.remove(installed)
+        try await browse()
+        try await enterSearch("浏览器剪藏")
         try screenshot("market-search")
         try await click(w, x: 356, top: 240)
         guard let connection = w.attachedSheet, connection.contentView!.bounds.width < 760,
@@ -437,9 +546,10 @@ struct TabHitTests {
         }
         try await click(connection, x: 482, top: 46)
         guard w.attachedSheet == nil else { print("Browser settings did not close"); return false }
-        try await click(w, x: tabStart + 0.5 * Connector.Filter.width, top: 134)
-        print("PASS  market offline browse, source management, search and native settings")
-        try await click(w, x: 356, top: 308)
+        try await enterSearch("dsh")
+        try screenshot("connectors")
+        print("PASS  default market, switching, source removal, local installs, search and native settings")
+        try await click(w, x: 356, top: 240)
         guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
             print("Expected detail with no sync", w.attachedSheet != nil, w.contentView!.bounds); return false
         }
@@ -453,33 +563,41 @@ struct TabHitTests {
         try await click(detail, x: 482, top: 46)
         guard w.attachedSheet == nil else { print("Failed to close detail"); return false }
         let center = (rect.width + POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 - POS.posSpace20) / 2
-        func tab(_ filter: Connector.Filter) async throws {
-            guard let i = Connector.Filter.choices.firstIndex(of: filter) else { throw LocalFailure("Missing tab") }
-            let start = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
-            try await click(w, x: start + (CGFloat(i) + 0.5) * Connector.Filter.width, top: 134)
-        }
-        try await tab(.apps)
+        let snapshotIDs = Set(hub.entries.filter(\.snapshotProfile).map(\.id))
+        let snapshots = Set(homeList.groups.values.joined().filter(\.snapshotProfile).map(\.id))
+        let assistants = HubBrowser(category: .assistant).listing(hub.entries, query: "")
+        let devices = HubBrowser(category: .devices).listing(hub.entries, query: "")
+        let mail = HubBrowser().listing(hub.entries, query: "读取邮件正文")
+        guard snapshots == snapshotIDs, assistants.agents.count == LocalAgent.allCases.count,
+              assistants.groups.keys.allSatisfy({ $0 == .assistant }), assistants.devices.isEmpty,
+              devices.devices.count == 4, devices.agents.isEmpty, devices.groups.values.joined().isEmpty,
+              mail.groups.values.joined().contains(where: { $0.package.id == "mail-exports" })
+        else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
+        print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
+        try await enterSearch("Clockify")
+        try screenshot("market-apps")
+        try await enterSearch("WeFlow")
         try await click(w, x: 356, top: 240)
         guard let local = w.attachedSheet, m.cloud.busy == nil, m.cloud.managedApps.isEmpty, m.cloud.logins.isEmpty else {
             print("Local app tile failed or began authorization on open"); return false
         }
         try await click(local, x: 482, top: 46)
-        m.connectorFindFocus += 1
-        try await Task.sleep(for: .milliseconds(200))
-        guard let search = w.firstResponder as? NSTextView else { print("Missing search focus"); return false }
-        search.insertText("Chrome", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(200))
+        try await enterSearch("浏览器剪藏")
         try await click(w, x: 356, top: 236)
         guard let browser = w.attachedSheet else { print("Browser search failed"); return false }
         try await click(browser, x: 482, top: 46)
         let railY = POS.posSizeTitlebar + POS.posSpace4 + POS.posSizeTile / 2
         let step = POS.posSizeTile + POS.posSpace8
-        try await tab(.hardware)
-        for point in [(356,204), (812,204), (356,272), (812,272)] {
+        try await browse()
+        try await chooseMarketItem("智能硬件", category: true)
+        try screenshot("market-hardware")
+        for point in [(356,240), (812,240), (356,308), (812,308)] {
             try await click(w, x: CGFloat(point.0), top: CGFloat(point.1))
         }
         guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
+        try await browse()
+        try screenshot("market-discover")
         for (row, page) in [(4, SectionID.access), (5, .audit), (2, .memory)] {
             try await click(w, x: 96, top: railY + step * CGFloat(row))
             guard m.page == page else { print("Unreachable sidebar row", page); return false }

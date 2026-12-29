@@ -59,7 +59,7 @@ private struct HubReply: Decodable, Sendable {
     private var profiles = [String: Task<Void, Never>]()
     private var onImported: (() -> Void)?
 
-    private nonisolated static var script: URL {
+    nonisolated static var script: URL {
         let base = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
         return Bundle.main.url(forResource: "hub", withExtension: "py", subdirectory: "Kristal")
             ?? base.appendingPathComponent("Resources/Kristal/hub.py")
@@ -91,7 +91,10 @@ private struct HubReply: Decodable, Sendable {
             let previous = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.status) })
             entries = next.map { item in
                 var item = item
-                if let grant = HubFolder.grant(item) {
+                if HubSnapshot.grant(item) != nil {
+                    item.active = true
+                    item.status = previous[item.id] ?? ""
+                } else if let grant = HubFolder.grant(item) {
                     item.folder = grant.path
                     item.active = true
                     item.status = previous[item.id] ?? ""
@@ -143,6 +146,7 @@ private struct HubReply: Decodable, Sendable {
         busy = true
         issue = ""
         let action = request["op"] ?? ""
+        let oldSnapshot = item.flatMap { HubSnapshot.grant($0) }
         if let item {
             NotificationCenter.default.post(name: Self.willChange, object: item.package.id, userInfo: ["action": action])
             await stop(item.id)
@@ -159,6 +163,10 @@ private struct HubReply: Decodable, Sendable {
             let reply = try await Task.detached { try Self.call(request) }.value
             if item != nil, reply.issue.isEmpty { selected = nil }
             load(reply)
+            if let item, let oldSnapshot, reply.issue.isEmpty {
+                do { try HubSnapshot.revoke(item, hadSecret: oldSnapshot.secret) }
+                catch { issue = "采集已停止，请在钥匙串中清除插件凭证。" }
+            }
             return reply.preview
         } catch {
             issue = "插件操作未完成，请检查本机组件和文件权限。"
@@ -237,17 +245,41 @@ private struct HubReply: Decodable, Sendable {
         resumeProfiles()
     }
 
+    func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) {
+        guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
+              !current.active, current.installed else { return }
+        do {
+            try HubSnapshot.allow(current, options: options, credentials: credentials)
+            issue = ""
+            setSnapshot(current.id, active: true, status: "正在准备同步…")
+            resumeProfiles()
+        } catch {
+            issue = (error as? LocalFailure)?.message ?? "无法保存连接设置。"
+        }
+    }
+
+    private func setSnapshot(_ id: String, active: Bool, status: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].active = active
+        entries[index].status = status
+    }
+
     func disconnect(_ item: HubEntry) async {
         guard !busy else { return }
         busy = true
         defer { busy = false }
         await stop(item.id)
         do {
-            try HubFolder.revoke(item)
+            if let snapshot = HubSnapshot.grant(item) {
+                setSnapshot(item.id, active: false, status: "")
+                try HubSnapshot.revoke(item, hadSecret: snapshot.secret)
+            } else {
+                try HubFolder.revoke(item)
+            }
             issue = ""
             update(item.id, folder: nil, status: "")
         } catch {
-            issue = "已暂停本次同步，但无法清除文件夹授权。请检查资料库权限并重试。"
+            issue = "已暂停本次同步。请检查资料库和钥匙串权限，确认授权已清除。"
         }
     }
 
@@ -266,6 +298,30 @@ private struct HubReply: Decodable, Sendable {
 
     private func resumeProfiles() {
         for item in entries where item.active && profiles[item.id] == nil {
+            if let snapshot = HubSnapshot.grant(item) {
+                profiles[item.id] = Task { [weak self] in
+                    var lastStamp: String?
+                    while !Task.isCancelled {
+                        do {
+                            let stamp = snapshot.inputStamp
+                            if stamp == nil || stamp != lastStamp {
+                                let count = try await snapshot.scan(item)
+                                try Task.checkCancellation()
+                                lastStamp = stamp
+                                let time = Date().formatted(date: .omitted, time: .shortened)
+                                self?.setSnapshot(item.id, active: true, status: "\(time) 已检查 · 新增或更新 \(count) 条")
+                                if count > 0 { self?.onImported?() }
+                            }
+                        } catch is CancellationError { return }
+                        catch {
+                            let message = (error as? LocalFailure)?.message ?? "同步未完成，稍后重试。"
+                            self?.setSnapshot(item.id, active: true, status: message)
+                        }
+                        do { try await Task.sleep(for: .seconds(item.snapshotUsesFile ? 60 : 900)) } catch { return }
+                    }
+                }
+                continue
+            }
             guard let grant = HubFolder.grant(item) else { continue }
             profiles[item.id] = Task { [weak self] in
                 var checkpoint = [String: String]()
