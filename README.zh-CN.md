@@ -71,7 +71,7 @@ shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
 | 记录或导入 | 手记和导入的文件保存在[本地资料库](docs/context-store.md)。只读会话索引可以指向原位置的文件。 |
 | 连接本机 Agent | 开启同步后，所选来源的历史和新增对话都会被导入。断开连接会停止后续导入。 |
 | 提问 | 按 **⌘ K** 提问。选择知识库可限定自动检索范围，手动附加的引用仍随问题发送。[模型设置](docs/local-mac.md#浮窗与模型) |
-| 供其他应用使用 | [MCP、A2A 和命令行客户端](Connectors/README.md) 通过 Mac 申请访问。你可以逐条勾选要交出的摘录，再从[授权审计](docs/access-and-devices.md#一次读取)核对决定。撤销会停止后续访问，已交付的副本无法收回。 |
+| 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要交出的摘录，再从[授权审计](docs/access-and-devices.md#一次读取)核对决定。撤销会停止后续访问，已交付的副本无法收回。 |
 
 应用锁保护界面。有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
 
@@ -80,7 +80,7 @@ shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
 在 macOS 26 上安装完整版 Xcode、Python 3.11、Go 1.27.3 或更高版本、Node.js 24 和 npm。首次构建需要联网访问 GitHub、npm、PyPI 和 Go 模块源。请确认终端能找到 `python3.11`、`go`、`node` 和 `npm`。脚本会自动获取 AgentsView，无需额外检出仓库或配置 API 密钥。
 
 ```sh
-git clone https://github.com/2049lab/PersonOS.git
+git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
 cd PersonOS
 Scripts/build.sh
 open .build/PersonOS.app
@@ -94,7 +94,8 @@ open .build/PersonOS.app
 
 ## 项目导航
 
-- [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](Browser/README.md)
+- [PersonOS Hub](https://github.com/2049lab/personos-hub) · [连接器规范](docs/connector-protocol.md) · [当前构建的连接器源码](Hub)
+- [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)
 - [个人主机与轻量节点](docs/studio.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
 - [设计](design.md) · [性能测试](docs/performance.md) · [参与贡献](CONTRIBUTING.md)

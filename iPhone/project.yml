@@ -27,6 +27,7 @@ targets:
     platform: iOS
     sources:
       - App
+      - path: ../Hub/connectors/apple-health/ios
       - Shared
       - path: ../Widgets/Brand.xcassets
       - path: ../Link

@@ -1,0 +1,3 @@
+[submodule "Hub"]
+	path = Hub
+	url = https://github.com/2049lab/personos-hub.git

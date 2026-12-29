@@ -6,9 +6,19 @@ enum HiSource: String, Sendable {
     case redoc = "REDoc"
     case wechat = "WeChat"
     var isChat: Bool { self != .redoc }
-    var script: String { rawValue.lowercased() + "_sync" }
     var manager: String { isChat ? "会话管理" : "空间管理" }
     var folder: URL { Library.support.appendingPathComponent(rawValue) }
+    var token: URL { folder.appendingPathComponent("connected") }
+
+    var worker: URL? {
+        if self != .wechat && Bundle.main.url(forResource: "Kristal/sync_catalog", withExtension: "py") == nil {
+            return nil
+        }
+        return Bundle.main.url(forResource: "Kristal/" + rawValue.lowercased() + "_sync", withExtension: "py")
+    }
+
+    // An existing connection can always be revoked, even after removing its worker.
+    var canManage: Bool { worker != nil || FileManager.default.fileExists(atPath: token.path) }
 }
 
 @MainActor final class HiConnector: ObservableObject {
@@ -55,13 +65,17 @@ enum HiSource: String, Sendable {
             service: "com.personos.local.wechat", label: "PersonOS · WeFlow")
     }
     private var root: URL { source.folder }
-    private var token: URL { root.appendingPathComponent("connected") }
+    private var token: URL { source.token }
     private var summary: URL { root.appendingPathComponent("summary.json") }
 
     private var enabled: URL { root.appendingPathComponent("enabled") }
     func start() {
         guard task == nil, FileManager.default.fileExists(atPath: token.path) else { return }
         connected = true
+        guard source.worker != nil else {
+            paused = true
+            return
+        }
         if let data = try? Data(contentsOf: summary), let saved = try? JSONDecoder().decode(Report.self, from: data) {
             report = saved
             issue = saved.issue ?? ""
@@ -103,6 +117,7 @@ enum HiSource: String, Sendable {
     }
 
     func schedule(refresh: Bool = false) {
+        guard source.worker != nil else { return }
         if source == .wechat && (!connected || paused) { return }
         if running {
             if refresh { refreshRequested = true }
@@ -234,7 +249,7 @@ enum HiSource: String, Sendable {
     }
 
     func findPeople(_ query: String, pin: String) async throws -> Report {
-        guard source == .redoc, connected, query.count <= 128 else { throw LocalFailure("请输入姓名、薯名或邮箱。") }
+        guard source == .redoc, connected, query.count <= 128 else { throw LocalFailure("请输入姓名、昵称或邮箱。") }
         let result = try await invoke("people", input: Data(query.utf8))
         guard connected, result.pin == pin, result.people != nil else {
             throw LocalFailure(result.issue ?? "账号已切换，请重新打开。")
@@ -255,7 +270,7 @@ enum HiSource: String, Sendable {
     }
 
     private func invoke(_ action: String, input: Data? = nil) async throws -> Report {
-        guard let script = Bundle.main.url(forResource: "Kristal/" + source.script, withExtension: "py") else {
+        guard let script = source.worker else {
             throw LocalFailure("未找到同步组件，请重新安装 PersonOS。")
         }
         var payload = input
@@ -307,25 +322,31 @@ enum HiSource: String, Sendable {
 
 struct HiConnectionDetail: View {
     @ObservedObject var hi: HiConnector
+    @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
     @State private var managing = false
     @State private var choosingPeople = false
 
     var body: some View {
         POSFormGroup {
-            POSFormRow(title: hi.connected ? "已连接" : "使用本机 Hi 账号", icon: "link") {
+            let available = hi.source.worker != nil
+            let title = available ? (hi.connected ? "已连接" : "使用本机 Hi 账号") : "未安装组件 · 同步已暂停"
+            POSFormRow(title: title, icon: "link") {
                 if hi.connected {
                     Button("断开连接") { confirm = true }.buttonStyle(POSChoice())
                         .alert("断开 \(hi.source.rawValue) 连接？", isPresented: $confirm) {
                             Button("取消", role: .cancel) {}
-                            Button("断开连接", role: .destructive) { hi.disconnect() }
+                            Button("断开连接", role: .destructive) {
+                                hi.disconnect()
+                                if !available && !hi.connected { dismiss() }
+                            }
                         } message: { Text("本机资料、同步进度和偏好会保留。") }
-                } else {
+                } else if available {
                     Button(hi.running ? "连接中" : "连接并同步") { hi.schedule() }
                         .buttonStyle(POSChoice(primary: true)).disabled(hi.running)
                 }
             }
-            if hi.connected {
+            if available && hi.connected {
                 ConnectorSyncRows(frequency: SyncCadence.standard.label(hi.source),
                                   lastSuccess: hi.report.lastSuccess, running: hi.running,
                                   queued: hi.refreshRequested, disabled: hi.manual) {
@@ -344,7 +365,7 @@ struct HiConnectionDetail: View {
         .sheet(isPresented: $choosingPeople) {
             FollowPeopleView(connector: hi).preferredColorScheme(.light)
         }
-        if hi.source == .hi && hi.connected {
+        if hi.source == .hi && hi.connected && hi.source.worker != nil {
             HiScopeControls(connector: hi, managing: $managing)
         }
         if !hi.issue.isEmpty {

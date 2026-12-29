@@ -15,21 +15,18 @@ struct ConnectorGallery: View {
     @State private var purpose: AppCategory?
     @State private var selected: Connector?
     @State private var health = MacHealthStore.Summary()
-    @State private var logout = false
-    @State private var directOnly = false
     @FocusState private var searching: Bool
 
     @State private var position = ScrollPosition(edge: .top)
     private func browse(_ tab: Connector.Filter, purpose: AppCategory? = nil, search: String = "") {
         filter = tab
         self.purpose = purpose
-        directOnly = false
         query = search
         position.scrollTo(edge: .top)
     }
 
     var body: some View {
-        let matches = filter.items(matching: query, category: purpose, directOnly: directOnly)
+        let matches = filter.items(matching: query, category: purpose)
         let devices = filter.devices(matching: query)
         VStack(spacing: 0) {
             header
@@ -38,7 +35,7 @@ struct ConnectorGallery: View {
             controls
                 .padding(.horizontal, POS.posSpace32)
                 .padding(.top, POS.posSpace16)
-            if filter == .apps && !cloud.issue.isEmpty && selected == nil {
+            if (filter == .apps || filter == .all) && !cloud.issue.isEmpty && selected == nil {
                 Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
                     .padding(.horizontal, POS.posSpace32)
             }
@@ -53,17 +50,12 @@ struct ConnectorGallery: View {
         .frame(maxWidth: 1100)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .posCanvas()
-        .alert("退出 Composio？", isPresented: $logout) {
-            Button("取消", role: .cancel) {}
-            Button("退出", role: .destructive) { cloud.signOut() }
-        } message: {
-            Text("将清除本机的 Composio 登录信息和关联列表，直连应用不受影响。可在来源应用中撤销授权。")
-        }
         .onChange(of: m.requestedConnector, initial: true) { _, target in
             guard let target else { return }
+            m.requestedConnector = nil
+            guard Connector.all.contains(target) else { return }
             browse(.apps, search: target.name)
             selected = target
-            m.requestedConnector = nil
         }
         .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
         .task(id: permissions["agents"]) {
@@ -103,21 +95,23 @@ struct ConnectorGallery: View {
         return HStack(spacing: POS.posSpace12) {
             POSSegments(labels: tabs.map(\.title), selected: tabs.firstIndex(of: filter) ?? 0,
                         width: Connector.Filter.width, capsule: true) {
-                if tabs[$0] != filter || purpose != nil || directOnly { browse(tabs[$0]) }
+                if tabs[$0] != filter || purpose != nil { browse(tabs[$0]) }
             }
             Spacer(minLength: 0)
-            if purpose != nil || directOnly {
+            if let purpose {
                 Button {
-                    purpose = nil
-                    directOnly = false
+                    self.purpose = nil
                     position.scrollTo(edge: .top)
                 } label: {
                     HStack(spacing: 6) {
-                        Text([purpose?.title, directOnly ? "直连" : nil].compactMap { $0 }.joined(separator: " · "))
+                        Text(purpose.title)
                         Image(systemName: "xmark").font(.caption2)
                     }.font(.posControl).padding(.horizontal, 10).frame(height: POS.posSizeBadge)
                         .background(Color.soft, in: Capsule())
                 }.help("清除筛选")
+            }
+            if filter == .all || filter == .apps {
+                CloudAccountMenu(cloud: cloud)
             }
             Button { m.route(.access) } label: {
                 HStack(spacing: 5) {
@@ -146,15 +140,6 @@ struct ConnectorGallery: View {
                     }
                 }.pickerStyle(.inline).labelsHidden()
             }
-            Divider()
-            Toggle("仅看可直连", isOn: Binding(get: { directOnly }, set: { on in
-                filter = .apps
-                directOnly = on
-            }))
-            if cloud.logins.contains("composio") {
-                Divider()
-                Button("退出 Composio") { logout = true }.disabled(cloud.busy != nil)
-            }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.posSection).foregroundStyle(Color.hint)
@@ -162,7 +147,7 @@ struct ConnectorGallery: View {
                 .contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-        .accessibilityLabel("筛选应用").help("按用途和连接方式筛选应用")
+        .accessibilityLabel("筛选应用").help("按用途筛选应用")
     }
 
     private var placeholder: String {
@@ -225,7 +210,6 @@ struct ConnectorGallery: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollPosition($position)
-        .onChange(of: directOnly) { _, _ in position.scrollTo(edge: .top) }
         .onChange(of: query) { _, _ in position.scrollTo(edge: .top) }
     }
 
@@ -297,8 +281,6 @@ struct ConnectorGallery: View {
         let summary = summary(item, active: active)
         let canConnect = if case .agent(let agent) = item {
             active && sync.available(agent) && !sync.connected.contains(agent) && !sync.configuring.contains(agent)
-        } else if case .cloud(let app) = item {
-            !cloud.connected.contains(app.slug) && !cloud.pending.contains(app.slug)
         } else if item == .health { health.lastContact == nil && health.lastReceived == nil }
         else if item == .folder { folders.folders.isEmpty && active }
         else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
@@ -335,17 +317,6 @@ struct ConnectorGallery: View {
             return ("已暂停", POS.posTextWarning)
         }
         switch item {
-        case .cloud(let app):
-            if cloud.busy == app.slug { return (cloud.chatReading ? "聊天正在读取" : "正在连接", nil) }
-            if cloud.pending.contains(app.slug) { return ("等待授权", POS.posTextWarning) }
-            if app.slug == "sayver" {
-                return cloud.connected.contains(app.slug) ? ("已直连 SIT", POS.posTextSuccess) : ("直连 SIT · 事件与待办", nil)
-            }
-            let active = cloud.route(app)
-            if cloud.connected.contains(app.slug) {
-                return (active.direct == nil ? "已连接" : "已直连", POS.posTextSuccess)
-            }
-            return ((app.direct == nil ? "" : "直连 · ") + (app.preview ?? "账号授权"), nil)
         case .agent(let agent):
             if sync.configuring.contains(agent) { return (sync.plugins[agent]?.label ?? "正在配置", nil) }
             if sync.connected.contains(agent) {
@@ -364,6 +335,7 @@ struct ConnectorGallery: View {
         case .hi, .redoc:
             let link = item == .hi ? hi : redoc
             if !link.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
+            if link.source.worker == nil { return ("未安装组件 · 同步已暂停", nil) }
             if link.connected { return ("已连接", POS.posTextSuccess) }
             return (item == .hi ? "自动同步聊天消息" : "按空间同步文档", nil)
         case .health:

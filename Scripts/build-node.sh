@@ -2,6 +2,7 @@
 # Keep both entry points on the same protocol, parser and archive implementation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source Scripts/hub-sources.sh
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 case "${1:-}" in
   "") dest="$PWD/.build/Node" ;;
@@ -18,11 +19,11 @@ if [[ "${1:-}" == --inbox ]]; then
   rsync -a --delete "$stage/Resources/Runtime/Archive/" "$dest/Resources/Runtime/Archive/"
   cp Mac/Kristal/archive.py "$dest/Resources/Kristal/"
 else
-  python3 Scripts/prepare-agentsview.py "$dest"
+  python3 Hub/connectors/agent-sessions/build.py "$dest"
   mkdir -p "$dest/Resources/Kristal"
   cp Mac/Kristal/{node_connections,story_sources}.py "$dest/Resources/Kristal/"
 fi
-sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Mac/App/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Mac/Node/*.swift)
+sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Mac/App/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Mac/Node/*.swift)
 args=(-swift-version 5 -D PERSONOS_NODE -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-Osize -whole-module-optimization -num-threads 6 -Xlinker -dead_strip); fi
 xcrun swiftc "${args[@]}" -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library \

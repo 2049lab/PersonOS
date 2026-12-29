@@ -84,7 +84,7 @@ struct FollowPeopleView: View {
             Text("同步对方拥有且你能读取的文档，包括他人转交的文档。与已选空间合并去重。取消关注保留本机记录。")
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: POS.posSpace8) {
-                TextField("姓名、薯名或邮箱", text: $query)
+                TextField("姓名、昵称或邮箱", text: $query)
                     .textFieldStyle(.roundedBorder).onSubmit { search() }
                 Button("搜索") { search() }.buttonStyle(POSChoice()).disabled(term.isEmpty)
             }.disabled(loading || saving)

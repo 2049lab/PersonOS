@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          submodules: true
       - run: python3 -IB Tests/checks.py
       - name: Parse each Swift source, including standalone scripts
         shell: bash
@@ -34,5 +35,6 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          submodules: true
       - name: Test the offline replica and folder sync
         run: DEVELOPER_DIR="$(xcode-select -p)" bash AppleSync/Tests/run.sh

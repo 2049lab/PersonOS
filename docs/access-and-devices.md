@@ -7,14 +7,14 @@
 | 场景 | 入口 | 可见范围 |
 | --- | --- | --- |
 | [个人主机](studio.md) | Mac「授权 → AI 与设备 → 个人主机」或独立采集节点 | 逐台配置浏览、同步 AI 会话与提供模型。独立节点只能上传 |
-| 本机 AI | [Codex 和 Claude Code 插件、MCP、A2A、CLI](../Connectors/README.md) | 逐条勾选的文字，可为专用凭据限时开放同一批摘录。插件不提供写入工具 |
+| 本机 AI | [Codex 和 Claude Code 插件、MCP、A2A、CLI](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) | 逐条勾选的文字，可为专用凭据限时开放同一批摘录。插件不提供写入工具 |
 | iPhone 直连 | Mac「授权 → AI 与设备 → 配对 iPhone」，手机「首页左上角筛选 → 设备与设置 → 连接 Mac」扫码 | 自动双向同步手记文字，Mac 解锁后可浏览其他资料、查询审计和审批 |
 | [跨网络连接](../Relay/README.md) | 手机填入 Mac 专网地址，或在 Mac 设置中继 | 访问同一台已解锁 Mac，可选 Apple 审批通知 |
 | [PersonOS 云](../Cloud/README.md) | 两端使用相同的服务地址和账号 | 云空间内的资料、云端读取申请和连接管理，Mac 可离线 |
 | [iCloud 云盘](../AppleSync/README.md) | 在两端选择同一个私人文件夹 | 加入目录的文字以可读的 JSON 文件保存，其他有权访问目录的人也能读取 |
 | [CloudKit](../AppleSync/README.md) | 签名与容器就绪后，开启私有数据库 | 同一 Apple 账号的独立文字空间，支持离线队列与冲突处理 |
 
-已配对 iPhone 在读取 Mac 的连接器资料时，可以看到已授权 Hi 群消息的发送人显示名。显示名来自消息本身，在 Mac 本地阅读索引中单独保存，随原件可见范围更新。手机只获取当前摘录对应的显示名。AI 读取、搜索正文、记忆建模与审计回执均不附加这些姓名。索引过期时，手机的读取请求可触发 Mac 本地更新，更新完成后重新检查资料可见性。
+已配对 iPhone 在读取 Mac 的连接器资料时，可以看到可选聊天库中已授权群消息的发送人显示名（不含微信）。显示名来自消息本身，在 Mac 本地阅读索引中单独保存，随原件可见范围更新。手机只获取当前摘录对应的显示名。AI 读取、搜索正文、记忆建模与审计回执均不附加这些姓名。索引过期时，手机的读取请求可触发 Mac 本地更新，更新完成后重新检查资料可见性。
 
 ## 用标签管理资料
 
@@ -26,7 +26,7 @@
 
 ## 一次读取
 
-Codex 和 Claude Code 在「连接器」安装 PersonOS 插件后即可申请，无需重复配置。可在「设置 → 通用 → 读取申请提醒」切换灵动岛和右上角通知。灵动岛收起后，把指针停在屏幕顶部中央可重新展开。其他客户端打开「授权 → AI 与设备 → MCP」，选「通用 JSON」或「VS Code」后点「复制配置」。接入页只复制到剪贴板。另有 [插件升级和 A2A 接入步骤](../Connectors/README.md)。
+Codex 和 Claude Code 在「连接器」安装 PersonOS 插件后即可申请，无需重复配置。可在「设置 → 通用 → 读取申请提醒」切换灵动岛和右上角通知。灵动岛收起后，把指针停在屏幕顶部中央可重新展开。其他客户端打开「授权 → AI 与设备 → MCP」，选「通用 JSON」或「VS Code」后点「复制配置」。接入页只复制到剪贴板。另有 [插件升级和 A2A 接入步骤](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md)。
 
 1. 调用端提交名称、用途、范围、关键词和条数。本机进程通过同一系统用户的 Unix socket 申请。面板中的应用名称由对方填写，进程号属于连接程序。请仅在自己刚发起请求时批准。
 2. Mac 锁定时只显示申请数量，可以直接拒绝当前申请，不显示对方填写的信息和资料。解锁后，灵动岛展开显示申请方、凭据状态、用途和匹配范围。名称、用途由申请方填写。点信息按钮可核对进程和完整查询。只有一条时，点「允许这 1 条」并验证指纹即可。多条默认全不选，可按来源和类型选择当前整组，点「逐条选」再排除个别摘录。点「发送预览」核对该条完整内容。字数只统计正文，标题、来源、标识、类型与时间也会发送。每条最多 8,000 个 Unicode 标量。批准时在 Mac 上验证触控 ID，或在已配对的 iPhone 上验证生物识别。拒绝无需验证。未匹配资料时，两端都可在验证后选择「告知无结果」。拒绝不会透露是否有匹配。
@@ -48,7 +48,7 @@ Codex 和 Claude Code 在「连接器」安装 PersonOS 插件后即可申请，
 
 ## 限时授权
 
-1. 在「授权 → AI 与设备 → AI 专用凭据」新建凭据，按[接入说明](../Connectors/README.md)单独交给指定的 AI 客户端。凭据只能证明调用端持有对应密钥。申请方名称仍可自行填写。
+1. 在「授权 → AI 与设备 → AI 专用凭据」新建凭据，按[接入说明](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md)单独交给指定的 AI 客户端。凭据只能证明调用端持有对应密钥。申请方名称仍可自行填写。
 2. 选择有明确搜索词或标签的本机原件，勾选后可在 Mac 上选择 5 分钟、15 分钟、30 分钟或 1 小时，并通过触控 ID 确认。后续申请的凭据、名称、用途、搜索词、范围和条数必须相同。每次只返回仍可见且内容未变的已选摘录。标签下新加入的资料需要重新授权。A2A、空查询、记忆和没有专用凭据的请求仍需逐次审批。
 3. 「审计 → 授权记录」区分手动允许、自动允许和撤销。展开一条限时记录，可以查看本次授权的关联记录和近期自动允许次数，或直接结束授权。列表统计仅覆盖最近 250 条本机决定。也可在 Mac 的「AI 专用凭据」或 iPhone 的「设备 → Mac 限时授权」撤销。锁定、退出和关闭本机申请会结束所有限时授权。
 
@@ -69,4 +69,4 @@ Codex 和 Claude Code 在「连接器」安装 PersonOS 插件后即可申请，
 - [Mac 构建与安装](local-mac.md)和 [iPhone 工程](../iPhone/README.md)。已有 Mac 仅更新应用可用 `Scripts/install.sh --app-only`，保留浏览器配置。
 - 已经有 iOS 开发证书、推送描述文件和小组件描述文件的 Mac，可用 `iPhone/package-development.sh` 生成开发版 IPA。脚本只使用本机签名配置，验签并检查解压后的主应用和小组件，不会安装到手机。开发版仅供对应描述文件包含的设备测试。应用标识沿用旧版，当前没有旧应用数据迁移，请勿在存有旧数据的设备上覆盖安装。
 - 签名构建 CloudKit 时，把同一团队的 macOS 描述文件路径放在 `PERSONOS_ICLOUD_PROFILE`，签名身份放在 `PERSONOS_SIGN_IDENTITY`。环境默认 Development，发布包用 `PERSONOS_ICLOUD_ENVIRONMENT=Production`。脚本核对应用、团队、容器、环境和过期时间。没有专用描述文件时仍可手选 iCloud 云盘文件夹。
-- `Tests/run.sh --access` 用虚构原件跑 CLI、Mac 审批队列、配对、TLS、审计、取消、过期和标签输入。用空白 iOS 模拟器运行 `iPhone/test-link.sh "$SIMULATOR_UDID" --full` 检查跨端流程。另可用 [中继测试](../Relay/README.md) 强制离开直连通道，检查真实申请和模拟推送。另可用 `PERSONOS_TEST_PRIVATE_HOST="$(/usr/sbin/ipconfig getifaddr en0)" Tests/phone-link.sh` 验证本机专网路由回退，前提是 en0 使用支持的私网 IPv4 地址。其他检查有 `Tests/run.sh --trust`、`Tests/run.sh --tags`、`Tests/phone-link.sh`、`Tests/run.sh --lock`、`Tests/run.sh --tabs`、`Cloud/Tests/run.sh`、`AppleSync/Tests/run.sh` 与 `python3 -IB Connectors/tests/test_connectors.py`。
+- `Tests/run.sh --access` 用虚构原件跑 CLI、Mac 审批队列、配对、TLS、审计、取消、过期和标签输入。用空白 iOS 模拟器运行 `iPhone/test-link.sh "$SIMULATOR_UDID" --full` 检查跨端流程。另可用 [中继测试](../Relay/README.md) 强制离开直连通道，检查真实申请和模拟推送。另可用 `PERSONOS_TEST_PRIVATE_HOST="$(/usr/sbin/ipconfig getifaddr en0)" Tests/phone-link.sh` 验证本机专网路由回退，前提是 en0 使用支持的私网 IPv4 地址。其他检查有 `Tests/run.sh --trust`、`Tests/run.sh --tags`、`Tests/phone-link.sh`、`Tests/run.sh --lock`、`Tests/run.sh --tabs`、`Cloud/Tests/run.sh`、`AppleSync/Tests/run.sh` 与 `python3 -IB Hub/connectors/agent-access/tests/test_connectors.py`。

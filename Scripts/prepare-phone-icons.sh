@@ -4,12 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/JournalIcons"
 mkdir -p "$dest"
-cp Mac/Resources/AgentIcons/{chatgpt,codex,openclaw,hermes,dsh}.png Mac/Resources/AgentIcons/LobeIcons-LICENSE "$dest/"
-cp Mac/Resources/CloudApps/Icons/sayver.png "$dest/"
+cp Hub/connectors/agent-sessions/icons/{chatgpt,codex,openclaw,hermes,dsh}.png Hub/connectors/agent-sessions/icons/LobeIcons-LICENSE "$dest/"
+cp Hub/connectors/cloud-apps/resources/Icons/sayver.png "$dest/"
 # Our local development installation can use the same icons as the Mac connector picker.
 for mark in hi wechat; do
     case "$mark" in
-        hi) file=/Applications/hi.app/Contents/Resources/electron.icns ;;
+        hi)
+            if [[ -z "${PERSONOS_PRIVATE_HUB:-}" || "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
+                rm -f "$dest/hi.png"
+                continue
+            fi
+            file=/Applications/hi.app/Contents/Resources/electron.icns ;;
         wechat) file=/Applications/WeChat.app/Contents/Resources/AppIcon.icns ;;
     esac
     output="$dest/$mark.png"

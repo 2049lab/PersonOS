@@ -40,10 +40,10 @@ PersonOS 依赖 WeFlow 提供的[数据集成中心](https://github.com/hicccc77
 
 下列备份是可选维护工具，连接器无需运行它，也不读取备份。
 
-`python3 -IB Scripts/wechat_snapshot.py` 需要 Python 3.11 或更新版本。在微信空闲时运行。它只复制微信 Mac 4.x 本机聊天目录中的 `msg` 和 `db_storage` 下的消息、会话、企业会话、联系人、文件关联数据，包含数据库日志。跳过配置、其他业务库和缓存。复制时核对文件清单、大小、修改时间和 SHA-256，写入中途发生变化时再次核对，连续变化则不发布这次副本。
+`python3 -IB Hub/connectors/weflow/tools/wechat_snapshot.py` 需要 Python 3.11 或更新版本。在微信空闲时运行。它只复制微信 Mac 4.x 本机聊天目录中的 `msg` 和 `db_storage` 下的消息、会话、企业会话、联系人、文件关联数据，包含数据库日志。跳过配置、其他业务库和缓存。复制时核对文件清单、大小、修改时间和 SHA-256，写入中途发生变化时再次核对，连续变化则不发布这次副本。
 
 `~/Library/Application Support/PersonOS/WeChat/source-*/manifest.json` 是文件清单。它能验证文件是否复制完整，无法证明数据库事务一致性或历史消息完整性。数据库保持原有加密状态。部分普通附件本来就能直接打开。副本不包含任何额外的解密工具，也不应覆盖回微信工作目录。
 
 ## 验证
 
-用应用的 Python 环境运行 `Tests/test_wechat_sync.py` 和 `Tests/test_wechat_archive.py`，再运行 `Tests/run.sh`。测试使用模拟本机服务和独立资料库。真机还要确认服务具备相应能力、微信版本兼容、账号切换和服务重启后的读取情况。
+用应用的 Python 环境运行 `Hub/connectors/weflow/tests/test_wechat_sync.py` 和 `Hub/connectors/weflow/tests/test_wechat_archive.py`，再运行 `Tests/run.sh`。测试使用模拟本机服务和独立资料库。真机还要确认服务具备相应能力、微信版本兼容、账号切换和服务重启后的读取情况。

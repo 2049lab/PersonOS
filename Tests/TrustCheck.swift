@@ -21,7 +21,7 @@ import CryptoKit
                        query: String = "#花园/花期", scope: String = "note", limit: Int = 5) throws -> Client {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        var arguments = ["-IB", "Connectors/plugins/personos-local/personos.py", "read", "--client", name,
+        var arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "read", "--client", name,
                          "--purpose", purpose, "--query", query, "--scope", scope, "--limit", String(limit)]
         var environment = ["PERSONOS_HOME": Library.support.path]
         if let token {

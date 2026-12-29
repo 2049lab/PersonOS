@@ -1,5 +1,0 @@
-{
-  "hooks": {
-    "Stop":[{"hooks":[{"type":"command","command":"/usr/bin/notifyutil -p com.personos.local.agent-turn","timeout":3}]}]
-  }
-}

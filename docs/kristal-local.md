@@ -60,7 +60,7 @@ Mac 导入按 ID 合并。明确指定已有 ID 并确认更新会替换该卡�
 
 原件按应用可见的 `document/doc` 写入，每篇单独成段。记忆正文只存一份 Markdown，`data` 只含 `id`、`title` 和可选的 `aliases`。权限、版本和实际来源段归 Kristal 管理。正文引用的网页和代码不自动变成来源段。写作者在正文中组织定义、机制、算例与边界。用美元符号标记行内数学表达，独立公式前后各用两个美元符号。界面在本地排版，禁用原始 HTML。参考资料使用普通链接。
 
-知识卡片导入时保留原有 `metadata.format`，另写 `metadata.purpose="knowledge_base"`。本机时序索引只给明确标记这一用途的 `document/doc` 和旧版 `knowledge` 集合中的同类文档设置 `origin.purpose="knowledge_base"`。旧原件无需重写。卡片可供引用，不计入本人发言。普通 REDoc 文档、课程和手记不会因标题或正文相同而归入知识库。用途标记不改变可见性、授权范围或知识库成员关系。
+知识卡片导入时保留原有 `metadata.format`，另写 `metadata.purpose="knowledge_base"`。本机时序索引只给明确标记这一用途的 `document/doc` 和旧版 `knowledge` 集合中的同类文档设置 `origin.purpose="knowledge_base"`。旧原件无需重写。卡片可供引用，不计入本人发言。普通同步文档、课程和手记不会因标题或正文相同而归入知识库。用途标记不改变可见性、授权范围或知识库成员关系。
 
 ### 旧稿和阅读
 

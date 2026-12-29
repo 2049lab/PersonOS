@@ -312,10 +312,9 @@ struct TabHitTests {
     }
 
     @MainActor private static func checkConnectorIcons() -> Bool {
-        guard !CloudApp.catalog.isEmpty else { print("Missing cloud catalog"); return false }
         let missing = Connector.all.filter { item in
             switch item {
-            case .cloud, .agent:
+            case .agent:
                 guard let image = item.logo, image.isValid else { return true }
                 return image.cgImage(forProposedRect: nil, context: nil, hints: nil) == nil
             default:
@@ -398,11 +397,11 @@ struct TabHitTests {
             try await click(w, x: start + (CGFloat(i) + 0.5) * Connector.Filter.width, top: 134)
         }
         try await tab(.apps)
-        try await click(w, x: 812, top: 240)
-        guard let gmail = w.attachedSheet, m.cloud.busy == nil, m.cloud.logins.isEmpty else {
-            print("Cloud tab failed or began authorization on open"); return false
+        try await click(w, x: 356, top: 240)
+        guard let local = w.attachedSheet, m.cloud.busy == nil, m.cloud.managedApps.isEmpty, m.cloud.logins.isEmpty else {
+            print("Local app tile failed or began authorization on open"); return false
         }
-        try await click(gmail, x: 482, top: 46)
+        try await click(local, x: 482, top: 46)
         m.connectorFindFocus += 1
         try await Task.sleep(for: .milliseconds(200))
         guard let search = w.firstResponder as? NSTextView else { print("Missing search focus"); return false }

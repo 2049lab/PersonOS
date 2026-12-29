@@ -94,6 +94,10 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     python = resources / "Runtime/Archive/bin/python3.11"
     subprocess.run([python, "-IB", Path(__file__).with_name("archive_host.py"), contents],
                    check=True, env=env, timeout=100)
+    for name in ("hi_sync.py", "redoc_sync.py", "sync_catalog.py"):
+        assert not (scripts / name).exists(), f"Unexpected private worker in release: {name}"
+    for name in ("wechat_sync.py", "wechat_reader.py"):
+        assert (scripts / name).is_file(), f"Missing public worker in release: {name}"
     apps = json.loads((resources / "CloudApps/catalog.json").read_text())
     assert apps and not any(".invalid" in row.get("direct", "") or row["slug"] == "sayver" for row in apps)
     assert not (scripts / "models.js").read_text().strip()

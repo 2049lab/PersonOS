@@ -73,6 +73,7 @@
 
 ~~~sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+bash ../Scripts/prepare-hub.sh
 xcodegen generate
 xcodebuild -project PersonOS.xcodeproj -scheme PersonOS -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/DerivedData build
 xcrun simctl list devices available

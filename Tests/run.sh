@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+source Scripts/hub-sources.sh
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
@@ -11,7 +12,7 @@ run=$(mktemp -d "$PWD/.build/smoke.XXXXXXXX")
 trap 'if [[ "$run" == "$PWD"/.build/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
 if [[ "${1:-}" == --cloud ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
-    "$run/Contents/Helpers/pico-node" Tests/CloudConnectors.mjs "$run/Contents/Resources"
+    "$run/Contents/Helpers/pico-node" Hub/connectors/cloud-apps/tests/CloudConnectors.mjs "$run/Contents/Resources"
     exit
 fi
 if [[ "${1:-}" == --studio-provider ]]; then Scripts/prepare-pico.sh "$run/Contents"; fi
@@ -35,17 +36,17 @@ if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
     xcrun actool --platform macosx --target-device mac --minimum-deployment-target 14.0 \
         --compile "$run/Resources" --output-format human-readable-text --warnings --errors "$PWD/Widgets/Brand.xcassets"
     test -s "$run/Resources/Assets.car"
-    ditto Mac/Resources/AgentIcons "$run/Resources/AgentIcons"
+    ditto Hub/connectors/agent-sessions/icons "$run/Resources/AgentIcons"
     ditto Mac/Resources/HardwareIcons "$run/Resources/HardwareIcons"
     cp Mac/Resources/Pico.png "$run/Resources/"
 fi
 entry=Tests/LocalSmoke.swift
 if [[ "${1:-}" == --imports ]]; then
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ImportFormat*.swift Tests/ImportFormatCheck.swift -o "$run/formats"
+    xcrun swiftc -swift-version 5 -parse-as-library "${import_formats[@]}" Hub/connectors/file-import/tests/ImportFormatCheck.swift -o "$run/formats"
     "$run/formats"
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/FolderConnector{Files,}.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
+    xcrun swiftc -swift-version 5 -parse-as-library Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/FolderConnector.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
     "$run/folders"
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift Mac/App/WeChatImport.swift Tests/WeChatImportCheck.swift -o "$run/wechat"
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift Hub/connectors/weflow/mac/WeChatImport.swift Tests/WeChatImportCheck.swift -o "$run/wechat"
     "$run/wechat"
 fi
 optimization=-Onone
@@ -53,12 +54,14 @@ if [[ "${1:-}" == --benchmark-search ]]; then
     entry=Tests/SearchRowsBenchmark.swift
     optimization=-O
 else
-    python3 Scripts/prepare-agentsview.py "$run"
+    python3 Hub/connectors/agent-sessions/build.py "$run"
     runtime="$HOME/Library/Application Support/PersonOS/Runtime"
     mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
     ln -s "$runtime" "$run/home/Library/Application Support/PersonOS/Runtime"
-    ditto Mac/Resources/CloudApps "$run/Resources/CloudApps"
-    cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json,sync_catalog.py,hi_sync.py,redoc_sync.py,wechat_reader.py,wechat_sync.py} "$run/Resources/Kristal/"
+    ditto Hub/connectors/cloud-apps/resources "$run/Resources/CloudApps"
+    cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json} "$run/Resources/Kristal/"
+    cp Hub/connectors/weflow/worker/{wechat_reader,wechat_sync}.py "$run/Resources/Kristal/"
+    /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal"
     mkdir -p "$run/Resources/Kristal/timem_kristal"
     cp Mac/Kristal/timem_kristal/{__init__,production}.py "$run/Resources/Kristal/timem_kristal/"
     # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
@@ -89,9 +92,12 @@ if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
 if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
 if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
-sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
+sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift); fi
+if [[ "$entry" == Tests/LocalSmoke.swift && -f "$run/Resources/Kristal/hi_sync.py" ]]; then
+    sources+=(-D PERSONOS_INTERNAL_HUB "$PERSONOS_PRIVATE_HUB/Tests/HiConnection.swift")
+fi
 for source in Mac/App/*.swift; do
     if [[ "$source" == Mac/App/Lifecycle.swift ]]; then
         sed 's/^@main //' "$source" > "$run/Lifecycle.swift"

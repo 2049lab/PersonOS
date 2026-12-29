@@ -1,10 +1,6 @@
-# PersonOS 第三方应用直连清单
+# 第三方应用直连评估存档
 
-2026-12-17 · Mac 开源版评估 · [当前实现](cloud-connectors.md) · [目录源文件](../Mac/Resources/CloudApps/catalog.json)
-
-以下统计覆盖第三方目录的 158 项。另有 [Sayver SIT](cloud-connectors.md#sayver-授权) 使用预登记回调，合计 18 个直连入口。
-
-**免预注册的 17 个入口已配置直连。** 可在「连接器 → 应用」的筛选菜单中勾选「仅看可直连」。后续若继续减少对托管平台的依赖，可先注册 Slack、GitHub、Microsoft、Google 四套应用，优先覆盖 Slack、GitHub、Outlook、OneDrive、Google Calendar，同时准备 Gmail 审核。
+这是 2026-12-17 对账号接入方式的历史评估。下列数字、注册路线和优先级仅用于解释旧版授权，不代表可用采集器或当前计划。当前行为见[旧版云账号](cloud-connectors.md)，采集候选见 [Hub 评估记录](https://github.com/2049lab/personos-hub/tree/main/connectors/cloud-apps)。
 
 ## 规模和工作量
 

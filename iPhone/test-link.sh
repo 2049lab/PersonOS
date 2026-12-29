@@ -13,6 +13,7 @@ if app=$(xcrun simctl get_app_container "$sim" com.galapand.personos.context app
   fi
 fi
 mkdir -p .build
+/bin/bash ../Scripts/prepare-hub.sh
 xcodegen generate
 xcodebuild -quiet -project PersonOS.xcodeproj -scheme PersonOS -destination "$dest" \
   -derivedDataPath .build/DerivedData build-for-testing

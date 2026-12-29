@@ -19,7 +19,7 @@ import SwiftUI
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.environment = ProcessInfo.processInfo.environment.merging(["PERSONOS_HOME": directory.path]) { _, new in new }
-        process.arguments = ["-IB", "Connectors/plugins/personos-local/personos.py", "read",
+        process.arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "read",
                              "--client", "日程助手", "--purpose", "安排下一次评审", "--query", query, "--limit", "5"]
         process.standardOutput = pipe
         try process.run()
@@ -67,7 +67,7 @@ import SwiftUI
 
     static func checkSetup() throws {
         // The CLI uses Path.resolve(), including when macOS aliases /private/tmp as /tmp.
-        guard let path = realpath("Connectors/plugins/personos-local/personos.py", nil) else {
+        guard let path = realpath("Hub/connectors/agent-access/plugins/personos-local/personos.py", nil) else {
             throw LocalFailure("Missing local connector")
         }
         defer { free(path) }
@@ -839,7 +839,7 @@ import SwiftUI
         let input = Pipe(), output = Pipe()
         init(_ host: LocalAgent, token: String? = nil) throws {
             client.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            client.arguments = ["-IB", "Connectors/plugins/personos-local/personos.py", "mcp", "--plugin", host.id]
+            client.arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "mcp", "--plugin", host.id]
             client.environment = ["PERSONOS_HOME": Library.support.path, "HOME": Library.support.path]
             if let token { client.environment?["PERSONOS_CODEX_TOKEN"] = token }
             client.standardInput = input

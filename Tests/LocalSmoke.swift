@@ -3,8 +3,8 @@ import Foundation
 
 @main
 enum LocalSmoke {
-    private static func check(_ passed: Bool, _ message: String, line: Int = #line) throws {
-        if !passed { throw LocalFailure("LocalSmoke.swift (\(line)) \(message)") }
+    static func check(_ passed: Bool, _ message: String, file: String = #fileID, line: Int = #line) throws {
+        if !passed { throw LocalFailure("\(file) (\(line)) \(message)") }
     }
 
     static func main() async {
@@ -29,7 +29,11 @@ enum LocalSmoke {
             try InsightCheck.run()
             try ChronologyCheck.run()
             try PersonalContextCheck.run()
+            #if PERSONOS_INTERNAL_HUB
             try await hiConnection()
+            #else
+            try unavailableConnections()
+            #endif
             try await weChatConnection()
             try await cloudConnections()
             try await connectorPermissions(store)
@@ -465,74 +469,76 @@ enum LocalSmoke {
 
     @MainActor private static func cloudConnections() async throws {
         let apps = CloudApp.catalog
-        try check(apps.count >= 100 && apps.filter { $0.preview != nil }.count >= 100, "Cloud catalog missing")
-        try check(Set(apps.map(\.slug)).count == apps.count, "Duplicate app")
-        guard let gmail = apps.first(where: { $0.slug == "gmail" }) else { throw LocalFailure("Missing Gmail") }
-        let search = Connector.Filter.apps
-        try check(search.items(matching: "谷歌 邮箱") == [.cloud(gmail)], "Gmail search")
-        try check(search.items(matching: "Slack 公开").contains { $0.name == "Slack" }, "Slack search")
+        try check(Set(apps.map(\.slug)).count == apps.count, "Duplicate account metadata")
+        guard let gmail = apps.first(where: { $0.slug == "gmail" }),
+              let sayver = apps.first(where: { $0.slug == "sayver" }),
+              let login = sayver.direct
+        else { throw LocalFailure("Missing existing account metadata") }
+        for term in ["Gmail", "谷歌 邮箱", "Slack", "Sayver", "GitHub", "Composio", "网盘"] {
+            try check(Connector.Filter.apps.items(matching: term).isEmpty &&
+                      Connector.Filter.all.items(matching: term).isEmpty, "Cloud candidate in catalog: " + term)
+        }
         let suite = "CloudTests." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
-        let cloud = CloudConnections(defaults: prefs, perform: { app, action, _, saved in
-            saved()
-            if app.direct != nil { throw LocalFailure("Missing tools") }
+        let key = "cloud." + Library.hash(Library.support.path)
+        let clean = CloudConnections(defaults: prefs)
+        try check(clean.managedApps.isEmpty && clean.unusedLogins.isEmpty, "New install has cloud accounts")
+        prefs.set(["gmail"], forKey: key + ".pending")
+        prefs.set(["composio", login], forKey: key + ".logins")
+        var removed: [String] = []
+        var calls = 0
+        let cloud = CloudConnections(defaults: prefs, removeLogin: { removed.append($0 ?? "composio") }) {
+            _, action, _, _ in
+            calls += 1
             switch action {
-            case .connect: return CloudReply(pending: true)
             case .check: return CloudReply(connected: true)
             case .preview: return CloudReply(connected: true, lines: ["Example"])
-            case .gmailSearch, .gmailRead, .sayver: throw LocalFailure("Unexpected chat read")
+            default: throw LocalFailure("Unexpected chat read")
             }
-        })
+        }
         func finish() async throws {
             for _ in 0..<100 where cloud.busy != nil { try await Task.sleep(for: .milliseconds(5)) }
             try check(cloud.busy == nil, "Cloud request stuck")
         }
+        try check(cloud.managedApps == [gmail] && cloud.unusedLogins == [login], "Wrong accounts for management")
+        cloud.request(sayver, .check)
         cloud.request(gmail, .preview)
-        try check(cloud.busy == nil, "Preview without a connection")
-        cloud.request(gmail, .connect)
-        try check(cloud.authorizing, "Browser authentication should survive an automatic lock")
-        try await finish()
-        try check(!cloud.authorizing, "Authorization outlived the browser request")
-        try check(cloud.pending == ["gmail"] && cloud.connected.isEmpty, "Pending is not connected")
+        try check(cloud.busy == nil && calls == 0, "Started a new account or previewed a pending account")
+        cloud.signOut(login)
+        try check(removed == [login] && cloud.unusedLogins.isEmpty, "Cannot clear unused login")
         cloud.request(gmail, .check)
         try await finish()
-        try check(cloud.connected == ["gmail"], "Missing verified Gmail connection")
+        try check(cloud.connected == ["gmail"] && cloud.pending.isEmpty, "Lost verified account")
         try check(CloudConnections(defaults: prefs).connected == ["gmail"], "Lost verified connection")
         var sample: [String] = []
         cloud.request(gmail, .preview, show: { sample = $0 })
         try await finish()
-        try check(sample == ["Example"], "Preview not shown")
+        try check(sample == ["Example"], "Existing preview unavailable")
         cloud.forget(gmail)
-        try check(CloudConnections(defaults: prefs).connected.isEmpty, "Removed account came back")
-        guard let app = apps.first(where: { $0.direct != nil }) else { throw LocalFailure("No direct partner") }
-        cloud.request(app, .connect)
-        try await finish()
-        try check(CloudConnections(defaults: prefs).logins == ["composio", app.direct!] && cloud.connected.isEmpty,
-                  "Can't clear login after failed connection")
-        try check(search.items(matching: "", directOnly: true).count == 18, "Missing direct providers")
-        try check(search.items(matching: "Sayver 录音 SIT", category: .planning, directOnly: true)
-            .map(\.name) == ["Sayver"], "Missing Sayver")
+        cloud.request(gmail, .check)
+        cloud.request(gmail, .preview)
+        try check(calls == 2 && cloud.busy == nil && CloudConnections(defaults: prefs).managedApps.isEmpty,
+                  "Removed account came back")
+        prefs.set(["gmail"], forKey: key + ".pending")
+        let waiting = CloudConnections(defaults: prefs)
+        waiting.forget(gmail)
+        try check(CloudConnections(defaults: prefs).pending.isEmpty, "Cannot remove pending authorization")
         try await cloudUpgrade(apps, prefs: prefs)
-        print("PASS  cloud search, authorization, preview and local removal")
+        print("PASS  no cloud candidates, existing accounts only, verification and revocation")
     }
 
     @MainActor private static func cloudUpgrade(_ apps: [CloudApp], prefs: UserDefaults) async throws {
         guard let jira = apps.first(where: { $0.slug == "jira" }),
               let wiki = apps.first(where: { $0.slug == "confluence" }),
               let list = apps.first(where: { $0.slug == "todoist" })
-        else { throw LocalFailure("Missing direct connectors") }
+        else { throw LocalFailure("Missing saved account metadata") }
         let key = "cloud." + Library.hash(Library.support.path)
-        prefs.set(["jira", "confluence", "todoist", "notion", "gmail"], forKey: key)
-        prefs.set(["composio", "mcp.notion.com"], forKey: key + ".logins")
+        prefs.set(["direct/jira", "direct/confluence", "todoist", "notion", "gmail"], forKey: key)
+        prefs.set(["composio", "mcp.notion.com", "mcp.atlassian.com"], forKey: key + ".logins")
         var removed: [String] = []
-        var refuse = true
         let state = CloudConnections(defaults: prefs, removeLogin: { removed.append($0 ?? "composio") }) {
-            app, action, selection, saved in
-            if action == .connect {
-                guard app.direct != nil, !refuse else { throw LocalFailure("Declined") }
-                saved()
-            }
+            app, action, selection, _ in
             if action == .preview {
                 if app.direct == nil { return CloudReply(connected: true, lines: ["Hosted"]) }
                 if selection == "two" { return CloudReply(connected: true, lines: ["Second"]) }
@@ -546,21 +552,13 @@ enum LocalSmoke {
             for _ in 0..<100 where state.busy != nil { try await Task.sleep(for: .milliseconds(5)) }
             try check(state.busy == nil, "Cloud migration stuck")
         }
-        try check(state.legacy == ["jira", "confluence", "todoist"], "Lost previous hosted apps")
-        state.request(jira, .connect)
-        try await finish()
-        try check(!state.issue.isEmpty && state.route(jira).direct == nil, "Failed switch discarded account")
+        try check(state.legacy == ["todoist"] && state.managedApps.count == 5, "Lost previous hosted apps")
         var lines: [String] = []
-        state.request(jira, .preview, show: { lines = $0 })
+        state.request(list, .preview, show: { lines = $0 })
         try await finish()
         try check(lines == ["Hosted"], "Hosted preview lost")
-        refuse = false
-        state.request(jira, .connect)
-        try await finish()
-        let saved = CloudConnections(defaults: prefs)
-        try check(saved.route(jira).direct != nil && saved.route(wiki).direct == nil, "Shared login changed both routes")
-        state.request(wiki, .connect)
-        try await finish()
+        state.signOut("mcp.atlassian.com")
+        try check(removed.isEmpty, "Shared login treated as unused")
         var options: [CloudOption] = []
         state.request(jira, .preview, choose: { options = $0 })
         try await finish()
@@ -576,7 +574,7 @@ enum LocalSmoke {
         state.forget(wiki)
         try check(removed == ["composio", "mcp.atlassian.com"] && state.connected == ["notion"],
                   "Last direct login was not cleared")
-        print("PASS  legacy hosted accounts, failed switch, site picker, shared login and logout")
+        print("PASS  legacy hosted accounts, site picker, shared login and logout")
     }
 
     @MainActor private static func connectorPermissions(_ store: LocalStore) async throws {
@@ -703,7 +701,7 @@ enum LocalSmoke {
         let server = Process(), pipe = Pipe()
         server.executableURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python")
-        server.arguments = ["-IB", "Tests/test_wechat_sync.py", "serve"]
+        server.arguments = ["-IB", "Hub/connectors/weflow/tests/test_wechat_sync.py", "serve"]
         server.standardOutput = pipe
         try server.run()
         defer { if server.isRunning { server.terminate() } }
@@ -749,172 +747,29 @@ enum LocalSmoke {
         print("PASS  WeChat local connection, scope, pause, reader, sign-out, restart and WeFlow pagination")
     }
 
-    @MainActor private static func hiConnection() async throws {
-        let fm = FileManager.default
-        let bin = Library.agentHome.appendingPathComponent(".local/bin")
-        try fm.createDirectory(at: bin, withIntermediateDirectories: true)
-        let cli = bin.appendingPathComponent("hi")
-        let code = #"""
-        #!/bin/sh
-        case "$1" in
-          search:me) echo '{"xhsContactId":"example"}' ;;
-          docs:menu-list) echo '{"list":[]}' ;;
-          search:doc)
-            if [ "$2" = "--doc-owner-ids" ]; then
-              echo '{"items":[{"title":"Demo","url":"a","spaceId":"mine","spaceName":"我的个人空间","hasSpacePermission":true},{"url":"b","spaceId":"shared","spaceName":"Sample"}],"hasMore":false}'
-            elif [ "$3" = "extra" ]; then
-              echo '{"items":[{"spaceId":"extra","spaceName":"Extra space"}]}'
-            else
-              echo '{"items":[{"title":"Demo title","spaceId":"mine","spaceName":"我的个人空间","url":"https://docs.xiaohongshu.com/doc/abc","docUpdateTime":"2026-02-02 20:08:00"}],"hasMore":false}'
-            fi ;;
-          search:employee)
-            echo '{"items":[{"userId":"7","email":"fixture@example.org","accountType":"1","fullName":"Fixture","department":"Demo"}]}' ;;
-          openapi:call-api)
-            echo '{"result":{"title":"Demo title","deleteStatus":0,"content":"Demo text"}}' ;;
-          im:recent-chats)
-            if [ "$4" = "--end-pos" ]; then echo '{"success":true,"result":[]}'
-            else echo '{"success":true,"result":[{"id":"chat","name":"Sample","pos":"5","chatType":2}]}'
-            fi ;;
-          im:messages)
-            if [ "$8" = "--end-seq" ]; then echo '{"success":true,"result":[]}'
-            else echo '{"success":true,"result":[{"id":"msg","seq":"51","chatId":"chat","type":1,"creatorContactId":"example","abbrevContent":"Demo","sendTime":1780000000000}]}'
-            fi ;;
-          *) exit 1 ;;
-        esac
-        """#
-        try Data(code.utf8).write(to: cli)
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
-        let cadence = SyncCadence.standard
-        try check(cadence.label(.hi) == "每 5 分钟 · 星标每 1 分钟" &&
-                  cadence.label(.redoc) == "每 15 分钟" && cadence.agent == 300 && cadence.agentLabel(minutes: 30) == "每 30 分钟", "Sync labels")
-        try check(cadence.delay(for: .hi, report: .init(nextCheck: 1060), now: 1010) == 50 &&
-                  cadence.delay(for: .redoc, report: .init(busy: true), now: 1100) == 30,
-                  "Worker runtime must count towards the interval")
-        let hi = HiConnector()
-        hi.start()
-        try check(!hi.connected, "Hi enabled without a connection")
-        hi.schedule()
-        for _ in 0..<200 {
-            if hi.report.messages != nil || !hi.issue.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(50))
+    @MainActor private static func unavailableConnections() throws {
+        for (source, item) in [(HiSource.hi, Connector.hi), (.redoc, .redoc)] {
+            let link = HiConnector(source)
+            try check(source.worker == nil && !Connector.all.contains(item), "Unexpected optional worker")
+            link.schedule(refresh: true)
+            try check(!link.running && !link.connected, "Started an unavailable worker")
+
+            // Simulate switching from a local build with a connected account to a public build.
+            try FileManager.default.createDirectory(at: source.folder, withIntermediateDirectories: true)
+            let original = source.folder.appendingPathComponent("retained")
+            try Data("saved".utf8).write(to: original)
+            try Data(String(repeating: "a", count: 64).utf8).write(to: source.token)
+            link.start()
+            link.schedule()
+            link.refreshDirectory()
+            try check(link.connected && link.paused && !link.running && !link.refreshRequested,
+                      "Scheduled a missing worker on restart or refresh")
+            try check(Connector.all.contains(item), "Cannot revoke an existing connection")
+            link.disconnect()
+            try check(!link.connected && !Connector.all.contains(item), "Disconnected source remains available")
+            try check(try Data(contentsOf: original) == Data("saved".utf8), "Lost local data after disconnect")
         }
-        try check(hi.connected && hi.report.messages == 1 && hi.report.chats == 1, "Hi read failed: " + hi.issue)
-        guard let first = hi.report.lastSuccess else { throw LocalFailure("Missing Hi completion time") }
-        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: cli)
-        hi.schedule(refresh: true)
-        for _ in 0..<200 {
-            if !hi.running { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        try check(!hi.issue.isEmpty && hi.report.lastSuccess == first, "Failed sync replaced success")
-        try Data(code.utf8).write(to: cli)
-        hi.schedule()
-        hi.schedule(refresh: true)
-        hi.schedule(refresh: true)
-        try check(hi.refreshRequested, "Manual refresh lost during background sync")
-        for _ in 0..<300 {
-            if !hi.running { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        try check(!hi.refreshRequested && !hi.running && hi.issue.isEmpty &&
-                  (hi.report.lastSuccess ?? .distantPast) > first, "Manual sync did not finish")
-        let stored = try JSONDecoder().decode(HiConnector.Report.self,
-            from: Data(contentsOf: Library.support.appendingPathComponent("Hi/summary.json")))
-        try check(stored.lastSuccess == hi.report.lastSuccess, "Sync timestamp not persisted")
-        print("PASS  sync intervals, completion time, failed attempt and queued manual refresh")
-        let token = Library.support.appendingPathComponent("Hi/connected")
-        let account = try String(contentsOf: token, encoding: .utf8)
-        let directory = SourceDirectory(source: .hi)
-        let db = try SQL(Library.support.appendingPathComponent("Hi/\(account)/progress.sqlite3"))
-        try db.run("INSERT INTO streams(chat,kind,pos,name) VALUES('chat2','2','3','Sample')")
-        try db.run("INSERT INTO preferences(id) VALUES('chat2')")
-        let entries = try directory.load()
-        try check(entries.count == 2 && entries[0].id == "chat" && entries[0].subtitle != entries[1].subtitle,
-                  "Duplicate conversations not distinguishable")
-        try directory.set(.excluded, for: entries[0])
-        try directory.set(.focus, for: entries[1])
-        let changed = try directory.load()
-        try check(changed[0].mode == .excluded && changed[1].mode == .focus, "Independent overrides lost")
-        try check(SourceDirectory.Filter.groups.includes(changed[0], query: "sample") &&
-                  SourceDirectory.Filter.excluded.includes(changed[0], query: "Sample"), "Hi search")
-        try check(!SourceDirectory.Filter.focus.includes(changed[0], query: ""), "Hi filter leaked")
-        try db.run("UPDATE preferences SET listed=0 WHERE id='chat2'")
-        let hidden = try directory.load()[1]
-        try check(!SourceDirectory.Filter.all.includes(hidden, query: "") &&
-                  SourceDirectory.Filter.focus.includes(hidden, query: ""), "Missing group rule disappeared")
-        try directory.set(.normal, for: changed[0])
-        let auto = try directory.load()[0]
-        try check(auto.spoken > 0, "Group participation missing")
-        try check(SourcePreference.allCases.map(\.label) == ["星标", "默认", "排除"], "Unexpected Hi options")
-        try directory.set(.excluded, for: auto)
-        guard let scopes = try directory.scopes() else { throw LocalFailure("Missing scopes") }
-        try check(scopes.enabled == [.direct, .groups], "Default scope should not include apps")
-        try directory.setScope(.groups, enabled: false, settings: scopes)
-        try check(try directory.load().isEmpty, "Disabled group leaked")
-        try directory.setScope(.groups, enabled: true, settings: scopes)
-        let restored = try directory.load()
-        try check(restored[0].mode == .excluded && restored[1].mode == .focus, "Lost group priority on resume")
-        try check(restored.sorted(by: SourceDirectory.Entry.groupOrder).first?.id == "chat2", "Wrong group order")
-        try directory.set(.normal, for: restored[0])
-        try db.run("INSERT INTO streams(chat,kind,pos,name) VALUES('service','1','1','Sample')")
-        try db.run("INSERT INTO hi_activity(chat,service) VALUES('service',1)")
-        try db.run("INSERT INTO preferences(id) VALUES('service')")
-        try check(try directory.load().count == 2, "App account visible by default")
-        try directory.setScope(.service, enabled: true, settings: scopes)
-        let service = try directory.load().last!
-        try check(SourceDirectory.Filter.service.includes(service, query: "") &&
-            !SourceDirectory.Filter.direct.includes(service, query: ""), "App misclassified as direct")
-        try directory.setScope(.service, enabled: false, settings: scopes)
-        print("PASS  Hi category switches, app separation, group priority and speech order")
-        let redoc = HiConnector(.redoc)
-        redoc.schedule()
-        for _ in 0..<200 {
-            if redoc.report.updated != nil || !redoc.issue.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        try check(redoc.report.lastSuccess != nil, "Missing REDoc completion")
-        let spaceList = SourceDirectory(source: .redoc)
-        let peoplePin = try spaceList.account()
-        let candidates = try await redoc.findPeople("Fixture", pin: peoplePin).people ?? []
-        try check(candidates.count == 1, "Employee lookup failed")
-        let person = candidates[0]
-        try spaceList.follow([person], enabled: true, pin: peoplePin)
-        try spaceList.follow([person], enabled: true, pin: peoplePin)
-        try check(try spaceList.followedPeople().map(\.id) == [person.id], "Owner duplicated")
-        try spaceList.follow([person], enabled: false, pin: peoplePin)
-        try check(try spaceList.followedPeople().isEmpty, "Unfollow failed")
-        let other = REDocPerson(id: "owner:8", title: "Sample", department: "Studio", contact: "sample@example.org")
-        try spaceList.follow([person,other], enabled: true, pin: peoplePin)
-        try check(try spaceList.followedPeople().count == 2, "Bulk follow did not include both people")
-        try spaceList.follow([person,other], enabled: false, pin: peoplePin)
-        print("PASS  REDoc employee search, single and bulk owner subscriptions")
-        let spaces = try spaceList.load()
-        try check(redoc.connected && spaces.count == 2 && spaces[0].kind == "personal" &&
-            spaces[0].mode == .normal && spaces[1].title == "Sample" && spaces[1].mode == .excluded,
-            "Unexpected space defaults: " + redoc.issue)
-        try spaceList.set(.excluded, for: spaces[0])
-        try spaceList.set(.normal, for: spaces[1])
-        let after = try spaceList.load()
-        try check(after[0].mode == .excluded && after[1].mode == .normal && after[1].kind == "team",
-                  "Space overrides lost")
-        let link = "https://docs.xiaohongshu.com/space/extra?source=share"
-        let found = try await redoc.lookupSpace(link)
-        try check(try found.title == "Extra space" && spaceList.load().count == 2, "Lookup auto-enabled a space")
-        try spaceList.addSpace(found)
-        try spaceList.addSpace(found)
-        let extended = try spaceList.load()
-        try check(extended.count == 3 && extended.contains { $0.id == "extra" && $0.mode == .normal },
-                  "Space link add or deduplication failed")
-        let invalid = try? await redoc.lookupSpace("https://docs.xiaohongshu.com/doc/extra")
-        try check(invalid == nil, "Single document accepted as a space")
-        redoc.disconnect()
-        try check(try hi.connected && directory.load()[0].mode == .normal, "Hi and REDoc settings interleaved")
-        print("PASS  independent Hi and REDoc catalogs, same-name rules, hidden chats, focus and exclusion")
-        hi.disconnect()
-        try check(!hi.connected && !fm.fileExists(atPath: token.path), "Did not stop Hi")
-        try check(fm.fileExists(atPath: Library.support.appendingPathComponent("Hi/\(account)/Kristal/kristal.db").path),
-                  "Disconnect removed local Hi messages")
-        print("PASS  Hi explicit connection, isolated library, summary and disconnect")
+        print("PASS  uninstalled workers stay inactive and old connections remain revocable")
     }
 
     @MainActor private static func connectors() throws {
@@ -947,7 +802,13 @@ enum LocalSmoke {
         try check(model.page == .sources && model.requestedConnector == .health, "Health must open its connector")
         let catalog = Connector.all
         try check(Set(catalog).count == catalog.count, "Repeated connector")
-        let connections = LocalAgent.allCases.map(Connector.agent) + [.hi, .wechat, .redoc, .browser, .folder, .health] + CloudApp.catalog.map(Connector.cloud)
+        #if PERSONOS_INTERNAL_HUB
+        let optional: [Connector] = [.hi, .redoc]
+        #else
+        let optional: [Connector] = []
+        #endif
+        let local: [Connector] = [.wechat, .browser, .folder, .health] + optional
+        let connections = LocalAgent.allCases.map(Connector.agent) + local
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
         let imports = ImportChoice.general + ImportChoice.conversations + ImportChoice.documents
@@ -959,20 +820,20 @@ enum LocalSmoke {
                   "Connections are states, not categories")
         let apps = Connector.Filter.apps
         let groups = AppCategory.allCases.map { apps.items(matching: "", category: $0) }
-        try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == CloudApp.catalog.count + 6 &&
+        try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == local.count &&
                   Set(groups.flatMap { $0 }) == Set(apps.items(matching: "")), "Missing or repeated applications")
         try check(apps.items(matching: "Apple 健康", category: .lifestyle) == [.health] &&
                   apps.items(matching: "HealthKit") == [.health] && Connector.health.channel == nil, "Apple Health connector")
         try check(apps.items(matching: "微信", category: .communication) == [.wechat] &&
                   apps.items(matching: "WeFlow 群聊") == [.wechat] && Connector.wechat.name == "WeFlow" &&
                   apps.items(matching: "TraceMemo").isEmpty, "Missing WeChat")
-        try check(apps.items(matching: "Hi 群聊", category: .communication) == [.hi], "Missing Hi")
-        try check(apps.items(matching: "沟通").contains { $0.name == "Slack" }, "Slack category")
-        try check(apps.items(matching: "文档", category: .documents).contains(.redoc), "REDoc category")
-        try check(apps.items(matching: "开发 GitHub").contains { $0.name == "GitHub" }, "GitHub search")
-        try check(apps.items(matching: "网盘", category: .documents).count >= 3, "Missing storage aliases")
-        try check(apps.items(matching: "办公效率").contains(.redoc), "Productivity alias")
-        try check(apps.items(matching: "Gmail", category: .development).isEmpty, "App category leaked")
+        try check(apps.items(matching: "Hi 群聊", category: .communication).contains(.hi) == optional.contains(.hi),
+                  "Optional chat visibility")
+        try check(apps.items(matching: "沟通").contains(.wechat), "Communication category")
+        try check(apps.items(matching: "文档", category: .documents).contains(.redoc) == optional.contains(.redoc),
+                  "Optional document visibility")
+        try check(apps.items(matching: "办公效率").contains(.folder), "Productivity alias")
+        try check(apps.items(matching: "WeFlow", category: .documents).isEmpty, "App category leaked")
         try check(Connector.Filter.hardware.items(matching: "").isEmpty, "Hardware cannot request access")
         try check(Connector.Filter.hardware.devices(matching: "") == [.looki, .rokid, .livis, .rayneo] &&
                   Connector.Filter.all.devices(matching: "Rokit 眼镜") == [.rokid] &&

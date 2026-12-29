@@ -1,6 +1,6 @@
 import Foundation
 
-// Build with Mac/Shared/*.swift, Link/ContextTags.swift and Mac/App/WeChatImport.swift.
+// Build with Mac/Shared/*.swift, Link/ContextTags.swift and Hub/connectors/weflow/mac/WeChatImport.swift.
 @main enum WeChatImportCheck {
     static func main() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

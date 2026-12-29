@@ -395,7 +395,7 @@ private final class QuickPanel: NSPanel {
     }
     private func checkConnectedSources() {
         guard let m = model else { return }
-        for source in [m.hi, m.redoc, m.wechat] where source.connected && !source.running {
+        for source in [m.hi, m.redoc, m.wechat] where source.connected && !source.paused && !source.running {
             source.schedule()
         }
     }

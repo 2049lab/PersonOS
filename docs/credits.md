@@ -4,10 +4,10 @@ The [PersonOS license](../LICENSE) applies to the project's own code. Retain the
 
 | Component | Source and terms |
 | --- | --- |
-| AgentsView | [Integration](../Mac/AgentsView) · [Kenn Software license](../Mac/AgentsView/LICENSE) |
+| AgentsView | [Integration](https://github.com/2049lab/personos-hub/tree/main/connectors/agent-sessions/reader) · [Kenn Software license](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-sessions/reader/LICENSE) |
 | Chat | [Adaptation notes](../Mac/Chat/assistant-ui/NOTICE) · [ThinkShaper](../Mac/Chat/assistant-ui/ThinkShaper-LICENSE) · [assistant-ui](../Mac/Chat/assistant-ui/LICENSE) · [shadcn/ui](../Mac/Chat/assistant-ui/ui/LICENSE) |
 | Pico | [OpenCode license](../Mac/Pico/OpenCode-LICENSE) |
-| Agent icons | [Lobe Icons license](../Mac/Resources/AgentIcons/LobeIcons-LICENSE) |
+| Agent icons | [Lobe Icons license](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-sessions/icons/LobeIcons-LICENSE) |
 | Archive and timeline | [Kristal](https://github.com/2049lab/kristal) · [TiMem Core](https://pypi.org/project/timem-core/) · [Local Kristal adapter](../Mac/Kristal/timem_kristal) |
 | Design studies | [Wordmark fonts](brand/wordmarks/licenses/) · [AC](brand/ac/licenses/) · [AC refinements](brand/ac-polish/licenses/) · [C](brand/c-person/licenses/) |
 

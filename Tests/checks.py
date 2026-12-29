@@ -25,7 +25,7 @@ def check_sources() -> None:
     private_key = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
     for name in git_files():
         path = ROOT / name
-        if path.is_symlink():
+        if path.is_symlink() or name == Path("Hub"):
             continue
         content = path.read_bytes()
         if private_key.search(content):
@@ -48,22 +48,22 @@ def check_sources() -> None:
 def main() -> None:
     if sys.version_info < (3, 11):
         raise SystemExit("Run these checks with Python 3.11 or newer.")
+    subprocess.run(["bash", "Scripts/prepare-hub.sh"], cwd=ROOT, check=True)
     check_sources()
     python = [sys.executable, "-IB"]
+    subprocess.run([*python, "Hub/scripts/checks.py"], cwd=ROOT, check=True)
     subprocess.run([*python, "Scripts/sync-design.py", "--check"], cwd=ROOT, check=True)
     for folder, pattern in [
-        ("Connectors/tests", "test_connectors.py"),
         ("Scripts/knowledge_probe", "test_scenes.py"),
         ("Tests", "test_developer_id.py"),
-        ("Tests", "test_wechat_archive.py"),
+        ("Tests", "test_private_hub.py"),
     ]:
-        # Keep the optional installed Codex CLI integration out of the portable suite.
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],
                        cwd=ROOT, env={**os.environ, "PATH": os.defpath}, check=True)
     for reader in ["StoryAtlas", "DecisionReviews"]:
         subprocess.run([*python, f"Tests/{reader}.py"], cwd=ROOT, check=True)
     cases = ["Chronicle", "MemoryEntities", "Motive", "OrbitCheck", "PicoEvents", "PicoLimits"]
-    subprocess.run(["node", "--test", "Browser/tests/core.test.mjs",
+    subprocess.run(["node", "--test",
                     *(f"Tests/{case}.mjs" for case in cases)], cwd=ROOT, check=True)
 
 

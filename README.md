@@ -71,7 +71,7 @@ Press **⌘ 2** to explore recurring subjects in **记忆 → 洞察**. Local di
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). A read-only session index can point to files that remain at their source. |
 | Connect an agent | Enabling sync copies past and future conversations from the selected source. Disconnecting stops new imports. |
 | Ask a question | Press **⌘ K** to ask. A selected library limits automatic retrieval. References you attach manually are still included. [Model settings](docs/local-mac.md#浮窗与模型) |
-| Share with an app | [MCP, A2A and CLI clients](Connectors/README.md) request access through the Mac. Select individual excerpts and review the [audit trail](docs/access-and-devices.md#一次读取). Revocation ends future access. It cannot recall copies already shared. |
+| Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Select individual excerpts and review the [audit trail](docs/access-and-devices.md#一次读取). Revocation ends future access. It cannot recall copies already shared. |
 
 The app lock protects the interface. Files are accessible to processes with the same filesystem permissions. Use fictional data to try a new connector. [Security](SECURITY.md)
 
@@ -80,7 +80,7 @@ The app lock protects the interface. Files are accessible to processes with the 
 Use macOS 26 with full Xcode, Python 3.11, Go 1.27.3 or newer, Node.js 24 and npm. Put `python3.11`, `go`, `node` and `npm` on your `PATH`. The first build downloads dependencies from GitHub, npm, PyPI and Go module sources. It fetches AgentsView automatically. No additional checkout or API key is required.
 
 ```sh
-git clone https://github.com/2049lab/PersonOS.git
+git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
 cd PersonOS
 Scripts/build.sh
 open .build/PersonOS.app
@@ -94,7 +94,8 @@ Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.bui
 
 ## Explore the project
 
-- [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](Browser/README.md)
+- [PersonOS Hub](https://github.com/2049lab/personos-hub) · [Connector contract](docs/connector-protocol.md) · [Pinned sources](Hub)
+- [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
 - [Personal host](docs/studio.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)

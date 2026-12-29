@@ -30,8 +30,7 @@ if [[ -d "$stage/previous.app" ]];then mv "$stage/previous.app" "$PWD/.build/pre
 rmdir "$stage"
 if [[ "${1:-}" != "--app-only" ]]; then
 mkdir -p "$support/Browser"
-cp Browser/*.js Browser/*.mjs Browser/*.css Browser/*.html Browser/manifest.json "$support/Browser/"
-ditto Browser/icons "$support/Browser/icons"
+ditto "$source_app/Contents/Resources/Browser" "$support/Browser"
 python3 - "$destination/Contents/Helpers/PersonOSBridge" <<'PY'
 from pathlib import Path
 import sys, os, json

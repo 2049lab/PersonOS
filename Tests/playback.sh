@@ -3,13 +3,14 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+source Scripts/hub-sources.sh
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 mkdir -p .build
 scratch=$(mktemp -d "$PWD/.build/media.XXXXXXXX")
 trap 'if [[ "$scratch" == "$PWD"/.build/media.???????? ]]; then /usr/bin/find "$scratch" -depth -delete; fi' EXIT
-python3 Scripts/prepare-agentsview.py "$scratch"
+python3 Hub/connectors/agent-sessions/build.py "$scratch"
 runtime="$HOME/Library/Application Support/PersonOS/Runtime"
 mkdir -p "$scratch/home/Library/Application Support/PersonOS" "$scratch/Resources/Kristal"
 ln -s "$runtime" "$scratch/home/Library/Application Support/PersonOS/Runtime"
@@ -27,7 +28,7 @@ ffmpeg -nostdin -v error -f lavfi -i 'anullsrc=sample_rate=44100:channel_layout=
 ffmpeg -nostdin -v error -i "$PERSONOS_HOME/Attachments/silent.wav" \
     -metadata creation_time=2024-02-29T01:05:00Z -c:a aac "$PERSONOS_MEDIA/demo.m4a"
 
-sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Tests/MediaWindow.swift)
+sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Tests/MediaWindow.swift)
 for source in Mac/App/*.swift; do
     if [[ "$source" == Mac/App/Lifecycle.swift ]]; then
         sed 's/^@main //' "$source" > "$scratch/Lifecycle.swift"

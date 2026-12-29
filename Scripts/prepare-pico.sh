@@ -2,6 +2,7 @@
 # Share the Node runtime between chat and cloud connectors.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+/bin/bash Scripts/prepare-hub.sh
 dest="${1:?Pass the app Contents directory}"
 cache="$PWD/.build/Pico"
 arch=$(uname -m)
@@ -24,13 +25,15 @@ fi
 runtime="$dest/Resources/Pico"
 mkdir -p "$runtime/node_modules/@opencode-ai" "$dest/Helpers"
 cp Mac/Pico/*.mjs Mac/Pico/OpenCode-LICENSE "$runtime/"
+cp Hub/connectors/cloud-apps/node/{cloud,direct,gmail}.mjs Hub/connectors/sayver/sayver.mjs "$runtime/"
 cp "$modules/$node_package/LICENSE" "$runtime/Node-LICENSE"
 for module in "$modules"/*; do
   case "$(basename "$module")" in node-*|opencode-darwin-*) continue ;; esac
   ditto "$module" "$runtime/node_modules/$(basename "$module")"
 done
-python3 Scripts/prepare-cloud-icons.py --check
-rsync -a --delete Mac/Resources/CloudApps/ "$dest/Resources/CloudApps/"
+python3 -IB Hub/connectors/cloud-apps/providers.py
+python3 Hub/connectors/cloud-apps/check-icons.py --check
+rsync -a --delete Hub/connectors/cloud-apps/resources/ "$dest/Resources/CloudApps/"
 # The checked-in Sayver endpoint is only a fixture for the mock OAuth tests.
 python3 - "$dest/Resources/CloudApps/catalog.json" <<'PYTHON'
 import json, os, re, sys

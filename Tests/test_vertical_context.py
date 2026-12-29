@@ -11,11 +11,31 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_hi import hi, row
 from test_archive import archive, capture
 from story_index import question_memories
 from stories import related_questions
 import vertical_context as vertical
+
+
+def message(number: int, text: str, reply_to: str = "") -> dict:
+    author = "self" if number % 2 else "other"
+    info = {"seq": str(number)}
+    if reply_to:
+        info["ref_id"] = reply_to
+    return dict(id=f"example-{number}", at=f"2025-06-01T10:15:0{number}+08:00",
+                role="user" if author == "self" else "participant", sender={"id": author},
+                message_type="text", content=[dict(type="text", text=text), dict(type="json", data=info)])
+
+
+def add_thread(k, *messages: dict, thread: str = "room") -> str:
+    [result] = k.add(user_id=vertical.USER, items=[
+        dict(schema_version="1.0", kind_version="1", kind="conversation", subtype="chat.im",
+             source={"origin": "example"}, visibility="app", thread_id=thread, external_id=thread,
+             occurred_at=messages[0]["at"], payload=dict(title="Example", messages=list(messages)))
+    ])
+    if result["status"] not in {"accepted", "updated"}:
+        raise AssertionError(result)
+    return result["item_id"]
 
 
 class LocalRecall(unittest.TestCase):
@@ -26,11 +46,11 @@ class LocalRecall(unittest.TestCase):
             self.assertFalse(models.get("timem").uses_lens)
             for name in ("life_timeline", "social_graph"):
                 self.assertTrue(models.get(name).uses_lens)
-            [result] = k.add(user_id=hi.USER, subtype="doc", external_id="part", visibility="app",
+            [result] = k.add(user_id=vertical.USER, subtype="doc", external_id="part", visibility="app",
                              occurred_at="2025-06-01T10:15:00+08:00", content="支持板型号为 P945。")
             self.assertEqual(result["status"], "accepted")
-            self.assertTrue(k.flush(user_id=hi.USER, timeout=30))
-            package = k.context(hi.USER, "P945", include_segments=True)
+            self.assertTrue(k.flush(user_id=vertical.USER, timeout=30))
+            package = k.context(vertical.USER, "P945", include_segments=True)
             sections = {s["memory_type"]: s["memories"] for s in package["sections"]}
             self.assertTrue(sections["timem"])
             self.assertFalse(sections["life_timeline"])
@@ -47,7 +67,7 @@ class LocalRecall(unittest.TestCase):
                 CREATE TABLE stories(id, title, names, at, amount, kind, summary);
                 INSERT INTO stories VALUES
                     ('a','Z17 Cedar Trail','手记',1700000000,1,'thread','周末去灯塔看日出'),
-                    ('b','Z17 Cedar Lake','手记 · Hi',1700000002,1,'goal','灯塔日出'),
+                    ('b','Z17 Cedar Lake','手记 · 聊天',1700000002,1,'goal','灯塔日出'),
                     ('c','Z17 Cedar','手记',1700000001,1,'person','灯塔日出'),
                     ('d','Cedar','手记',1700000003,1,'matter','无关');
                 CREATE TABLE originals(body);
@@ -56,7 +76,7 @@ class LocalRecall(unittest.TestCase):
             db.close()
 
             def search(query, stamp="v1", **opts):
-                request = dict(action="question", query=query, excluded=["Hi"], **opts)
+                request = dict(action="question", query=query, excluded=["聊天"], **opts)
                 return question_memories(path, stamp, request, formal=True, related=related_questions)
 
             self.assertEqual([x["id"] for x in search("Cedar Z17")["items"]], ["a"])
@@ -70,34 +90,33 @@ class LocalRecall(unittest.TestCase):
 
     def test_im_keeps_the_sender_message_and_thread(self):
         with vertical.open_context() as k:
-            chat = dict(chat="room", topic="", kind="2", name="Example")
-            first = row(1, data={"plainText": {"text": "amber"}})
-            reply = dict(row(2, data={"plainText": {"text": "indigo"}}), refId=first["id"])
-            hi.save(k, "demo", chat, [first])
-            hi.save(k, "demo", chat, [first, reply])
-            hi.save(k, "demo", dict(chat, topic="sub"), [row(3)])
-            [seg] = vertical.evidence(k, "indigo")
+            first = message(1, "amber")
+            reply = message(2, "indigo", reply_to=first["id"])
+            item_id = add_thread(k, first)
+            self.assertEqual(add_thread(k, first, reply), item_id)
+            self.assertNotEqual(add_thread(k, message(3, "text 3"), thread="sub"), item_id)
+            [seg] = [hit for hit in vertical.evidence(k, "indigo")
+                     if hit["sources"][0]["item_id"] == item_id]
             self.assertEqual(seg["subtype"], "chat.im")
             self.assertEqual([(m["role"], m["source"]["locator"]["message_id"]) for m in seg["entries"]],
                              [("user", "example-1"), ("participant", "example-2")])
-            self.assertEqual(seg["entries"][1]["speaker"], hi.digest("other")[:32])
+            self.assertEqual(seg["entries"][1]["speaker"], "other")
             source = seg["sources"][0]
-            original = k.item(hi.USER, source["item_id"])["item"]
+            original = k.item(vertical.USER, source["item_id"])["item"]
             self.assertEqual(source["item_version"], original["version"])
             self.assertEqual(original["payload"]["messages"][1]["content"][1]["data"]["ref_id"], "example-1")
-            self.assertFalse(k.app("other").context(hi.USER, "indigo", memory_types=["timem"],
+            self.assertFalse(k.app("other").context(vertical.USER, "indigo", memory_types=["timem"],
                                                    include_segments=True).get("segments"))
 
     def test_native_story_and_official_timem_share_im_segments(self):
         from stories import STORY_TYPES, open_store
         with TemporaryDirectory() as tmp, open_store(Path(tmp)) as k:
-            chat = dict(chat="room", topic="", kind="2", name="Example")
-            hi.save(k, "demo", chat, [row(2, data={"plainText": {"text": "indigo"}})])
-            self.assertTrue(k.flush(user_id=hi.USER, memory_types=STORY_TYPES, timeout=30))
+            add_thread(k, message(2, "indigo"))
+            self.assertTrue(k.flush(user_id=vertical.USER, memory_types=STORY_TYPES, timeout=30))
             [segment] = vertical.evidence(k, "indigo")
             self.assertEqual(segment["subtype"], "chat.im")
             for name in STORY_TYPES:
-                pkg = k.context(hi.USER, "indigo", memory_types=[name], include_segments=True)
+                pkg = k.context(vertical.USER, "indigo", memory_types=[name], include_segments=True)
                 self.assertEqual([seg["segment_id"] for seg in pkg["segments"]], [segment["segment_id"]])
                 entry = pkg["segments"][0]["entries"][0]
                 self.assertEqual(entry["source"]["locator"]["message_id"], "example-2")
@@ -143,7 +162,7 @@ class LocalRecall(unittest.TestCase):
                     [stored] = archive.operate(k, dict(op="put", channel="files", capture=raw, **fields))["rows"]
                     ids[subtype] = stored["itemID"]
                     continue
-                [result] = k.add(user_id=hi.USER, subtype=subtype, visibility="app", external_id=query,
+                [result] = k.add(user_id=vertical.USER, subtype=subtype, visibility="app", external_id=query,
                                  occurred_at=at, **fields)
                 self.assertEqual(result["status"], "accepted", result)
                 ids[subtype] = result["item_id"]

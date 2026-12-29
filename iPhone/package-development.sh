@@ -5,6 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 mkdir -p .build
+/bin/bash ../Scripts/prepare-hub.sh
 xcodegen generate
 xcodebuild -quiet -project PersonOS.xcodeproj -scheme PersonOS -configuration Debug \
     -destination 'generic/platform=iOS' -derivedDataPath .build/RemoteDevice build
