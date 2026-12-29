@@ -32,7 +32,7 @@ extension HubEntry {
         "eventbrite": "我的活动订单与时间", "huggingface": "本人创建的收藏集",
         "jira": "分配给我的工作项", "confluence": "我创建的页面", "figma": "指定文件的评论",
         "airtable": "指定数据表的记录",
-        "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与的通知线程",
+        "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与或被提及的最近 50 条通知，不更改已读状态",
         "clockify": "近七天已完成的个人工时", "toggl": "最近七天的工时记录", "harvest": "最近七天的个人工时",
         "github": "分配给我的 Issue 和 PR", "gitlab": "分配给我的 Issue",
         "linear": "分配给我的工单", "notion": "共享给集成的页面摘要",
@@ -49,7 +49,11 @@ extension HubEntry {
     ]
 
     var snapshotSummary: String {
-        if snapshotUsesRepositories { return "统计本人在本地仓库中的 Git 提交" }
+        if snapshotUsesRepositories { return "按作者邮箱同步所选仓库的提交摘要，包括未推送的提交" }
+        if source.isDefault && package.version.compare("0.2.0", options: .numeric) != .orderedAscending {
+            if package.id == "github" { return "我创建或被指派的最近 100 条记录，含标题、状态和描述" }
+            if package.id == "gitlab" { return "GitLab.com 上我负责的 Issue、我发起或被指定评审的合并请求" }
+        }
         if snapshotUsesCLIAccount {
             if package.sources.contains("calendar") { return "通过本机登录账号同步个人日程" }
             if package.sources.contains("gitlab") { return "同步我发起、负责或需要评审的合并请求" }
@@ -142,6 +146,12 @@ private struct SnapshotSetup: View {
 
     // Keep credential destinations independent of catalog-provided metadata.
     private static let grantHelp: [String: (title: String, address: String, hint: String)] = [
+        "github": ("创建 GitHub 令牌", "https://github.com/settings/personal-access-tokens/new",
+                   "选择需要同步的仓库，使用细粒度令牌，无需授予写入权限。"),
+        "githubnotifications": ("创建通知令牌", "https://github.com/settings/tokens/new",
+                                "通知接口需要经典令牌的 notifications 权限，包含通知写权限。采集器只读取，不会标为已读。"),
+        "gitlab": ("创建 GitLab 令牌", "https://gitlab.com/-/user_settings/personal_access_tokens",
+                   "仅支持 GitLab.com。请使用 read_api 权限，不需要写入或读取仓库源码的专用权限。"),
         "instapaper": ("注册 Instapaper 应用", "https://www.instapaper.com/developers/applications/create",
                        "用本人账号注册应用，再打开应用选择 Generate access token。"),
         "zotero": ("创建 Zotero 私钥", "https://www.zotero.org/settings/keys/new",

@@ -45,6 +45,51 @@ enum HubChecks {
                                  cards.filter { $0.name == planner.displayName }.count == 1,
                                  "Native calendar collector duplicated, routed as an import or unavailable")
         }
+        let work = home.cards(in: .work, order: .featured)
+        try LocalSmoke.check(work.filter { $0.name == "GitHub" }.count == 1 &&
+                             work.filter { $0.name == "GitLab" }.count == 1 &&
+                             !work.contains { ["Git", "Git Activity", "GitHub Notifications"].contains($0.name) },
+                             "Code host cards must not repeat the shared repository reader or GitHub notices")
+        for family in [CodeCollector.github, .gitlab, .bitbucket] {
+            guard let host = hub.entries.first(where: { $0.codeCollector == family }),
+                  let local = hub.entries.first(where: { $0.codeCollector == .local }) else {
+                throw LocalFailure("Missing host " + family.title)
+            }
+            let channels = host.codeSections(in: hub.entries)
+            try LocalSmoke.check(channels.compactMap(\.codeCollector) == family.sections &&
+                                 channels.last?.id == local.id && channels.last?.snapshotUsesRepositories == true &&
+                                 HubBrowser(selectedID: host.id).isShowing(local, in: hub.entries),
+                                 "Local repository scope must be shared without sharing service tokens")
+        }
+        for (query, label) in [("GitHub", "GitHub"), ("GitHub Notifications", "GitHub"),
+                               ("GitLab", "GitLab"), ("本地仓库", "Git"), ("Git Activity", "Git")] {
+            let hits = HubBrowser().listing(hub.entries, query: query).cards(in: .work, order: .name)
+            try LocalSmoke.check(hits.map(\.name) == [label], "Unexpected code search for " + query)
+        }
+        if let local = hub.entries.first(where: { $0.codeCollector == .local }),
+           let notices = hub.entries.first(where: { $0.codeCollector == .notices }) {
+            func copy(_ item: HubEntry, source: HubSource, updating: Bool) -> HubEntry {
+                HubEntry(id: source.id + "/" + item.package.id, package: item.package, source: source,
+                         installed: true, bundled: false, canInstall: updating, updateAvailable: updating,
+                         reason: "", digest: item.digest, isLocal: false, installedDigest: item.digest,
+                         installedVersion: item.package.version, installedExtensions: nil, active: true, status: "")
+            }
+            let selected = [notices, local].map { copy($0, source: $0.source, updating: false) }
+            let mine = HubBrowser(installedOnly: true).listing(selected, query: "")
+            try LocalSmoke.check(Set(mine.cards(in: .work, order: .name).map(\.name)) == ["Git", "GitHub"],
+                                 "Independent installed packages must remain manageable")
+            let update = copy(notices, source: notices.source, updating: true)
+            let newer = HubBrowser().listing(hub.entries.map { $0.id == update.id ? update : $0 }, query: "")
+            try LocalSmoke.check(newer.visible(newer.updates).contains { $0.id == notices.id } &&
+                                 !newer.cards(in: .work, order: .featured).contains { $0.name == "GitHub" },
+                                 "A pending notification update should appear exactly once")
+            let source = HubSource(id: "extra", name: "Extra", address: "", isDefault: false, issue: "")
+            let foreign = copy(local, source: source, updating: false)
+            try LocalSmoke.check(foreign.codeCollector == nil &&
+                                 !notices.codeSections(in: hub.entries + [foreign]).contains(foreign),
+                                 "Same-name third-party package joined a default market group")
+        }
+        print("PASS code hosts, independent Git grants, focused search and source boundaries")
         let localGit = hub.entries.filter { $0.snapshotUsesRepositories }
         try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
                              localGit.allSatisfy { !$0.needsExport && !$0.snapshotUsesFile && $0.matchesMarket("本地仓库") },

@@ -242,6 +242,16 @@ import WebKit
             w.setContentSize(rect.size)
             try await Task.sleep(for: .milliseconds(300))
         }
+        for host in ["GitHub", "GitLab"] {
+            try await enterSearch(host)
+            try screenshot("market-" + host + "-list")
+            try await click(w, x: tabStart + 74, top: 244)
+            try screenshot("market-" + host)
+            guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
+                throw LocalFailure("Opening a code host must not install a collector")
+            }
+            try await browse()
+        }
         try await click(w, x: tabStart + 44, top: 184)
         try screenshot("market-category")
         try await browse()

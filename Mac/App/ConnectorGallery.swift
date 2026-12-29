@@ -54,7 +54,13 @@ struct ConnectorGallery: View {
                 }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace8)
             }
             if let current = market.selection(in: hub.entries) {
-                detail(current).id(current.id).padding(.horizontal, 10)
+                Group {
+                    if let family = current.codeCollector {
+                        codeDetail(current, family: family)
+                    } else {
+                        detail(current)
+                    }
+                }.id(current.id).padding(.horizontal, 10)
             } else if permissions.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -286,12 +292,12 @@ struct ConnectorGallery: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
-                    marketGroup("可更新", list.updates)
+                    marketGroup("可更新", list.visible(list.updates))
                     ForEach(list.categories, id: \.self) { group in
                         let cards = list.cards(in: group, order: market.order)
                         if !cards.isEmpty { categorySection(group, cards: cards) }
                     }
-                    marketGroup("暂不可用", list.unavailable)
+                    marketGroup("暂不可用", list.visible(list.unavailable))
                 }
                 .padding(.horizontal, POS.posSpace24)
                 .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
