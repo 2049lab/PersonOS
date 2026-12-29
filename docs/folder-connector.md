@@ -7,7 +7,7 @@
 ## 读取范围
 
 - 可选个人主目录内的具体子目录，或本地挂载卷下的子目录。不能选择整个主目录、卷根目录、系统目录、PersonOS 自己的资料库或互相包含的目录。
-- 支持常用文本和 Markdown、PDF、Office 文档、图片，以及 Swift、Go、Python、TypeScript、JavaScript、Java、Rust、C/C++、Objective-C、Kotlin、CSS 和 HTML 等源码。完整后缀见 [FolderConnectorFiles.swift](../Mac/App/FolderConnectorFiles.swift)。
+- 支持常用文本和 Markdown、PDF、Office 文档、图片，以及 Swift、Go、Python、TypeScript、JavaScript、Java、Rust、C/C++、Objective-C、Kotlin、CSS 和 HTML 等源码。完整后缀见 [FolderConnectorFiles.swift](https://github.com/2049lab/personos-hub/blob/main/connectors/local-folder/mac/FolderConnectorFiles.swift)。
 - 跳过隐藏项、符号链接、硬链接、别名、软件包、跨设备子目录、仅在云端的文件、常见构建产物、依赖目录和名称中含凭证特征的文件。文件名过滤不能识别所有敏感内容。连接前请选定合适的目录范围。
 - 每个文件必须非空且不超过 64 MiB。一个目录超过 10,000 个候选文件时停止本轮，需改选较小的目录。扫描针对完整文件，归档保留副本，搜索可用的文字取决于导入器对该格式的支持。
 
@@ -26,9 +26,10 @@
 以下测试只使用临时目录和合成文件，无需运行 Mac 应用。
 
 ```sh
+bash Scripts/prepare-hub.sh
 scratch="$(mktemp -d)"
 xcrun swiftc -swift-version 5 -parse-as-library \
-  Mac/App/FolderConnectorFiles.swift Mac/App/FolderConnector.swift \
+  Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/FolderConnector.swift \
   Tests/FolderConnectorCheck.swift -o "$scratch/check"
 "$scratch/check"
 ```
