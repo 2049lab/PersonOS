@@ -24,14 +24,10 @@ import Foundation
     func start(_ destination: StudioPeer?) {
         guard let destination, peer == nil else { return }
         peer = destination
-        // Source routing reads the outbox synchronously when a pairing starts.
-        if destination.rights.contains(.collect) {
-            do { box = try Self.openOutbox(destination) }
-            catch { issue = Self.outboxIssue }
-        }
-        let ready = !destination.rights.contains(.collect) || box != nil
+        // Keep the route in effect immediately. Collection waits for flush() to
+        // open the queue off the main actor, including on the first unlock.
+        flush()
         refresh = Task { [weak self] in
-            if ready && !Task.isCancelled { self?.flush() }
             while true {
                 do { try await Task.sleep(for: .seconds(45)) } catch { return }
                 guard let self, !Task.isCancelled else { return }
@@ -43,10 +39,12 @@ import Foundation
     func stop() {
         epoch = UUID()
         refresh?.cancel()
+        refresh = nil
         upload?.cancel()
         peer = nil
         box = nil
         upload = nil
+        dirty = false
         lastContact = nil
         issue = ""
         pending = 0
@@ -67,8 +65,8 @@ import Foundation
                 }
             }
             if peer.rights.contains(.collect), box == nil {
-                // A busy SQLite file can take seconds to open. Only the current pairing
-                // may publish the recovered queue and wake sources that skipped it.
+                // An open can outlive a lock or a change of pairing. Only the
+                // current session may publish the queue and wake its sources.
                 do {
                     let opened = try await Task.detached(priority: .utility) { try Self.openOutbox(peer) }.value
                     guard token == epoch, !Task.isCancelled, gateway.current else { return }

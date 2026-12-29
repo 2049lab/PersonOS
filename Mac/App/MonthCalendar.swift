@@ -37,30 +37,39 @@ struct MonthMoment: Identifiable {
 
     static func sample(_ newestFirst: [Event], capacity: Int) -> [MonthMoment] {
         guard capacity > 0 else { return [] }
-        var moments = [MonthMoment]()
-        var start = -1
-        for item in newestFirst.reversed() {
-            let minute = (Int(item.clock.prefix(2)) ?? 0) * 60 + (Int(item.clock.suffix(2)) ?? 0)
-            if let last = moments.indices.last, item.media, moments[last].first.kind == item.kind,
-               minute - start < 10 {
-                moments[last].count += 1
-            } else {
-                moments.append(MonthMoment(first: item))
-                start = minute
-            }
+        // Track only group boundaries. Copy full events for the few menu entries
+        // that survive sampling, and parse clocks only for adjacent media.
+        var starts = [Int]()
+        func minute(_ index: Int) -> Int {
+            let time = newestFirst[index].clock
+            return (Int(time.prefix(2)) ?? 0) * 60 + (Int(time.suffix(2)) ?? 0)
         }
-        guard moments.count > capacity else { return moments }
+        var startMinute: Int?
+        for i in newestFirst.indices.reversed() {
+            if let last = starts.last, newestFirst[i].media, newestFirst[last].kind == newestFirst[i].kind {
+                let first = startMinute ?? minute(last)
+                startMinute = first
+                if minute(i) - first < 10 { continue }
+            }
+            starts.append(i)
+            startMinute = nil
+        }
+        func moment(_ i: Int) -> MonthMoment {
+            let next = i + 1 < starts.count ? starts[i + 1] : -1
+            return MonthMoment(first: newestFirst[starts[i]], count: starts[i] - next)
+        }
+        guard starts.count > capacity else { return starts.indices.map(moment) }
         // Cover different kinds first, then fill gaps with the most distant time slots.
         var kinds = Set<Category>()
         var indices = [Int]()
-        for i in moments.indices where kinds.insert(moments[i].first.kind).inserted {
+        for i in starts.indices where kinds.insert(newestFirst[starts[i]].kind).inserted {
             indices.append(i)
             if indices.count == capacity { break }
         }
         while indices.count < capacity {
             let sorted = indices.sorted()
             guard let last = sorted.last else { break }
-            var next = moments.count - 1
+            var next = starts.count - 1
             var distance = next - last
             for (a, b) in zip(sorted, sorted.dropFirst()) where (b - a) / 2 > distance {
                 distance = (b - a) / 2
@@ -68,20 +77,20 @@ struct MonthMoment: Identifiable {
             }
             indices.append(next)
         }
-        return indices.sorted().map { moments[$0] }
+        return indices.sorted().map(moment)
     }
 }
 
 /// A permanent date index for the list. Only the selected date can introduce an empty row.
 struct MonthCalendar: View {
-    @ObservedObject var m: PersonModel
+    let m: PersonModel
     let records: TimelineRecords
+    let selected: Date
     @State private var picking = false
-    @State private var hovered: String?
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduce
 
-    private var month: Date { Dates.month(m.selected) }
+    private var month: Date { Dates.month(selected) }
     private var title: String {
         month.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month(.wide))
     }
@@ -93,6 +102,7 @@ struct MonthCalendar: View {
 
     var body: some View {
         let grid = MonthGrid(month)
+        let activeDay = Dates.day(selected)
         VStack(spacing: POS.posSpace8) {
             HStack(spacing: POS.posSpace4) {
                 Button { picking = true } label: {
@@ -103,7 +113,7 @@ struct MonthCalendar: View {
                 }
                 .buttonStyle(POSNavigationButton()).help("选择月份")
                 .popover(isPresented: $picking, arrowEdge: .bottom) {
-                    MonthPicker(selected: m.selected) { date in
+                    MonthPicker(selected: selected) { date in
                         picking = false
                         browse(date)
                     }
@@ -124,7 +134,7 @@ struct MonthCalendar: View {
                     HStack(spacing: 0) {
                         ForEach(0..<7, id: \.self) { column in
                             if let date = grid.slots[week * 7 + column] {
-                                dateTile(date)
+                                dateTile(date, activeDay: activeDay)
                             } else {
                                 Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
                             }
@@ -132,7 +142,7 @@ struct MonthCalendar: View {
                     }.frame(height: POS.posSizeButton)
                 }
             }
-            .animation(reduce ? nil : .smooth(duration: POS.posDurationSlide), value: Dates.day(m.selected))
+            .animation(reduce ? nil : .smooth(duration: POS.posDurationSlide), value: activeDay)
             Rule().padding(.top, POS.posSpace4)
             HStack(spacing: POS.posSpace4) {
                 TimelineTypePicker(m: m) { m.choose(m.selected, expand: m.expandedDay != nil) }
@@ -148,13 +158,13 @@ struct MonthCalendar: View {
         .posPaper()
     }
 
-    private func dateTile(_ date: Date) -> some View {
+    private func dateTile(_ date: Date, activeDay: String) -> some View {
         let key = Dates.day(date)
         let count = records.byDay[key]?.count ?? 0
         let level = DayActivity.level(count)
         let colors: [Color] = [.clear, POS.posScaleLow, POS.posScaleMid.opacity(0.70), POS.posScaleHigh.opacity(0.76), POS.posScalePeak]
         let today = Dates.cal.isDateInToday(date)
-        let active = key == Dates.day(m.selected)
+        let active = key == activeDay
         let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
         let caption = "\(key)，\(count) 条记录"
         return Button { m.choose(date) } label: {
@@ -163,7 +173,6 @@ struct MonthCalendar: View {
                 .foregroundStyle(level == 4 ? Color.white : level == 0 && !active ? Color.muted : Color.ink)
                 .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
                 .background(colors[level], in: shape)
-                .overlay { if hovered == key { shape.fill(Color.ink.opacity(0.06)) } }
                 .overlay(alignment: .bottom) {
                     if today {
                         Capsule().fill(level == 4 ? Color.white : Color.ink).frame(width: 10, height: 2)
@@ -181,6 +190,7 @@ struct MonthCalendar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(POSNavigationButton()).help(caption)
+        .modifier(DateHover())
         .contextMenu {
             ForEach(records.cards[key]?.moments ?? []) { moment in
                 Button {
@@ -192,8 +202,22 @@ struct MonthCalendar: View {
         }
         .accessibilityLabel((today ? "今天，" : "") + caption)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .onHover { over in
-            if over { hovered = key } else if hovered == key { hovered = nil }
-        }
+    }
+}
+
+private struct DateHover: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if hovering {
+                    RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
+                        .fill(Color.ink.opacity(0.06))
+                        .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onHover { hovering = $0 }
     }
 }

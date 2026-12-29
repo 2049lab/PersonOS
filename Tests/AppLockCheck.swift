@@ -255,6 +255,7 @@ import WebKit
         guard let model = desktop.model else { throw LocalFailure("Missing workspace") }
         // Keep onboarding independent from any installations on the host Mac.
         precondition(LocalSource.allCases.map(\.item) == [.folder, .browser, .health])
+        await HubStore.shared.start()?.value
         let walkthrough = WelcomeStory()
         let catalog = walkthrough.catalog
         precondition(walkthrough.local == .folder && walkthrough.cloud?.package.id == "gmail")

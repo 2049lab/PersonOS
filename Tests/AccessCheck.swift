@@ -348,6 +348,22 @@ import SwiftUI
         try verify(try await mac.list(query: "phone-link-only").isEmpty)
         try archive.setEnabled("browser", true)
         print("PASS paired clip URL search, owner tags, duration, visibility, bounds and agent isolation")
+
+        let long = String(repeating: "𐐀字", count: 32_000) + "lake alder"
+        try archive.save(Capture(id: "phrase", kind: "page", url: "https://example.org/phrase",
+                                 title: "Lake trail", text: long, source: "Browser", note: "A note",
+                                 created: 1_740_000_000), channel: "browser")
+        try archive.save(Capture(id: "words", kind: "page", url: "https://example.org/words",
+                                 title: "Lake trail", text: "lake with alder", source: "Browser",
+                                 created: 1_740_000_001), channel: "browser")
+        let plain = try await mac.list(scope: "web", limit: 20)
+        let expected = "A note\n\n" + long
+        try verify(plain.first { $0.id == "phrase" }?.text == LinkedItem.excerpt(expected, matching: ""))
+        let ranked = try await local.linkedItems(scope: .web, query: "lake alder", limit: 1)
+        try verify(ranked.first?.id == "phrase" && ranked.first?.text == LinkedItem.excerpt(expected, matching: "lake alder"))
+        let next = try await local.linkedItems(scope: .web, query: "lake alder", limit: 1, offset: 1)
+        try verify(next.first?.id == "words")
+        print("PASS long Unicode excerpts, late matches, phrase ranking and paging")
     }
 
     static func checkPhoneMedia(_ mac: LinkedMac) async throws {

@@ -32,8 +32,17 @@ enum Library {
         let u = root.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
         return u.path.hasPrefix(root.standardizedFileURL.resolvingSymlinksInPath().path + "/") ? u : nil
     }
+    private static let hexadecimal = Array("0123456789abcdef".utf8)
     static func hash(_ string: String) -> String {
-        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Session and file scans derive an ID for every candidate, including unchanged files.
+        let digest = SHA256.hash(data: Data(string.utf8))
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(SHA256.Digest.byteCount * 2)
+        for byte in digest {
+            bytes.append(hexadecimal[Int(byte >> 4)])
+            bytes.append(hexadecimal[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 
@@ -326,10 +335,14 @@ final class Archive {
         }
         // Reproject older notes without altering their saved versions. Never interpret
         // code, imported transcripts or page bodies as owner-authored tags.
-        let inline = ContextTags.paths(in: (c.kind == "journal" ? c.text : "") + "\n" + c.note)
-        var seen = Set<String>()
-        c.tags = (c.tags + inline).filter { seen.insert($0.lowercased()).inserted }
-        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
+        if c.kind == "journal" || !c.note.isEmpty {
+            c.tags += ContextTags.paths(in: (c.kind == "journal" ? c.text : "") + "\n" + c.note)
+        }
+        if c.tags.count > 1 {
+            var seen = Set<String>()
+            c.tags = c.tags.filter { seen.insert($0.lowercased()).inserted }
+        }
+        let tags = c.tags.isEmpty ? "[]" : String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         var relative = ""
         if let path = entry.blobPath {
             let root = Library.kristal.standardizedFileURL.resolvingSymlinksInPath().path + "/"
@@ -441,9 +454,10 @@ final class Archive {
         revision = next
     }
     static func decode(_ r: DBRow) -> Capture {
-        Capture(
+        let tags = r["tags"]
+        return Capture(
             id: r["id"], kind: r["kind"], url: r["url"], title: r["title"], text: r["body"], source: r["source"],
-            note: r["note"], tags: (try? JSONDecoder().decode([String].self, from: Data(r["tags"].utf8))) ?? [],
+            note: r["note"], tags: tags == "[]" ? [] : (try? JSONDecoder().decode([String].self, from: Data(tags.utf8))) ?? [],
             anchor: r["anchor"], html: r["html"], attachment: r["attachment"], created: Double(r["created"]) ?? 0,
             updated: Double(r["updated"]) ?? 0, occurred: Double(r["occurred"]),
             timeSource: r["time_source"].isEmpty ? (["files","agents"].contains(r["channel"]) ? "时间待定" : nil) : r["time_source"],

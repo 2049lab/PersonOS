@@ -2,6 +2,29 @@
 
 Measured on an Apple M5 Pro with 24 GB of memory and macOS 26.6.2. The fixtures are synthetic. Numbers are medians on one machine, in milliseconds.
 
+## Mac unlock, builds 12 and 13
+
+```sh
+Tests/run.sh --benchmark-unlock
+```
+
+The release-optimized harness seeds an isolated library with 2,048 journal entries and 12,000 photo metadata rows. It uses the Mac app delegate and a simulated device check. Each run measures one first unlock, then seven lock and unlock cycles with an explicit reload after each unlock. The test checks for both a note and a photo before accepting a sample. Times include scheduling and end when the model or timeline data is available. They exclude fixture setup, actual Touch ID latency and visible frame presentation.
+
+The table shows the median and range in milliseconds over four fresh processes for build 12 and three for build 13. Each process contributes one first sample and one median of seven for each repeated operation. The baseline uses the same harness with the app sources and worker from `277c136`.
+
+| Operation | Build 12 | Build 13 |
+| --- | ---: | ---: |
+| First unlock to workspace model | 287.48 (237.05–764.43) | 124.68 (89.82–155.65) |
+| First unlock to timeline data | 3314.39 (2829.40–5455.99) | 964.46 (939.89–972.02) |
+| Repeat unlock to timeline data | 45.97 (39.01–67.12) | 26.21 (20.83–54.95) |
+| Refresh with unchanged sources | 21.78 (20.90–35.99) | 6.28 (6.13–8.70) |
+
+Some runs overlapped other local tests. In one back-to-back comparison the median repeat unlock rose from 41.94 to 54.95 ms. Repeat unlock varies with scheduling. The clearest gains are first load and unchanged refresh.
+
+The worker reuses item ordering within a single revision while fetching content through the SDK. A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the Studio upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
+
+## Earlier measurements
+
 | Work | Previous | Preview | Samples |
 | --- | ---: | ---: | ---: |
 | Group 80 search results | 1.19 | 0.24 | 31 |

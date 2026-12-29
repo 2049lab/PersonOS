@@ -27,7 +27,7 @@ func exportOriginal(_ event: Event, model: PersonModel) {
 
 /// Keep the action target stable even if the list refreshes while a sheet is open.
 struct RecordActions: View {
-    @ObservedObject var m: PersonModel
+    let m: PersonModel
     let event: Event
     var onImage = false
     @State private var menu = false

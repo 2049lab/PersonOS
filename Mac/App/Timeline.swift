@@ -100,12 +100,24 @@ struct TimelineRow: Identifiable {
     // Search shows the same groups without the feed's duration rails.
     static func grouped(_ events: [Event], columns: Int) -> [TimelineRow] {
         var rows = [TimelineRow]()
+        // A burst often has thousands of files of the same type. Consult UTType
+        // once per extension, only when an adjacent pair can actually be joined.
+        var movieExtensions = [String: Bool]()
+        func movie(_ event: Event) -> Bool {
+            if event.kind == .video { return true }
+            let ext = (event.path as NSString).pathExtension
+            if let known = movieExtensions[ext] { return known }
+            let isMovie = event.isMovie
+            movieExtensions[ext] = isMovie
+            return isMovie
+        }
         for event in events {
             let previous = rows.last?.first
             let sameMinute = previous?.day == event.day && previous?.clock == event.clock
-            if sameMinute, event.inGallery, !event.isMovie, let previous, previous.inGallery,
-               !previous.isMovie, previous.source == event.source, previous.kind == event.kind, previous.timeSource == event.timeSource,
-               let i = rows.indices.last, rows[i].items.count < columns {
+            if sameMinute, let i = rows.indices.last, rows[i].items.count < columns,
+               let previous, previous.kind == event.kind, previous.source == event.source,
+               previous.timeSource == event.timeSource, event.inGallery, previous.inGallery,
+               !movie(event), !movie(previous) {
                 rows[i].items.append(event)
             } else {
                 rows.append(TimelineRow(first: event, items: [event], showsClock: !sameMinute))
@@ -120,11 +132,20 @@ struct TimelineRow: Identifiable {
         // Walk forward in time. Two parallel strokes denote two or more overlapping clips.
         // Keeping only the two latest ends bounds the work even for a dense import.
         var ends = [(time: Date, kind: Category)]()
+        var day: String?
+        var midnight: Date?
         for index in rows.indices.reversed() {
             let item = rows[index].first
-            if index + 1 < rows.count, item.day != rows[index + 1].first.day { ends.removeAll() }
             guard !ends.isEmpty || item.duration != nil else { continue }
-            let time = item.date
+            let key = item.day
+            if key != day {
+                ends.removeAll()
+                day = key
+                midnight = ordinaryMidnight(for: key)
+            }
+            let time = midnight.flatMap { start in
+                seconds(in: item.stamp).map { start.addingTimeInterval($0) }
+            } ?? item.date
             ends.removeAll { $0.time <= time }
             if !ends.isEmpty {
                 let types = ends.map(\.kind)
@@ -140,6 +161,27 @@ struct TimelineRow: Identifiable {
             }
         }
         return rows
+    }
+
+    // Parse the local date once on ordinary days. Preserve the formatter's policy
+    // for skipped or repeated local times and for nonstandard timestamps.
+    private static func ordinaryMidnight(for day: String) -> Date? {
+        var calendar = Dates.cal
+        calendar.timeZone = Dates.sql.timeZone
+        guard let start = Dates.sql.date(from: day + "T00:00:00"),
+              calendar.dateInterval(of: .day, for: start)?.duration == 86_400 else { return nil }
+        return start
+    }
+
+    private static func seconds(in stamp: String) -> TimeInterval? {
+        let clock = stamp.dropFirst(10).prefix(9)
+        guard clock.count == 9, clock.first == "T" else { return nil }
+        let parts = clock.dropFirst().split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts.allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) }),
+              let hour = Int(parts[0]), (0..<24).contains(hour),
+              let minute = Int(parts[1]), (0..<60).contains(minute),
+              let second = Int(parts[2]), (0..<60).contains(second) else { return nil }
+        return TimeInterval(hour * 3600 + minute * 60 + second)
     }
 }
 struct Timeline: View {

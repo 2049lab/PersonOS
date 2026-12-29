@@ -2,23 +2,36 @@ import Foundation
 
 extension LocalStore {
   func activeAgents() throws -> Set<LocalAgent> {
-    let rows = try archive().db.run("SELECT key FROM policy WHERE value='on' AND key LIKE 'sync:%'")
-    return Set(rows.compactMap { LocalAgent(rawValue: String($0["key"].dropFirst(5))) })
+    try agentSyncSettings().0
   }
   func allowedForSync(_ agent: LocalAgent, entries: [Capture]) throws -> [Capture] {
     let a = try archive()
     guard try a.allowed("agents"), try activeAgents().contains(agent) else { throw CancellationError() }
     return try entries.filter { try a.allowed("restore:" + $0.id) }
   }
-  func pendingFiles(_ candidates: [AgentFile], for agent: LocalAgent, remote: Bool = false) throws -> [AgentFile] {
-    try checkImport("agents")
-    guard try activeAgents().contains(agent) else { throw CancellationError() }
-    let rows: [DBRow] = remote ? [] : try archive().db.run(
-      "SELECT path_hash,stamp FROM agent_files WHERE source=?", [agent.rawValue])
-    let stamps = Dictionary(uniqueKeysWithValues: rows.map { ($0["path_hash"], $0["stamp"]) })
-    let changed = candidates.filter { stamps[$0.key] != $0.stamp }
+  // The foreground store only reads policy. File hashing, checkpoint comparison and
+  // waits on the source's SQLite writer must not serialize timeline and detail reads.
+  nonisolated func pendingFiles(_ candidates: [AgentFile], for agent: LocalAgent, remote: Bool = false) async throws -> [AgentFile] {
+    try Task.checkCancellation()
+    let (active, allowed) = try await agentSyncSettings()
+    guard allowed, active.contains(agent) else { throw CancellationError() }
+    guard !candidates.isEmpty else { return [] }
+    let changed: [AgentFile]
+    if remote {
+      // The Studio outbox already compared its own checkpoints.
+      changed = candidates
+    } else {
+      let rows = try SQL(Library.database, readOnly: true).run(
+        "SELECT path_hash,stamp FROM agent_files WHERE source=?", [agent.rawValue])
+      let stamps = Dictionary(uniqueKeysWithValues: rows.lazy.map { ($0["path_hash"], $0["stamp"]) })
+      changed = try candidates.filter {
+        try Task.checkCancellation()
+        return stamps[$0.key] != $0.stamp
+      }
+    }
+    try Task.checkCancellation()
     guard agent == .codex, !changed.isEmpty else { return changed }
-    let threads = SessionIndex.codexThreads(home: Library.agentHome)
+    let threads = SessionIndex.codexThreads(home: Library.agentHome, matching: Set(changed.map { $0.url.path }))
     return changed.filter { threads[$0.url.path]?.isInternal != true }
   }
   func commitAgentFile(_ file: AgentFile, captures: [Capture], for agent: LocalAgent) throws -> Int

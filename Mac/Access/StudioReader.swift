@@ -13,9 +13,13 @@ struct StudioReader: View {
     @State private var selection: LinkedItem?
     @FocusState private var focused: Bool
     @State private var error = ""
-    @State private var updating = false
+    @State private var loading: (source: UUID, scope: String, term: String, page: Int)?
     @State private var operation: Task<Void, Never>?
     @State private var revision = UUID()
+    private var updating: Bool { loading != nil }
+    private var source: UUID? {
+        studio.unlocked ? (studio.config.upstream?.id ?? studio.config.owner) : nil
+    }
     private var scopes: [(String, String)] {
         memory ? [("thread","主线"),("day","每日"),("matter","事项"),("person","人物"),("goal","目标"),("memory","手动记忆")]
             : [("all","全部原件"),("session","AI 会话"),("note","手记"),("web","剪藏"),("library","连接器"),("knowledge","知识卡")]
@@ -49,10 +53,15 @@ struct StudioReader: View {
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).posPaper()
             }
-        }.onAppear { scope = memory ? "thread" : "all"; reload() }
+        }
+        .onChange(of: source, initial: true) { previous, origin in
+            guard origin != nil else { clear(); return }
+            if previous != nil && previous != origin { query = "" }
+            if memory && scope == "all" { scope = "thread" }
+            reload()
+        }
         .onChange(of: studio.findFocus) { focused = true }
         .onDisappear { clear() }
-        .onChange(of: studio.unlocked) { _, active in if !active { clear() } else { reload() } }
     }
 
     private var list: some View {
@@ -108,22 +117,29 @@ struct StudioReader: View {
 
     private func clear() {
         operation?.cancel()
+        operation = nil
         revision = UUID()
         items = []
         selection = nil
-        updating = false
+        loading = nil
         error = ""
     }
 
     private func reload(reset: Bool = true) {
-        clear()
+        guard let source else { clear(); return }
         if reset { term = query; page = 0 }
+        let request = (source: source, scope: scope, term: term, page: page)
+        if let loading, loading == request { return }
+        clear()
         let id = revision
-        updating = true
+        loading = request
         operation = Task {
-            defer { if revision == id { updating = false } }
+            guard revision == id, !Task.isCancelled else { return }
+            defer { if revision == id { loading = nil; operation = nil } }
+            guard self.source == request.source else { return }
             do {
-                let reply = try await studio.request(.page(scope: scope, term: term, offset: page * 24, limit: 24))
+                let reply = try await studio.request(.page(scope: request.scope, term: request.term,
+                                                           offset: request.page * 24, limit: 24))
                 guard revision == id else { return }
                 items = reply.items ?? []
                 selection = items.first

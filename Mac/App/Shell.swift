@@ -57,7 +57,7 @@ struct POShell: View {
   @AppStorage("compactSidebar") private var compact = true
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var hoverBrand = false
-  @ObservedObject private var pa: PASettings
+  private let pa: PASettings
   @ObservedObject private var studio: StudioGateway
   private var remote: Bool { studio.remoteView && (studio.browsing || studio.config.hosting) && (m.page == .timeline || m.page == .memory) }
 

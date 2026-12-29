@@ -21,8 +21,12 @@ def capture(key, **fields):
 
 class ArchiveTests(unittest.TestCase):
     def setUp(self):
+        from loguru import logger
+
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # Direct SDK calls bypass serve(), which closes the queued file sink after each request.
+        self.addCleanup(logger.remove)
         self.home = Path(tmp.name)
         self.root = self.home / 'archive'
 
@@ -93,6 +97,74 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.call("page", page=cursor, revision=first["revision"])
             with patch.object(archive, "BATCH_CHARS", 1):
                 self.assertEqual(self.call("page", page=1)["nextPage"], 2)
+
+    def test_index_scan_sorts_once_and_authorizes_each_continuation(self):
+        for i in range(7):
+            self.put(capture(str(i), created=1780201012 + i // 2))
+        with archive.Kristal(app=archive.APP, data_dir=self.root, storage="sqlite", pipeline="off",
+                             llm_provider="mock", log_level="ERROR") as k:
+            expected = k.items(archive.USER, owner_app_ids=[archive.APP])["items"]
+            with (patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_PAGES", 2),
+                  patch.object(k, "items", wraps=k.items) as listing,
+                  patch.object(k, "get_items", wraps=k.get_items) as reads):
+                scan = archive.IndexScan()
+                rows = []
+                page = 1
+                while True:
+                    result = archive.index_batch(k, dict(page=page, revision="one"), scan)
+                    rows.extend(result["rows"])
+                    self.assertEqual(result["total"], len(expected))
+                    if not result["more"]:
+                        break
+                    page = result["nextPage"]
+                self.assertEqual([row["itemID"] for row in rows], [item["item_id"] for item in expected])
+                self.assertEqual(listing.call_count, 1)
+                self.assertEqual(reads.call_count, len(expected) - 1)
+                self.assertTrue(all(call.kwargs["purpose"] for call in reads.call_args_list))
+                self.assertIsNone(scan.ids)
+
+                first = archive.index_batch(k, dict(page=1, revision="two"), scan)
+                with patch.object(k, "get_items", return_value=dict(complete=False, items=[], not_found=[])):
+                    with self.assertRaises(archive.ArchiveError):
+                        archive.index_batch(k, dict(page=first["nextPage"], revision="two"), scan)
+
+    def test_index_scan_never_reuses_other_scopes_or_generations(self):
+        for i in range(5):
+            self.put(capture(str(i)))
+        scan = archive.IndexScan()
+        with patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_PAGES", 1):
+            first = archive.request(self.root, dict(op="page"), scan)
+            self.assertTrue(first["more"])
+            self.assertIsNotNone(scan.ids)
+            browser = archive.request(self.root, dict(op="page", channel="browser"), scan)
+            self.assertEqual(browser["rows"], [])
+            self.assertIsNone(scan.ids)
+            first = archive.request(self.root, dict(op="page"), scan)
+            self.call("remove", channel="manual", id="1")
+            with self.assertRaises(archive.RevisionChanged):
+                archive.request(self.root, dict(op="page", page=first["nextPage"], revision=first["revision"]), scan)
+            latest = archive.request(self.root, dict(op="page"), scan)
+            self.assertEqual(latest["total"], 4)
+
+    def test_index_scan_respects_denials_before_and_during_a_scan(self):
+        from kristal.domain.models import PermissionRecord
+
+        items = [self.put(capture(str(i), created=1780201012 + i)) for i in range(5)]
+        with (archive.Kristal(app=archive.APP, data_dir=self.root, storage="sqlite", pipeline="off",
+                              llm_provider="mock", log_level="ERROR") as k,
+              patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_PAGES", 2)):
+            scan = archive.IndexScan()
+            first = archive.index_batch(k, dict(page=1, revision="one"), scan)
+            denied = PermissionRecord("sample", k.account_domain, archive.USER, archive.APP, archive.APP,
+                                      "deny", "user", archive.stamp(1780201111), item_ids=[items[2]["itemID"]])
+            with patch.object(k.services.ctx.permissions, "of_user", return_value=[denied]):
+                with self.assertRaises(archive.ArchiveError):
+                    archive.index_batch(k, dict(page=first["nextPage"], revision="one"), scan)
+                current = archive.index_batch(k, dict(page=1, revision="two"), scan)
+                self.assertEqual(current["total"], 4)
+                self.assertIsNone(scan.ids)
+                rest = archive.index_batch(k, dict(page=current["nextPage"], revision="two"), scan)
+                self.assertEqual([row["capture"]["id"] for row in rest["rows"]], ["1", "0"])
 
     def test_roundtrip_update_and_remove(self):
         record = capture('example')

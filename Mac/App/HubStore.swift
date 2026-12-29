@@ -41,7 +41,7 @@ private struct HubReceipt: Decodable {
 
 private struct HubReply: Decodable, Sendable {
     let sources: [HubSource]?
-    let entries: [HubEntry]?
+    var entries: [HubEntry]?
     let issue: String
     let preview: HubEntry?
 }
@@ -55,6 +55,7 @@ private struct HubReply: Decodable, Sendable {
     @Published private(set) var entries: [HubEntry] = []
     @Published private(set) var busy = false
     @Published private(set) var issue = ""
+    private var startup: Task<Void, Never>?
     private var selected: (digest: String, url: URL)?
     private var profiles = [String: Task<Void, Never>]()
     private var onImported: (() -> Void)?
@@ -65,7 +66,16 @@ private struct HubReply: Decodable, Sendable {
             ?? base.appendingPathComponent("Resources/Kristal/hub.py")
     }
 
-    private nonisolated static func call(_ request: [String: String]) throws -> HubReply {
+    /// Process and pipe waits can block a thread. Keep them off both MainActor and the cooperative pool.
+    private nonisolated static func call(_ request: [String: String]) async throws -> HubReply {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(with: Result { try runWorker(request) })
+            }
+        }
+    }
+
+    private nonisolated static func runWorker(_ request: [String: String]) throws -> HubReply {
         let worker = Process(), input = Pipe(), output = Pipe()
         worker.executableURL = WorkerRuntime.python(for: script)
         worker.arguments = ["-IB", script.path, root.path]
@@ -76,38 +86,62 @@ private struct HubReply: Decodable, Sendable {
                               "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
         let requestData = try JSONEncoder().encode(request)
         try worker.run()
+        let timeout = DispatchWorkItem { if worker.isRunning { worker.terminate() } }
+        if request["op"] == "list" {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30, execute: timeout)
+        }
+        defer {
+            timeout.cancel()
+            if worker.isRunning { worker.terminate() }
+        }
         try input.fileHandleForWriting.write(contentsOf: requestData)
         try input.fileHandleForWriting.close()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         worker.waitUntilExit()
         guard worker.terminationStatus == 0 else { throw LocalFailure("无法运行插件管理组件。") }
-        return try JSONDecoder().decode(HubReply.self, from: data)
+        var reply = try JSONDecoder().decode(HubReply.self, from: data)
+        reply.entries = reply.entries?.map { item in
+            var item = item
+            if HubSnapshot.grant(item) != nil {
+                item.active = true
+            } else if let grant = HubFolder.grant(item) {
+                item.folder = grant.path
+                item.active = true
+            }
+            return item
+        }
+        return reply
     }
 
     private func load(_ reply: HubReply) {
         issue = reply.issue
         if let next = reply.sources { sources = next }
-        if let next = reply.entries {
-            let previous = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.status) })
-            entries = next.map { item in
-                var item = item
-                if HubSnapshot.grant(item) != nil {
-                    item.active = true
-                    item.status = previous[item.id] ?? ""
-                } else if let grant = HubFolder.grant(item) {
-                    item.folder = grant.path
-                    item.active = true
-                    item.status = previous[item.id] ?? ""
+        if var next = reply.entries {
+            if !entries.isEmpty {
+                let previous = Dictionary(uniqueKeysWithValues: entries.filter(\.active).map { ($0.id, $0.status) })
+                for index in next.indices where next[index].active {
+                    next[index].status = previous[next[index].id] ?? ""
                 }
-                return item
             }
+            entries = next
         }
     }
 
-    func start() {
-        guard sources.isEmpty, !busy else { return }
-        do { load(try Self.call(["op": "list"])) }
-        catch { issue = "无法打开本机插件目录，请检查 PersonOS 安装。" }
+    /// Unlock, onboarding and the market can appear together. Only readers needing the catalog wait.
+    @discardableResult
+    func start() -> Task<Void, Never>? {
+        if let startup { return startup }
+        guard sources.isEmpty, !busy else { return nil }
+        busy = true
+        let task = Task {
+            defer { startup = nil; busy = false }
+            do {
+                load(try await Self.call(["op": "list"]))
+                if onImported != nil { resumeProfiles() }
+            } catch { issue = "无法打开本机插件目录，请检查 PersonOS 安装。" }
+        }
+        startup = task
+        return task
     }
 
     func clearIssue() { issue = "" }
@@ -142,9 +176,11 @@ private struct HubReply: Decodable, Sendable {
     }
 
     private func perform(_ request: [String: String], changing item: HubEntry? = nil) async -> HubEntry? {
+        if let startup { await startup.value }
         guard !busy else { return nil }
         busy = true
         issue = ""
+        let initialLoad = sources.isEmpty
         let action = request["op"] ?? ""
         let oldSnapshot = item.flatMap { HubSnapshot.grant($0) }
         if let item {
@@ -156,11 +192,11 @@ private struct HubReply: Decodable, Sendable {
             if let item {
                 NotificationCenter.default.post(name: Self.didChange, object: item.package.id,
                                                 userInfo: ["action": issue.isEmpty ? action : "failed"])
-                resumeProfiles()
             }
+            if item != nil || (initialLoad && onImported != nil) { resumeProfiles() }
         }
         do {
-            let reply = try await Task.detached { try Self.call(request) }.value
+            let reply = try await Self.call(request)
             if item != nil, reply.issue.isEmpty { selected = nil }
             load(reply)
             if let item, let oldSnapshot, reply.issue.isEmpty {
@@ -222,7 +258,8 @@ private struct HubReply: Decodable, Sendable {
 
     func startProfiles(_ model: PersonModel) {
         onImported = { [weak model] in model?.reload() }
-        resumeProfiles()
+        if sources.isEmpty { start() }
+        else if !busy { resumeProfiles() }
     }
 
     func connect(_ item: HubEntry, folder: URL) async {
@@ -299,10 +336,17 @@ private struct HubReply: Decodable, Sendable {
         await task.value
     }
 
+    private func report(_ id: String, status: String, writes: Int = 0) {
+        guard !Task.isCancelled, let index = entries.firstIndex(where: { $0.id == id && $0.active }) else { return }
+        entries[index].status = status
+        if writes > 0 { onImported?() }
+    }
+
     private func resumeProfiles() {
         for item in entries where item.active && profiles[item.id] == nil {
-            if let snapshot = HubSnapshot.grant(item) {
-                profiles[item.id] = Task { [weak self] in
+            // Resolving grants and checking a selected file can touch a remote volume.
+            profiles[item.id] = Task.detached(priority: .utility) { [weak self] in
+                if let snapshot = HubSnapshot.grant(item) {
                     var lastStamp: String?
                     while !Task.isCancelled {
                         do {
@@ -312,33 +356,29 @@ private struct HubReply: Decodable, Sendable {
                                 try Task.checkCancellation()
                                 lastStamp = stamp
                                 let time = Date().formatted(date: .omitted, time: .shortened)
-                                self?.setSnapshot(item.id, active: true, status: "\(time) 已检查 · 新增或更新 \(count) 条")
-                                if count > 0 { self?.onImported?() }
+                                await self?.report(item.id, status: "\(time) 已检查 · 新增或更新 \(count) 条", writes: count)
                             }
                         } catch is CancellationError { return }
                         catch {
                             let message = (error as? LocalFailure)?.message ?? "同步未完成，稍后重试。"
-                            self?.setSnapshot(item.id, active: true, status: message)
+                            await self?.report(item.id, status: message)
                         }
                         do { try await Task.sleep(for: .seconds(item.snapshotUsesFile ? 60 : 900)) } catch { return }
                     }
+                    return
                 }
-                continue
-            }
-            guard let grant = HubFolder.grant(item) else { continue }
-            profiles[item.id] = Task { [weak self] in
+                guard let grant = HubFolder.grant(item) else { return }
                 var checkpoint = [String: String]()
                 while !Task.isCancelled {
                     do {
                         let result = try await grant.scan(item, previous: checkpoint)
                         try Task.checkCancellation()
                         checkpoint = result.checkpoint
-                        self?.update(item.id, folder: grant.path, status: result.summary)
-                        if result.writes > 0 { self?.onImported?() }
+                        await self?.report(item.id, status: result.summary, writes: result.writes)
                     } catch is CancellationError { return }
                     catch {
-                        self?.update(item.id, folder: grant.path,
-                                     status: (error as? LocalFailure)?.message ?? "同步失败，请检查原目录与访问权限。")
+                        let message = (error as? LocalFailure)?.message ?? "同步失败，请检查原目录与访问权限。"
+                        await self?.report(item.id, status: message)
                     }
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }

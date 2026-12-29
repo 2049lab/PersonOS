@@ -132,6 +132,41 @@ private final class TestVault: PAConfigurationStore {
         throw LinkFailure("unexpected success")
     }
 
+    @MainActor static func waitForOutbox(_ client: StudioClient) async throws {
+        for _ in 0..<100 {
+            if client.box != nil || !client.issue.isEmpty { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LinkFailure("outbox did not finish opening")
+    }
+
+    @MainActor static func contendedUnlock(_ node: StudioGateway, peer: StudioPeer) async throws {
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { throw LinkFailure("missing test home") }
+        node.lock()
+        let folder = Library.support.appendingPathComponent("Studio")
+        let blocker = try SQL(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3"))
+        try blocker.run("BEGIN EXCLUSIVE")
+        var refreshes = 0
+        node.refreshSources = {
+            precondition(node.current && node.client.box != nil)
+            refreshes += 1
+        }
+        defer { node.refreshSources = {} }
+        let start = ContinuousClock.now
+        node.resume()
+        precondition(node.config.upstream?.id == peer.id && node.remoteView && node.current)
+        // A synchronous open waits for SQLite's four-second busy timeout.
+        try await Task.sleep(for: .milliseconds(50))
+        precondition(start.duration(to: .now) < .seconds(2))
+        precondition(node.client.box == nil && node.client.issue.isEmpty && refreshes == 0)
+        node.lock()
+        try blocker.run("ROLLBACK")
+        node.resume()
+        try await waitForOutbox(node.client)
+        precondition(node.client.box != nil && refreshes == 1)
+        print("PASS · unlock stays responsive under outbox contention and stale opens cannot reroute sources")
+    }
+
     @MainActor static func pair(_ node: StudioGateway, with host: StudioGateway,
                                rights: Set<StudioRight>, phone: Bool = false,
                                beforeApproval: (UUID) throws -> Void = { _ in }) async throws -> StudioPeer {
@@ -159,6 +194,7 @@ private final class TestVault: PAConfigurationStore {
                                                     withIntermediateDirectories: true)
         }
         let client = node.client
+        try await waitForOutbox(client)
         precondition(client.box == nil && !client.issue.isEmpty && !client.connected && client.lastContact == nil)
         var refreshes = 0
         node.refreshSources = {
@@ -169,6 +205,7 @@ private final class TestVault: PAConfigurationStore {
         client.flush()
         node.lock()
         node.resume()
+        try await waitForOutbox(client)
         precondition(client.box == nil && !client.issue.isEmpty)
         guard rmdir(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3").path) == 0 else {
             throw LinkFailure("unable to remove test blocker")
@@ -192,7 +229,9 @@ private final class TestVault: PAConfigurationStore {
         defer { worker.lock(stopping: true); mac.lock(stopping: true); host.lock(stopping: true) }
         try host.host(enabled: true, background: false, phone: true)
         let peer = try await pair(mac, with: host, rights: [.browse, .collect], phone: true)
+        try await waitForOutbox(mac.client)
         precondition(mac.client.box != nil)
+        try await contendedUnlock(mac, peer: peer)
         let service = try await outboxRecovery(worker, with: host)
         guard peer.key != service.key, peer.port != service.port else { throw LinkFailure() }
         try await expectFailure { _ = try await service.call(.page(scope: "all", term: "", offset: 0, limit: 1)) }

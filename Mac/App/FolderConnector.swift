@@ -42,15 +42,25 @@ private struct FolderDisk: Sendable {
         guard FileManager.default.fileExists(atPath: file.path) else { return fallback }
         return try JSONDecoder().decode(T.self, from: Data(contentsOf: file))
     }
-    func write(_ data: Data, _ key: String) throws {
+    func stage(_ data: Data) throws -> URL {
         let fm = FileManager.default
         guard FolderFiles.diskURL(directory).path == FolderFiles.diskURL(directory.resolvingSymlinksInPath()).path else { throw FolderFiles.Failure.unavailable }
         try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let destination = directory.appendingPathComponent(key)
         let file = directory.appendingPathComponent(UUID().uuidString)
-        defer { try? fm.removeItem(at: file) }
-        guard fm.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]),
-              rename(file.path, destination.path) == 0 else { throw FolderFiles.Failure.unavailable }
+        guard fm.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            try? fm.removeItem(at: file)
+            throw FolderFiles.Failure.unavailable
+        }
+        return file
+    }
+    func publish(_ file: URL, _ key: String) throws {
+        guard FolderFiles.diskURL(directory).path == FolderFiles.diskURL(directory.resolvingSymlinksInPath()).path,
+              rename(file.path, directory.appendingPathComponent(key).path) == 0 else { throw FolderFiles.Failure.unavailable }
+    }
+    func write(_ data: Data, _ key: String) throws {
+        let file = try stage(data)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try publish(file, key)
     }
 }
 
@@ -83,7 +93,7 @@ final class FolderConnector: ObservableObject {
     private var watchers: [String: FolderWatch] = [:]
     private var jobs: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
-    private var queued = Set<String>()
+    private var queued = SyncBacklog<String>()
     private var lastNotice = Date.distantPast
     private var loaded = false
     @Published private(set) var folders: [Entry] = []
@@ -181,6 +191,7 @@ final class FolderConnector: ObservableObject {
         progress[id] = nil
         queued.remove(id)
         problems[id] = nil
+        startPending()
     }
 
     func addFolder(_ url: URL) {
@@ -246,8 +257,23 @@ final class FolderConnector: ObservableObject {
     }
 
     func enqueue(_ id: String) {
-        guard loaded, !paused, let entry = folders.first(where: { $0.id == id && $0.enabled }) else { return }
-        guard jobs[id] == nil else { queued.insert(id); return }
+        guard loaded, !paused, folders.contains(where: { $0.id == id && $0.enabled }), !queued.contains(id) else { return }
+        queued.insert(id)
+        if jobs[id] == nil { progress[id] = "已排队" }
+        startPending()
+    }
+
+    private func startPending() {
+        guard loaded, !paused else { return }
+        while let id = queued.next(running: jobs) {
+            queued.remove(id)
+            guard let entry = folders.first(where: { $0.id == id && $0.enabled }) else { continue }
+            scan(entry)
+        }
+    }
+
+    private func scan(_ entry: Entry) {
+        let id = entry.id
         let generation = UUID()
         generations[id] = generation
         progress[id] = "正在核对目录"
@@ -275,9 +301,14 @@ final class FolderConnector: ObservableObject {
                         if saved > 0 && Date().timeIntervalSince(self.lastNotice) > 4 { self.notify() }
                     }
                 }
-                let index = records == result.records ? nil : try JSONEncoder().encode(result.records)
+                // Stage the large manifest on the worker. Only the atomic rename needs
+                // to share the main actor with generation checks and disconnect.
                 try Task.checkCancellation()
-                try await self?.finish(id, generation, root, mark, result, index)
+                let index = records == result.records ? nil : try disk.stage(JSONEncoder().encode(result.records))
+                defer { if let index { try? FileManager.default.removeItem(at: index) } }
+                let missing = result.missing
+                try Task.checkCancellation()
+                try await self?.finish(id, generation, root, mark, result, missing, index)
             } catch {
                 guard !Task.isCancelled else { return }
                 let message = (error as? FolderFiles.Failure)?.localizedDescription ?? "目录或文件清单不可用，请重新授权。"
@@ -312,17 +343,17 @@ final class FolderConnector: ObservableObject {
     }
 
     private func finish(_ id: String, _ generation: UUID, _ root: URL, _ mark: Data,
-                        _ result: FolderFiles.Result, _ index: Data?) throws {
+                        _ result: FolderFiles.Result, _ missing: Int, _ index: URL?) throws {
         guard generations[id] == generation, let slot = folders.firstIndex(where: { $0.id == id })
         else { throw CancellationError() }
-        if let index { try disk.write(index, id) }
+        if let index { try disk.publish(index, id) }
         var next = folders
         next[slot].bookmark = mark
         next[slot].name = root.lastPathComponent
         next[slot].failed = result.failed
         next[slot].skipped = result.skipped
-        next[slot].missing = result.missing
-        next[slot].total = result.records.count - result.missing
+        next[slot].missing = missing
+        next[slot].total = result.records.count - missing
         if result.failed == 0 { next[slot].lastSuccess = Date() }
         try persist(next)
         problems[id] = result.failed > 0 ? "\(result.failed) 项未能处理，将自动重试。" :
@@ -342,6 +373,6 @@ final class FolderConnector: ObservableObject {
         jobs[id] = nil
         generations[id] = nil
         progress[id] = nil
-        if queued.remove(id) != nil { enqueue(id) }
+        startPending()
     }
 }

@@ -82,12 +82,17 @@ struct WelcomeStory {
   var original = SampleRecord.note
   var agent = LocalAgent.codex
   var local = LocalSource.folder
-  let catalog: WelcomeCatalog
+  private(set) var catalog = WelcomeCatalog(entries: [])
   var cloud: HubEntry?
   var device = SampleDevices.Role.client
 
   @MainActor init() {
-    catalog = WelcomeCatalog(entries: HubStore.shared.entries)
+    populateCatalog(HubStore.shared.entries)
+  }
+
+  mutating func populateCatalog(_ entries: [HubEntry]) {
+    guard catalog.entries.isEmpty, !entries.isEmpty else { return }
+    catalog = WelcomeCatalog(entries: entries)
     cloud = catalog.featured.first
   }
 
@@ -112,6 +117,12 @@ struct WelcomeFilm: View {
     TimelineView(.animation(minimumInterval: 1.0 / 60, paused: idle || reduce)) { tick in
       let frame = story.playback.frame(at: tick.date.timeIntervalSinceReferenceDate, reduce: reduce)
       WelcomeScreen(story: $story, frame: frame, perform: perform)
+    }
+    .task {
+      guard story.catalog.entries.isEmpty else { return }
+      await HubStore.shared.start()?.value
+      guard !Task.isCancelled else { return }
+      story.populateCatalog(HubStore.shared.entries)
     }
     .task(id: story.chapter) {
       idle = false

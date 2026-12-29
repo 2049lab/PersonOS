@@ -37,14 +37,9 @@ struct TimelineFeed: View {
                         }
                     list(proxy)
                 }.frame(maxWidth: .infinity)
-                VStack(spacing: POS.posSpace12) {
-                    MonthCalendar(m: m, records: records)
-                    DayHistogram(date: m.selected, events: records.byDay[focus] ?? [],
-                                 data: records.activity[focus] ?? DayActivity([])) { hour in
-                        m.choose(m.selected, hour: hour)
-                    } open: { m.open($0) }
-                }
-                .frame(width: POS.posSizeDirectory)
+                TimelineDirectory(m: m, date: m.selected, records: records)
+                    .equatable()
+                    .frame(width: POS.posSizeDirectory)
             }
         }
         .onDisappear {
@@ -144,6 +139,29 @@ struct TimelineFeed: View {
 
 }
 
+/// Viewport changes and unrelated model updates leave the month and hourly bars intact.
+/// The type picker observes the filter independently, including while a page is loading.
+private struct TimelineDirectory: View, Equatable {
+    let m: PersonModel
+    let date: Date
+    let records: TimelineRecords
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.m === rhs.m && lhs.date == rhs.date && lhs.records === rhs.records
+    }
+
+    var body: some View {
+        let day = Dates.day(date)
+        VStack(spacing: POS.posSpace12) {
+            MonthCalendar(m: m, records: records, selected: date)
+            DayHistogram(date: date, card: records.cards[day] ?? .empty,
+                         data: records.activity[day] ?? .empty) { hour in
+                m.choose(date, hour: hour)
+            } open: { m.open($0) }
+        }
+    }
+}
+
 private struct FeedCell: View, Equatable {
     let m: PersonModel
     let item: FeedItem
@@ -233,7 +251,7 @@ private struct TimelineMarker: View {
 }
 
 private struct RecordCard: View {
-    @ObservedObject var m: PersonModel
+    let m: PersonModel
     let row: TimelineRow
     @State private var hover = false
     private var e: Event { row.first }

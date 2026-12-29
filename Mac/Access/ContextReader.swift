@@ -34,6 +34,8 @@ enum ContextScope: String, CaseIterable {
 }
 
 extension LinkedItem {
+    static let excerptLimit = 8_000
+
     // Bound the number of text scans. Tags have their own exact-path semantics.
     static func searchWords(_ term: String) -> [String] {
         let words = term.split(whereSeparator: \.isWhitespace).map(String.init)
@@ -64,11 +66,12 @@ extension LinkedItem {
     /// Use the exact same bounded text on the approval screen and on the wire.
     static func excerpt(_ value: String, matching query: String) -> String {
         let scalars = value.unicodeScalars
-        guard scalars.count > 8000 else { return value }
+        guard scalars.index(scalars.startIndex, offsetBy: excerptLimit + 1, limitedBy: scalars.endIndex) != nil
+        else { return value }
         let match = Self.match(value, query: query)
         let start = match.flatMap { scalars.index($0.lowerBound, offsetBy: -1200, limitedBy: scalars.startIndex) }
             ?? scalars.startIndex
-        let end = scalars.index(start, offsetBy: 7998, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        let end = scalars.index(start, offsetBy: excerptLimit - 2, limitedBy: scalars.endIndex) ?? scalars.endIndex
         return (start == scalars.startIndex ? "" : "…") + String(scalars[start..<end]) +
             (end == scalars.endIndex ? "" : "…")
     }
@@ -127,12 +130,13 @@ extension LocalStore {
 
     private func originalPage(scope: ContextScope, term: String, limit: Int, offset: Int,
                               originalID: String?, phone: Bool, sharedOnly: Bool = false) throws -> [LinkedItem] {
+        try Task.checkCancellation()
         let archive = try archive()
         if phone { try Self.registerLibraryURL(in: archive.db) }
         let predicate = TimelineFilter(category: scope.category, liveOnly: false).capturePredicate ?? "0"
         var terms = [Self.visibleSource]
         var values = [String]()
-        var order = ""
+        var phrase = "0"
         if phone || sharedOnly {
             terms.append(Self.sharedOriginal)
         }
@@ -156,8 +160,8 @@ extension LocalStore {
                 terms += Array(repeating: text, count: words.count)
                 values += words
                 if words.count > 1 {
-                    order = "(\(text)) DESC, "
-                    values.append(term)
+                    phrase = text
+                    values.insert(term, at: 0)
                 }
             } else {
                 terms.append(text)
@@ -165,13 +169,26 @@ extension LocalStore {
             }
         }
         let metadata = phone ? ",phone_url(url) AS original_url,tags,duration" : ""
+        // Rank only row IDs, keeping multi-megabyte bodies out of the page sorter.
+        // Without a search anchor one extra scalar suffices to detect truncation.
+        let prefix = LinkedItem.excerptLimit + 1
+        let content = term.isEmpty
+            ? "substr(body,1,\(prefix)) AS body,substr(note,1,\(prefix)) AS note"
+            : "body,note"
+        try Task.checkCancellation()
         let rows = try archive.db.run("""
+            WITH page AS MATERIALIZED (
+                SELECT rowid AS rid,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
+                FROM originals WHERE \(terms.joined(separator: " AND "))
+                ORDER BY exact_phrase DESC,at DESC,id LIMIT ? OFFSET ?
+            )
             SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
-                   body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
-            FROM originals WHERE \(terms.joined(separator: " AND "))
-            ORDER BY \(order)at DESC,id LIMIT ? OFFSET ?
+                   \(content),page.at \(metadata)
+            FROM page JOIN originals ON originals.rowid=page.rid
+            ORDER BY page.exact_phrase DESC,page.at DESC,id
             """, values + [String(limit), String(offset)])
         return try rows.map { row in
+            try Task.checkCancellation()
             let kind: ContextScope = switch row["kind"] {
             case "journal": .note
             case "conversation": .session

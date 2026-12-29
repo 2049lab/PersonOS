@@ -300,11 +300,20 @@ struct InsightsMemoryView: View {
     }
 
     var body: some View {
+        ZStack {
+            if file.loaded { workspace }
+            else { ProgressView("正在读取记忆").controlSize(.small) }
+        }
+        .onAppear { timeStories.opened(owner) }
+        .task { await file.loadIfNeeded() }
+    }
+
+    private var workspace: some View {
         let context = context
         let matches = matching(context)
         let active = matches.first { $0.id == selections[category] } ?? matches.first
         let showsDirectory = active != nil || !query.isEmpty || facet != nil || owner.memoryLens.scale != .all
-        VStack(spacing: POS.posSpace12) {
+        return VStack(spacing: POS.posSpace12) {
             header(showsDirectory: showsDirectory)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 940 } action: { compactActions = $0 }
             MemoryAxis(lens: $owner.memoryLens, model: timeStories, entries: context.entries, historical: past,

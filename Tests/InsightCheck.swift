@@ -1,8 +1,82 @@
 import Foundation
+import os
 
 /// Local topic and citation checks. No model, account or archive is involved.
 enum InsightCheck {
-    static func run() throws {
+    private final class TestStore: PAConfigurationStore, Sendable {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        func read() throws -> Data? {
+            guard !Thread.isMainThread else { throw LocalFailure("Main thread read the model vault") }
+            reads.withLock { $0 += 1 }
+            let catalog = """
+            {"providers":{"test":{"api":"openai-completions","baseUrl":"https://example.invalid","models":[{"id":"a"},{"id":"b"}]}}}
+            """
+            return Data(catalog.utf8)
+        }
+        func replace(_ data: Data) throws { throw LocalFailure("Unexpected configuration change") }
+        func remove() throws { throw LocalFailure("Unexpected configuration removal") }
+    }
+
+    @MainActor private static func deferredModels() async throws {
+        let name = "InsightCheck-\(UUID())"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set("test/b", forKey: "pa.model")
+        defaults.set(true, forKey: "pa.excerpts")
+        let vault = TestStore()
+        let settings = PASettings(defaults: defaults, vault: vault, availableAgents: [])
+        guard !settings.loaded, settings.active == nil, vault.reads.withLock({ $0 }) == 0 else {
+            throw LocalFailure("Window creation must not open the model vault")
+        }
+        settings.setExcerpts(false)
+        async let first: Void = settings.loadIfNeeded()
+        async let second: Void = settings.loadIfNeeded()
+        _ = await (first, second)
+        await settings.loadIfNeeded()
+        guard settings.loaded, settings.active?.id == "test/b", !settings.shareExcerpts,
+              vault.reads.withLock({ $0 }) == 1 else {
+            throw LocalFailure("Model loading lost selection, restored sharing or duplicated a vault read")
+        }
+    }
+
+    @MainActor private static func deferredArchive() async throws {
+        let name = "InsightCheck-\(UUID()).json"
+        let url = Library.support.appendingPathComponent("Insights").appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = POInsightFile<[String]>(name, empty: [], deferred: true)
+        guard !file.loaded, !file.save(["premature"]) else { throw LocalFailure("Write before loading") }
+        await file.loadIfNeeded()
+        guard file.loaded, file.value.isEmpty, file.save(["first"]) else {
+            throw LocalFailure("Failed to initialize empty archive")
+        }
+        let reopened = POInsightFile<[String]>(name, empty: [], deferred: true)
+        await reopened.loadIfNeeded()
+        guard reopened.value == ["first"], reopened.save(["second"]) else {
+            throw LocalFailure("Failed to reopen saved entries")
+        }
+        await reopened.loadIfNeeded()
+        guard reopened.value == ["second"] else { throw LocalFailure("Read overwrote a later edit") }
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: url)
+        let broken = POInsightFile<[String]>(name, empty: [], deferred: true)
+        await broken.loadIfNeeded()
+        guard broken.readFailure != nil, !broken.save([]), try Data(contentsOf: url) == corrupt else {
+            throw LocalFailure("Failed read must preserve the source file")
+        }
+    }
+
+    static func run() async throws {
+        try await deferredModels()
+        try await deferredArchive()
+        let abandoned = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await StoryWorker.call("status")
+        }
+        do {
+            try await abandoned.value
+            throw LocalFailure("An abandoned page should not launch the story worker")
+        } catch is CancellationError {}
+        print("PASS  Deferred models, archive protection and cancellation of stale reads")
         func step(_ id: Int, _ source: String, _ body: String, day: Int = 0) -> StoryReply.Step {
             let start = Date(timeIntervalSince1970: 1_700_000_000)
             return StoryReply.Step(name: source, title: "（\(id)）", body: body, phase: "",

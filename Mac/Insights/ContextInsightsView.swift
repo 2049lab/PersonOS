@@ -77,7 +77,6 @@ struct ContextInsightsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
             }
         }
-        .onAppear { model.refresh() }
         .task(id: request) { await load() }
     }
 
@@ -223,6 +222,7 @@ struct InsightDetail: View {
                 }
             }
         }
+        .task { await pa.loadIfNeeded() }
         .onAppear {
             if InsightReading.onDeviceAvailable && reading == nil { generate(topic.samples, via: nil) }
         }
@@ -241,7 +241,7 @@ struct InsightDetail: View {
                     Button { reviewing = true } label: {
                         Label(reading == nil ? "选择摘录生成洞察" : "重新选择摘录", systemImage: "text.quote")
                     }.buttonStyle(POSChoice()).help("先预览，再决定是否发给 " + route.name)
-                } else if !InsightReading.onDeviceAvailable {
+                } else if pa.loaded && !InsightReading.onDeviceAvailable {
                     Button("选择生成模型") {
                         owner.settingsKey = ControlCenterView.assistantIndex
                         owner.route(.settings)

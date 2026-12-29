@@ -3,7 +3,14 @@ import Foundation
 enum HubChecks {
     @MainActor static func run() async throws {
         let hub = HubStore.shared
-        hub.start()
+        guard let startup = hub.start() else { throw LocalFailure("Missing initial Hub load") }
+        var tour = WelcomeStory()
+        try LocalSmoke.check(hub.busy && hub.entries.isEmpty && hub.start() == startup,
+                             "Opening the market during unlock must join the same background load")
+        await startup.value
+        try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
+        tour.populateCatalog(hub.entries)
+        try LocalSmoke.check(tour.cloud?.package.id == "gmail", "Early welcome screen missed the Hub directory")
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
@@ -59,6 +66,11 @@ enum HubChecks {
         let status = hub.entries.first(where: { $0.id == entry.id })?.status ?? ""
         try LocalSmoke.check(status.contains("新增或更新 1 条"), "Profile import \(status) \(hub.issue)")
         guard let grant = HubFolder.grant(entry) else { throw LocalFailure("Missing grant") }
+        let restored = HubStore()
+        await restored.start()?.value
+        let saved = restored.entries.first { $0.id == entry.id }
+        try LocalSmoke.check(saved?.active == true && saved?.folder == grant.path && saved?.status == "",
+                             "Background listing must restore a valid grant without starting collection")
         let replay = try await verifyReplay(entry, grant: grant, file: "note.md", marker: "Synthetic note.md")
         try Data("# New\nScheduled entry".utf8).write(to: folder.appendingPathComponent("new.markdown"))
         let next = try await grant.scan(entry, previous: replay.checkpoint)

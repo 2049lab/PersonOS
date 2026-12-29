@@ -49,6 +49,15 @@ actor SessionIndex {
     }
     private var cache = [URL: (String, LocalSession)]()
 
+    /// Comparing every preview and its turn times can be as expensive as a cached directory scan.
+    func changes(in report: Result, excluding hidden: Set<String>, since previous: [Event]) throws -> [Event]? {
+        try Task.checkCancellation()
+        let incoming = hidden.isEmpty ? report.events : report.events.filter { !hidden.contains($0.id) }
+        try Task.checkCancellation()
+        let unchanged = incoming.elementsEqual(previous) { $0.session == $1.session && $0.stamp == $1.stamp }
+        return unchanged ? nil : incoming
+    }
+
     func scan(home: URL, deferHistory: Bool = false) throws -> Result {
         var result = Result()
         var seen = Set<String>()
@@ -134,7 +143,17 @@ actor SessionIndex {
     }
 
     // Only paths matched to a discovered regular file can become a clickable result.
-    static func codexThreads(home: URL) -> [String: LocalSession] {
+    static func codexThreads(home: URL, matching paths: Set<String>? = nil) -> [String: LocalSession] {
+        // A single plugin notification typically changes only one rollout. Codex can
+        // keep the uncompressed path in SQLite after a rollout moves to its .zst file.
+        if paths?.isEmpty == true { return [:] }
+        var arguments: [String] = []
+        if let paths, paths.count <= 400 {
+            arguments = Array(paths)
+            arguments += paths.compactMap { $0.hasSuffix(".zst") ? String($0.dropLast(4)) : nil }
+        }
+        let predicate = arguments.isEmpty ? "" :
+            " WHERE rollout_path IN (" + Array(repeating: "?", count: arguments.count).joined(separator: ",") + ")"
         let folder = home.appendingPathComponent(".codex")
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         let versions = names.filter { $0.range(of: #"^state_[0-9]+\.sqlite$"#, options: .regularExpression) != nil }
@@ -146,17 +165,25 @@ actor SessionIndex {
             let title = columns.contains("name") ? "coalesce(nullif(name,''),title)" : "title"
             let start = columns.contains("created_at_ms") ? "coalesce(nullif(created_at_ms,0),created_at)" : "created_at"
             let extra = ["thread_source", "source", "updated_at_ms", "updated_at"].filter(columns.contains).map { $0 + "," }.joined()
-            guard let rows = try? db.run("SELECT id,rollout_path,\(extra)\(title) AS title,\(start) AS start FROM threads") else { continue }
-            let children = Set((try? db.run("SELECT child_thread_id FROM thread_spawn_edges"))?.map { $0["child_thread_id"] } ?? [])
+            let query = "SELECT id,rollout_path,\(extra)\(title) AS title,\(start) AS start FROM threads"
+            guard let rows = try? db.run(query + predicate, arguments) else { continue }
+            if rows.isEmpty { return [:] }
+            let ids = paths != nil && rows.count <= 800 ? rows.map { $0["id"] } : []
+            let filter = ids.isEmpty ? "" :
+                " WHERE child_thread_id IN (" + Array(repeating: "?", count: ids.count).joined(separator: ",") + ")"
+            let edges = try? db.run("SELECT child_thread_id FROM thread_spawn_edges" + filter, ids)
+            let children = Set(edges?.map { $0["child_thread_id"] } ?? [])
             var result = [String: LocalSession]()
             for row in rows where !row["id"].isEmpty {
                 let path = row["rollout_path"]
+                if let paths, !paths.contains(path), !paths.contains(path + ".zst") { continue }
                 let hidden = children.contains(row["id"]) || CodexOrigin.isInternal(row["thread_source"], row["source"])
                 let title = row["title"]
                 let date = SourceTime.parse(row["start"])
                 guard date != nil || hidden else { continue }
                 for candidate in [path, path + ".zst"] {
-                    result[candidate] = LocalSession(agent: .codex, file: URL(fileURLWithPath: candidate),
+                    if let paths, !paths.contains(candidate) { continue }
+                    result[candidate] = LocalSession(agent: .codex, file: URL(fileURLWithPath: candidate, isDirectory: false),
                         id: row["id"], title: title, started: date, origin: "会话创建", isInternal: hidden,
                         needsOrigin: !hidden && row["thread_source"].isEmpty,
                         updated: SourceTime.parse(row["updated_at_ms"]) ?? SourceTime.parse(row["updated_at"]))

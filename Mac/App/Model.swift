@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SQLite3
 import UniformTypeIdentifiers
 
 enum ActionPanelMode { case closed, record, search }
@@ -124,17 +125,23 @@ struct Event: Identifiable, Sendable {
     }
     /// Reuse the same record identity for every day, including edit, delete, and open.
     func continuations(_ times: [Double]) -> [Event] {
-        guard dated, kind == .session else { return [] }
-        var seen = Set<String>()
-        return times.sorted().compactMap { time in
-            let date = Date(timeIntervalSince1970: time)
-            let key = Dates.day(date)
-            guard key > day, seen.insert(key).inserted else { return nil }
+        guard dated, kind == .session, !times.isEmpty else { return [] }
+        let origin = day, calendar = Dates.cal
+        var nextDay = -Double.infinity
+        var result = [Event]()
+        // Only the first turn on a later local day contributes a row. A day can be 23 or 25 hours.
+        for time in times.sorted() where time >= nextDay {
+            let instant = Date(timeIntervalSince1970: time)
+            let stamp = Dates.sql.string(from: instant)
+            nextDay = calendar.dateInterval(of: .day, for: instant)?.end.timeIntervalSince1970 ?? time
+            let key = String(stamp.prefix(10))
+            guard key > origin, result.last?.day != key else { continue }
             var activity = self
-            activity.stamp = Dates.sql.string(from: date)
+            activity.stamp = stamp
             activity.timeSource = "继续会话"
-            return activity
+            result.append(activity)
         }
+        return result
     }
     var clock: String { String(stamp.dropFirst(11).prefix(5)) }
     var day: String { String(stamp.prefix(10)) }
@@ -237,22 +244,51 @@ struct Event: Identifiable, Sendable {
     }
 }
 
+extension SQL {
+    /// These connections are confined to LocalStore. Scope the handler to a single read so a
+    /// cancelled search releases the actor promptly without interrupting a subsequent write.
+    func cancellableRead(_ sql: String, _ parameters: [String] = []) throws -> [DBRow] {
+        try Task.checkCancellation()
+        sqlite3_progress_handler(db, 2048, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        do {
+            let rows = try run(sql, parameters)
+            try Task.checkCancellation()
+            return rows
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+}
+
 actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
     private var photos: SQL?
     private var mediaTime: Date?
+    private var mediaFile: AnyHashable?
+    private var mediaGeneration = UUID()
+
+    /// Source preferences live in the durable database and do not need a refreshed search index.
+    func policyDB() throws -> SQL {
+        if let local { return local.db }
+        return try archive().db
+    }
+
     func archive() throws -> Archive {
         if let local { try local.refresh(); return local }
         let fresh = try Archive()
         local = fresh
         return fresh
     }
-    func mediaDB() throws -> SQL? {
+    func mediaDB(using library: Archive? = nil) throws -> SQL? {
         let file = Library.imported
-        guard FileManager.default.fileExists(atPath: file.path), try archive().allowed("media") else { return nil }
-        let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        if photos == nil || mediaTime != modified {
+        guard FileManager.default.fileExists(atPath: file.path), try (library ?? archive()).allowed("media") else { return nil }
+        let attributes = try file.resourceValues(forKeys: [.contentModificationDateKey, .fileResourceIdentifierKey])
+        let identity = attributes.fileResourceIdentifier as? AnyHashable
+        let modified = attributes.contentModificationDate
+        if photos == nil || mediaTime != modified || mediaFile != identity {
             // Keep the imported index read-only. Apply local edits before counting, sorting or limiting.
             let db = try SQL(file, readOnly: true)
             try db.run("ATTACH DATABASE ? AS library", [Library.database.path])
@@ -266,9 +302,26 @@ actor LocalStore {
                 """)
             photos = db
             mediaTime = modified
+            mediaFile = identity
+            mediaGeneration = UUID()
         }
         return photos
     }
+    /// SQLite's data_version only compares commits from other connections. Count our own
+    /// writes too, and never compare counters across reopened stores or replaced photo files.
+    func timelineSources(filter: TimelineFilter, sessions: UUID?) throws -> (Archive, SQL?, TimelineVersion) {
+        let library = try archive()
+        let db = library.db
+        let media = try filter.mediaPredicate == nil ? nil : mediaDB(using: library)
+        let version = TimelineVersion(
+            library: library.revision, changes: sqlite3_total_changes64(db.db),
+            external: try db.run("PRAGMA main.data_version").first?["data_version"],
+            media: media == nil ? nil : mediaGeneration,
+            mediaChanges: try media?.run("PRAGMA main.data_version").first?["data_version"],
+            store: storeID, sessions: sessions, zone: TimeZone.current)
+        return (library, media, version)
+    }
+    private let storeID = UUID()
     private let fields = "id,kind,local_time,path,live_path,width,height,duration_ms,custom_title,custom_note,po_time_source"
 
     /// Pairing shares only the visible timeline metadata, never gallery paths or media bytes.
@@ -304,6 +357,13 @@ actor LocalStore {
     /// Batch the missing pages into one query per source, including widely separated months.
     func events(months: [Date], filter: TimelineFilter) throws -> [Event] {
         guard !months.isEmpty else { return [] }
+        let library = try archive()
+        let media = try filter.mediaPredicate == nil ? nil : mediaDB(using: library)
+        return try events(months: months, filter: filter, library: library, media: media)
+    }
+
+    func events(months: [Date], filter: TimelineFilter, library: Archive, media: SQL?) throws -> [Event] {
+        guard !months.isEmpty else { return [] }
         let bounds = months.flatMap { [$0, Dates.shift($0, 1, .month)] }
         func clause(_ column: String, _ predicate: String) -> String {
             let range = "(\(column) >= ? AND \(column) < ?)"
@@ -312,14 +372,14 @@ actor LocalStore {
         }
         var result = [Event]()
         if let predicate = filter.capturePredicate {
-            let notes = try archive().db.run(
+            let notes = try library.db.cancellableRead(
                 "SELECT " + Archive.summary + " FROM originals" + clause(Archive.eventTime, predicate),
                 bounds.map { String($0.timeIntervalSince1970) })
             result = notes.map { Event(Archive.decode($0)) }
         }
         try Task.checkCancellation()
-        if let predicate = filter.mediaPredicate, let m = try mediaDB() {
-            let images = try m.run("SELECT " + fields + " FROM temp.visible_media" + clause("local_time", predicate),
+        if let predicate = filter.mediaPredicate, let m = media {
+            let images = try m.cancellableRead("SELECT " + fields + " FROM temp.visible_media" + clause("local_time", predicate),
                                    bounds.map(Dates.day))
             result += images.map { Event($0) }
         }
@@ -362,7 +422,7 @@ actor LocalStore {
                 , substr(body,max(1,instr(lower(body),lower(?))-20),200) AS body_hit,
                   substr(note,max(1,instr(lower(note),lower(?))-20),200) AS note_hit
                 """ : ""
-            let hits = try archive().db.run(
+            let hits = try archive().db.cancellableRead(
                 "SELECT " + Archive.summary + extra + " FROM originals" + clause
                     + " ORDER BY \(Archive.eventTime) DESC, id DESC LIMIT \(limit)",
                 (snippet ? [q, q] : []) + values)
@@ -390,7 +450,7 @@ actor LocalStore {
                 values.append(q)
             }
             let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
-            result += try m.run(
+            result += try m.cancellableRead(
                 "SELECT " + fields + " FROM temp.visible_media" + clause
                     + " ORDER BY local_time DESC, id DESC LIMIT \(limit)", values
             ).map { Event($0) }
@@ -407,7 +467,7 @@ actor LocalStore {
                     return (0..<min(12, t.count - 1)).map { String(t.dropFirst($0).prefix(2)) }
                 }
                 for item in parts.filter({ $0.count >= 2 }).prefix(12) {
-                    let hits = try archive().db.run(
+                    let hits = try archive().db.cancellableRead(
                         "SELECT " + Archive.summary
                             + " FROM originals WHERE instr(lower(title||body||note||tags),lower(?))>0 ORDER BY created DESC LIMIT 8",
                         [item])
@@ -508,8 +568,8 @@ actor LocalStore {
         WidgetBridge.publish(dates: dates)
     }
     func access(_ key: String, enable: Bool) throws { try archive().setEnabled(key, enable) }
-    func hiddenSessionIDs() throws -> Set<String> {
-        let rows = try archive().db.run("""
+    func hiddenSessionIDs(using library: Archive? = nil) throws -> Set<String> {
+        let rows = try (library ?? archive()).db.run("""
             SELECT substr(key,9) AS id FROM policy WHERE key LIKE 'restore:%' AND value='off'
             UNION SELECT id FROM originals WHERE channel='agents' AND occurred IS NOT NULL
             """)
@@ -518,14 +578,14 @@ actor LocalStore {
     func sourcePermissions() throws -> [String: Bool] {
         let keys = ["browser", "media", "agents", "files", "chat"]
         let placeholders = keys.map { _ in "?" }.joined(separator: ",")
-        let paused = try archive().db.run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
+        let paused = try policyDB().run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
         var active = Dictionary(uniqueKeysWithValues: keys.map { ($0, true) })
         for row in paused { active[row["key"]] = false }
         return active
     }
 
     func accessLog() throws -> [DBRow] {
-        try archive().db.run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
+        try policyDB().run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
     }
 
 }
@@ -579,11 +639,16 @@ final class PersonModel: ObservableObject {
     let hi = HiConnector()
     let wechat = HiConnector(.wechat)
     let redoc = HiConnector(.redoc)
-    @Published var page: SectionID = .timeline
+    @Published var page: SectionID = .timeline {
+        didSet {
+            if page == .timeline, timelineDeferred { refreshVisibleTimeline() }
+        }
+    }
+    private var timelineDeferred = false
     @Published var memoryTab: MemoryTab = .stories
     @Published var memoryLens = MemoryLens()
     @Published var memoryFindFocus = 0
-    lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
+    lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [], deferred: true)
     lazy var analysisSettings = PASettings()
     var panelChanged: (() -> Void)?
     var revealResult: (() -> Void)?
@@ -607,11 +672,13 @@ final class PersonModel: ObservableObject {
     @Published private(set) var showsSessions = UserDefaults.standard.bool(forKey: "showLocalSessionIndex")
     private(set) var previewAgents = Set<LocalAgent>()
     private(set) var previewRevision = 0
+    private var sessionVersion = UUID()
     @Published private(set) var sessionPreviews = [Event]() {
         didSet {
             previewRevision += 1
+            sessionVersion = UUID()
             previewAgents = Set(sessionPreviews.lazy.compactMap { $0.session?.agent })
-            if category == .all || category == .session { loadTimeline(refresh: true) }
+            if category == .all || category == .session { refreshVisibleTimeline() }
         }
     }
     @Published private(set) var unreadableSessions = 0
@@ -628,6 +695,7 @@ final class PersonModel: ObservableObject {
         sessionPreviews = []
     }
     func refreshSessions() {
+        guard appLock == nil || canPresent else { indexStarted = false; return }
         indexStarted = true
         scan?.cancel()
         checkingSessions = showsSessions
@@ -653,11 +721,11 @@ final class PersonModel: ObservableObject {
                     try Task.checkCancellation()
                     let excluded = try await SQL.retryRead { try await local.hiddenSessionIDs() }
                     guard !Task.isCancelled, showsSessions else { return }
-                    let incoming = report.events.filter { !excluded.contains($0.id) }
+                    let incoming = try await index.changes(in: report, excluding: excluded, since: sessionPreviews)
+                    try Task.checkCancellation()
                     if unreadableSessions != report.unavailable { unreadableSessions = report.unavailable }
-                    if !incoming.elementsEqual(sessionPreviews, by: { $0.session == $1.session && $0.stamp == $1.stamp }) {
+                    if let incoming {
                         sessionPreviews = incoming
-                        if showingSearch { lookup() }
                     }
                     if !report.pendingHistory {
                         if report.unavailable == 0 {
@@ -742,6 +810,25 @@ final class PersonModel: ObservableObject {
     private var emptyAnchor: String?
     private var activeRequest: String?
     private var refreshing = false
+    private var pendingReload = false
+    private var requestedFilter: TimelineFilter?
+
+    func suspendReads() {
+        pendingReload = false
+        activeRequest = nil
+        if checkingSessions {
+            scan?.cancel()
+            checkingSessions = false
+            indexStarted = false
+        }
+        request?.cancel()
+        detailRefresh?.cancel()
+        opening?.cancel()
+        find?.cancel()
+        stopFollowing()
+        if fetching { fetching = false }
+        if finding { finding = false }
+    }
 
     /// A new source or filter invalidates the date index. Moving between days only
     /// fills missing pages and never clears the records still on screen.
@@ -749,23 +836,36 @@ final class PersonModel: ObservableObject {
         let day = Dates.day(selected)
         let month = String(day.prefix(7))
         if !refresh, activeRequest == month || (activeRequest == nil && timeline.center == month) { return }
-        request?.cancel()
         let filter = currentFilter
+        if refresh, activeRequest == month, requestedFilter == filter {
+            // One follow-up validates everything written during an in-flight read.
+            pendingReload = true
+            return
+        }
+        request?.cancel()
+        pendingReload = false
+        requestedFilter = filter
         refreshing = refresh || refreshing || timeline.center.isEmpty || timeline.index.filter != filter
-        let previous = refreshing ? nil : timeline
+        let previous = timeline
         activeRequest = month
-        if previous == nil || timeline.pages[month] == nil { fetching = true }
+        if !fetching && (refreshing || timeline.pages[month] == nil) { fetching = true }
         if refresh { emptyAnchor = day }
         let anchor = emptyAnchor
         request = Task {
             do {
                 try Task.checkCancellation()
-                let page = try await SQL.retryRead {
-                    try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
-                                             reusing: previous, expanded: expandedDay, anchor: anchor)
-                }
-                try Task.checkCancellation()
-                timeline = anchor == emptyAnchor ? page : page.anchored(at: Dates.day(selected))
+                var candidate = previous
+                repeat {
+                    pendingReload = false
+                    candidate = try await SQL.retryRead {
+                        try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
+                                                 reusing: candidate, expanded: expandedDay, anchor: anchor,
+                                                 sessionVersion: sessionVersion)
+                    }
+                    try Task.checkCancellation()
+                } while pendingReload
+                let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
+                if !timeline.sameContent(as: updated) { timeline = updated }
                 refreshing = false
             } catch is CancellationError { return }
             catch {
@@ -773,7 +873,8 @@ final class PersonModel: ObservableObject {
                 reportReadFailure(error)
             }
             activeRequest = nil
-            if fetching { fetching = false }
+            if pendingReload { loadTimeline(refresh: true) }
+            else if fetching { fetching = false }
         }
     }
 
@@ -864,8 +965,17 @@ final class PersonModel: ObservableObject {
             error = failure.localizedDescription
         }
     }
+    private func refreshVisibleTimeline() {
+        let studio = localAccess.studio
+        timelineDeferred = page != .timeline || (studio.remoteView && (studio.browsing || studio.config.hosting))
+        guard !timelineDeferred else { return }
+        loadTimeline(refresh: true)
+        if showingSearch { lookup() }
+    }
+
     func reload() {
         if canPresent { timeStories.schedule(self) }
+        guard appLock == nil || canPresent else { return }
         if !indexStarted && showsSessions { refreshSessions() }
         revision += 1
         detailRefresh?.cancel()
@@ -877,8 +987,7 @@ final class PersonModel: ObservableObject {
                 } catch { reportReadFailure(error) }
             }
         }
-        loadTimeline(refresh: true)
-        if showingSearch { lookup() }
+        refreshVisibleTimeline()
         widgetRefresh?.cancel()
         widgetRefresh = Task {
             do { try await SQL.retryRead { try await local.widget() } }

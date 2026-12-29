@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import os
 
 struct StoryReply: Decodable, Sendable {
     struct Entry: Decodable, Identifiable, Sendable {
@@ -46,40 +47,82 @@ enum StoryWorker {
         let start, end: Double?
         let newest: Bool
     }
+    // Each request starts Python and walks every visible source version. Keep blocking
+    // pipe reads off Swift's cooperative pool and leave room for the axis beside the page.
+    private static let readers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.personos.local.story-readers"
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
                      newest: Bool = false) async throws -> StoryReply {
-        let background = action == "sync" || action == "reflect"
-        return try await Task.detached(priority: background ? .background : .userInitiated) {
-            let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
-            let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
-            let script = Bundle.main.url(forResource: "stories", withExtension: "py", subdirectory: "Kristal")
-                ?? (FileManager.default.fileExists(atPath: fixture.path) ? fixture :
-                    binary.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/stories.py"))
-            let helper = binary.deletingLastPathComponent().appendingPathComponent("Helpers/PersonOSVision")
-            let job = Process(), input = Pipe(), output = Pipe()
-            job.executableURL = WorkerRuntime.python(for: script)
-            job.arguments = ["-IB", script.path, Library.support.path, Library.kristal.path, Library.media.path, helper.path]
-            job.currentDirectoryURL = script.deletingLastPathComponent()
-            job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
-            job.standardInput = input
-            job.standardOutput = output
-            job.standardError = FileHandle.nullDevice
-            job.qualityOfService = background ? .utility : .userInitiated
-            let data = try JSONEncoder().encode(Request(action: action, mode: mode, query: query,
-                                                        id: id, offset: offset, excluded: excluded,
-                                                        start: interval?.start.timeIntervalSince1970,
-                                                        end: interval?.end.timeIntervalSince1970, newest: newest))
-            try job.run()
-            let writer = input.fileHandleForWriting
-            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            try writer.write(contentsOf: data)
-            try writer.close()
-            let result = try output.fileHandleForReading.readToEnd() ?? Data()
-            job.waitUntilExit()
-            guard job.terminationStatus == 0 else { throw LocalFailure("本机建模组件未能完成操作") }
-            return try JSONDecoder().decode(StoryReply.self, from: result)
-        }.value
+        try Task.checkCancellation()
+        let writer = action == "sync" || action == "reflect"
+        let request = Request(action: action, mode: mode, query: query, id: id, offset: offset,
+                              excluded: excluded, start: interval?.start.timeIntervalSince1970,
+                              end: interval?.end.timeIntervalSince1970, newest: newest)
+        let job = Process()
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let execute: @Sendable () -> Void = {
+                    continuation.resume(with: Result {
+                        try run(request, job: job, cancelled: cancelled)
+                    })
+                }
+                if writer {
+                    DispatchQueue.global(qos: .utility).async(execute: execute)
+                } else {
+                    readers.addOperation(execute)
+                }
+            }
+        } onCancel: {
+            // Allow an in-flight index or reflection write to reach its checkpoint.
+            guard !writer else { return }
+            cancelled.withLock { $0 = true }
+            if job.isRunning { job.terminate() }
+        }
+    }
+
+    private static func run(_ request: Request, job: Process,
+                            cancelled: OSAllocatedUnfairLock<Bool>) throws -> StoryReply {
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        let background = ["sync", "reflect", "status"].contains(request.action)
+        let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
+        let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
+        let script = Bundle.main.url(forResource: "stories", withExtension: "py", subdirectory: "Kristal")
+            ?? (FileManager.default.fileExists(atPath: fixture.path) ? fixture :
+                binary.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/stories.py"))
+        let helper = binary.deletingLastPathComponent().appendingPathComponent("Helpers/PersonOSVision")
+        let input = Pipe(), output = Pipe()
+        job.executableURL = WorkerRuntime.python(for: script)
+        job.arguments = ["-IB", script.path, Library.support.path, Library.kristal.path, Library.media.path, helper.path]
+        job.currentDirectoryURL = script.deletingLastPathComponent()
+        job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        job.standardInput = input
+        job.standardOutput = output
+        job.standardError = FileHandle.nullDevice
+        job.qualityOfService = background ? .utility : .userInitiated
+        let data = try JSONEncoder().encode(request)
+        try job.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            if job.isRunning { job.terminate() }
+        }
+        // A queued request may also have been cancelled during Process.run().
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        let writer = input.fileHandleForWriting
+        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try writer.write(contentsOf: data)
+        try writer.close()
+        let result = try output.fileHandleForReading.readToEnd() ?? Data()
+        job.waitUntilExit()
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        guard job.terminationStatus == 0 else { throw LocalFailure("本机建模组件未能完成操作") }
+        return try JSONDecoder().decode(StoryReply.self, from: result)
     }
 }
 
@@ -93,7 +136,7 @@ final class TimeStories: ObservableObject {
     @Published var reviewSelection = ""
     @Published var reviewFindFocus = 0
     @Published var findFocus = 0
-    private var running = false
+    private var refreshing: Task<Void, Never>?
     private var pending = false
     private var scheduled: Task<Void, Never>?
     private weak var model: PersonModel?
@@ -187,15 +230,28 @@ final class TimeStories: ObservableObject {
     func schedule(_ owner: PersonModel, after seconds: Int = 2) {
         if owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing { return }
         model = owner
+        if refreshing != nil { pending = true; return }
         scheduled?.cancel()
         scheduled = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
+            self?.scheduled = nil
             self?.refresh()
         }
     }
+
+    // Child tabs already verify the current source revision on every read.
+    func opened(_ owner: PersonModel) {
+        model = owner
+        if refreshing == nil { refresh() }
+    }
+
     func conceal() {
         scheduled?.cancel()
+        scheduled = nil
+        refreshing?.cancel()
+        refreshing = nil
+        pending = false
         clearReflection()
         stamp = nil
         reviewSelection = ""
@@ -204,32 +260,40 @@ final class TimeStories: ObservableObject {
     }
     func refresh() {
         guard let model, model.canPresent, !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else { return }
-        if running { pending = true; return }
-        running = true
+        if refreshing != nil { pending = true; return }
+        scheduled?.cancel()
+        scheduled = nil
         pending = false
-        Task {
+        refreshing = Task {
             defer {
-                running = false
-                if model.canPresent { schedule(model, after: pending ? 2 : 90) }
+                if !Task.isCancelled {
+                    refreshing = nil
+                    if model.canPresent { schedule(model, after: pending ? 2 : 90) }
+                }
             }
             do {
                 let state = try await StoryWorker.call("status")
-                guard model.canPresent else { return }
+                guard !Task.isCancelled, model.canPresent else { return }
                 if state.status != "ready" {
                     clearReflection()
                     stamp = nil
-                    failed = false
+                    if failed { failed = false }
                 }
                 let reply = state.status == "ready" ? state : try await StoryWorker.call("sync")
-                guard model.canPresent else { return }
+                guard !Task.isCancelled, model.canPresent else { return }
                 if reply.status == "ready" {
                     if stamp != reply.stamp { stats = reply.stats ?? [:]; stamp = reply.stamp }
                     startReflection()
-                    failed = false
+                    if failed { failed = false }
                 } else if reply.status == "changed" || reply.status == "waiting" {
                     pending = true
                 } else { failed = true }
-            } catch { clearReflection(); stamp = nil; failed = true }
+            } catch {
+                guard !Task.isCancelled, model.canPresent else { return }
+                clearReflection()
+                stamp = nil
+                failed = true
+            }
         }
     }
 }
@@ -372,7 +436,6 @@ struct TimeStoriesView: View {
                 emptyState
             }
         }
-        .onAppear { model.refresh() }
         .onChange(of: model.stamp) { reset() }
         .onChange(of: term) { reset() }
         .onChange(of: lens.key) { reset() }

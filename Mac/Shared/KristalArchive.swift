@@ -49,9 +49,21 @@ struct IndexRevisionChanged: LocalizedError {
 }
 
 final class KristalArchive {
-    private struct Failure: Decodable {
-        let error: String?
-        let revisionChanged: Bool?
+    /// Inspect errors and decode the potentially large page in one JSON pass.
+    private enum Response: Decodable {
+        case success(ArchiveReply)
+        case failure(String, revisionChanged: Bool)
+
+        private enum CodingKeys: String, CodingKey { case error, revisionChanged }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            if let message = try fields.decodeIfPresent(String.self, forKey: .error) {
+                self = .failure(message, revisionChanged: try fields.decodeIfPresent(Bool.self, forKey: .revisionChanged) == true)
+            } else {
+                self = .success(try ArchiveReply(from: decoder))
+            }
+        }
     }
     private let root = Library.kristal
     private var worker: Process?
@@ -130,12 +142,11 @@ final class KristalArchive {
             disconnect()
             throw error
         }
-        let decoder = JSONDecoder()
-        let failure = try decoder.decode(Failure.self, from: reply)
-        if let message = failure.error {
-            if request.op == "page", failure.revisionChanged == true { throw IndexRevisionChanged() }
+        switch try JSONDecoder().decode(Response.self, from: reply) {
+        case .success(let result): return result
+        case .failure(let message, let changed):
+            if request.op == "page", changed { throw IndexRevisionChanged() }
             throw LocalFailure(message)
         }
-        return try decoder.decode(ArchiveReply.self, from: reply)
     }
 }

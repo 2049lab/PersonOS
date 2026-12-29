@@ -257,7 +257,7 @@ private final class QuickPanel: NSPanel {
         let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
         hosting.sizingOptions = []
         workspace = hosting
-        m.folders.onChanged = { [weak m] in m?.reload() }
+        m.folders.onChanged = { [weak self] in self?.markChanged() }
         m.folders.start()
         HubStore.shared.startProfiles(m)
         m.hi.start()
@@ -299,7 +299,7 @@ private final class QuickPanel: NSPanel {
         action?(m)
         updateSetup()
         access.resume()
-        m.agents.refresh()
+        if !firstOpen { m.agents.refreshAfterWake() }
         m.hosted.start()
         m.appleSync.start()
         updateApprovals()
@@ -387,6 +387,7 @@ private final class QuickPanel: NSPanel {
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.timeStories.conceal()
+        model?.suspendReads()
         pending = nil
         refreshWork?.cancel()
         guard let window, window.contentView !== lockScreen else { return }
@@ -414,7 +415,7 @@ private final class QuickPanel: NSPanel {
     @objc private func didWake(_ notification: Notification) {
         secureSession(notification)
         lock.resumeWithDevice()
-        model?.agents.refresh()
+        model?.agents.refreshAfterWake()
         model?.localAccess.studio.client.flush()
         model?.folders.refresh()
         checkConnectedSources()

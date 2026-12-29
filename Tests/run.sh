@@ -28,7 +28,7 @@ if [[ "${1:-}" == --pico ]]; then
     for i in {1..100}; do [[ -s "$run/port" ]] && break; sleep 0.05; done
     export PICO_TEST_PORT=$(cat "$run/port")
 fi
-if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
+if [[ "${1:-}" == --tabs || "${1:-}" == --lock || "${1:-}" == --benchmark-unlock ]]; then
     Scripts/prepare-chat.sh "$run"
     # Give the standalone test bundle an identifier so AppKit loads its asset catalog.
     plutil -create xml1 "$run/Resources/Info.plist"
@@ -44,7 +44,7 @@ entry=Tests/LocalSmoke.swift
 if [[ "${1:-}" == --imports ]]; then
     xcrun swiftc -swift-version 5 -parse-as-library "${import_formats[@]}" Hub/connectors/file-import/tests/ImportFormatCheck.swift -o "$run/formats"
     "$run/formats"
-    xcrun swiftc -swift-version 5 -parse-as-library Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/FolderConnector.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
+    xcrun swiftc -swift-version 5 -parse-as-library Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/SyncBacklog.swift Mac/App/FolderConnector.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
     "$run/folders"
     xcrun swiftc -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift Hub/connectors/weflow/mac/WeChatImport.swift Tests/WeChatImportCheck.swift -o "$run/wechat"
     "$run/wechat"
@@ -84,6 +84,7 @@ if [[ "${1:-}" == --timem ]]; then
     done
     entry=Tests/TiMemSmoke.swift
 fi
+if [[ "${1:-}" == --benchmark-unlock ]]; then entry=Tests/UnlockBenchmark.swift; optimization=-O; fi
 if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi

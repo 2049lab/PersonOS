@@ -77,13 +77,28 @@ struct TimelineIndex: Sendable {
     }
 }
 
+/// Valid only within one LocalStore and one imported photo index. No source content is cached here.
+struct TimelineVersion: Equatable, Sendable {
+    let library: String?
+    let changes: Int64
+    let external: String?
+    let media: UUID?
+    let mediaChanges: String?
+    let store: UUID
+    let sessions: UUID?
+    let zone: TimeZone
+}
+
 struct TimelineWindow {
+    let version: TimelineVersion?
     let index: TimelineIndex
     let pages: [String: TimelineRecords]
     let center: String
     let keys: [String]
 
-    init(index: TimelineIndex, pages: [String: TimelineRecords], center: String, anchor: String?) {
+    init(index: TimelineIndex, pages: [String: TimelineRecords], center: String, anchor: String?,
+         version: TimelineVersion? = nil) {
+        self.version = version
         self.index = index
         self.pages = pages
         self.center = center
@@ -106,10 +121,16 @@ struct TimelineWindow {
 
     func page(for day: String) -> TimelineRecords? { pages[String(day.prefix(7))] }
 
+    func sameContent(as other: TimelineWindow) -> Bool {
+        version == other.version && index.filter == other.index.filter && center == other.center
+            && keys == other.keys && pages.count == other.pages.count
+            && pages.allSatisfy { other.pages[$0.key] === $0.value }
+    }
+
     // Keep only the explicitly requested empty day as a destination. Following a scroll
     // does not insert or remove rows above the reader.
     func anchored(at day: String) -> TimelineWindow {
-        TimelineWindow(index: index, pages: pages, center: center, anchor: day)
+        TimelineWindow(index: index, pages: pages, center: center, anchor: day, version: version)
     }
 }
 
@@ -141,32 +162,38 @@ extension LocalStore {
     }
 
     /// No capture bodies, media paths or thumbnails are needed to establish scroll positions.
-    private func timelineIndex(filter: TimelineFilter, sessions: [Event]) throws -> TimelineIndex {
+    private func timelineIndex(filter: TimelineFilter, sessions: [Event], library: Archive, media: SQL?) throws -> TimelineIndex {
         var keys = Set<String>()
         if let predicate = filter.capturePredicate {
             let query = """
                 SELECT DISTINCT date(\(Archive.eventTime),'unixepoch','localtime') AS day
                 FROM originals WHERE \(Archive.eventTime) IS NOT NULL
                 """
-            for row in try archive().db.run(query + (predicate.isEmpty ? "" : " AND " + predicate))
+            for row in try library.db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate))
                 where row["day"].count == 10 { keys.insert(row["day"]) }
         }
         try Task.checkCancellation()
-        if let predicate = filter.mediaPredicate, let db = try mediaDB() {
+        if let predicate = filter.mediaPredicate, let db = media {
             let query = "SELECT DISTINCT substr(local_time,1,10) AS day FROM temp.visible_media WHERE local_time IS NOT NULL"
-            for row in try db.run(query + (predicate.isEmpty ? "" : " AND " + predicate))
+            for row in try db.cancellableRead(query + (predicate.isEmpty ? "" : " AND " + predicate))
                 where row["day"].count == 10 { keys.insert(row["day"]) }
         }
         var displayed = sessions
         if !filter.liveOnly && (filter.category == .session || filter.category == .all) {
-            let hidden = try hiddenSessionIDs()
-            displayed.removeAll { hidden.contains($0.id) }
-            let rows = try archive().db.run("""
+            if !displayed.isEmpty {
+                if try library.allowed("agents") {
+                    let hidden = try hiddenSessionIDs(using: library)
+                    displayed.removeAll { hidden.contains($0.id) }
+                } else { displayed = [] }
+            }
+            let rows = try library.db.cancellableRead("""
                 SELECT id,title,source,occurred,user_times FROM originals
                 WHERE channel='agents' AND occurred IS NOT NULL AND user_times IS NOT NULL
                 """)
-            for row in rows {
-                let times = try JSONDecoder().decode([Double].self, from: Data(row["user_times"].utf8))
+            let decoder = JSONDecoder()
+            for row in rows where row["user_times"] != "[]" {
+                try Task.checkCancellation()
+                let times = try decoder.decode([Double].self, from: Data(row["user_times"].utf8))
                 let original = Event(Capture(id: row["id"], kind: "conversation", url: "", title: row["title"],
                     text: "", source: row["source"], occurred: Double(row["occurred"])))
                 displayed += original.continuations(times)
@@ -176,17 +203,21 @@ extension LocalStore {
     }
 
     func timeline(around day: String, filter: TimelineFilter, sessions: [Event],
-                  reusing previous: TimelineWindow?, expanded: String?, anchor: String?) throws -> TimelineWindow {
+                  reusing previous: TimelineWindow?, expanded: String?, anchor: String?,
+                  sessionVersion: UUID? = nil) throws -> TimelineWindow {
         try Task.checkCancellation()
-        let previous = previous?.index.filter == filter ? previous : nil
-        let index = try previous?.index ?? timelineIndex(filter: filter, sessions: sessions)
+        let preview = sessions.isEmpty ? nil : (sessionVersion ?? UUID())
+        let (library, media, version) = try timelineSources(filter: filter, sessions: preview)
+        try Task.checkCancellation()
+        let previous = previous?.index.filter == filter && previous?.version == version ? previous : nil
+        let index = try previous?.index ?? timelineIndex(filter: filter, sessions: sessions, library: library, media: media)
         let center = String(day.prefix(7))
         var wanted = index.neighbors(of: center)
         if let expanded { wanted.insert(String(expanded.prefix(7))) }
         var pages = previous?.pages.filter { wanted.contains($0.key) } ?? [:]
         let missing = wanted.subtracting(pages.keys)
         let starts = missing.compactMap { Dates.sql.date(from: $0 + "-01T00:00:00") }
-        let raw = try events(months: starts, filter: filter)
+        let raw = try events(months: starts, filter: filter, library: library, media: media)
         let grouped = Dictionary(grouping: raw) { String($0.stamp.prefix(7)) }
         for key in missing {
             try Task.checkCancellation()
@@ -198,6 +229,6 @@ extension LocalStore {
             }
             pages[key] = TimelineRecords(filtered)
         }
-        return TimelineWindow(index: index, pages: pages, center: center, anchor: anchor)
+        return TimelineWindow(index: index, pages: pages, center: center, anchor: anchor, version: version)
     }
 }

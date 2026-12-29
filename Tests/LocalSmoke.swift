@@ -18,6 +18,7 @@ enum LocalSmoke {
                 "Refusing to run outside the isolated test library")
             try migration()
             try await concurrentRefresh()
+            try await cancelLongRead()
             try await SyncBusyCheck.run()
             try await childSessions()
             let store = LocalStore()
@@ -28,7 +29,7 @@ enum LocalSmoke {
             try await imageMessages(store)
             try await sessions(store)
             try connectors()
-            try InsightCheck.run()
+            try await InsightCheck.run()
             try ChronologyCheck.run()
             try PersonalContextCheck.run()
             try await HubChecks.run()
@@ -75,6 +76,30 @@ enum LocalSmoke {
         try check(try old.run("SELECT * FROM captures").count == 1 && FileManager.default.fileExists(atPath: file.path),
                   "Legacy rollback data changed")
         print("PASS  migration recovery, SDK attachment, no durable projection or legacy resurrection")
+    }
+
+    private static func cancelLongRead() async throws {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let job = Task.detached {
+            let db = try SQL(Library.database, inMemory: true)
+            defer { signal.finish() }
+            signal.yield()
+            do {
+                _ = try db.cancellableRead("""
+                    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000000)
+                    SELECT sum(i) FROM n
+                    """)
+                throw LocalFailure("Cancelled scan completed")
+            } catch is CancellationError {}
+            try db.run("CREATE TABLE writable(id INTEGER)")
+            try db.run("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000) INSERT INTO writable SELECT i FROM n")
+            return try db.run("SELECT count(*) AS n FROM writable").first?["n"]
+        }
+        for await _ in started { break }
+        try await Task.sleep(for: .milliseconds(20))
+        job.cancel()
+        try check(try await job.value == "5000", "A cancelled search interrupted the next write")
+        print("PASS  interrupt a running SQLite scan and restore the connection for writes")
     }
 
     private static func concurrentRefresh() async throws {
@@ -622,7 +647,7 @@ enum LocalSmoke {
 
     @MainActor private static func installWorker(_ source: HiSource) async throws -> HubEntry {
         let hub = HubStore.shared
-        hub.start()
+        await hub.start()?.value
         let folder = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
         let fixtures = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         guard let zip = fixtures.first(where: { $0.lastPathComponent.hasPrefix(source.packageID + "-") }),
@@ -1148,6 +1173,18 @@ enum LocalSmoke {
         let pictures = try await window(.photo)
         try check(pictures.keys == ["2024-02-29", "2024-02-01", "2024-01-31"] &&
                   pictures.pages["2024-01"]?.events.map(\.id) == ["media-a"], "Missing previous month")
+        let unchanged = try await window(.photo, previous: pictures)
+        try check(unchanged.sameContent(as: pictures), "Unchanged unlock rebuilt the timeline")
+        let external = try SQL(Library.database)
+        try external.run("INSERT INTO media_edits VALUES('b','Edited elsewhere','',0)")
+        let changed = try await window(.photo, previous: pictures)
+        try check(changed.pages["2024-02"]?.events.last?.title == "Edited elsewhere",
+                  "Cross-connection edit missed on unlock")
+        try external.run("DELETE FROM media_edits WHERE media_id='b'")
+        try db.run("UPDATE timeline_media SET path='new.jpg' WHERE id='b'")
+        let imported = try await window(.photo, previous: changed)
+        try check(imported.pages["2024-02"]?.events.last?.path == "new.jpg", "Edited photo index reused")
+        try db.run("UPDATE timeline_media SET path='b.jpg' WHERE id='b'")
         let paired = try await window(.photo, live: true, previous: pictures)
         try check(paired.keys == ["2024-02-29"] && paired.pages["2024-02"]?.events.map(\.id) == ["media-c"],
                   "Live Photo index reused an unfiltered month")
@@ -1175,8 +1212,9 @@ enum LocalSmoke {
                   "Type and live filters must run before limiting")
         try check(try await store.search("iPhone", limit: 1, category: .video).first?.id == "media-e",
                   "Video search scope")
+        let activePhotos = try await window(.photo)
         try await store.access("media", enable: false)
-        try check(try await window(.photo).keys.isEmpty, "Revoked photo dates in feed")
+        try check(try await window(.photo, previous: activePhotos).keys.isEmpty, "Revoked photo dates in feed")
         try check(try await store.events(month: date).filter(\.media).isEmpty, "Paused media in timeline")
         try check(try await store.search("视频").filter(\.media).isEmpty, "Paused media in search")
         try check(try await store.one("media-d") == nil, "Paused media visible by ID")
@@ -1185,7 +1223,11 @@ enum LocalSmoke {
         _ = try await store.annotate("media-c", title: "Aster", note: "Evening")
         try check(try await LocalStore().one("media-c")?.title == "Aster", "Lost local edit on reopen")
         try check(try await store.search("Evening", category: .photo).first?.id == "media-c", "Lost media note")
+        let edited = try await window(.photo)
         try await store.remove("media-c")
+        let hidden = try await window(.photo, previous: edited)
+        try check(!hidden.keys.contains("2024-02-29") && hidden.pages["2024-02"]?.events.count == 1,
+                  "Hidden photo survived timeline reuse")
         try check(try await LocalStore().one("media-c") == nil, "Removed media reopened")
         try check(try await store.search("Aster", category: .photo).isEmpty, "Removed media in search")
         try check(try await store.events(month: date).filter(\.media).map(\.id) == ["media-d", "media-b"], "Removed media in month")

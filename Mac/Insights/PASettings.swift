@@ -70,8 +70,11 @@ final class PASettings: ObservableObject {
   @Published private(set) var failure: String?
   @Published private(set) var checks: [String: String] = [:]
   @Published private(set) var checking = false
+  @Published private(set) var loaded = false
   private let defaults: UserDefaults
-  private let vault: any PAConfigurationStore
+  private let vault: any PAConfigurationStore & Sendable
+  private let availableAgents: [PicoAgent]?
+  private var loading: Task<Void, Never>?
   @Published private(set) var revision = UUID()
   @Published private(set) var agents: [PicoAgent] = []
   var agent: PicoAgent? { agents.first { $0.id == selected } }
@@ -103,20 +106,37 @@ final class PASettings: ObservableObject {
     return dir.appendingPathComponent("models.json")
   }
 
-  init(defaults: UserDefaults = .standard, vault: (any PAConfigurationStore)? = nil,
-       availableAgents: [PicoAgent] = PicoAgent.discover()) {
+  init(defaults: UserDefaults = .standard, vault: (any PAConfigurationStore & Sendable)? = nil,
+       availableAgents: [PicoAgent]? = nil) {
     self.defaults = defaults
     let scope =
       ProcessInfo.processInfo.environment["PERSONOS_HOME"] ?? Bundle.main.bundleIdentifier
       ?? "local"
     self.vault = vault ?? PAKeychain(account: scope)
-    agents = availableAgents.filter { $0.kind == .codex }
-    do {
-      if let data = try self.vault.read() { models = try PAModel.catalog(data) }
-    } catch { failure = error.localizedDescription }
-    let saved = defaults.string(forKey: "pa.model") ?? ""
-    selected = models.contains { $0.id == saved } || agents.contains { $0.id == saved } ? saved : defaultID
-    shareExcerpts = !saved.isEmpty && saved == selected && active != nil && defaults.bool(forKey: "pa.excerpts")
+    self.availableAgents = availableAgents
+  }
+
+  // The shell provides this object on every page. Only model consumers need CLI discovery and Keychain.
+  func loadIfNeeded() async {
+    guard !loaded else { return }
+    if let loading { return await loading.value }
+    let task = Task { [vault, availableAgents] in
+      let (found, catalog) = await Task.detached(priority: .userInitiated) {
+        let found = (availableAgents ?? PicoAgent.discover()).filter { $0.kind == .codex }
+        let catalog = Result { try vault.read().map(PAModel.catalog) ?? [] }
+        return (found, catalog)
+      }.value
+      agents = found
+      do { models = try catalog.get() } catch { failure = error.localizedDescription }
+      // Access can be revoked while the Keychain is responding.
+      let saved = defaults.string(forKey: "pa.model") ?? ""
+      selected = models.contains { $0.id == saved } || agents.contains { $0.id == saved } ? saved : defaultID
+      shareExcerpts = !saved.isEmpty && saved == selected && active != nil && defaults.bool(forKey: "pa.excerpts")
+      loaded = true
+      loading = nil
+    }
+    loading = task
+    await task.value
   }
 
   func choose(_ id: String) {
@@ -238,6 +258,13 @@ struct PAConfigurationView: View {
   @State private var importURL: URL?
 
   var body: some View {
+    Group {
+      if pa.loaded { configuration }
+      else { ProgressView("正在读取模型配置").controlSize(.small) }
+    }.task { await pa.loadIfNeeded() }
+  }
+
+  private var configuration: some View {
     VStack(alignment: .leading, spacing: POS.posSpace20) {
       HStack(spacing: POS.posSpace12) {
         VStack(alignment: .leading, spacing: 3) {
