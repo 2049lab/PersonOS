@@ -27,6 +27,7 @@ import WebKit
         guard checkConnectorIcons(), try await checkConnectors() else { throw LocalFailure("Connector market") }
         try await checkTimeline()
         try await checkCalendar()
+        try await checkProjectRows()
         try await checkTitlebar()
         try await checkComposer()
         try await checkTranscript()
@@ -710,6 +711,49 @@ import WebKit
                                   width: 720, range: nil, hover: CGPoint(x: 0, y: 50))
         precondition(detail.legendPeriod.duration == 60 && detail.legendLabel.contains("12:00"))
         print("PASS  changes, single cursor, range, continuous wheel zoom, pan, anchor and half-open source bins")
+    }
+
+    private static func checkProjectRows() async throws {
+        let m = PersonModel()
+        m.page = .memory
+        m.memoryTab = .manual(.goal)
+        let day = Dates.sql.date(from: "2026-03-30T12:00:00")!
+        var lens = MemoryLens(anchor: day)
+        let span = TimelineViewport.initial(lens)
+        lens.frame(span, focus: day)
+        m.readingLens = lens
+        var entry = MemoryEntry(.goal)
+        for offset in [-60, -15] {
+            var fact = entry.latest
+            fact.name = "Field trip"
+            fact.state = offset == -60 ? "Plan" : "Visit"
+            entry = entry.corrected(fact, savedAt: Dates.shift(day, offset))
+        }
+        var focus = ProjectFocus()
+        let board = ProjectBoard(owner: m, snapshot: .empty, entries: [entry], preview: nil, query: .constant(""),
+                                 focus: .init(get: { focus }, set: { focus = $0 }), select: { _ in }, discover: {})
+        let chart = MemoryAxis(lens: .init(get: { m.readingLens }, set: { m.readingLens = $0 }),
+                               series: board.series, board: board)
+        let host = NSHostingView(rootView: chart.frame(width: 1000, height: 550))
+        let window = show(host, width: 1000, height: 550, style: [.titled, .resizable, .fullSizeContentView])
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(160))
+        guard let surface = child(TimelineSurface.Surface.self, in: host) else { throw LocalFailure("Missing shared ruler") }
+        let frame = surface.convert(surface.bounds, to: nil)
+        let top = host.frame.height - frame.minY + 30
+        let first = entry.prior.first!
+        let x = frame.minX + frame.width * first.savedAt!.timeIntervalSince(span.start) / span.duration
+        click(window, x: x, top: top)
+        try await wait("Lane marker missed its dated observation") {
+            focus.lane == entry.id.uuidString && focus.step == first.id.uuidString
+        }
+        guard let lane = board.timeline.lanes[entry.id.uuidString] else { throw LocalFailure("Missing goal") }
+        board.step(in: lane, by: 1)
+        precondition(focus.step == entry.latest.id.uuidString && m.readingLens == lens)
+        click(window, x: frame.midX, top: top)
+        try await wait("Empty space in a lane should seek a day") { m.readingLens.isPoint }
+        precondition(m.readingLens.includes(span.start.addingTimeInterval(span.duration * 0.5)))
+        print("PASS  shared project and goal ruler, marker hit, step navigation and day seeking")
     }
 
     private static func checkComposer() async throws {

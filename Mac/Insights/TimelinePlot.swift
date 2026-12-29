@@ -13,7 +13,8 @@ struct TimelinePlot {
     static let tint = Color(po: 0xE6F3EF)
     var window: DateInterval { viewport.window }
     var span: CGFloat { max(1, width) }
-    let bottom: CGFloat = 91
+    var compact = false
+    var bottom: CGFloat { compact ? 61 : 91 }
     var height: CGFloat { bottom + 17 }
     var close: Bool { window.duration <= 86400 * 2 }
     func fraction(_ x: CGFloat) -> Double { min(1, max(0, x / span)) }
@@ -144,7 +145,7 @@ struct TimelinePlot {
         }
     }
 
-    private func ticks() -> [(Date, String)] {
+    func ticks() -> [(Date, String)] {
         let cal = MemoryLens.calendar
         let minimum = window.duration / max(2, span / 62)
         let days = minimum / 86400
@@ -194,7 +195,7 @@ struct TimelineChartBase: View, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         let a = lhs.plot, b = rhs.plot
-        return a.width == b.width && a.window == b.window && a.viewport.domain == b.viewport.domain &&
+        return a.compact == b.compact && a.width == b.width && a.window == b.window && a.viewport.domain == b.viewport.domain &&
             a.series.elementsEqual(b.series) { $0.id == $1.id }
     }
 

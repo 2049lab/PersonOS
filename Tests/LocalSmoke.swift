@@ -828,7 +828,7 @@ enum LocalSmoke {
                   SectionID(storedTitle: "洞察") == .memory && SectionID(rawValue: "洞察") == nil &&
                   SectionID(storedTitle: "使用与授权") == .access &&
                   SectionID.allCases == [.timeline, .memory, .sources, .access, .audit, .settings] &&
-                  MemoryTab.sections.map(\.title) == ["画像","项目","目标","知识","摘要","变化","回顾"], "Memory and knowledge navigation")
+                  MemoryTab.sections.map(\.title) == ["画像","项目与目标","知识","摘要","变化","回顾"], "Memory and knowledge navigation")
         for original in [Perspective.idea, .change, .cognition, .profile] {
             var item = MemoryEntry(original)
             item.latest.pending = "仅作解释"

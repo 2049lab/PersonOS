@@ -166,8 +166,7 @@ enum MemoryTab: Hashable {
     // Keep deep links to the individual views independent of their place in the header.
     static let sections: [(title: String, tabs: [Self])] = [
         ("画像", [.manual(.profile), .manual(.person)]),
-        ("项目", [.manual(.project)]),
-        ("目标", [.manual(.goal)]),
+        ("项目与目标", [.manual(.project), .manual(.goal)]),
         ("知识", [.knowledge, .manual(.cognition)]),
         ("摘要", [.summaries]),
         ("变化", [.changes]),
@@ -220,7 +219,7 @@ extension PersonModel {
 @MainActor
 struct InsightsMemoryView: View {
     static let tabs = MemoryTab.sections.map { $0.title }
-    static func tabWidth(compact: Bool) -> CGFloat { compact ? 54 : 68 }
+    static func tabWidth(compact: Bool) -> CGFloat { compact ? 78 : 84 }
     @ObservedObject private var owner: PersonModel
     private var manualSearchFocus: Int { owner.memoryFindFocus }
     @ObservedObject private var timeStories: TimeStories
@@ -241,7 +240,25 @@ struct InsightsMemoryView: View {
     }
     @State private var selections = [Perspective: UUID]()
     @State private var topicIDs = [Perspective: String]()
+    @State private var projectFocus = ProjectFocus()
     @State private var linkedRecord: UUID?
+    private var planning: Bool { tab == .manual(.goal) || tab == .manual(.project) }
+    private var overview: Bool { planning && !useLibrary.contains(category) }
+
+    private func backToOverview(_ kind: Perspective) {
+        if kind == .project || kind == .goal {
+            useLibrary.subtract([.project, .goal])
+        } else {
+            useLibrary.remove(kind)
+        }
+        query = ""
+    }
+
+    private func discoverGoals() {
+        scopes[.goal] = .discovered
+        useLibrary.insert(.goal)
+        owner.memoryTab = .manual(.goal)
+    }
     @State private var editing: MemoryEntry?
     @State private var preview: MemorySnapshot?
     @State private var previewError: String?
@@ -325,6 +342,10 @@ struct InsightsMemoryView: View {
 
     private func select(_ entry: MemoryEntry) {
         query = ""
+        if entry.category == .project || entry.category == .goal {
+            projectFocus.lane = entry.id.uuidString
+            projectFocus.step = nil
+        }
         useLibrary.insert(entry.category.tab)
         scopes[entry.category.tab] = .saved
         selections[entry.category.tab] = entry.id
@@ -351,7 +372,7 @@ struct InsightsMemoryView: View {
         return VStack(spacing: POS.posSpace12) {
             header()
                 .onGeometryChange(for: Bool.self) { $0.size.width < 940 } action: { compactActions = $0 }
-            MemoryTimeBand(owner: owner, brushing: $brushing)
+            if !overview { MemoryTimeBand(owner: owner, brushing: $brushing) }
             switch tab {
             case .summaries, .changes:
                 TimelineReadings(owner: owner, store: readings, layer: tab == .summaries ? .summaries : .changes)
@@ -364,9 +385,13 @@ struct InsightsMemoryView: View {
             case .insights:
                 ContextInsightsView(owner: owner, model: timeStories, reload: insightReload, open: open, prepare: prepare)
             case .manual(let kind):
-                let context = context
-                let matches = matching(context)
-                if !useLibrary.contains(kind) {
+                if overview {
+                    let board = ProjectBoard(owner: owner, snapshot: readings.snapshot, entries: file.value,
+                                             preview: brushing, query: $query, focus: $projectFocus,
+                                             select: select, discover: discoverGoals)
+                    MemoryAxis(lens: $owner.readingLens, series: board.series, preview: $brushing, board: board)
+                } else if !useLibrary.contains(kind) {
+                    let matches = matching(context)
                     PerspectiveReader(owner: owner, snapshot: readings.snapshot, category: kind,
                                       preview: brushing, entries: matches, selection: $topicIDs[kind], query: $query, select: select,
                                       explore: facet == nil ? nil : {
@@ -379,6 +404,8 @@ struct InsightsMemoryView: View {
                                     facet: facet, scopeSelection: scopeSelection, findFocus: manualSearchFocus, lens: owner.readingLens)
                         .id(kind.rawValue + "/" + scope.rawValue)
                 } else {
+                    let context = context
+                    let matches = matching(context)
                     let active = matches.first { $0.id == selections[category] } ?? matches.first
                     let showsDirectory = active != nil || !query.isEmpty || facet != nil || past
                     POSSplitView(showsDirectory: showsDirectory) {
@@ -402,7 +429,8 @@ struct InsightsMemoryView: View {
         }
         .onExitCommand {
             if !query.isEmpty { query = "" }
-            else if case .manual(let kind) = tab { useLibrary.remove(kind) }
+            else if overview && projectFocus.lane != nil { projectFocus.close() }
+            else if case .manual(let kind) = tab { backToOverview(kind) }
         }
         .foregroundStyle(Palette.ink).tint(Palette.violet)
         .sheet(item: $preview) { data in
@@ -439,7 +467,7 @@ struct InsightsMemoryView: View {
             POSSegments(labels: Self.tabs, selected: tab.section,
                         width: Self.tabWidth(compact: compactActions)) { index in
                 if let first = MemoryTab.sections[index].tabs.first {
-                    if case .manual(let kind) = first { useLibrary.remove(kind) }
+                    if case .manual(let kind) = first { backToOverview(kind) }
                     owner.memoryTab = first
                 }
             }
@@ -458,11 +486,24 @@ struct InsightsMemoryView: View {
                 case .knowledge:
                     KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil)
                 case .manual(let kind):
-                    if !past {
+                    if overview && !past {
+                        Menu {
+                            Button("添加项目", systemImage: "folder") { add(.project) }
+                            Button("添加目标", systemImage: "scope") { add(.goal) }
+                        } label: {
+                            Image(systemName: "plus").font(.posTitle)
+                                .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+                            .accessibilityLabel("添加项目或目标")
+                    } else if !past {
                         POSIconButton(symbol: "plus", label: "添加" + kind.noun) { add(kind) }
                     }
                 }
                 Menu {
+                    if overview {
+                        Button("从原件发现目标", systemImage: "scope", action: discoverGoals)
+                        Divider()
+                    }
                     Button("整理文件夹", systemImage: "folder.badge.plus") { reviewingFolder = true }
                     Button("打开记忆预览…", systemImage: "doc.text.magnifyingglass", action: openPreview)
                 } label: {
@@ -476,7 +517,7 @@ struct InsightsMemoryView: View {
         let choices = MemoryTab.sections[tab.section].tabs
         if case .manual(let kind) = tab, useLibrary.contains(kind) {
             HStack {
-                Button { useLibrary.remove(kind); query = "" } label: {
+                Button { backToOverview(kind) } label: {
                     Label("返回" + Self.tabs[tab.section], systemImage: "chevron.left")
                 }.buttonStyle(.plain).foregroundStyle(Color.iris)
                 Spacer()

@@ -17,6 +17,7 @@ struct TimelineSurface: NSViewRepresentable {
         private var tracking: NSTrackingArea?
         private var horizontal: Bool?
         override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }

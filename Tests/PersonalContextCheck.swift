@@ -22,12 +22,18 @@ enum PersonalContextCheck {
         try check(lens.feedDays(["2025-01-04", "2024-12-29"]) == ["2024-12-29"], "Feed bounds")
         lens.selectDay(now)
         let day = lens
+        var midnight = MemoryLens(anchor: now)
+        let crossDay = DateInterval(start: Dates.shift(now, 11, .hour), duration: 7200)
+        midnight.frame(crossDay, focus: crossDay.start)
+        try check(midnight.includes(now) && midnight.includes(Dates.shift(now, 1)),
+                  "A short chart crossing midnight must include both visible dates")
         lens.selectRange(from: now, through: now)
         try check(day == lens && lens.feedDays(["2024-02-29", "2024-03-01"]) == ["2024-02-29"] &&
                   lens.collectionInterval!.contains(older), "One day uses the same selection as every other range")
         lens.setScale(.month)
         try check(lens.selection == nil && lens.includes(now) && !lens.includes(older), "Zoom retains focus")
-        try check(MemoryTab.sections.map(\.title) == ["画像", "项目", "目标", "知识", "摘要", "变化", "回顾"] &&
+        try check(MemoryTab.sections.map(\.title) == ["画像", "项目与目标", "知识", "摘要", "变化", "回顾"] &&
+                  MemoryTab.manual(.project).section == MemoryTab.manual(.goal).section &&
                   MemoryTab.manual(.person).section == MemoryTab.manual(.profile).section &&
                   MemoryTab.manual(.cognition).section == MemoryTab.knowledge.section, "Memory navigation")
         func goal(_ name: String, scale: MemoryScale, parents: [MemoryEntry] = []) -> MemoryEntry {
@@ -49,6 +55,32 @@ enum PersonalContextCheck {
         project.latest.name = "February field visit"
         project.latest.relations = [ContextRelation(kind: .serves, target: walk.id)]
         let records = [life, coast, album, walk, today, unrelated, project]
+        let overview = ProjectTimeline(entries: records, snapshot: .empty, interval: nil)
+        let expanded = overview.rows(collapsed: [], query: "")
+        try check(Set(expanded.map(\.id)).count == records.count && expanded.count == records.count,
+                  "Multi-parent goals must have exactly one lane")
+        try check(overview.lanes[walk.id.uuidString]?.relations.count == 2 &&
+                  overview.lanes[project.id.uuidString]?.supports == true, "Lost explicit support or a second parent")
+        let collapsed = overview.rows(collapsed: [life.id.uuidString], query: "")
+        try check(Set(collapsed.map(\.id)) == Set([life, unrelated].map { $0.id.uuidString }),
+                  "Folding should hide descendants without hiding other roots")
+        let searchRows = overview.rows(collapsed: [life.id.uuidString], query: "field visit")
+        try check(searchRows.map(\.id) == [life, coast, walk, project].map { $0.id.uuidString },
+                  "Search must reveal a path through folded parents")
+        var moved = walk.latest
+        moved.relations = [.init(kind: .partOf, target: unrelated.id)]
+        moved.name = "Newer name"
+        let revision = walk.corrected(moved, savedAt: now)
+        let past = ProjectTimeline(entries: [life, coast, album, revision, unrelated, project],
+                                   snapshot: .empty, interval: DateInterval(start: older, end: now))
+        try check(past.lanes[walk.id.uuidString]?.title == walk.latest.name &&
+                  past.lanes[walk.id.uuidString]?.parents.first == coast.id.uuidString &&
+                  past.lanes[project.id.uuidString] == nil, "Future name, relationship or undated entry leaked")
+        var malformed = life
+        malformed.latest.relations = [.init(kind: .partOf, target: coast.id)]
+        let cyclic = ProjectTimeline(entries: [malformed, coast], snapshot: .empty, interval: nil)
+        try check(cyclic.rows(collapsed: [], query: "").count == 2, "Cycle in historical data lost a lane")
+        try checkClues(start: older, end: now)
         let graph = PersonalContext(records)
         try check(graph.upstream(of: today.id).map(\.id) == [walk.id, coast.id, album.id, life.id],
                   "Two branches meeting at one goal should return it exactly once")
@@ -84,12 +116,34 @@ enum PersonalContextCheck {
         let restored = try JSONDecoder().decode([MemoryEntry].self, from: JSONEncoder().encode(records))
         try check(PersonalContext(restored).upstream(of: today.id).count == 4, "Round trip lost relationships")
         try checkHistory(in: week.interval!, edit: now, originalDate: older)
-        try check(MemoryTab.sections.map { $0.title } == ["画像", "项目", "目标", "知识", "摘要", "变化", "回顾"] &&
+        try check(MemoryTab.sections.map { $0.title } == ["画像", "项目与目标", "知识", "摘要", "变化", "回顾"] &&
                   MemoryTab.stories.section == MemoryTab.insights.section &&
                   MemoryTab.manual(.profile).section == MemoryTab.manual(.person).section &&
                   MemoryTab.knowledge.section == MemoryTab.manual(.cognition).section,
                   "Grouped memory navigation lost a secondary destination")
         print("PASS  Personal context hierarchy, multiple goals, corrections, explicit periods and evidence")
+    }
+
+    private static func checkClues(start: Date, end: Date) throws {
+        func clue(_ id: String, _ kind: String, _ date: Date) -> SessionReadings.Change {
+            .init(id: id, topic: "Field trip", kind: kind, title: "Observation " + id,
+                  summary: "Short note", date: date, reviewed: true, refs: [])
+        }
+        let shared = clue("shared", "委托", start)
+        let changes = [shared, clue("project", "决定", start.addingTimeInterval(10)), clue("goal", "意向", end)]
+        let snapshot = SessionReadings.Snapshot(sessions: [], changes: changes)
+        let period = DateInterval(start: start, end: end)
+        let board = ProjectTimeline(entries: [], snapshot: snapshot, interval: period)
+        let rows = board.rows(collapsed: [], query: "")
+        guard rows.count == 3, rows[0].lane.isTopic, rows[1].depth == 1, rows[2].depth == 1,
+              board.count == 2, board.saved == 0, rows[0].lane.steps.count == 2,
+              rows.allSatisfy({ $0.lane.relations.isEmpty }) else { throw LocalFailure("Topic or shared event counted as a saved link") }
+        let plot = TimelinePlot(series: [], viewport: .init(window: period, domain: period),
+                                width: 800, range: nil, hover: nil, compact: true)
+        let marks = ProjectMark.positions(rows[0].lane.steps, in: plot)
+        guard marks.count == 1, marks[0].steps.map(\.id) == ["shared", "project"],
+              snapshot.directory.activity.count(in: period) == 2 else { throw LocalFailure("Dense or boundary event dropped") }
+        print("PASS  nested project and goal lanes, rollups, shared changes, dated links, folding and search")
     }
 
     private static func checkHistory(in interval: DateInterval, edit: Date, originalDate: Date) throws {

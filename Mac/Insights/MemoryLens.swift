@@ -56,7 +56,6 @@ struct MemoryLens: Equatable, Sendable {
     private var displayedDays: DateInterval? {
         guard let chartWindow else { return viewport }
         let cal = Self.calendar
-        if chartWindow.duration <= 86400 { return cal.dateInterval(of: .day, for: anchor) }
         let first = cal.startOfDay(for: chartWindow.start)
         let last = chartWindow.end.addingTimeInterval(-0.001)
         return cal.dateInterval(of: .day, for: last).map { DateInterval(start: first, end: $0.end) }

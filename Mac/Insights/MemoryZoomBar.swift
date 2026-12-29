@@ -8,6 +8,7 @@ struct MemoryZoomBar: View {
     let shift: (Int) -> Void
     let frame: (DateInterval) -> Void
     @Binding var collapsed: Bool
+    var canCollapse = true
 
     var body: some View {
         HStack(spacing: 6) {
@@ -36,8 +37,10 @@ struct MemoryZoomBar: View {
             Button("最新") { lens = MemoryLens() }.buttonStyle(.plain)
                 .font(.posControl.weight(.medium)).foregroundStyle(TimelinePlot.ink)
                 .padding(.horizontal, 8).help("清除日期选择，回到最近")
-            POSIconButton(symbol: collapsed ? "chevron.down" : "chevron.up",
-                          label: collapsed ? "展开时间分布" : "收起时间分布") { collapsed.toggle() }
+            if canCollapse {
+                POSIconButton(symbol: collapsed ? "chevron.down" : "chevron.up",
+                              label: collapsed ? "展开时间分布" : "收起时间分布") { collapsed.toggle() }
+            }
         }.frame(height: 32)
     }
 }

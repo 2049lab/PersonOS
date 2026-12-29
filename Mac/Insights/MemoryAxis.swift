@@ -60,6 +60,7 @@ struct MemoryAxis: View {
     var preview: Binding<DateInterval?>? = nil
     var showDay: ((Date) -> Void)? = nil
     var unavailable = false
+    var board: ProjectBoard? = nil
 
     @State private var hover: CGPoint?
     @State private var brush: DateInterval?
@@ -79,7 +80,7 @@ struct MemoryAxis: View {
         let window = live ?? initial
         let focus = brush ?? lens.selection
         let map = TimelineViewport(window: window, domain: domain)
-        let plot = TimelinePlot(series: lines, viewport: map, width: width, range: focus, hover: origin == nil && live == nil ? hover : nil)
+        let plot = TimelinePlot(series: lines, viewport: map, width: width, range: focus, hover: origin == nil && live == nil ? hover : nil, compact: board != nil)
         VStack(spacing: 5) {
             MemoryZoomBar(lens: $lens, focus: focus, window: window, domain: domain, shift: { amount in
                 if let range = lens.selection {
@@ -94,20 +95,11 @@ struct MemoryAxis: View {
                 var next = MemoryLens()
                 next.frame(span, focus: span.end.addingTimeInterval(-0.001))
                 lens = next
-            }, collapsed: $collapsed)
-            if !collapsed {
-                TimelineChartBase(plot: plot).equatable()
-                    .overlay { Canvas { context, _ in plot.renderSelection(&context) } }
-                    .frame(maxWidth: .infinity).frame(height: plot.height)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
-                    .overlay { TimelineSurface { input($0, plot) } }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("记忆时间分布")
-                    .accessibilityValue(lens.title)
-                    .accessibilityHint("点选一天，拖选多天。双指上下滑动缩放，左右滑动平移。")
-                    .accessibilityAdjustableAction { direction in
-                        lens.selectDay(Dates.shift(lens.anchor, direction == .increment ? 1 : -1))
-                    }
+            }, collapsed: $collapsed, canCollapse: board == nil)
+            if let board {
+                ProjectSwimlanes(board: board, plot: plot) { ruler(plot) }
+            } else if !collapsed {
+                ruler(plot)
                 legend(lines, plot)
             }
         }
@@ -115,6 +107,22 @@ struct MemoryAxis: View {
         .posPaper()
         .onDisappear { cancel() }
     }
+
+    private func ruler(_ plot: TimelinePlot) -> some View {
+        TimelineChartBase(plot: plot).equatable()
+            .overlay { Canvas { context, _ in plot.renderSelection(&context) } }
+            .frame(maxWidth: .infinity).frame(height: plot.height)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+            .overlay { TimelineSurface { input($0, plot) } }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("记忆时间分布")
+            .accessibilityValue(lens.title)
+            .accessibilityHint("点选一天，拖选多天。双指上下滑动缩放，左右滑动平移。")
+            .accessibilityAdjustableAction { direction in
+                lens.selectDay(Dates.shift(lens.anchor, direction == .increment ? 1 : -1))
+            }
+    }
+
     private func legend(_ lines: [TimelineSeries], _ plot: TimelinePlot) -> some View {
         let period = plot.legendPeriod
         let date = (brush ?? lens.interval ?? plot.window).end.addingTimeInterval(-0.001)
@@ -247,7 +255,7 @@ struct MemoryAxis: View {
         if !plot.close, let prior = lens.selection {
             let last = prior.end.addingTimeInterval(-0.001)
             let a = plot.center(prior.start), b = plot.center(last)
-            if min(abs(a-start.x), abs(b-start.x)) <= 6 {
+            if min(abs(a-start.x), abs(b-start.x)) <= 6 && (!plot.compact || start.y < 11) {
                 first = a == b ? end : (abs(a-start.x) < abs(b-start.x) ? last : prior.start)
             }
         }

@@ -61,6 +61,7 @@ struct PerspectiveIndex: Sendable {
 
     private let suggested: [String: [Track]]
     private let reviewed: [String: [Track]]
+    let activity: TimelineSeries
 
     init(perspectives: [Change], changes: [Change]) {
         let groups = Dictionary(grouping: perspectives, by: \.kind)
@@ -73,6 +74,10 @@ struct PerspectiveIndex: Sendable {
         reviewed = kinds.mapValues { allowed in
             Track.grouped(changes.filter { $0.reviewed && allowed.contains($0.kind) })
         }
+        let types = kinds["project", default: []].union(kinds["goal", default: []])
+        let observed = changes.filter { $0.reviewed && types.contains($0.kind) }
+        let views = perspectives.filter { $0.kind == "goal" || $0.kind == "project" }
+        activity = TimelineSeries(kind: .activity, times: (observed + views).map { $0.date.timeIntervalSince1970 })
     }
 
     func tracks(for kind: String, reviewedOnly: Bool, in span: DateInterval?, query: String) -> [Track] {
