@@ -7,8 +7,9 @@ import sqlite3
 import tempfile
 from contextlib import closing
 
+from story_evolution import index_originals
 from story_index import read as original_read
-from story_index import index_speakers, source, time_range
+from story_index import index_speakers, time_range
 from story_sources import digest, readonly
 
 KINDS = [
@@ -74,17 +75,15 @@ def publish(target, folder, stamp, rows):
             names = {}
             vids = {}
             stats = {"total": len(rows), "formal": 1}
-            for row in rows:
+            for row, orig in index_originals(db, rows):
                 m = row["origin"]
                 key = (m["library"], m["item"], m["version"])
-                orig = source(row)
                 if key in metadata:
                     raise ValueError("Ambiguous source")
                 metadata[key] = (orig[0], digest(row["text"]))
                 names[orig[0]] = orig[1]
                 if row["sub"] == "video":
                     vids[m["item"]] = (orig[0], m["version"], orig[2])
-                db.execute("insert into originals values(?,?,?,?,?,?,?)", orig)
             for name, n in db.execute(
                 "select name,count(*) from originals group by name"
             ):

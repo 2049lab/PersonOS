@@ -13,7 +13,7 @@ from pathlib import Path
 CODESIGN = "/usr/bin/codesign"
 WIDGET = Path("Contents/PlugIns/PersonOSWidget.appex")
 RUNTIME = Path("Contents/Resources/Runtime")
-PYTHONS = [RUNTIME / name for name in ("Archive", "Stories")]
+PYTHON = RUNTIME / "Archive"
 HELPERS = ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode")
 # Thin and universal Mach-O files, in both byte orders.
 MAGIC = {bytes.fromhex(value) for value in (
@@ -58,7 +58,7 @@ def signing_order(app: Path) -> list[Path]:
     if app.name != "PersonOS.app" or app.is_symlink() or not app.is_dir():
         raise ValueError("Expected a staged PersonOS.app directory")
     executables = {Path("Contents/Helpers") / name for name in HELPERS}
-    executables.update(root / "bin/python3.11" for root in PYTHONS)
+    executables.add(PYTHON / "bin/python3.11")
     required = executables | {Path("Contents/MacOS/PersonOS"), WIDGET / "Contents/MacOS/PersonOSWidget"}
     libraries = []
     for path in app.rglob("*"):
@@ -81,7 +81,7 @@ def signing_order(app: Path) -> list[Path]:
             raise ValueError(f"Refusing to sign hard-linked code: {relative}")
         if relative in required:
             required.remove(relative)
-        elif path.suffix in {".so", ".dylib"} and any(relative.is_relative_to(root / "lib") for root in PYTHONS):
+        elif path.suffix in {".so", ".dylib"} and relative.is_relative_to(PYTHON / "lib"):
             libraries.append(relative)
         else:
             raise ValueError(f"Unexpected Mach-O binary: {relative}")
@@ -89,7 +89,7 @@ def signing_order(app: Path) -> list[Path]:
         raise ValueError(f"Missing Mach-O binary: {min(required)}")
     check_bundle(app, "com.personos.local", "PersonOS")
     check_bundle(app / WIDGET, "com.personos.local.widget", "PersonOSWidget")
-    # Libraries first, then the Python interpreters and native helpers, then both bundles.
+    # Libraries first, then the Python interpreter and native helpers, then both bundles.
     libraries.sort(key=lambda path: (path.suffix != ".dylib", path))
     return [app / path for path in libraries + sorted(executables)] + [app / WIDGET, app]
 

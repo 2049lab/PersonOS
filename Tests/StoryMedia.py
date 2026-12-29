@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 from decision_reviews import review
-from stories import project
+from stories import MODEL_DIR, open_store, project
 from story_index import read
 from story_media import evidence, scan, visible
 from story_sources import inputs, signature
@@ -98,6 +98,14 @@ def check(root):
         project(root, rows, counts, stamp())
         return counts
 
+    with open_store(root / MODEL_DIR) as k:
+        import kristal
+        assert kristal.__version__ == "0.2.0rc1"
+        models = k.runtime.pipeline.models
+        for name in ("timem", "timem_stories"):
+            assert models.get(name).sources == ("*/*",)
+            assert not models.get(name).uses_lens
+        assert models.get("life_timeline").uses_lens and models.get("social_graph").uses_lens
     stats = rebuild()
     assert stats["total"] == 3 and stats["native"] == 2 and stats["mixed"] == 1
     (story,) = read(path, stamp(), dict(action="list", mode=0))["items"]

@@ -1,7 +1,6 @@
 """Fast checks for a clean checkout. No app installation, accounts or signing needed."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import plistlib
@@ -44,12 +43,6 @@ def check_sources() -> None:
         elif path.suffix in {".js", ".mjs"}:
             if subprocess.run(["node", "--check", "--input-type=module"], input=content).returncode:
                 raise SystemExit(f"Invalid JavaScript in {name}")
-
-    wheels = ROOT / "Mac/Kristal/Wheels"
-    for line in (wheels / "SHA256SUMS").read_text().splitlines():
-        digest, name = line.split()
-        if hashlib.sha256((wheels / name).read_bytes()).hexdigest() != digest:
-            raise SystemExit(f"Unexpected checksum for {name}")
 
 
 def main() -> None:

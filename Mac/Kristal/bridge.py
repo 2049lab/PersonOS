@@ -192,7 +192,7 @@ def publish(root: Path, scope: str, old: Record, source: str, items: list[Record
 
 
 def request(root: Path, data: Record) -> Record:
-    if version("kristal") != "0.1.14rc1":
+    if version("kristal") != "0.2.0rc1":
         raise ReadError("请重新构建 PersonOS 的本地知识库环境。")
     action = data["action"]
     library_actions = {"library_view", "save_library", "delete_library", "export_library", "library_choices"}

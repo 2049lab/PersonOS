@@ -43,10 +43,9 @@ class SigningTests(unittest.TestCase):
         for helper in ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode"):
             self.put(self.app / "Contents/Helpers" / helper)
         runtime = self.app / "Contents/Resources/Runtime"
-        for name in ("Archive", "Stories"):
-            self.put(runtime / name / "bin/python3.11")
-            self.put(runtime / name / "lib/python3.11/load.so")
-        self.put(runtime / "Stories/lib/python3.11/site-packages/.dylibs/demo.dylib", bytes.fromhex("cafebabe"))
+        self.put(runtime / "Archive/bin/python3.11")
+        self.put(runtime / "Archive/lib/python3.11/load.so")
+        self.put(runtime / "Archive/lib/python3.11/site-packages/.dylibs/demo.dylib", bytes.fromhex("cafebabe"))
         self.put(self.app / "Contents/Resources/plain.js", b"// fixture")
         self.identities = self.enter_patch(patch.object(subprocess, "check_output", return_value=IDENTITIES))
         self.command = self.enter_patch(patch.object(subprocess, "run"))
@@ -94,7 +93,7 @@ class SigningTests(unittest.TestCase):
 
         before = files()
         plan = self.invoke(self.app, "--dry-run")
-        self.assertIn("12 targets", plan)
+        self.assertIn("10 targets", plan)
         self.assertEqual(plan.count("allow-jit"), 2)
         self.assertEqual(before, files())
         self.identities.assert_not_called()
@@ -112,7 +111,7 @@ class SigningTests(unittest.TestCase):
         self.command.assert_not_called()
 
     def test_rejects_links_and_missing_interpreters(self):
-        interpreter = self.app / "Contents/Resources/Runtime/Stories/bin/python3.11"
+        interpreter = self.app / "Contents/Resources/Runtime/Archive/bin/python3.11"
         other = self.app.parent / "external"
         interpreter.rename(other)
         with self.assertRaisesRegex(ValueError, "Missing Mach-O"):
@@ -154,8 +153,8 @@ class SigningTests(unittest.TestCase):
         self.command.side_effect = command
         self.invoke(self.app, "--identity", NAME)
         self.assertEqual(signed, verified)
-        self.assertEqual(len(set(signed)), 12)
-        self.assertEqual([path.suffix for path in signed[:3]], [".dylib", ".so", ".so"])
+        self.assertEqual(len(set(signed)), 10)
+        self.assertEqual([path.suffix for path in signed[:2]], [".dylib", ".so"])
         self.assertEqual(signed[-2:], [self.widget, self.app])
         self.assertEqual(grants, {
             "PersonOS.app": {"com.apple.security.device.audio-input": True},

@@ -13,8 +13,8 @@ resources = contents / "Resources"
 scripts = resources / "Kristal"
 
 
-def worker(runtime, name, args, request):
-    binary = resources / "Runtime" / runtime / "bin/python3.11"
+def worker(name, args, request):
+    binary = resources / "Runtime" / "Archive" / "bin/python3.11"
     result = subprocess.run(
         [binary, "-IB", scripts / name, *args], cwd=scripts, env=env, check=True, timeout=90,
         text=True, input=json.dumps(request) + "\n", stdout=subprocess.PIPE,
@@ -46,6 +46,9 @@ def check_javascript(home, env):
 
 
 def check_bundle():
+    assert {p.name for p in (resources / "Runtime").iterdir()} == {"Archive"}
+    assert (scripts / "timem_kristal/production.py").is_file()
+    assert (scripts / "TiMem-LICENSE").is_file()
     markers = [os.fsencode(str(Path.home()) + "/"), os.fsencode(tempfile.gettempdir() + "/")]
     for path in contents.rglob("*"):
         if path.is_symlink():
@@ -75,16 +78,16 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     note = dict(id="preview", kind="journal", url="", title="旅行", text="周六去看海。",
                 source="Notes", created=1780201012.7, updated=1780201013.2, attachment="",
                 tags=["sample"], note="", html="", anchor="")
-    assert worker("Archive", "archive.py", [archive], dict(op="page"))["rows"] == []
-    worker("Archive", "archive.py", [archive], dict(op="put", capture=note, channel="manual"))
-    saved = worker("Archive", "archive.py", [archive], dict(op="page"))["rows"]
+    assert worker("archive.py", [archive], dict(op="page"))["rows"] == []
+    worker("archive.py", [archive], dict(op="put", capture=note, channel="manual"))
+    saved = worker("archive.py", [archive], dict(op="page"))["rows"]
     assert len(saved) == 1 and saved[0]["capture"]["text"] == note["text"]
-    assert worker("Archive", "bridge.py", [home / "Kristal"], dict(action="cards"))["count"] == 0
-    result = worker("Stories", "stories.py", [home, archive, home / "Media", contents / "Helpers/PersonOSVision"],
+    assert worker("bridge.py", [home / "Kristal"], dict(action="cards"))["count"] == 0
+    result = worker("stories.py", [home, archive, home / "Media", contents / "Helpers/PersonOSVision"],
                     dict(action="sync", mode=0, query="", offset=0))
     assert result["status"] == "ready", result
-    worker("Archive", "archive.py", [archive], dict(op="remove", id="preview", channel="manual"))
-    assert not worker("Archive", "archive.py", [archive], dict(op="page"))["rows"]
+    worker("archive.py", [archive], dict(op="remove", id="preview", channel="manual"))
+    assert not worker("archive.py", [archive], dict(op="page"))["rows"]
     assert not (home / "Library/Application Support/PersonOS/Runtime").exists()
     print("PASS  Offline archive write, reopen, knowledge, TiMem sync and deletion")
 

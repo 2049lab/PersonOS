@@ -13,7 +13,7 @@ from kristal.domain.memory.base import MemoryModel, MemoryQuery, MemoryReader, R
 from kristal.domain.memory.model import BuildInput, Candidate, InputSegment, MemoryDraft, MemoryRecord, UserKey
 from kristal.domain.models import ItemRecord
 from kristal.domain.observation.kinds.common import (
-    GapDurationSegmentation, ItemThread, TieredSummaryBuilder, TimelineRenderer,
+    GapDurationSegmentation, ItemThread, TimelineRenderer,
 )
 from kristal.domain.observation.model import RenderedSegment, SegmentChange, SegmentDraft, Understanding, Unit
 from kristal.domain.observation.profiles import ObservationProfile
@@ -91,7 +91,7 @@ def document(row: Row, position: int, stamp: str) -> Row:
     return {
         "schema_version": "1.0", "kind_version": "1", "kind": "document", "subtype": "doc",
         "visibility": "app", "external_id": "knowledge-" + row["id"], "occurred_at": stamp,
-        "metadata": {"format": fmt},
+        "metadata": {"format": fmt, "purpose": "knowledge_base"},
         "payload": {"title": row["title"], "content": [
             {"type": "text", "text": text}, {"type": "json", "data": info},
         ]},
@@ -115,21 +115,19 @@ class CardRenderer(TimelineRenderer):
         unit, = draft.units
         result = super().render(draft)
         result.text = unit.content[0]["text"]
-        result.data = unit.content[1]["data"]
-        result.entries[0]["content"] = [unit.content[0]]
         return result
 
 
 class CardSummary(SegmentUnderstander):
     def understand(self, seg: RenderedSegment, ctx: UnderstandContext) -> Understanding:
-        return Understanding(seg.data["title"], seg.text.strip().split("\n\n", 1)[0][:320])
+        return Understanding(seg.entries[0]["content"][1]["data"]["title"], seg.text.strip().split("\n\n", 1)[0][:320])
 
 
 def card_profile() -> ObservationProfile:
     return ObservationProfile(
         name="knowledge_markdown", selector=SCOPE, threads=ItemThread(), units=CardUnits(),
         segmentation=GapDurationSegmentation(silence=0), renderer=CardRenderer(),
-        understander=CardSummary(), builder=TieredSummaryBuilder(),
+        understander=CardSummary(),
         accepts=lambda i: i.owner_app_id == APP and (i.metadata or {}).get("format") in (LEGACY, FORMAT),
     )
 
@@ -280,9 +278,10 @@ class KnowledgeMemoryModel(MemoryModel):
     def gather(self, key: UserKey, unit: str, reader: MemoryReader) -> BuildInput:
         for seg in reader.segments_by_ids(key, [unit]):
             if (not seg.superseded and self.consumes(seg.kind, seg.subtype, seg.owner_app_id)
-                    and seg.owner_app_id == APP and "id" in seg.data):
+                    and seg.owner_app_id == APP):
+                identity = seg.entries[0]["content"][1]["data"]
                 part = InputSegment.of("c1", seg, reader.material(seg), seg.text)
-                return BuildInput(key, unit, primary=(part,), extra=seg.data)
+                return BuildInput(key, unit, primary=(part,), extra=identity)
         return BuildInput(key, unit)
 
     def generate(self, inp: BuildInput, gen: Generator, trace: str = "-") -> list[MemoryDraft]:

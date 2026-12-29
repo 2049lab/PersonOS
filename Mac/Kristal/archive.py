@@ -16,10 +16,12 @@ from typing import Any
 
 from kristal import Kristal, KristalError
 from kristal.api.common import Caller
+from kristal.domain.capture.file_formats import CODE_EXTENSION_LANG, DOCUMENT_EXTENSIONS, ext_of
 from kristal.domain.errors import DomainError
 
 USER = "local"
 APP = "personos"
+BROWSER_ORIGIN = "x.personos.browser"
 PAGE = 32
 BATCH_PAGES = 4
 BATCH_CHARS = 512 * 1024
@@ -89,6 +91,14 @@ def file_block(item: Record) -> Record | None:
         return {"name": item["metadata"]["attachment"], "type": payload["media_type"],
                 "mime_type": payload["mime_type"], "ref": payload["ref"]}
     return next((b for b in payload.get("content", []) if b.get("ref")), None)
+
+
+def standalone_media(block: Record, row: Record) -> bool:
+    """Only send raw, parseable files through the SDK unpacker. Preserve extracted excerpts."""
+    if block["type"] != "file":
+        return True
+    extension = ext_of(block["name"])
+    return not (row["text"] or row["html"]) and (extension in DOCUMENT_EXTENSIONS or extension in CODE_EXTENSION_LANG)
 
 
 def messages(row: Record, old: Record | None) -> list[Record]:
@@ -168,10 +178,9 @@ def build(k: Kristal, data: Record, old: Record | None) -> Record:
     block = attachment(k, data, old)
     if block:
         meta["attachment"] = block["name"]
-    if channel == "files" and block and block["type"] in {"image", "audio", "video"}:
+    if channel == "files" and block and standalone_media(block, row):
         family = block["type"]
-        subtype = family
-        item.update(kind="media", subtype=subtype, payload=dict(title=title, media_type=family,
+        item.update(kind="media", subtype=family, payload=dict(title=title, media_type=family,
                     ref=block["ref"], mime_type=block["mime_type"]))
         return item
     content = [{"type": "text", "text": row["text"]}]
@@ -190,7 +199,9 @@ def build(k: Kristal, data: Record, old: Record | None) -> Record:
         content.append({"type": "json", "data": extras})
     if block:
         content.append(block)
-    subtype = {"manual": "note", "browser": "web.clip", "agents": "doc", "files": "doc"}[channel]
+    if channel == "browser":
+        item["source"] = {"origin": BROWSER_ORIGIN}
+    subtype = "note" if channel == "manual" else "doc"
     item.update(kind="document", subtype=subtype, payload={"title": title, "content": content})
     if row["url"]:
         item["payload"]["url"] = row["url"]
@@ -271,16 +282,19 @@ def read_turns(item: Record) -> list[Record]:
 
 def index_batch(k: Kristal, data: Record) -> Record:
     """Amortize SDK startup for short records, yielding the lease between bounded batches."""
-    subtypes = ["web.clip"] if data.get("channel") == "browser" else None
+    browser = data.get("channel") == "browser"
+    scope = dict(kinds=["document"], subtypes=["doc"], origins=[BROWSER_ORIGIN]) if browser else {}
     page = data.get("page", 1)
     rows = []
     chars = 0
     for _ in range(BATCH_PAGES):
-        result = k.items(USER, owner_app_ids=[APP], subtypes=subtypes, page=page, page_size=PAGE,
+        result = k.items(USER, owner_app_ids=[APP], **scope, page=page, page_size=PAGE,
                          purpose="重建本机原件查询索引")
         if not result["complete"] or (result["has_more"] and not result["items"]):
             raise ArchiveError("原件读取不完整。")
         for item in result["items"]:
+            if browser and item["metadata"]["channel"] != "browser":
+                raise ArchiveError("剪藏来源与原件通道不符。")
             row = project(k, item)
             rows.append(row)
             chars += sum(len(value) for value in row["capture"].values() if isinstance(value, str))
@@ -307,7 +321,7 @@ def operate(k: Kristal, data: Record) -> Record:
     check_identity(old, identifier, data["channel"])
     if op == "remove":
         if old:
-            # 0.1.14rc1 exposes single-item deletion at the service boundary only.
+            # 0.2.0rc1 exposes single-item deletion at the service boundary only.
             caller = Caller(k.app_id, k.account_domain, USER, None, "aksk")
             k.services.items.delete(caller, old["item_id"])
             if existing(k, identifier):
@@ -360,6 +374,8 @@ def request(root: Path, data: Record) -> Record:
 
 
 def serve(root: Path) -> None:
+    from loguru import logger
+
     for line in sys.stdin.buffer:
         try:
             result = request(root, json.loads(line))
@@ -372,12 +388,16 @@ def serve(root: Path) -> None:
                 result = dict(error=f"Kristal 未能完成操作（{error.code}）。")
         except (OSError, ValueError, TypeError, KeyError) as error:
             result = dict(error=f"原件处理失败（{type(error).__name__}）。")
+        finally:
+            # The standalone worker owns all its sinks. rc1 leaves a queued file
+            # sink open after SDK close. Keep the SDK lease scoped to request().
+            logger.remove()
         print(json.dumps(result, ensure_ascii=False, allow_nan=False), flush=True)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     os.chdir(Path(__file__).resolve().parent)
-    if version("kristal") != "0.1.14rc1":
+    if version("kristal") != "0.2.0rc1":
         sys.exit(1)
     serve(Path(sys.argv[1]).resolve())

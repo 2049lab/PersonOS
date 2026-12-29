@@ -29,6 +29,17 @@ class Cards(unittest.TestCase):
         self.path.write_text("".join(json.dumps(row) + "\n" for row in rows))
         return knowledge.publish(self.home, self.path)
 
+    def test_document_purpose_survives_both_import_formats(self):
+        pointer = self.write([fixture(), dict(id="arc", title="Arc", content="Part of a circle.")])
+        with knowledge.open_store(self.home / pointer["folder"], 2) as k:
+            items = k.items("local", owner_app_ids=["personos"])["items"]
+            formats = {"knowledge-arc": "knowledge-markdown-v1", "knowledge-distance": "knowledge-card-v2"}
+            self.assertEqual({item["external_id"] for item in items}, set(formats))
+            for item in items:
+                self.assertEqual((item["kind"], item["subtype"], item["visibility"]), ("document", "doc", "app"))
+                self.assertEqual(item["metadata"]["format"], formats[item["external_id"]])
+                self.assertEqual(item["metadata"].get("purpose"), "knowledge_base")
+
     def test_minimal_markdown(self):
         one = dict(title="Motion", content="Movement.\n\n## Speed\n\n**Ratio** $d/t$.")
         two = dict(id="arc", title="Arc", aliases=["curve"], content="Part of a circle.")
@@ -180,7 +191,7 @@ class Cards(unittest.TestCase):
             self.assertEqual(doc["external_id"], "knowledge-speed")
             self.assertEqual(doc["payload"]["content"][1]["data"]["card"], b)
             self.assertIn(b["math"][0][1], doc["payload"]["content"][0]["text"])
-            self.assertEqual(segment["data"], hits[0]["data"])
+            self.assertEqual(segment["entries"][0]["content"][1]["data"], hits[0]["data"])
             self.assertEqual(segment["text"], hits[0]["content"])
             self.assertFalse(k.context("other", query="velocity", memory_types=["knowledge"])["sections"][0]["memories"])
             self.assertFalse(k.context("local", query="unknown", memory_types=["knowledge"])["sections"][0]["memories"])

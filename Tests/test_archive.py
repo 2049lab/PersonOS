@@ -1,5 +1,8 @@
 """Local Kristal contract. All data is fictional and disposable."""
 import base64
+import json
+import select
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +31,47 @@ class ArchiveTests(unittest.TestCase):
 
     def put(self, row, channel='manual', **opts):
         return self.call('put', capture=row, channel=channel, **opts)['rows'][0]
+
+    def test_worker_handles_many_writes_with_a_small_descriptor_limit(self):
+        # Bound only the disposable child. A fresh rc1 SDK per line leaks a log queue.
+        launch = """
+import resource, runpy, sys
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(soft, 96), hard))
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        writes = [dict(op='put', channel='manual', capture=capture(str(i))) for i in range(64)]
+        commands = writes + [dict(op='page')]
+        child = subprocess.run(
+            [sys.executable, '-IB', '-c', launch, archive.__file__, str(self.root)],
+            input=''.join(json.dumps(cmd) + '\n' for cmd in commands),
+            capture_output=True, text=True, timeout=45, check=True,
+        )
+        replies = [json.loads(line) for line in child.stdout.splitlines()]
+        self.assertEqual(len(replies), len(commands))
+        for index, reply in enumerate(replies):
+            self.assertNotIn('error', reply, f"request {index}: {reply.get('error')}")
+        self.assertEqual(replies[-1]['total'], len(writes))
+
+    def test_worker_rechecks_revision_and_sees_other_writers(self):
+        with subprocess.Popen([sys.executable, '-IB', archive.__file__, str(self.root)],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
+            def send(**data):
+                worker.stdin.write(json.dumps(data) + '\n')
+                worker.stdin.flush()
+                self.assertTrue(select.select([worker.stdout], [], [], 15)[0])
+                return json.loads(worker.stdout.readline())
+
+            first = send(op='page')
+            self.put(capture("external"))
+            stale = send(op='remove', channel='manual', id='external', revision=first['revision'])
+            self.assertIn('error', stale)
+            latest = send(op='page')
+            self.assertEqual(latest['rows'][0]['capture']['id'], 'external')
+            removed = send(op='remove', channel='manual', id='external', revision=latest['revision'])
+            self.assertNotIn('error', removed)
+            self.assertEqual(self.call('page')['rows'], [])
 
     def test_bounded_index_pages_detect_concurrent_updates(self):
         for i in range(6):
@@ -88,14 +132,17 @@ class ArchiveTests(unittest.TestCase):
 
     def test_browser_and_media_use_the_same_sdk_directory(self):
         self.put(capture("private"))
+        self.put(capture("private-doc", kind="file", source="Files"), "files")
         browser = capture("clip", kind="page", url="https://example.invalid/", text="",
                           source="Browser", html="<p>Sample</p>", attachment="image.png")
         stored = self.put(browser, "browser", image=base64.b64encode(b"sample").decode())
-        self.assertEqual(stored["subtype"], "web.clip")
+        self.assertEqual(stored["subtype"], "doc")
         self.assertTrue((self.root / "kristal.db").is_file())
         self.assertEqual(Path(stored["blobPath"]), self.root / "files" / "blobs" / stored["blobID"])
-        self.assertEqual(self.call("page", channel="browser")["rows"], [stored])
-        for ext, subtype in (("m4a", "audio"), ("mov", "video"), ("png", "image"), ("pdf", "doc")):
+        browser_page = self.call("page", channel="browser")
+        self.assertEqual(browser_page["rows"], [stored])
+        self.assertEqual(browser_page["total"], 1)
+        for ext, subtype in (("m4a", "audio"), ("mov", "video"), ("png", "image"), ("pdf", "file")):
             file = self.home / ("sample." + ext)
             file.write_bytes(ext.encode())
             row = capture(ext, kind="file", source="Files", title=file.name, text="")
@@ -106,7 +153,16 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(edited["itemID"], original["itemID"])
             self.assertEqual(edited["blobID"], original["blobID"])
             self.assertTrue(file.exists())
-        self.assertEqual(self.call("page")["total"], 6)
+        self.assertEqual(self.call("page")["total"], 7)
+
+    def test_extracted_text_and_opaque_attachments_stay_in_document_blocks(self):
+        for name, body in (("article.pdf", "A local excerpt"), ("archive.zip", "")):
+            source = self.home / name
+            source.write_bytes(b"fixture")
+            stored = self.put(capture(name, kind="file", source="Files", text=body), "files", path=str(source))
+            self.assertEqual(stored["subtype"], "doc")
+            self.assertEqual(stored["capture"]["text"], body)
+            self.assertEqual(Path(stored["blobPath"]).read_bytes(), b"fixture")
 
     def test_stale_writer_and_incomplete_session(self):
         rev = self.call("page")["revision"]
@@ -156,7 +212,7 @@ class ArchiveTests(unittest.TestCase):
         clip = capture("thread-test", kind="conversation", source="Claude", turns=turns,
                        url="https://claude.ai/chat/test", text="我\nHi\n\nClaude\nQuote\n\n我\nHello")
         saved = self.put(clip, "browser")
-        self.assertEqual(saved["subtype"], "web.clip")
+        self.assertEqual(saved["subtype"], "doc")
         self.assertEqual(saved["capture"]["turns"], turns)
         edited = {k: v for k, v in clip.items() if k != "turns"}
         self.put(dict(edited, note="Example"), "browser")

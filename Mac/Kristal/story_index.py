@@ -21,6 +21,7 @@ NAMES = {
     "PersonOS": "手记",
 }
 PAGE = 200
+ORIGINAL_PAGE = 8000
 
 
 def caption(text):
@@ -44,7 +45,7 @@ def records(k):
         page = rt.memories.by_time(
             domain,
             USER,
-            "timem",
+            "timem_stories",
             list(allowed.label_ids),
             None,
             None,
@@ -73,7 +74,7 @@ def source(row):
     meta = row["origin"]
     name = "AI 会话" if meta["subtype"] == "agent.session" else NAMES.get(meta["library"], meta["library"])
     if meta["library"] == "PersonOS" and meta["subtype"] not in ("agent.session", "note"):
-        name = "网页剪藏" if meta["subtype"] == "web.clip" else "PersonOS"
+        name = "网页剪藏" if meta.get("channel") == "browser" else "PersonOS"
     stamp = moment(row["at"])
     body = row["text"] or "\n".join(t["at"] + "  " + t["role"] + "  " + t["text"] for t in row["turns"])
     note = ""
@@ -118,6 +119,8 @@ def phone_labels(db, items):
 
 
 def publish(path, stamp, rows, k, native, counts):
+    from story_evolution import index_originals
+
     temp = path.with_suffix(".part")
     temp.unlink(missing_ok=True)
     with closing(sqlite3.connect(temp)) as db:
@@ -129,13 +132,10 @@ def publish(path, stamp, rows, k, native, counts):
                                amount INTEGER, mixed INTEGER);
           CREATE TABLE steps(story TEXT, at REAL, phase TEXT, body TEXT, source TEXT, locator TEXT);
         """)
-        db.executemany("INSERT INTO originals VALUES(?,?,?,?,?,?,?)", map(source, rows))
+        titles = {orig[0]: (orig[1], orig[3]) for _, orig in index_originals(db, rows)}
         index_speakers(db, rows)
         origins = {row["origin"]["library"] + "|" + row["origin"]["item"]: row["external"] for row in rows}
         item_ids = {item: origins[m["library"] + "|" + m["item"]] for item, m in native.items()}
-        titles = {
-            key: (name, title) for key, name, title in db.execute("SELECT id,name,title FROM originals")
-        }
         counts["total"] = len(rows)
         for name, amount in db.execute("SELECT name,count(*) FROM originals GROUP BY name"):
             counts["source." + name] = amount
@@ -297,7 +297,27 @@ def insight_sources(path, stamp, excluded, *, start=None, end=None):
         return dict(status="ready", stamp=stamp, steps=[dict(row) for row in rows])
 
 
-def question_memories(path, stamp, request, *, formal):
+def summary_candidates(db, scope, terms, excluded):
+    """Keep the same publication and exclusions for literal and multi-term queries."""
+    terms = terms[:12]
+    if len(terms) < 2:
+        return []
+    hits = " + ".join(["(instr(lower(title || ' ' || summary), ?) > 0)"] * len(terms))
+    sql = f"""SELECT * FROM (SELECT *, ({hits}) AS matches FROM ({scope}))
+              WHERE matches >= ? ORDER BY matches DESC, at DESC, id"""
+    rows = []
+    for record in db.execute(sql, (*terms, max(2, math.ceil(len(terms) / 2)))):
+        if excluded.intersection(record["names"].split(" · ")):
+            continue
+        row = dict(record)
+        del row["matches"]
+        rows.append(row)
+        if len(rows) == 20:
+            break
+    return rows
+
+
+def question_memories(path, stamp, request, *, formal, related=None):
     """Return summaries for the owner's panel. Never search or return underlying messages."""
     if not path.is_file() or path.is_symlink():
         return None
@@ -314,7 +334,8 @@ def question_memories(path, stamp, request, *, formal):
         kinds = "'thread','goal','matter'"
         if key and request.get("action") == "saved_story":
             kinds += ",'person'"
-        sql = f"SELECT * FROM ({sql}) WHERE kind IN ({kinds})"
+        scope = f"SELECT * FROM ({sql}) WHERE kind IN ({kinds})"
+        sql = scope
         args = []
         if key:
             sql += " AND id=?"
@@ -339,6 +360,8 @@ def question_memories(path, stamp, request, *, formal):
                 break
         # Keep the first match of each kind ahead of repeated hits from a single activity.
         items = [bucket[i] for i in range(limit) for bucket in buckets.values() if i < len(bucket)]
+        if related and not items and query and not key and request.get("action") == "question":
+            items = related(query, lambda terms: summary_candidates(db, scope, terms, excluded))
         return dict(status="ready", stamp=stamp, items=items[:limit])
 
 
@@ -367,7 +390,7 @@ def read(path, stamp, request):
                 if not row:
                     return dict(response, steps=[], more=False)
                 body = row["body"]
-                start = offset * 8000
+                start = offset * ORIGINAL_PAGE
                 return dict(
                     response,
                     steps=[
@@ -375,14 +398,14 @@ def read(path, stamp, request):
                             name=row["name"],
                             at=row["at"],
                             title=row["title"],
-                            body=body[start : start + 8000],
+                            body=body[start : start + ORIGINAL_PAGE],
                             original=row["original"],
                             phase="",
                             note=row["note"],
                             source=key,
                         )
                     ],
-                    more=start + 8000 < len(body),
+                    more=start + ORIGINAL_PAGE < len(body),
                 )
             order = "s.at DESC,s.rowid DESC" if request.get("newest") is True else "s.at,s.rowid"
             rows = db.execute(

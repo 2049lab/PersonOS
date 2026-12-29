@@ -1,0 +1,13 @@
+# TiMem chooses its own evidence from all eligible segments.
+[memory_types.timem]
+enabled = true
+sources = ["*/*"]
+lens_enabled = false
+
+[memory_types.life_timeline]
+enabled = true
+lens_enabled = true
+
+[memory_types.social_graph]
+enabled = true
+lens_enabled = true

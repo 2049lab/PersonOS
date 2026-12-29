@@ -1,4 +1,4 @@
-"""Offline compatibility check for Kristal 0.1.14rc1, independent of the Mac library.
+"""Offline compatibility check for Kristal 0.2.0rc1, independent of the Mac library.
 
 Three test facets share one declared topic and three fixture days. Explicit markers
 replace semantic extraction. They never classify untagged messages or merge topics.

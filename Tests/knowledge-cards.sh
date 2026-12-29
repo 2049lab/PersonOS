@@ -13,7 +13,7 @@ run=$(mktemp -d "$PWD/.build/cards-test.XXXXXXXX")
 trap '/usr/bin/find "$run" -depth -delete' EXIT
 Scripts/prepare-kristal.sh "$run/Contents"
 dir="$run/Contents/Resources/Kristal"
-python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python"
+python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
 "$python" -IB Tests/test_knowledge.py
 "$python" -IB -c 'import json,sys;print(json.dumps(dict(action="import_cards",path=sys.argv[1])))' "$input" |
     "$python" -IB "$dir/bridge.py" "$run/Store" > "$run/cards.json"

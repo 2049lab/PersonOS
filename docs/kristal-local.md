@@ -10,14 +10,16 @@
 - 右上角可重新读取或导入卡片。导入前核对新增数量及更新列表，文件里没出现的卡片保留。QPP 是资料来源之一，已整理的内容按普通卡片展示。不会按导入日为每张卡片补写一条时间线。旧版课程副本保留在应用支持目录的 `Kristal/course-*`，不再提供独立的课程页。
 - 手记与剪藏来自[本机原件库](context-store.md)，在时间线按实际发生时间查看。
 
+原件与知识库使用 [Kristal 0.2 与 TiMem](kristal-timem.md)。
+
 安装需要本机 Python 3.11 和 npm。构建时准备独立 Python 环境及本地公式资源，不需要启动 Kristal HTTP 服务。运行环境不继承模型密钥和 Kristal 配置。
 
 首次构建后可用以下命令在临时目录验证分页、重开、移除、错误恢复与网页清理。
 
 ```sh
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python" -IB Tests/test_kristal.py
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python" -IB Tests/test_archive.py
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python" -IB Tests/archive_host.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_kristal.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_archive.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/archive_host.py
 Tests/knowledge-reader.sh /path/to/quant-platform-pro
 ```
 
@@ -34,7 +36,7 @@ Tests/knowledge-reader.sh /path/to/quant-platform-pro
 - 目录保存在应用支持目录下的 `Kristal/libraries.json`，与卡片版本目录分开。读取和写入都使用卡片发布锁，写入前复核目录、当前版本及可读卡片集合，避免旧窗口覆盖新编辑。
 
 ```sh
-"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.1.14rc1/bin/python" -IB Tests/test_knowledge_libraries.py
+"$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python" -IB Tests/test_knowledge_libraries.py
 bash Tests/run.sh --libraries
 ```
 
@@ -57,6 +59,8 @@ Mac 导入按 ID 合并。明确指定已有 ID 并确认更新会替换该卡�
 一张卡目前对应一份导入原件。原稿内可以列多条参考资料。跨项目独立证据的增减、冲突判定和只重算一张卡仍未接入。独立测试 `Tests/test_kristal_facets.py` 用显式话题标记验证了 Kristal 底层的聚合、修订和来源更正。
 
 原件按应用可见的 `document/doc` 写入，每篇单独成段。记忆正文只存一份 Markdown，`data` 只含 `id`、`title` 和可选的 `aliases`。权限、版本和实际来源段归 Kristal 管理。正文引用的网页和代码不自动变成来源段。写作者在正文中组织定义、机制、算例与边界。用美元符号标记行内数学表达，独立公式前后各用两个美元符号。界面在本地排版，禁用原始 HTML。参考资料使用普通链接。
+
+知识卡片导入时保留原有 `metadata.format`，另写 `metadata.purpose="knowledge_base"`。本机时序索引只给明确标记这一用途的 `document/doc` 和旧版 `knowledge` 集合中的同类文档设置 `origin.purpose="knowledge_base"`。旧原件无需重写。卡片可供引用，不计入本人发言。普通 REDoc 文档、课程和手记不会因标题或正文相同而归入知识库。用途标记不改变可见性、授权范围或知识库成员关系。
 
 ### 旧稿和阅读
 

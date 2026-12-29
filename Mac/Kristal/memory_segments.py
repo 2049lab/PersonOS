@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from kristal.domain.observation.kinds.audio import audio_profile
 from kristal.domain.observation.kinds.conversation import (
     agent_session_profile,
-    chat_profile,
     transcript_profile,
 )
 from kristal.domain.observation.kinds.document import doc_profile, note_profile
@@ -24,13 +23,14 @@ from kristal.domain.observation.model import Segment, TailState, Unit
 from memory_build import encode, safe
 from timem.production import BOUNDARIES, MILESTONES, boundaries
 from timem_kristal.boundaries import extend, sections
+from vertical_context import im_profile
 
 STAMP = re.compile(
     r"(?m)^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)) (user|participant) "
 )
 PROFILES = {
     "agent.session": agent_session_profile,
-    "chat.im": chat_profile,
+    "chat.im": im_profile,
     "transcript.ambient": transcript_profile,
     "doc": doc_profile,
     "note": note_profile,
@@ -460,7 +460,7 @@ class Cutting:
                     created_at="",
                     title="",
                     summary="",
-                    understanding={},
+                    points=[],
                     tags=[],
                     supersedes=[],
                 )

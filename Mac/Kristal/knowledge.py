@@ -16,6 +16,7 @@ from typing import Iterator
 
 from kristal import Kristal
 from kristal.api.common import Caller
+from kristal.domain.observation.profiles import ProfileRegistry
 from knowledge_legacy import reader_info
 from knowledge_model import (
     APP, USER, TYPE, FORMAT, KnowledgeMemoryModel, Row, as_card, card_profile, document, excerpt,
@@ -29,7 +30,8 @@ def open_store(directory: Path, count: int, *, members: frozenset[str] | None = 
     with Kristal(app=APP, data_dir=directory, storage="sqlite", pipeline="local",
                  llm_provider="mock", log_level="ERROR") as k:
         pipeline = k.runtime.pipeline
-        pipeline.profiles.register(card_profile())
+        # This dedicated edition must keep a single card intact, even for long documents.
+        pipeline.profiles = ProfileRegistry([card_profile()])
         pipeline.models.register(KnowledgeMemoryModel(count, members))
         pipeline.models.bind_policy(k.services.ctx.routing)
         yield k

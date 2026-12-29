@@ -60,22 +60,32 @@ private func extract(_ input: Media) -> Result {
     }
 }
 
-let pool = OperationQueue()
-pool.maxConcurrentOperationCount = 3
-let pending = DispatchSemaphore(value: 9)
-let writer = NSLock()
-while let line = readLine() {
-    guard let input = try? JSONDecoder().decode(Media.self, from: Data(line.utf8)) else { exit(2) }
-    pending.wait()
-    pool.addOperation {
-        defer { pending.signal() }
-        autoreleasepool {
-            guard var data = try? JSONEncoder().encode(extract(input)) else { exit(3) }
-            data.append(10)
-            writer.lock()
-            FileHandle.standardOutput.write(data)
-            writer.unlock()
+@main
+private enum StoryVision {
+    static func main() throws {
+        if CommandLine.arguments.dropFirst().first == "--terms" {
+            try extractTerms()
+            return
         }
+
+        let pool = OperationQueue()
+        pool.maxConcurrentOperationCount = 3
+        let pending = DispatchSemaphore(value: 9)
+        let writer = NSLock()
+        while let line = readLine() {
+            guard let input = try? JSONDecoder().decode(Media.self, from: Data(line.utf8)) else { exit(2) }
+            pending.wait()
+            pool.addOperation {
+                defer { pending.signal() }
+                autoreleasepool {
+                    guard var data = try? JSONEncoder().encode(extract(input)) else { exit(3) }
+                    data.append(10)
+                    writer.lock()
+                    FileHandle.standardOutput.write(data)
+                    writer.unlock()
+                }
+            }
+        }
+        pool.waitUntilAllOperationsAreFinished()
     }
 }
-pool.waitUntilAllOperationsAreFinished()

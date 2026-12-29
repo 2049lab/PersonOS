@@ -14,7 +14,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from story_index import insight_sources, memory_axis, publish, question_memories, read
 from story_media import evidence, scan, visible
-from story_sources import APP, USER, digest, inputs, owner_display_name, signature
+from story_sources import APP, MEMORY_ROUTING, USER, digest, inputs, owner_display_name, signature
+
+
+MODEL_DIR = "model-0.2"
+STORY_TYPES = ["timem", "timem_stories"]
 
 
 def atomic(path, obj):
@@ -46,15 +50,16 @@ def material(source):
         args["metadata"] = dict(source["origin"], revision=digest(source["text"]))
         yield dict(args, kind="media", external_id=ext, payload=payload)
     elif source["turns"]:
-        messages = [
-            dict(
-                id="m" + digest(str(t["id"]) + "-" + str(i)),
-                at=t["at"],
-                role=t["role"],
-                content=[{"type": "text", "text": t["text"]}],
-            )
-            for i, t in enumerate(source["turns"])
-        ]
+        messages = []
+        for i, turn in enumerate(source["turns"]):
+            message = dict(at=turn["at"], content=[{"type": "text", "text": turn["text"]}])
+            if source["sub"] == "chat.im":
+                message.update(id=turn["id"], role="user" if turn["sent_by_owner"] else "participant")
+                if "sender" in turn:
+                    message["sender"] = turn["sender"]
+            else:
+                message.update(id="m" + digest(str(turn["id"]) + "-" + str(i)), role=turn["role"])
+            messages.append(message)
         yield dict(args, kind="conversation", external_id=ext, payload=dict(messages=messages))
     else:
         text = source["text"]
@@ -72,8 +77,10 @@ def material(source):
 def open_store(path):
     from kristal import Kristal
     from timem_kristal import register
+    from vertical_context import install_im
 
     k = Kristal(
+        config=MEMORY_ROUTING,
         app=APP,
         data_dir=path,
         storage="sqlite",
@@ -82,6 +89,7 @@ def open_store(path):
         log_level="ERROR",
         pipeline_debounce_seconds=3600,
     )
+    install_im(k)
     model = register(k, private_projection=True)
     # Batch writes. Kristal.flush explicitly drains native follow-ups and rebuilds.
     model.followups = {model.linker.name: 3600}
@@ -147,7 +155,7 @@ def resume_interrupted(k):
     from kristal.domain.ports import Task
 
     rt = k.runtime.pipeline
-    types = ["timem"]
+    types = STORY_TYPES
     marker = rt.ctx.deletions.get(_active_ptr_id(k.account_domain, USER, types))
     if not marker or not marker.get("flush_id"):
         return
@@ -178,7 +186,7 @@ def project(folder, rows, counts, stamp):
             if item["external_id"] in wanted:
                 raise ValueError("Ambiguous origin")
             wanted[item["external_id"]] = item
-    model = folder / "model"
+    model = folder / MODEL_DIR
     for attempt in range(2):
         with open_store(model) as k:
             existing = existing_items(k)
@@ -204,13 +212,13 @@ def project(folder, rows, counts, stamp):
                     raise ValueError("Source count mismatch")
                 atomic(folder / "progress.json", dict(step="link", done=len(native)))
                 resume_interrupted(k)
-                if native and not k.flush(timeout=7200, user_id=USER, memory_types=["timem"]):
+                if native and not k.flush(timeout=7200, user_id=USER, memory_types=STORY_TYPES):
                     raise RuntimeError("Kristal flush failed")
                 rt = k.runtime.pipeline
                 d = k.account_domain
                 counts["revision"] = rt.segments.latest_revision(d, USER)
-                if rt.cursors.get(d, USER, "timem.link") != counts["revision"] or rt.dirty.of_user(
-                    d, USER, "timem"
+                if rt.cursors.get(d, USER, "timem_stories.link") != counts["revision"] or any(
+                    rt.dirty.of_user(d, USER, name) for name in STORY_TYPES
                 ):
                     raise RuntimeError("TiMem has pending changes")
                 counts["segments"] = sum(1 for _ in rt.segments.query_user(d, USER, light=True))
@@ -225,12 +233,23 @@ def project(folder, rows, counts, stamp):
         shutil.rmtree(model)
 
 
+def related_questions(query, candidates):
+    """Build a temporary query context only for a multi-term miss with readable candidates."""
+    from timem.retrieval import tokens
+
+    rows = candidates(tokens(query))
+    if not rows:
+        return []
+    from vertical_context import related_summaries
+    return related_summaries(rows, query)
+
+
 def dispatch(support, archive, media, helper, request):
     root = support / "TiMem"
     root.mkdir(mode=0o700, exist_ok=True)
     folder = root / "engine"
     folder.mkdir(mode=0o700, exist_ok=True)
-    if root.is_symlink() or folder.is_symlink() or (folder / "model").is_symlink():
+    if root.is_symlink() or folder.is_symlink() or (folder / MODEL_DIR).is_symlink():
         raise ValueError("Unexpected location for derived data")
     index = folder / "index.sqlite3"
     progress = folder / "progress.json"
@@ -242,24 +261,38 @@ def dispatch(support, archive, media, helper, request):
         index = folder / "atlas.sqlite3"
 
     def stamp():
-        current = signature(support, archive, media)
         version = revision(production)
+        current = signature(support, archive, media, projection=None if version else MODEL_DIR)
         return digest(current + version) if version else current
 
     current = stamp()
+
+    def prune_reflections():
+        from story_reflection import prune
+        return prune(support, index, current, lambda: current == stamp())
+
     if request["action"] == "profile":
         label = owner_display_name(support, archive)
         if current != stamp():
             return dict(status="changed")
         return dict(status="ready", displayName=label)
     if request["action"] in ("question", "saved_story"):
-        result = question_memories(index, current, request, formal=bool(edition))
+        result = question_memories(index, current, request, formal=bool(edition), related=related_questions)
         if current != stamp():
             return dict(status="changed")
         return result if result is not None else dict(status="waiting")
     if request["action"] == "axis":
         result = memory_axis(index, current, formal=bool(edition),
                              start=request.get("start"), end=request.get("end"))
+        return result if stamp() == current else dict(status="changed")
+    if request["action"] == "reflect":
+        from story_reflection import reflect
+        if request.get("id") and request["id"] != current:
+            return dict(status="changed", stamp=current)
+        return reflect(support, index, current, lambda: current == stamp())
+    if request["action"] == "evolution":
+        from story_evolution import read as read_evolution
+        result = read_evolution(index, current, request)
         return result if stamp() == current else dict(status="changed")
     if request["action"] == "insights":
         result = insight_sources(index, current, request.get("excluded"),
@@ -282,6 +315,9 @@ def dispatch(support, archive, media, helper, request):
     if request["action"] in ("list", "detail", "library", "phone_library", "facet", "threads", "phone_threads", "phone_originals") and current != stamp():
         return dict(status="changed")
     if found is not None:
+        # A previous sync may have stopped after publishing the index, before cleanup.
+        if request["action"] == "sync" and not prune_reflections():
+            return dict(status="changed")
         return found
     if request["action"] != "sync":
         status = json.loads(progress.read_bytes()) if progress.exists() else {}
@@ -299,6 +335,8 @@ def dispatch(support, archive, media, helper, request):
             atomic(progress, dict(step="sources"))
             rows = list(inputs(support, archive, counts))
             rows.extend(evidence(root, photos, counts))
+            from owner_terms import annotate
+            annotate(rows, helper)
             if current != stamp():
                 return dict(status="changed")
             if edition:
@@ -306,6 +344,8 @@ def dispatch(support, archive, media, helper, request):
             else:
                 project(folder, rows, counts, current)
             if current != stamp():
+                return dict(status="changed")
+            if not prune_reflections():
                 return dict(status="changed")
             atomic(progress, dict(step="ready", **counts))
             return dict(status="ready", stats=counts, stamp=current)

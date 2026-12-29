@@ -3,7 +3,7 @@
 只读检查当前本机主线的证据。只在发布库与可见索引一致时运行。源数据或可见性变动、缺少生产环境或片段未全部获准时停止，不刷新、不回写、不调用模型。测试问题、原文和运行结果留在代码库外。
 
 ```sh
-runtime="$HOME/Library/Application Support/PersonOS/Runtime/timem-0.1.2/bin/python"
+runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
 "$runtime" -IB Tests/EvidenceReview.py
 "$runtime" -IB Scripts/evidence_review.py
 "$runtime" -IB Scripts/evidence_review.py --query '轮渡改到哪个码头了？'

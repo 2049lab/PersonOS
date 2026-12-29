@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 
 from kristal.application.container import sql_repos
 from kristal.domain.memory.model import BuildInput, MemoryRecord
-from kristal.domain.observation.kinds.common import TieredSummaryBuilder
 from kristal.domain.observation.model import ObservationState
 from kristal.domain.observation.repositories import CommitBatch
 from kristal.infrastructure.clients.sqlite import SQLite
@@ -61,21 +60,6 @@ def init(snapshot, target, segments):
 def understood(s, a):
     if not grounded(s, a):
         raise ValueError("Invalid memory evidence")
-    personal = a["kind"] in {"action", "intent", "decision"}
-    topic = {
-        "what": a["title"],
-        "quote": a["quote"],
-        "whose": "me"
-        if personal
-        else "shared"
-        if a["kind"] == "discussion"
-        else "third",
-        "mode": {
-            "action": "happened",
-            "intent": "planned",
-            "reference": "reported",
-        }.get(a["kind"], "mentioned"),
-    }
     return replace(
         s,
         title=a["title"],
@@ -85,7 +69,7 @@ def understood(s, a):
         supersedes=[],
         superseded=False,
         created_at="",
-        understanding={"topics": [topic] if a["kind"] != "unknown" else [], "timem": a},
+        points=[a["quote"]],
     )
 
 
@@ -97,7 +81,6 @@ def write_native(build, target, rows, answers, views, *, derived=()):
     model = build.model
     mt = model.memory_type
     stamp = datetime.now(UTC).isoformat()
-    builder = TieredSummaryBuilder()
     by_line = collections.defaultdict(list)
     for row in rows:
         by_line[row.observation_id].append(understood(row, answers[row.segment_id]))
@@ -113,8 +96,6 @@ def write_native(build, target, rows, answers, views, *, derived=()):
             obs.state = ObservationState()
             obs.pending = []
             obs.tail_days = []
-            for s in sorted(items, key=lambda r: r.seq):
-                obs.state = builder.absorb(obs.state, s)
             changes = repos.segments.commit(
                 CommitBatch(observation=obs, new_segments=items)
             )

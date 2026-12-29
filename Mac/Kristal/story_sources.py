@@ -7,10 +7,12 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 APP, USER = "personos", "local"
+MEMORY_ROUTING = Path(__file__).with_name("memory-routing.toml")
 
 
 def digest(s):
@@ -30,7 +32,7 @@ def connected(root):
         return root / account
 
 
-def libraries(support, archive):
+def libraries(support, archive, *, include_collections=True):
     yield "PersonOS", archive, None
     for name in ("Sayver", "Feishu"):
         root = support / name
@@ -50,6 +52,8 @@ def libraries(support, archive):
             else:
                 allowed = {digest(i) for (i,) in db.execute("SELECT id FROM eligible")}
         yield name, folder / "Kristal", allowed
+    if not include_collections:
+        return
     for collection in ("knowledge", "course", "records"):
         pointer = support / "Kristal" / (collection + ".json")
         if pointer.is_file():
@@ -64,7 +68,7 @@ def original_items(path):
 
     if not (path / "kristal.db").is_file():
         return
-    # Consistent WAL-aware snapshot. RC2 is never allowed to open the RC1 source.
+    # Read a consistent WAL-aware snapshot without starting a pipeline on the originals.
     with TemporaryDirectory() as tmp:
         with (
             closing(readonly(path / "kristal.db")) as src,
@@ -97,24 +101,33 @@ def plain(blocks):
     ).strip()
 
 
+def _account_id(folder):
+    """hi_sync.message stores the first 32 hex characters of the connected account digest."""
+    if folder and re.fullmatch("[0-9a-f]{64}", folder.parent.name):
+        return folder.parent.name[:32]
+
+
+def _sent_by_owner(message, account):
+    sender = message.get("sender")
+    return (account is not None and not message.get("withheld") and message.get("role") == "user"
+            and isinstance(sender, dict) and sender.get("id") == account)
+
+
 def owner_display_name(support, archive):
     """Read only the connected account's unambiguous display label, never other speakers."""
     for name, folder, allowed in libraries(support, archive):
         if name != "Hi":
             continue
-        # hi_sync.message stores the first 32 hex characters of the account digest.
-        owner = folder.parent.name[:32]
+        owner = _account_id(folder)
         label = None
         for item in original_items(folder):
             if (item.get("thread_id") not in allowed or item["kind"] != "conversation"
                     or item["subtype"] != "chat.im"):
                 continue
             for message in item["payload"].get("messages", []):
-                sender = message.get("sender") or {}
-                if (message.get("withheld") or message.get("role") != "user"
-                        or sender.get("id") != owner):
+                if not _sent_by_owner(message, owner):
                     continue
-                value = sender.get("name")
+                value = message["sender"].get("name")
                 if not isinstance(value, str):
                     continue
                 value = " ".join(value.split())
@@ -146,9 +159,107 @@ def _paused_inputs(db):
     """)}
 
 
+# Match Dialogue.filtered for old imports that predate the Swift-side filter.
+_AGENT_WRAPPER = re.compile(
+    r"^\s*(?:# AGENTS\.md instructions|# Files mentioned by the user:|"
+    r"<(?:environment_context|permissions instructions|system-reminder|local-command|command-|"
+    r"external_codex_apps_|user_instructions|skills_instructions|turn_aborted|instructions|"
+    r"subagent_notification|collaboration_mode|agent_message|task-notification|system>|developer>)|"
+    r"This session is being continued from a previous conversation)", re.I
+)
+_ATTACHMENTS = re.compile(r"(?:^|\n)(?:\[(?:图片|\d+ 张图片|文件(?:：[^]\n]*)?)\]\s*)+$")
+
+
+def _authored_text(blocks, identifier, at):
+    """All three writers supply one text block. Do not infer words from attachments or annotations."""
+    if not blocks or not isinstance(identifier, str) or not identifier.strip() or not isinstance(at, str):
+        return None
+    first = blocks[0]
+    if (first.get("type", "text") != "text" or first.get("withheld")
+            or any(b.get("type", "text") == "text" for b in blocks[1:])):
+        return None
+    try:
+        if datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is None:
+            return None
+    except ValueError:
+        return None
+    words = first.get("text")
+    if isinstance(words, str) and words.strip():
+        return words
+
+
+def _body(blocks, words):
+    """Preserve the first block verbatim when a quote will point into it."""
+    if not words:
+        return plain(blocks)
+    tail = plain(blocks[1:])
+    return blocks[0]["text"] + ("\n" + tail if tail else "")
+
+
+def _owner_message(message, account, agent):
+    if message.get("role") != "user":
+        return None
+    if not agent and not _sent_by_owner(message, account):
+        return None
+    text = _authored_text(message.get("content"), message.get("id"), message.get("at"))
+    if not text:
+        return None
+    if agent:
+        if _AGENT_WRAPPER.match(text):
+            return None
+        words = _ATTACHMENTS.sub("", text)
+        return words if words.strip() else None
+    # Older Hi exports can contain a generated card description or an attachment name.
+    if str(message.get("message_type", "1")) not in {"1", "text", "plainText", "markdown", "richText"}:
+        return None
+    if not re.match(r"^\s*\[(?:文件|图片|视频|卡片|语音|Hi 消息 [^]]*)\]", text):
+        return text
+
+
+def _conversation(messages, *, chat, group, account, agent):
+    """Count scalar offsets in story_index.source's rendering. Repeated words need distinct anchors."""
+    turns, owners = [], []
+    separator = " " if chat else "  "
+    offset = 0
+    for message in messages:
+        role = message.get("role") or "participant"
+        if role in ("system", "tool") or message.get("withheld"):
+            continue
+        key, at = message.get("id"), message.get("at")
+        if not isinstance(key, str) or not isinstance(at, str):
+            continue
+        words = _owner_message(message, account if chat else None, agent)
+        body = _body(message.get("content") or [], words)
+        if not body:
+            continue
+        start = offset + len(at) + len(role) + 2 * len(separator)
+        if words:
+            owners.append(dict(id=key, at=at, text=words, start=start))
+        offset = start + len(body) + 1
+        turn = dict(id=key, at=at, role=role, text=body)
+        sender = message.get("sender")
+        if chat:
+            turn["sent_by_owner"] = _sent_by_owner(message, account)
+            if isinstance(sender, dict) and sender.get("id"):
+                turn["sender"] = {"id": digest("Hi/sender/" + str(sender["id"]))[:32]}
+        if group and isinstance(sender, dict) and isinstance(sender.get("name"), str):
+            turn["speaker"] = " ".join(sender["name"].split())[:64]
+        turns.append(turn)
+    return turns, owners
+
+
+def _discovery_thread(library, payload, external):
+    if library == "Hi":
+        chat = (payload.get("context_info") or {}).get("chat_id")
+        if isinstance(chat, (str, int)) and str(chat).strip():
+            return digest("Hi/chat/" + str(chat))
+    return digest(library + "|" + external)
+
+
 def inputs(support, archive, counts):
     seen = set()
     for name, folder, allowed in libraries(support, archive):
+        account = _account_id(folder) if name == "Hi" and allowed is not None else None
         paused = set()
         if name == "PersonOS" and (support / "PersonOS.sqlite3").is_file():
             with closing(readonly(support / "PersonOS.sqlite3")) as db:
@@ -181,41 +292,46 @@ def inputs(support, archive, counts):
             )
             if name == "knowledge":
                 origin["original"] = "knowledge:" + external.removeprefix("knowledge-")
+            if name == "PersonOS" and meta.get("channel") == "browser":
+                origin["channel"] = "browser"
             phone_speakers = {}
             if kind == "conversation":
                 group = name == "Hi" and sub == "chat.im" and str((payload.get("context_info") or {}).get("chat_type")) == "2"
-                turns = []
-                for m in payload.get("messages", []):
-                    if m.get("role") in ("system", "tool") or m.get("withheld"):
-                        continue
-                    body = plain(m.get("content", []))
-                    if body:
-                        turns.append(
-                            dict(id=m["id"], at=m["at"], role=m.get("role", "participant"), text=body)
-                        )
-                        if group:
-                            label = (m.get("sender") or {}).get("name")
-                            if isinstance(label, str):
-                                turns[-1]["speaker"] = " ".join(label.split())[:64]
+                agent = name == "PersonOS" and sub == "agent.session" and meta.get("channel") == "agents"
+                turns, owner_turns = _conversation(
+                    payload.get("messages", []), chat=sub == "chat.im", group=group, account=account, agent=agent
+                )
                 counts[name + "_turns"] += len(turns)
                 if not turns:
                     counts[name + "_pending"] += 1
                 if sub == "chat.im":
-                    # A chat export is reference material. Preserve speakers and clocks;
-                    # never label the participants as the assistant or a recorded voice.
+                    # Keep the exact review text for quote offsets alongside structured messages.
                     text = "\n".join(t["at"] + " " + t["role"] + " " + t["text"] for t in turns)
                     if group:
                         phone_speakers = group_speakers(turns)
-                    sub = "doc"
-                    turns = []
+                    # Display labels stay in the phone index. Stable message tokens
+                    # let a projection merge replays without exposing source IDs.
+                    for turn in turns:
+                        turn.pop("speaker", None)
+                        turn["id"] = digest("Hi/message/" + turn["id"])
                 else:
                     sub = "agent.session" if sub == "agent.session" else "transcript.ambient"
                     text = ""
             else:
-                text = plain(payload.get("content", []))
-                turns = []
+                blocks = payload.get("content", [])
+                turns, owner_turns = [], []
+                words = None
+                # Older card editions identify their purpose by collection only.
+                if (kind == "document" and sub == "doc"
+                        and (name == "knowledge" or meta.get("purpose") == "knowledge_base")):
+                    origin["purpose"] = "knowledge_base"
+                elif (name == "PersonOS" and kind == "document" and sub == "note"
+                      and meta.get("channel") == "manual" and meta.get("kind") == "journal"):
+                    if words := _authored_text(blocks, meta.get("id"), it["occurred_at"]):
+                        owner_turns.append(dict(id=meta["id"], at=it["occurred_at"], text=words, start=0))
+                text = _body(blocks, words)
                 if meta.get("note"):
-                    text = (text + "\n" + meta["note"]).strip()
+                    text = (text + "\n" if text else "") + meta["note"].rstrip()
                 if not text:
                     counts[name + "_pending"] += 1
                 sub = "note" if sub == "note" else "doc"
@@ -227,19 +343,25 @@ def inputs(support, archive, counts):
                 origin=origin,
                 text=text,
                 turns=turns,
+                # A chat can span many storage partitions. This local grouping
+                # hint deliberately stays outside the published origin.
+                discovery_thread=_discovery_thread(name, payload, external),
+                owner_turns=owner_turns,
                 phone_speakers=phone_speakers,
             )
 
 
-def signature(support, archive, media):
+def signature(support, archive, media, *, include_collections=True, projection=None):
     """Detect edits and withdrawals without starting Kristal or touching payloads."""
-    stamp = hashlib.sha256(b"personos-timem-3")
+    stamp = hashlib.sha256(b"personos-timem-7")
 
     def add(value):
         stamp.update(json.dumps(value, separators=(",", ":")).encode())
         stamp.update(b"\n")
 
-    for name, folder, allowed in libraries(support, archive):
+    if projection:
+        add(projection)
+    for name, folder, allowed in libraries(support, archive, include_collections=include_collections):
         if not (folder / "kristal.db").is_file():
             continue
         add([name, str(folder), sorted(allowed) if allowed is not None else None])
