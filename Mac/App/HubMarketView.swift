@@ -110,7 +110,8 @@ extension HubEntry {
     func matchesMarket(_ query: String) -> Bool {
         if query.isEmpty { return true }
         if let native, native.matches(query) { return true }
-        let labels = [marketName, displayName, package.name, package.id, source.name, dataSources, summary]
+        let mode = needsExport ? "文件导入 手动导出" : snapshotProfile ? "账号直连 自动同步" : ""
+        let labels = [mode, marketName, displayName, package.name, package.id, source.name, dataSources, summary]
         let index = (labels + package.sources + (package.runtime?.extensions ?? [])).joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             index.localizedCaseInsensitiveContains(String($0))
@@ -159,25 +160,29 @@ enum HubCategory: String, CaseIterable {
     case work = "开发与协作"
     case life = "生活与健康"
     case devices = "智能硬件"
-    case automation = "文件与自动化"
+    case automation = "本地与自动化"
+    case imports = "文件导入"
     case other = "更多采集器"
 
     private static let sources: [String: Self] = {
         let groups: [Self: [String]] = [
-            .messages: ["wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
+            .messages: ["slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
                         "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
-            .organize: ["calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
-            .reading: ["browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
+            .organize: ["calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
+            .reading: ["readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
+                       "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
             .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh"],
-            .work: ["github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
-            .life: ["apple-health", "health", "strava", "spotify", "youtube"],
+            .work: ["zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
+                    "airtable", "figma", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
+            .life: ["eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
             .automation: ["file-import", "folder", "scheduled_tasks"]
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { group, ids in ids.map { ($0, group) } })
     }()
 
     static func category(for item: HubEntry) -> Self {
+        if item.needsExport { return .imports }
         if let known = sources[item.package.id] { return known }
         if let first = item.package.sources.compactMap({ sources[$0] }).first { return first }
         return item.folderProfile ? .automation : .other
@@ -196,9 +201,9 @@ enum HubCategory: String, CaseIterable {
     /// Put recognizable services first in the two-row preview, then show every remaining entry.
     var preview: [String] {
         switch self {
-        case .messages: ["weflow", "gmail", "telegram", "slack"]
+        case .messages: ["weflow", "gmail", "slack-live", "discord-live"]
         case .organize: ["googlecalendar", "todoist", "trello", "googletasks"]
-        case .reading: ["notion", "googledrive", "browser", "raindrop"]
+        case .reading: ["notion", "microsoft-365", "browser", "googledrive"]
         case .work: ["github", "gitlab", "linear", "toggl"]
         default: []
         }
@@ -495,10 +500,13 @@ extension ConnectorGallery {
 
 extension HubEntry {
     var displayName: String {
-        let titles = ["note-exports": "笔记", "table-exports": "表格", "mail-exports": "邮件",
+        let titles = ["slack-live": "Slack", "discord-live": "Discord", "dropbox-live": "Dropbox", "box-live": "Box",
+                      "googleclassroom": "Google 课堂", "googledocs": "Google 文档", "googlesheets": "Google 表格",
+                      "googleslides": "Google 幻灯片", "note-exports": "笔记", "table-exports": "表格", "mail-exports": "邮件",
                       "contact-exports": "通讯录", "calendar-exports": "日历", "transcript-exports": "会议转写",
                       "googlecalendar": "Google 日历", "googlecontacts": "Google 通讯录", "googledrive": "Google 云端硬盘",
                       "googletasks": "Google Tasks"]
+        if needsExport && snapshotProfile { return marketName + " 导入" }
         return source.isDefault ? titles[package.id] ?? marketName : marketName
     }
 

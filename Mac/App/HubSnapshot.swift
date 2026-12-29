@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Darwin
 
 extension HubEntry {
     var snapshotProfile: Bool {
@@ -7,7 +8,54 @@ extension HubEntry {
             && package.runtime?.files?.keys.contains(where: { $0.hasSuffix("/collect.py") }) == true
     }
     var snapshotUsesFile: Bool { package.permissions.contains("selected-files") }
-    var snapshotUsesGoogle: Bool { ["gmail", "googlecalendar", "googledrive", "googletasks", "googlecontacts"].contains(package.id) }
+    var snapshotUsesGoogle: Bool {
+        ["gmail", "googlecalendar", "googledrive", "googletasks", "googlecontacts", "googleclassroom",
+         "googlemeet", "googlechat", "googledocs", "googlesheets", "googleslides"].contains(package.id)
+    }
+    var snapshotRotates: Bool { ["dropbox-live", "box-live", "zoom", "webex"].contains(package.id) }
+    var snapshotUsesGraph: Bool { package.id == "microsoft-365" }
+    var needsExport: Bool {
+        package.id == "file-import" || (folderProfile && package.id != "task-feed") ||
+            (snapshotProfile && snapshotUsesFile)
+    }
+}
+
+/// A renewable credential may be replaced even if a subsequent service request fails.
+/// The private pipe accepts a single bounded update. Nothing here is a log or an import.
+struct HubRotation {
+    private var buffer = Data()
+    private var consumed = false
+
+    mutating func consume(_ bytes: Data, atEnd: Bool = false) throws -> String? {
+        let invalid = LocalFailure("续期结果无效，请重新连接。")
+        guard bytes.count + buffer.count <= 8192, !consumed || bytes.isEmpty else { throw invalid }
+        buffer.append(bytes)
+        guard buffer.contains(10) else {
+            if atEnd && !buffer.isEmpty { throw invalid }
+            return nil
+        }
+        guard buffer.firstIndex(of: 10) == buffer.count - 1,
+              let fields = try? JSONDecoder().decode([String: String].self, from: buffer),
+              fields.count == 1, let token = fields["refreshToken"], !token.isEmpty,
+              token.utf8.allSatisfy({ (33...126).contains($0) }) else { throw invalid }
+        consumed = true
+        buffer = Data()
+        return token
+    }
+
+    mutating func drain(_ pipe: Pipe, atEnd: Bool = false, save: (String) throws -> Void) throws {
+        var bytes = [UInt8](repeating: 0, count: 8193)
+        while true {
+            let count = Darwin.read(pipe.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
+            if count < 0 && errno == EINTR { continue }
+            if count < 0 && errno != EAGAIN { throw LocalFailure("无法读取续期结果。") }
+            if count <= 0 {
+                _ = try consume(Data(), atEnd: atEnd)
+                return
+            }
+            if let token = try consume(Data(bytes.prefix(count))) { try save(token) }
+        }
+    }
 }
 
 /// This marker contains no credentials. Grants expire when either the source or package bytes change.
@@ -91,9 +139,25 @@ struct HubSnapshot: Codable, Sendable {
 
     private func run(_ item: HubEntry, script: URL, output: URL) async throws {
         var payload = options
+        let vault = Self.vault(item)
+        var credentials = [String: String]()
+        func replace(_ next: [String: String]) throws {
+            guard secret, Self.grant(item)?.digest == digest, let saved = try vault.read(),
+                  try JSONDecoder().decode([String: String].self, from: saved) == credentials else {
+                throw CancellationError()
+            }
+            try vault.replace(JSONEncoder().encode(next))
+        }
         if secret {
-            guard let data = try Self.vault(item).read() else { throw LocalFailure("请重新连接并填写凭证。") }
-            payload.merge(try JSONDecoder().decode([String: String].self, from: data)) { _, new in new }
+            guard let data = try vault.read() else { throw LocalFailure("请重新连接并填写凭证。") }
+            credentials = try JSONDecoder().decode([String: String].self, from: data)
+            if item.snapshotUsesGraph {
+                let renewed = try await GraphLogin().renew(credentials)
+                if let next = renewed.replacement { try replace(next) }
+                payload = renewed.payload
+            } else {
+                payload.merge(credentials) { _, new in new }
+            }
         }
         payload["id"] = item.package.id
         payload["output"] = output.path
@@ -103,7 +167,18 @@ struct HubSnapshot: Codable, Sendable {
         process.executableURL = WorkerRuntime.python(for: HubStore.script)
         process.arguments = ["-IB", script.path]
         process.standardInput = pipe
-        process.standardOutput = FileHandle.nullDevice
+        let reply = item.snapshotRotates ? Pipe() : nil
+        var rotation = HubRotation()
+        if let reply {
+            let fd = reply.fileHandleForReading.fileDescriptor
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw LocalFailure("无法创建凭证续期通道。") }
+            process.standardOutput = reply
+        } else { process.standardOutput = FileHandle.nullDevice }
+        func save(_ token: String) throws {
+            var next = credentials
+            next["refreshToken"] = token
+            try replace(next)
+        }
         process.standardError = FileHandle.nullDevice
         process.currentDirectoryURL = output
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -119,9 +194,15 @@ struct HubSnapshot: Codable, Sendable {
         try pipe.fileHandleForWriting.close()
         let deadline = ContinuousClock.now.advanced(by: .seconds(180))
         while process.isRunning {
-            try await Task.sleep(for: .milliseconds(150))
+            if let reply { try rotation.drain(reply, save: save) }
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch {
+                if let reply { try rotation.drain(reply, save: save) }
+                throw error
+            }
             guard ContinuousClock.now < deadline else { throw LocalFailure("同步超时，稍后自动重试。") }
         }
+        if let reply { try rotation.drain(reply, atEnd: true, save: save) }
         guard process.terminationStatus == 0 else {
             if item.snapshotUsesFile { throw LocalFailure("无法读取导出，请检查文件格式和账号设置。") }
             if item.snapshotUsesGoogle { throw LocalFailure("请检查 gws 安装、登录账号和读取权限。") }

@@ -12,11 +12,12 @@ enum HubChecks {
         try LocalSmoke.check(installed.devices.isEmpty && installed.groups.values.joined().allSatisfy(\.bundled),
                              "Installed view leaked uninstalled collectors or previews")
         let examples: [HubCategory: Set<String>] = [
-            .messages: ["weflow", "gmail", "mail-exports", "telegram"],
-            .organize: ["googlecalendar", "calendar-exports", "todoist"],
-            .reading: ["browser", "note-exports", "notion", "raindrop"],
-            .assistant: ["chatgpt", "claude"], .work: ["github", "clockify", "linear"],
-            .life: ["apple-health", "strava"], .automation: ["task-feed", "local-folder"]
+            .messages: ["weflow", "gmail", "slack-live", "discord-live", "googlechat"],
+            .organize: ["googlecalendar", "googleclassroom", "todoist"],
+            .reading: ["browser", "googledocs", "microsoft-365", "notion", "raindrop"],
+            .imports: ["calendar-exports", "note-exports", "mail-exports", "telegram", "slack", "chatgpt", "strava"],
+            .work: ["github", "clockify", "linear", "jira"],
+            .life: ["apple-health", "splitwise"], .automation: ["task-feed", "local-folder"]
         ]
         for (category, expected) in examples {
             let group = HubBrowser(category: category).listing(hub.entries, query: "")
@@ -27,7 +28,13 @@ enum HubChecks {
             try LocalSmoke.check(search.groups[category] == group.groups[category],
                                  "Searching a group must include entries beyond its preview")
         }
-        print("PASS  content categories, cross-format discovery, full search and installed scope")
+        let automatic = HubBrowser().listing(hub.entries, query: "账号直连").groups.values.flatMap { $0 }
+        try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile },
+                             "File-only history cannot qualify as an account sync")
+        try LocalSmoke.check(home.groups.filter { $0.key != .imports }.values.joined().allSatisfy { !$0.needsExport },
+                             "An export leaked into scheduled services")
+        try await credentialLifecycle()
+        print("PASS  content categories, direct versus export, automatic renewal and installed scope")
         guard let profile = hub.entries.first(where: { $0.package.id == "note-exports" && $0.canInstall })
         else { throw LocalFailure("Missing offline profile") }
         await hub.install(profile)
@@ -124,5 +131,43 @@ enum HubChecks {
         await hub.remove(worker)
         print("PASS  Snapshot package, explicit consent, local export, edit, replay, tamper and revoke")
         print("PASS  Offline Hub, install, consent, scheduled import, task updates, scope and disconnect")
+    }
+
+    private static func credentialLifecycle() async throws {
+        let pipe = Pipe()
+        let result = fcntl(pipe.fileHandleForReading.fileDescriptor, F_SETFL, O_NONBLOCK)
+        try LocalSmoke.check(result == 0, "Nonblocking token pipe")
+        var rotation = HubRotation()
+        var received = [String]()
+        for chunk in [#"{"refreshToken":"#, #""new-1"}"# + "\n"] {
+            try pipe.fileHandleForWriting.write(contentsOf: Data(chunk.utf8))
+            try rotation.drain(pipe) { received.append($0) }
+        }
+        try pipe.fileHandleForWriting.close()
+        try rotation.drain(pipe, atEnd: true) { received.append($0) }
+        try LocalSmoke.check(received == ["new-1"], "Rotation not saved immediately")
+        for bad in ["{}", "[]", "extra", String(repeating: "a", count: 8193), #"{"refreshToken":"ok","log":"unexpected"}"#] {
+            var update = HubRotation()
+            var blocked = false
+            do { _ = try update.consume(Data((bad + "\n").utf8), atEnd: true) } catch { blocked = true }
+            try LocalSmoke.check(blocked, "Non-credential output was accepted")
+        }
+        let grant = ["client_id": UUID().uuidString, "tenant": "common", "account": "fixture",
+                     "feeds": "mail,todo", "refreshToken": "previous+token/"]
+        let login = GraphLogin { request in
+            let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            try LocalSmoke.check(request.httpMethod == "POST" && request.url?.host == "login.microsoftonline.com" &&
+                body.contains("previous%2Btoken%2F") && body.contains("Mail") && !body.contains("Calendars"),
+                "Refresh destination or scope changed")
+            return Data(#"{"access_token":"short","refresh_token":"renewed"}"#.utf8)
+        }
+        let exchange = try await login.renew(grant)
+        try LocalSmoke.check(exchange.payload == ["token":"short", "account":"fixture", "feeds":"mail,todo"] &&
+            exchange.replacement?["refreshToken"] == "renewed", "Graph renewable secret leaked to worker")
+        var invalid = grant
+        invalid["tenant"] = "untrusted.invalid"
+        var denied = false
+        do { _ = try await login.renew(invalid) } catch { denied = true }
+        try LocalSmoke.check(denied, "Invalid tenant accepted")
     }
 }

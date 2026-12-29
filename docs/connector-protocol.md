@@ -54,4 +54,13 @@ The host stores source metadata, versioned payloads, install receipts and folder
 
 Agent sessions use the local reader and a per-agent switch. The [task feed](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed) provides an alternative for scheduled producers. A job retains its own authorization, writes complete batches to a dedicated local folder and can be stopped separately. The Mac checks a folder once per minute while running. It ignores hidden files, subdirectories and links. The host replays files on restart using stable record identities. Manually removing an output file never implies a deletion request.
 
+The market separates exported files from services that poll an account without another manual export. Search for an app to see both routes. A file-only grant cannot count as a connected account. See [the review of the previous catalog](https://github.com/2049lab/personos-hub/blob/main/docs/coverage.zh-CN.md).
+
 Scheduled Python workers use the fixed `collect.py` [snapshot protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user's permissions, and write records into a temporary directory. File jobs check for changes every minute. Account jobs run every 15 minutes. Secrets are held in the Mac Keychain and supplied only to the selected worker during an authorized run. An install never starts a job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
+
+
+### Account credentials
+
+The default connection form accepts a service token. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.
+
+Dropbox, Box, Zoom and Webex workers use a private pipe for OAuth rotation. A provider may replace its refresh token before returning any data. The Mac saves one bounded replacement to the matching Keychain item independently of the later collection result. Stopping mid-refresh or losing Keychain access can require reconnecting. A rotated credential is never imported as a record.

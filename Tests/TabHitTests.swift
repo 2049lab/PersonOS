@@ -574,6 +574,22 @@ struct TabHitTests {
               mail.groups.values.joined().contains(where: { $0.package.id == "mail-exports" })
         else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
+        let slack = HubBrowser().listing(hub.entries, query: "Slack")
+        guard slack.groups[.messages]?.contains(where: { $0.package.id == "slack-live" }) == true,
+              slack.groups[.imports]?.contains(where: { $0.package.id == "slack" }) == true,
+              let microsoft = hub.entries.first(where: { $0.snapshotUsesGraph })
+        else { print("Missing direct and file routes"); return false }
+        try await enterSearch("Slack")
+        try screenshot("market-slack")
+        let graphView = NSHostingView(rootView: MicrosoftSetup(item: microsoft, hub: hub).preferredColorScheme(.light))
+        let graph = NSWindow(contentRect: CGRect(origin: .zero, size: graphView.fittingSize),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        graph.contentView = graphView
+        graph.layoutIfNeeded()
+        try screenshot("market-microsoft", window: graph)
+        guard graphView.fittingSize.height < 610 && HubSnapshot.grant(microsoft) == nil else {
+            print("Microsoft setup was oversized or initiated a grant"); return false
+        }
         try await enterSearch("Clockify")
         try screenshot("market-apps")
         try await enterSearch("WeFlow")

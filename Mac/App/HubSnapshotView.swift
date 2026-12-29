@@ -4,6 +4,25 @@ import UniformTypeIdentifiers
 
 extension HubEntry {
     private static let descriptions = [
+        "dart": "本人负责的任务", "capsulecrm": "我的待办事项", "zoom": "本人近七天的会议日程", "webex": "我主持的近期会议",
+        "bitbucket": "指定仓库中我发起的拉取请求",
+        "slack-live": "自动同步指定 Slack 频道消息", "discord-live": "通过机器人同步指定频道",
+        "dropbox-live": "根目录下的文件及修改时间", "box-live": "最近的个人文件活动",
+        "microsoft-365": "Outlook 邮件、日历、待办与文档", "zoho-office": "邮件、日程、个人任务与笔记",
+        "googledocs": "指定文档首页签的段落", "googlesheets": "指定范围的单元格显示值",
+        "googleslides": "指定演示文稿的幻灯片文字", "googlechat": "指定空间的最近消息",
+        "googlemeet": "可见会议的开始和结束时间", "googleclassroom": "指定课程已发布的作业",
+        "calcom": "我主持的近期预约", "calendly": "近期日程与取消状态",
+        "fathom": "由我录制的近期会议摘要", "pagerduty": "分配给我的未解决事件",
+        "sentry": "指定组织中分配给我的问题", "monday": "指定看板中分配给我的条目",
+        "attio": "分配给我的任务", "wrike": "我负责的近期任务", "pipedrive": "我负责的近期活动",
+        "pushbullet": "发给自己的文字和链接", "splitwise": "本人参与的分账与份额",
+        "readwise": "个人划线和批注", "readwisereader": "稍后读文章和笔记",
+        "linkhut": "近期书签、标签和备注", "pinboard": "近期书签、标签和备注",
+        "wakatime": "近七天编程时长与语言分布", "exist": "近七天的个人活动指标",
+        "eventbrite": "我的活动订单与时间", "huggingface": "本人创建的收藏集",
+        "jira": "分配给我的工作项", "confluence": "我创建的页面", "figma": "指定文件的评论",
+        "airtable": "指定数据表的记录",
         "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与的通知线程",
         "clockify": "近七天已完成的个人工时", "toggl": "最近七天的工时记录", "harvest": "最近七天的个人工时",
         "github": "分配给我的 Issue 和 PR", "gitlab": "分配给我的 Issue",
@@ -26,16 +45,21 @@ extension HubEntry {
 
     var snapshotMethod: String {
         if snapshotUsesFile { return "每分钟检查一次所选文件，内容变动后导入。需要先从原应用导出记录。" }
+        if snapshotUsesGraph { return "使用 Microsoft 登录，勾选同步范围。每 15 分钟检查一次，仅保存所选摘要。" }
         if snapshotUsesGoogle { return "每 15 分钟通过本机 Google Workspace CLI 同步。连接时校验登录账号。" }
         return "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。"
     }
 
     func snapshotIcon(size: CGFloat) -> some View {
-        let symbols = ["raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
+        let symbols = ["googlechat": "message.fill", "readwise": "highlighter", "readwisereader": "book.fill",
+                       "pinboard": "pin.fill", "linkhut": "bookmark.fill", "raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
                        "harvest": "timer", "telegram": "paperplane.fill", "spotify": "waveform.circle.fill", "chrome": "bookmark",
                        "safari": "safari.fill", "strava": "figure.run", "googlecontacts": "person.crop.circle.fill"]
         let colors: [String: Color] = ["telegram": .blue, "spotify": .green, "safari": .blue, "strava": .orange]
-        let slug = package.id == "githubnotifications" ? "github" : package.id
+        let aliases = ["githubnotifications": "github", "slack-live": "slack", "discord-live": "discord",
+                       "dropbox-live": "dropbox", "box-live": "box", "huggingface": "hugging_face",
+                       "microsoft-365": "microsoft_365", "calcom": "cal", "capsulecrm": "capsule_crm", "zoho-office": "zoho"]
+        let slug = aliases[package.id] ?? package.id
         let path = package.id == "chatgpt" ? "AgentIcons/chatgpt.png"
             : package.id == "claude" ? "AgentIcons/claude.svg" : "CloudApps/Icons/\(slug).png"
         return AppIcon(logo: AppIcon.image(at: path), symbol: symbols[package.id] ?? "puzzlepiece.extension",
@@ -55,7 +79,11 @@ struct HubSnapshotActions: View {
         }.buttonStyle(POSChoice(primary: !item.active && !item.isUpdate))
         .disabled(item.isUpdate && !item.active)
         .sheet(isPresented: $editing) {
-            SnapshotSetup(item: item, hub: hub).preferredColorScheme(.light)
+            if item.snapshotUsesGraph {
+                MicrosoftSetup(item: item, hub: hub).preferredColorScheme(.light)
+            } else {
+                SnapshotSetup(item: item, hub: hub).preferredColorScheme(.light)
+            }
         }
         .alert("停止采集“\(item.displayName)”？", isPresented: $stopping) {
             Button("取消", role: .cancel) {}
@@ -77,6 +105,54 @@ private struct SnapshotSetup: View {
     @State private var token = ""
     @State private var key = ""
     @State private var issue = ""
+    @State private var resource = ""
+    @State private var range = ""
+    @State private var zohoUser = ""
+    @State private var zohoFeeds: Set<String> = []
+    private let zohoChoices = [("mail", "邮件"), ("calendar", "日程"), ("tasks", "任务"), ("notes", "笔记")]
+
+    private var accountHint: String? {
+        switch slug {
+        case "readwise", "readwisereader", "linkhut", "wakatime": "固定账号代号（用于区分账号）"
+        case "fathom": "本人录制会议的邮箱"
+        case "sentry": "组织标识（slug）"
+        case "monday": "看板 ID"
+        case "attio": "本人的 Workspace Member ID"
+        case "jira", "confluence": "Atlassian 账号邮箱"
+        default: nil
+        }
+    }
+
+    private var resourceHint: String? {
+        switch slug {
+        case "googledocs", "googlesheets", "googleslides": "文件 ID（链接中 /d/ 后的一段）"
+        case "googlechat": "空间 ID（省略 spaces/）"
+        case "googleclassroom": "课程 ID"
+        case "jira", "confluence": "Cloud ID"
+        case "bitbucket": "工作区/仓库（workspace/repo-slug）"
+        case "figma": "文件 Key"
+        case "airtable": "Base ID（app…）"
+        default: nil
+        }
+    }
+
+    private var channelAPI: Bool { ["slack-live", "discord-live"].contains(slug) }
+    private var appKeys: Bool { item.snapshotRotates || slug == "zoho-office" }
+    private var rangeHint: String? {
+        if slug == "googlesheets" { return "单元格范围（如 Sheet1!A1:F30）" }
+        if slug == "airtable" { return "Table ID（tbl…）" }
+        return nil
+    }
+
+    private var tokenHint: String {
+        switch slug {
+        case "discord-live": "Discord Bot Token（仅限机器人）"
+        case "slack-live": "已获频道授权的 Slack Token"
+        case "wakatime": "OAuth 令牌"
+        case "pinboard": "用户名:API 令牌"
+        default: "访问令牌（Token）"
+        }
+    }
 
     private var slug: String { item.package.id }
     private var needsChat: Bool { slug == "slack" || slug == "whatsapp" }
@@ -105,6 +181,12 @@ private struct SnapshotSetup: View {
 
     private var ready: Bool {
         if item.snapshotUsesFile { return input != nil && (!needsChat || !clean(channel).isEmpty) }
+        if resourceHint != nil && clean(resource).isEmpty { return false }
+        if rangeHint != nil && clean(range).isEmpty { return false }
+        if channelAPI && clean(channel).isEmpty { return false }
+        if accountHint != nil && clean(account).isEmpty { return false }
+        if slug == "zoho-office" && (zohoFeeds.isEmpty || clean(zohoUser).isEmpty) { return false }
+        if appKeys { return !clean(account).isEmpty && !clean(key).isEmpty && !clean(token).isEmpty }
         if item.snapshotUsesGoogle { return clean(account).contains("@") }
         return !clean(token).isEmpty && (slug != "trello" || !clean(key).isEmpty)
     }
@@ -120,10 +202,18 @@ private struct SnapshotSetup: View {
                 options["timezone"] = TimeZone.current.identifier
                 options["date_order"] = order
             }
-        } else if item.snapshotUsesGoogle {
-            credentials["account"] = clean(account)
+        } else if appKeys {
+            credentials = ["clientID": clean(account), "clientSecret": clean(key), "refreshToken": clean(token)]
+            if slug == "zoho-office" {
+                credentials["account"] = clean(zohoUser)
+                credentials["feeds"] = zohoFeeds.sorted().joined(separator: ",")
+            }
         } else {
-            credentials["token"] = clean(token)
+            if !item.snapshotUsesGoogle { credentials["token"] = clean(token) }
+            if item.snapshotUsesGoogle || accountHint != nil { credentials["account"] = clean(account) }
+            if resourceHint != nil { credentials["resource"] = clean(resource) }
+            if rangeHint != nil { credentials["range"] = clean(range) }
+            if channelAPI { credentials["channel"] = clean(channel) }
             if slug == "trello" { credentials["key"] = clean(key) }
         }
         hub.connectSnapshot(item, options: options, credentials: credentials)
@@ -153,14 +243,38 @@ private struct SnapshotSetup: View {
                     }
                     Text("采用本机时区 " + TimeZone.current.identifier).foregroundStyle(Color.hint)
                 }
-            } else if item.snapshotUsesGoogle {
-                TextField("已登录 gws 的 Google 主邮箱", text: $account)
-                Link("Google Workspace CLI 安装与登录指南", destination: URL(string: "https://github.com/googleworkspace/cli")!)
             } else {
-                if slug == "trello" { SecureField("Trello API Key", text: $key) }
-                SecureField("访问令牌（Token）", text: $token)
-                Text("请使用权限最小的令牌。凭证保存在本机钥匙串，同步时交给已安装的插件。")
-                    .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                if appKeys {
+                    if slug == "zoho-office" {
+                        TextField("美国数据中心 · 固定账号代号", text: $zohoUser)
+                        HStack(spacing: 14) {
+                            ForEach(zohoChoices, id: \.0) { value, title in
+                                Toggle(title, isOn: Binding(get: { zohoFeeds.contains(value) }, set: { enabled in
+                                    if enabled { zohoFeeds.insert(value) } else { zohoFeeds.remove(value) }
+                                })).toggleStyle(.checkbox)
+                            }
+                        }
+                    }
+                    TextField("应用 ID（Client ID）", text: $account)
+                    SecureField("应用密钥（Client Secret）", text: $key)
+                    SecureField("可续期令牌（Refresh Token）", text: $token)
+                } else {
+                    if let accountHint { TextField(accountHint, text: $account) }
+                    if let resourceHint { TextField(resourceHint, text: $resource) }
+                    if let rangeHint { TextField(rangeHint, text: $range) }
+                    if channelAPI { TextField("已获授权的频道 ID", text: $channel) }
+                    if item.snapshotUsesGoogle {
+                        TextField("已登录 gws 的 Google 主邮箱", text: $account)
+                        Link("Google Workspace CLI 安装与登录指南", destination: URL(string: "https://github.com/googleworkspace/cli")!)
+                    } else {
+                        if slug == "trello" { SecureField("Trello API Key", text: $key) }
+                        SecureField(tokenHint, text: $token)
+                    }
+                }
+                if !item.snapshotUsesGoogle {
+                    Text("凭证保存在本机钥匙串，运行时交给插件。请核对授权范围，只提供必要的权限。")
+                        .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if item.source.isDefault {
                 Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
