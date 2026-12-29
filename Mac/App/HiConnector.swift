@@ -1,3 +1,5 @@
+import Combine
+import Darwin
 import SwiftUI
 
 /// The subscriptions share scheduling and preferences. Each worker owns its source and storage.
@@ -10,7 +12,15 @@ enum HiSource: String, Sendable {
     var folder: URL { Library.support.appendingPathComponent(rawValue) }
     var token: URL { folder.appendingPathComponent("connected") }
 
+    var packageID: String { self == .wechat ? "weflow" : rawValue.lowercased() }
+
     var worker: URL? {
+        // A broken installation must not silently fall back to another implementation.
+        if HubStore.hasWorker(packageID) { return HubStore.worker(packageID) }
+        return bundledWorker
+    }
+
+    var bundledWorker: URL? {
         if self != .wechat && Bundle.main.url(forResource: "Kristal/sync_catalog", withExtension: "py") == nil {
             return nil
         }
@@ -49,12 +59,16 @@ enum HiSource: String, Sendable {
     }
 
     @Published private(set) var connected = false
+    @Published private(set) var needsReconnect = false
     @Published private(set) var paused = false
     @Published private(set) var running = false
     @Published private(set) var report = Report()
     @Published private(set) var issue = ""
     private var task: Task<Void, Never>?
-    private var process: Process?
+    private var processes = [ObjectIdentifier: Process]()
+    private var generation = 0
+    private var changingPackage = false
+    private var packageChanges: AnyCancellable?
     @Published private(set) var refreshRequested = false
     @Published private(set) var manual = false
     let source: HiSource
@@ -63,45 +77,98 @@ enum HiSource: String, Sendable {
         self.source = source
         self.vault = vault ?? PAKeychain(account: Library.hash(source.folder.path),
             service: "com.personos.local.wechat", label: "PersonOS · WeFlow")
+        let center = NotificationCenter.default
+        packageChanges = center.publisher(for: HubStore.willChange)
+            .merge(with: center.publisher(for: HubStore.didChange))
+            .sink { [weak self] change in
+                guard let self, change.object as? String == source.packageID else { return }
+                if change.name == HubStore.willChange {
+                    self.changingPackage = true
+                    self.stopWorker()
+                    return
+                }
+                self.changingPackage = false
+                self.objectWillChange.send()
+                // Only a successful package change revokes the previous authorization.
+                switch change.userInfo?["action"] as? String {
+                case "install", "remove":
+                    if self.connected { self.disconnect() }
+                case "failed": self.start()
+                default: break
+                }
+            }
     }
     private var root: URL { source.folder }
     private var token: URL { source.token }
     private var summary: URL { root.appendingPathComponent("summary.json") }
 
     private var enabled: URL { root.appendingPathComponent("enabled") }
+    private var grant: URL { root.appendingPathComponent("worker-grant") }
+
+    // The Hub stages each approved package in its own content-addressed directory.
+    // Older builds only saved an account pin, which can authorize the bundled worker alone.
+    private func binding(_ script: URL, pin: String) -> String {
+        let revision = script == source.bundledWorker ? "bundled" : script.deletingLastPathComponent().lastPathComponent
+        return Library.hash([source.packageID, revision, pin].joined(separator: "\n"))
+    }
+
+    private func authorized(_ script: URL) -> Bool {
+        guard let pin = try? SourceDirectory(source: source).account() else { return false }
+        do {
+            return try String(contentsOf: grant, encoding: .utf8) == binding(script, pin: pin)
+        } catch CocoaError.fileReadNoSuchFile {
+            return script == source.bundledWorker
+        } catch { return false }
+    }
+
+    private func saveConnection(_ pin: String) throws {
+        guard let script = source.worker else { throw LocalFailure("请先在插件市场安装采集器。") }
+        try Data(binding(script, pin: pin).utf8).write(to: grant, options: .atomic)
+        try Data(pin.utf8).write(to: token, options: .atomic)
+        needsReconnect = false
+    }
+
     func start() {
-        guard task == nil, FileManager.default.fileExists(atPath: token.path) else { return }
+        guard !changingPackage, task == nil, FileManager.default.fileExists(atPath: token.path) else { return }
         connected = true
-        guard source.worker != nil else {
-            paused = true
-            return
-        }
         if let data = try? Data(contentsOf: summary), let saved = try? JSONDecoder().decode(Report.self, from: data) {
             report = saved
             issue = saved.issue ?? ""
         }
-        if source == .wechat {
-            paused = !FileManager.default.fileExists(atPath: enabled.path)
+        needsReconnect = source.worker.map { !authorized($0) } ?? true
+        paused = needsReconnect
+        if source == .wechat && !paused {
+            let pin = try? SourceDirectory(source: source).account()
+            paused = pin == nil || (try? String(contentsOf: enabled, encoding: .utf8)) != pin
         }
         if !paused { schedule() }
     }
 
-    private func stopWorker() {
+    // Probes, account discovery and directory lookups can overlap a scheduled sync.
+    // Invalidate results already in flight, including an outstanding sign-in.
+    func stopWorker() {
+        generation &+= 1
         task?.cancel()
         manual = false
         refreshRequested = false
         task = nil
-        if let process, process.isRunning { process.terminate() }
-        process = nil
+        for process in processes.values where process.isRunning {
+            let pid = process.processIdentifier
+            // The Hi CLI may still be running under the worker.
+            if pid > 1 && getpgid(pid) == pid { killpg(pid, SIGTERM) }
+            else { process.terminate() }
+        }
+        processes.removeAll()
         running = false
     }
 
     func disconnect() {
+        stopWorker()
+        paused = true
+        needsReconnect = true
         do {
             if source == .wechat {
                 if FileManager.default.fileExists(atPath: enabled.path) { try FileManager.default.removeItem(at: enabled) }
-                paused = true
-                stopWorker()
                 try vault.remove()
             }
             if FileManager.default.fileExists(atPath: token.path) { try FileManager.default.removeItem(at: token) }
@@ -109,16 +176,19 @@ enum HiSource: String, Sendable {
             issue = "未能断开连接，请检查本机目录权限。"
             return
         }
-        stopWorker()
         connected = false
+        paused = false
+        needsReconnect = false
         issue = ""
         report = Report()
         try? FileManager.default.removeItem(at: summary)
+        try? FileManager.default.removeItem(at: grant)
     }
 
     func schedule(refresh: Bool = false) {
-        guard source.worker != nil else { return }
-        if source == .wechat && (!connected || paused) { return }
+        guard !changingPackage, !paused, !needsReconnect, source.worker != nil else { return }
+        // Only the explicit "connect" button may initiate account discovery.
+        if !connected && (refresh || source == .wechat) { return }
         if running {
             if refresh { refreshRequested = true }
             return
@@ -158,9 +228,9 @@ enum HiSource: String, Sendable {
                 }
                 manual = refreshRequested
                 refreshRequested = false
-                if connected && manual { continue }
+                if connected && !paused && manual { continue }
                 running = false
-                guard connected else { return }
+                guard connected && !paused else { return }
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             }
         }
@@ -180,12 +250,14 @@ enum HiSource: String, Sendable {
         guard source == .wechat, !running, !connected else { return }
         running = true
         issue = ""
-        defer { running = false }
+        let started = generation
+        defer { if started == generation { running = false } }
         do {
             let data = try JSONEncoder().encode(config)
             guard config.validCredential else { throw LocalFailure("请在 WeFlow 点「复制凭据」，粘贴完整的应用凭据。") }
             var state = try await invoke("identify", input: data)
             try Task.checkCancellation()
+            guard started == generation else { return }
             guard let pin = state.pin, pin.count == 64, pin.allSatisfy(\.isHexDigit) else {
                 throw LocalFailure(state.issue ?? "未能读取会话目录。")
             }
@@ -193,21 +265,29 @@ enum HiSource: String, Sendable {
             if FileManager.default.fileExists(atPath: enabled.path) { try FileManager.default.removeItem(at: enabled) }
             try JSONEncoder().encode(state).write(to: summary, options: .atomic)
             try vault.replace(data)
-            do { try Data(pin.utf8).write(to: token, options: .atomic) }
+            do { try saveConnection(pin) }
             catch { try vault.remove(); throw error }
             report = state
             paused = true
             connected = true
-        } catch { issue = (error as? LocalFailure)?.message ?? "连接失败，请检查本机服务和钥匙串权限。" }
+        } catch {
+            if started == generation && !Task.isCancelled {
+                issue = (error as? LocalFailure)?.message ?? "连接失败，请检查本机服务和钥匙串权限。"
+            }
+        }
     }
 
     func pauseWeChat(_ pause: Bool) {
-        guard source == .wechat, connected else { return }
+        guard source == .wechat, connected, !needsReconnect else { return }
         do {
             if pause {
                 if FileManager.default.fileExists(atPath: enabled.path) { try FileManager.default.removeItem(at: enabled) }
                 stopWorker()
             } else {
+                guard let script = source.worker, authorized(script) else {
+                    needsReconnect = true
+                    return
+                }
                 let pin = try SourceDirectory(source: source).account()
                 try Data(pin.utf8).write(to: enabled, options: .atomic)
             }
@@ -218,8 +298,9 @@ enum HiSource: String, Sendable {
     }
 
     func refreshDirectory() {
+        guard connected, !needsReconnect else { return }
         guard source == .wechat, paused else { schedule(refresh: true); return }
-        guard connected && !running else { return }
+        guard !running else { return }
         running = true
         task = Task {
             defer { if !Task.isCancelled { running = false } }
@@ -244,7 +325,7 @@ enum HiSource: String, Sendable {
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try Data(pin.utf8).write(to: token, options: .atomic)
+        try saveConnection(pin)
         connected = true
     }
 
@@ -270,12 +351,29 @@ enum HiSource: String, Sendable {
     }
 
     private func invoke(_ action: String, input: Data? = nil) async throws -> Report {
+        try Task.checkCancellation()
+        guard !changingPackage else { throw CancellationError() }
         guard let script = source.worker else {
-            throw LocalFailure("未找到同步组件，请重新安装 PersonOS。")
+            if connected {
+                needsReconnect = true
+                paused = true
+            }
+            throw LocalFailure("请在插件市场重新安装采集器。")
+        }
+        if action != "probe" && action != "identify" {
+            guard connected, !needsReconnect, authorized(script) else {
+                needsReconnect = true
+                paused = true
+                throw LocalFailure("采集器或账号已变化，请断开后重新连接。")
+            }
         }
         var payload = input
         let p = Process(), output = Pipe()
-        p.executableURL = WorkerRuntime.python(for: script)
+        // Only the host may supply Python, never a Runtime/ alongside an installed package.
+        guard let host = Bundle.main.url(forResource: "Kristal/archive", withExtension: "py") else {
+            throw LocalFailure("未找到本机运行环境，请重新安装 PersonOS。")
+        }
+        p.executableURL = WorkerRuntime.python(for: host)
         if source == .wechat {
             if payload == nil { payload = try vault.read() }
             guard payload != nil else { throw LocalFailure("应用凭据不可用，请断开后重新连接。") }
@@ -291,18 +389,31 @@ enum HiSource: String, Sendable {
         p.standardError = FileHandle.nullDevice
         p.standardOutput = output
         try p.run()
+        let started = generation
+        let key = ObjectIdentifier(p)
+        processes[key] = p
+        defer { processes[key] = nil }
         if let pipe, let input = payload {
-            try pipe.fileHandleForWriting.write(contentsOf: input)
-            try pipe.fileHandleForWriting.close()
+            let writer = pipe.fileHandleForWriting
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            do {
+                try writer.write(contentsOf: input)
+                try writer.close()
+            } catch {
+                try? writer.close()
+                if p.isRunning { p.terminate() }
+                throw error
+            }
         }
-        if action != "probe" && (input == nil || source == .wechat) { process = p }
-        defer { if process === p { process = nil } }
-        return try await Task.detached(priority: .utility) {
+        let result = try await Task.detached(priority: .utility) {
             let data = output.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             guard p.terminationStatus == 0 else { throw LocalFailure("同步中断，会自动重试。") }
             return try JSONDecoder().decode(Report.self, from: data)
         }.value
+        try Task.checkCancellation()
+        guard started == generation, source.worker == script else { throw CancellationError() }
+        return result
     }
 
     static func executable() -> String? {
@@ -330,7 +441,8 @@ struct HiConnectionDetail: View {
     var body: some View {
         POSFormGroup {
             let available = hi.source.worker != nil
-            let title = available ? (hi.connected ? "已连接" : "使用本机 Hi 账号") : "未安装组件 · 同步已暂停"
+            let title = !available ? "采集器不可用 · 同步已暂停"
+                : hi.needsReconnect ? "需要重新连接" : hi.connected ? "已连接" : "使用本机 Hi 账号"
             POSFormRow(title: title, icon: "link") {
                 if hi.connected {
                     Button("断开连接") { confirm = true }.buttonStyle(POSChoice())
@@ -346,7 +458,7 @@ struct HiConnectionDetail: View {
                         .buttonStyle(POSChoice(primary: true)).disabled(hi.running)
                 }
             }
-            if available && hi.connected {
+            if available && hi.connected && !hi.needsReconnect {
                 ConnectorSyncRows(frequency: SyncCadence.standard.label(hi.source),
                                   lastSuccess: hi.report.lastSuccess, running: hi.running,
                                   queued: hi.refreshRequested, disabled: hi.manual) {
@@ -365,7 +477,11 @@ struct HiConnectionDetail: View {
         .sheet(isPresented: $choosingPeople) {
             FollowPeopleView(connector: hi).preferredColorScheme(.light)
         }
-        if hi.source == .hi && hi.connected && hi.source.worker != nil {
+        if hi.needsReconnect {
+            Text(hi.source.worker == nil ? "请在插件市场重新安装采集器，或断开旧连接。" : "采集器或账号已变化。请先断开，再重新连接。")
+                .font(.posControl).foregroundStyle(Color.hint)
+        }
+        if hi.source == .hi && hi.connected && !hi.needsReconnect && hi.source.worker != nil {
             HiScopeControls(connector: hi, managing: $managing)
         }
         if !hi.issue.isEmpty {

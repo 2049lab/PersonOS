@@ -150,6 +150,7 @@ struct Dashboard {
         case "dsh": "DeepSeek Harness"
         case "hermes": "Hermes"
         case "openclaw": "OpenClaw"
+        case "opencode": "OpenCode"
         case "hi": "Hi"
         case "redoc": "REDoc"
         case "wechat": "WeChat"

@@ -37,6 +37,7 @@ cp "$cache/node_modules/markdown-it/dist/markdown-it.min.js" "$dest/"
 cp "$cache/node_modules/markdown-it/LICENSE" "$dest/Markdown-It-LICENSE"
 cp "$source_dir"/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,card_markdown.js,cards.html,cards.css,cards.js,galaxy.css,orbit.js,galaxy.js,stardust.js,archive.py,sync_defaults.json,reader.html,reader.css,reader.js,labs.js} "$dest/"
 cp Hub/connectors/weflow/worker/{wechat_reader,wechat_sync}.py "$dest/"
+/bin/bash Scripts/prepare-market.sh "$dest"
 /bin/bash Scripts/prepare-private-hub.sh "$dest"
 node "$source_dir/bundle-models.mjs" "$dest"
 

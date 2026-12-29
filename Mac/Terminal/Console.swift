@@ -23,7 +23,7 @@ import Foundation
       personos devices [files|connections <id> on|off]
       personos host <host> | name <display-name>
 
-    Agents   codex · claude · dsh · hermes · openclaw
+    Agents   codex · claude · dsh · hermes · openclaw · opencode
 
       personos pair            Use ~/.config/personos/node.json
       personos accept          Read a private request from stdin

@@ -74,7 +74,7 @@ The budgets are independent. `personos status --json` reports **sync.sentBytes**
 
 ### Agent sessions
 
-Supported IDs are `codex`, `claude`, `dsh` (DeepSeek Harness), `hermes` and `openclaw`. The desktop parser skips recognized internal sessions, tool output, image bytes and likely credential blocks. Sensitive information in ordinary text can still pass through. Review scope before enabling history.
+Supported IDs are `codex`, `claude`, `dsh` (DeepSeek Harness), `hermes`, `openclaw` and `opencode`. Hermes and OpenCode use their default local SQLite databases, `~/.hermes/state.db` and `~/.local/share/opencode/opencode.db`. The desktop parser skips recognized internal sessions, tool output, image bytes and likely credential blocks. Sensitive information in ordinary text can still pass through. Review scope before enabling history.
 
 ```sh
 personos history hermes new

@@ -50,9 +50,11 @@ struct DBRow {
 
 final class SQL {
     let db: OpaquePointer
-    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false) throws {
+    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false,
+         noFollow: Bool = false) throws {
         var ptr: OpaquePointer?
-        let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)
+            | (noFollow ? SQLITE_OPEN_NOFOLLOW : 0)
         let frozen = immutable && readOnly
         let path = inMemory ? ":memory:" : frozen ? file.absoluteString + "?immutable=1" : file.path
         guard sqlite3_open_v2(path, &ptr, flags | SQLITE_OPEN_FULLMUTEX | (frozen ? SQLITE_OPEN_URI : 0), nil) == SQLITE_OK, let ptr else {

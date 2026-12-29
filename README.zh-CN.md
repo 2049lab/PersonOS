@@ -88,9 +88,13 @@ open .build/PersonOS.app
 
 运行 `Scripts/install.sh --app-only` 安装到当前用户的「应用程序」。要制作自带运行环境的独立安装包，先安装 `uv`，再运行 `Scripts/dmg.sh`。脚本会用临时资料库自测，并将 DMG 与校验文件写到 `.build/releases/`。
 
+### 安装采集器
+
+本分支的 Mac 版在「连接器 → 插件市场」内置公开 Hub。可以自行添加 HTTPS Git 源或本地目录，也可以拖入插件包。安装后再选择采集范围。见[插件市场与授权](docs/local-mac.md#插件市场)。
+
 ### 从另一台 Mac 采集会话
 
-用 `Scripts/build-node.sh` 构建[轻量节点](docs/studio.md)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes 和 OpenClaw 可分别选择历史范围。文件夹和已有本地连接的文字需单独授权。每轮采集后进程退出。[查看面板动图](docs/images/node-terminal.gif)。
+用 `Scripts/build-node.sh` 构建[轻量节点](docs/studio.md)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw 和 OpenCode 可分别选择历史范围。文件夹和已有本地连接的文字需单独授权。每轮采集后进程退出。[查看面板动图](docs/images/node-terminal.gif)。
 
 ## 项目导航
 

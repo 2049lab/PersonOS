@@ -15,7 +15,7 @@ printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude"],"int
 "$bin" status --json | grep -q '"intervalMinutes":30'
 "$bin" every 2h >/dev/null
 "$bin" status --json | grep -q '"intervalMinutes":120'
-printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude","dsh","hermes","openclaw"],"interval":"2h"}' > "$file"
+printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude","dsh","hermes","openclaw","opencode"],"interval":"2h"}' > "$file"
 "$bin" name "Writing Mac" >/dev/null
 "$bin" host example.local >/dev/null
 "$bin" source disable hermes >/dev/null
@@ -30,7 +30,7 @@ p = pathlib.Path(sys.argv[1])
 data = json.loads(p.read_text())
 assert data["displayName"] == "Writing Mac"
 assert data["host"] == "example.local"
-assert data["sources"] == ["codex","claude","dsh","openclaw"]
+assert data["sources"] == ["codex","claude","dsh","openclaw","opencode"]
 assert data["history"] == {"hermes":"new"}
 data["folders"] = [{"id": str(uuid.uuid4()), "path": str(p.parent.parent / "fixture/Documents/Subfolder"),
                     "enabled": True, "exclude": ["*.txt"]}]

@@ -14,6 +14,12 @@ struct ConnectorGallery: View {
     @State private var filter: Connector.Filter = .all
     @State private var purpose: AppCategory?
     @State private var selected: Connector?
+    @ObservedObject private var hub = HubStore.shared
+    @State private var marketOpen = false
+    @State private var marketSelection: String?
+    @State private var droppedPackage: URL?
+    @State private var targetingMarket = false
+    @State private var marketDestination: HubDestination?
     @State private var health = MacHealthStore.Summary()
     @FocusState private var searching: Bool
 
@@ -28,6 +34,10 @@ struct ConnectorGallery: View {
     var body: some View {
         let matches = filter.items(matching: query, category: purpose)
         let devices = filter.devices(matching: query)
+        let profiles = hub.entries.filter {
+            (filter == .all || filter == .apps) && (purpose == nil || purpose == .documents) &&
+            $0.folderProfile && $0.installed && $0.matchesMarket(query)
+        }
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, POS.posSpace32)
@@ -41,10 +51,10 @@ struct ConnectorGallery: View {
             }
             if permissions.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if matches.isEmpty && devices.isEmpty {
+            } else if matches.isEmpty && devices.isEmpty && profiles.isEmpty {
                 empty
             } else {
-                directory(matches, devices: devices)
+                directory(matches, devices: devices, profiles: profiles)
             }
         }
         .frame(maxWidth: 1100)
@@ -57,9 +67,29 @@ struct ConnectorGallery: View {
             browse(.apps, search: target.name)
             selected = target
         }
-        .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
+        .onChange(of: m.connectorFindFocus) { _, _ in if !marketOpen { searching = true } }
         .task(id: permissions["agents"]) {
             if permissions["agents"] == true { await sync.discover() }
+        }
+        .overlay {
+            if targetingMarket {
+                RoundedRectangle(cornerRadius: POS.posRadiusGroup)
+                    .strokeBorder(Color.iris, lineWidth: 2).allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !marketOpen, !hub.busy, urls.count == 1, let url = urls.first, url.isFileURL else { return false }
+            droppedPackage = url
+            marketOpen = true
+            return true
+        } isTargeted: { targetingMarket = $0 }
+        .sheet(isPresented: $marketOpen, onDismiss: openMarketDestination) {
+            HubMarketView(hub: hub, initialSelection: marketSelection, initialPackage: droppedPackage,
+                          findRequest: $m.connectorFindFocus) { destination in
+                marketDestination = destination
+                marketOpen = false
+            }
+            .preferredColorScheme(.light)
         }
         .sheet(item: $selected) { item in
             if item == .folder {
@@ -71,11 +101,32 @@ struct ConnectorGallery: View {
         }
     }
 
+    // Wait for the market to dismiss before presenting a second sheet on the same window.
+    private func openMarketDestination() {
+        defer {
+            marketDestination = nil
+            marketSelection = nil
+            droppedPackage = nil
+        }
+        switch marketDestination {
+        case .agents: browse(.agents)
+        case .fileImport: m.showImport = true
+        case .settings(let item):
+            guard Connector.all.contains(item) else { return }
+            cloud.clearIssue()
+            selected = item
+        case nil: break
+        }
+    }
+
     private var header: some View {
         HStack(spacing: POS.posSpace12) {
             Text(SectionID.sources.rawValue).font(.system(size: 22, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
+            Button { marketOpen = true } label: {
+                Label("插件市场", systemImage: "puzzlepiece.extension")
+            }.buttonStyle(POSChoice()).fixedSize()
             search
             if filter == .all || filter == .agents {
                 if sync.scanning {
@@ -180,7 +231,7 @@ struct ConnectorGallery: View {
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
-    private func directory(_ visible: [Connector], devices: [SmartHardware]) -> some View {
+    private func directory(_ visible: [Connector], devices: [SmartHardware], profiles: [HubEntry]) -> some View {
         let sections = Dictionary(grouping: visible, by: \.category)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
@@ -200,8 +251,10 @@ struct ConnectorGallery: View {
                     }
                 }
                 ForEach(AppCategory.allCases, id: \.self) { category in
-                    if let apps = sections[category] {
-                        group(.apps, items: apps, category: category)
+                    let apps = sections[category] ?? []
+                    let installed = category == .documents ? profiles : []
+                    if !apps.isEmpty || !installed.isEmpty {
+                        group(.apps, items: apps, category: category, profiles: installed)
                     }
                 }
             }
@@ -229,8 +282,9 @@ struct ConnectorGallery: View {
         }
     }
 
-    private func group(_ tab: Connector.Filter, items: [Connector], category: AppCategory? = nil) -> some View {
-        let sample = filter == .all && query.isEmpty && items.count > 6
+    private func group(_ tab: Connector.Filter, items: [Connector], category: AppCategory? = nil,
+                       profiles: [HubEntry] = []) -> some View {
+        let sample = filter == .all && query.isEmpty && items.count + profiles.count > 6
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
             if filter == .all || (filter == .apps && purpose == nil) {
                 sectionTitle(tab, category: category, canOpen: sample || (tab == .agents && query.isEmpty))
@@ -245,6 +299,26 @@ struct ConnectorGallery: View {
                             }
                         }
                     } else { tile(item) }
+                }
+                ForEach(profiles.prefix(sample ? max(0, 6 - items.count) : profiles.count)) { entry in
+                    Button {
+                        marketSelection = entry.id
+                        marketOpen = true
+                    } label: {
+                        HStack(spacing: POS.posSpace12) {
+                            entry.marketIcon(size: POS.posSizeTile)
+                            VStack(alignment: .leading, spacing: POS.posSpace4) {
+                                Text(entry.marketName).font(.posTitle)
+                                Text(entry.active ? (entry.status.isEmpty ? "正在采集" : entry.status) : "选择文件夹")
+                                    .font(.posControl).foregroundStyle(Color.muted)
+                            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: entry.active ? "ellipsis" : "plus")
+                                .font(.posTitle).frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
+                        }
+                        .padding(.horizontal, POS.posSpace8)
+                        .frame(maxWidth: .infinity, minHeight: POS.posSizeEntry, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(ConnectorTileStyle())
                 }
             }
         }
@@ -329,6 +403,7 @@ struct ConnectorGallery: View {
             if m.previewAgents.contains(agent) { return ("只读预览", nil) }
             return (discovery.present ? "在这台 Mac 上发现" : "未在本机发现", nil)
         case .wechat:
+            if wechat.needsReconnect { return ("需要重新连接", POS.posTextWarning) }
             if !wechat.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
             if !wechat.connected { return (WeChatImport.available ? "已导入本机" : "微信聊天记录", nil) }
             return wechat.paused ? ("已连接 · 未同步", nil) : ("已连接", POS.posTextSuccess)
@@ -336,7 +411,8 @@ struct ConnectorGallery: View {
             let link = item == .hi ? hi : redoc
             if !link.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
             if link.source.worker == nil { return ("未安装组件 · 同步已暂停", nil) }
-            if link.connected { return ("已连接", POS.posTextSuccess) }
+            if link.needsReconnect { return ("需要重新连接", POS.posTextWarning) }
+            if link.connected { return link.paused ? ("已暂停", POS.posTextWarning) : ("已连接", POS.posTextSuccess) }
             return (item == .hi ? "自动同步聊天消息" : "按空间同步文档", nil)
         case .health:
             if health.batch != nil { return ("正在同步", POS.posTextSuccess) }

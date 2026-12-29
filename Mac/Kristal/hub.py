@@ -1,0 +1,365 @@
+"""Local Hub package manager. Only the host's pinned validator runs during discovery."""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+import zipfile
+
+RESOURCES = Path(__file__).resolve().parent
+sys.path.insert(0, str(RESOURCES))
+from hub_catalog import unique_object, validate, payload
+
+PUBLIC = "https://github.com/2049lab/personos-hub"
+LOCAL = dict(id="local", isDefault=False, name="本地安装", address="", issue="")
+LIMIT = 2 ** 20
+# These protocols are implemented by the host. A manifest cannot choose an entry point.
+WORKERS = {slug: {f"connectors/{slug}/{slug}_sync.py", "shared/sync_catalog.py"} for slug in ("hi", "redoc")}
+WORKERS["weflow"] = {"connectors/weflow/worker/wechat_sync.py", "connectors/weflow/worker/wechat_reader.py"}
+
+
+class Issue(Exception):
+    pass
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def decode(data):
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+
+
+def atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def source(value):
+    if value.startswith("/"):
+        root = Path(value)
+        if not root.is_dir() or root.is_symlink():
+            raise Issue("请选择包含 index.json 的目录。")
+        address = str(root.resolve())
+        return dict(id=sha(address.encode()), name=root.name, isDefault=False, address=address, issue="")
+    address = value.strip().rstrip("/").removesuffix(".git")
+    url = urlsplit(address)
+    if (len(address) > 500 or not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9_.-]+)+", address)
+            or not url.hostname or any(part in (".", "..") for part in url.path.split("/"))):
+        raise Issue("请粘贴 HTTPS Git 仓库地址，不要附带账号、密码或参数。")
+    public = address == PUBLIC
+    return dict(id=sha(address.encode()), name="PersonOS Hub" if public else url.netloc + url.path,
+                address=address, isDefault=public, issue="")
+
+
+def check(row):
+    if len(encoded(row)) > 65536:
+        raise ValueError("Manifest too large")
+    validate(row)
+    return row
+
+
+def catalog(data):
+    obj = decode(data)
+    if (type(obj.get("format")) is not int or obj["format"] != 1 or not isinstance(obj.get("connectors"), list)
+            or not 1 <= len(obj["connectors"]) <= 512):
+        raise ValueError("Invalid index")
+    result = {}
+    for row in obj["connectors"]:
+        path = row.pop("manifest")
+        check(row)
+        slug = row["id"]
+        if path != f"connectors/{slug}/connector.json" or slug in result or row["kind"] != "collector":
+            raise ValueError("Invalid index entry")
+        result[slug] = row
+    return result
+
+
+def request_public(path):
+    url = "https://raw.githubusercontent.com/2049lab/personos-hub/main/" + path
+    result = subprocess.run(["/usr/bin/curl", "-q", "--proto", "=https", "-fsS", "--max-time", "20",
+                             "--max-filesize", str(LIMIT), url], capture_output=True, timeout=23, check=True)
+    if len(result.stdout) > LIMIT:
+        raise ValueError("Too large")
+    return result.stdout
+
+
+def from_git(address, wanted=None):
+    # Fetch objects only. Do not check out a repository or run hooks, submodules or filters.
+    with tempfile.TemporaryDirectory() as tmp:
+        def git(*args):
+            return subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c",
+                                   "protocol.allow=never", "-c", "protocol.https.allow=always",
+                                   "-c", "http.followRedirects=false", *args], cwd=tmp, capture_output=True,
+                                  env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"},
+                                  check=True, timeout=35).stdout
+
+        def read(path):
+            line = git("ls-tree", "FETCH_HEAD", "--", path)
+            if not line.startswith((b"100644 blob ", b"100755 blob ")):
+                raise ValueError("Expected a plain file")
+            ref = "FETCH_HEAD:" + path
+            if int(git("cat-file", "-s", ref)) > LIMIT:
+                raise ValueError("Oversized blob")
+            return git("cat-file", "blob", ref)
+
+        git("init", "--bare", "--quiet", "--template=")
+        git("fetch", "--quiet", "--no-tags", "--depth=1", "--no-recurse-submodules", "--", address + ".git", "HEAD")
+        if wanted is not None:
+            return {path: read(path) for path in wanted}
+        return catalog(read("index.json"))
+
+
+def remote(src, files=None):
+    try:
+        if src["isDefault"]:
+            if files is None:
+                return catalog(request_public("index.json"))
+            return {path: request_public(path) for path in files}
+        if src["address"].startswith("/"):
+            root = Path(src["address"])
+            if files is not None:
+                return payload(root, {"runtime": {"files": files}})
+            index = root / "index.json"
+            if index.resolve() != index or not index.is_file() or index.stat().st_size > LIMIT:
+                raise Issue("此目录缺少有效的 index.json。")
+            return catalog(index.read_bytes())
+        return from_git(src["address"], files)
+    except (OSError, subprocess.SubprocessError):
+        raise Issue("无法读取仓库。请检查网络、仓库地址及系统 Git 登录权限，也可本地安装 ZIP。")
+    except (ValueError, KeyError, AttributeError, TypeError):
+        raise Issue("源目录无效或不兼容，请检查 index.json 和采集器格式。")
+
+
+def local(value):
+    path = Path(value)
+    if not path.is_absolute() or path.is_symlink():
+        raise Issue("请选择本机文件，不支持符号链接。")
+    if path.is_dir():
+        path = path / "connector.json"
+    if path.is_symlink() or not path.is_file():
+        raise Issue("文件夹中需要包含 connector.json。")
+    if path.name == "connector.json" and path.stat().st_size <= 65536:
+        row = check(decode(path.read_bytes()))
+        root = path.parent
+        if root.name == row["id"] and root.parent.name == "connectors":
+            root = root.parent.parent
+        return row, payload(root, row)
+    if path.suffix.lower() != ".zip" or path.stat().st_size > 16 * LIMIT:
+        raise Issue("请选择 connector.json、插件目录或 16 MiB 以内的单插件 ZIP。")
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if len(names) > 13 or len(set(names)) != len(names):
+            raise ValueError("Extra entries")
+        def read(name, limit=LIMIT):
+            info = archive.getinfo(name)
+            if (stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+                    or info.file_size > limit or info.orig_filename != name or info.flag_bits & 1):
+                raise ValueError("Invalid ZIP entry")
+            return archive.read(info)
+        row = check(decode(read("connector.json", 65536)))
+        paths = row.get("runtime", {}).get("files", {})
+        if set(names) != {"connector.json", *paths}:
+            raise Issue("压缩包有多余或缺少的文件，请用 Hub 打包工具重新生成。")
+        files = {p: read(p) for p in paths}
+        verify(row, files)
+        return row, files
+
+
+def verify(row, files):
+    if {p: sha(b) for p, b in files.items()} != row.get("runtime", {}).get("files", {}):
+        raise Issue("文件校验失败，请重新获取插件。")
+
+
+def version(row):
+    return tuple(map(int, row["version"].split(".")))
+
+
+class Market:
+    def __init__(self, root):
+        self.root = root
+        self.path = root / "sources.json"
+        self.seed = catalog((RESOURCES / "hub-index.json").read_bytes())
+        self.feeds = decode(self.path.read_bytes()) if self.path.exists() else []
+        if not self.feeds:
+            self.feeds = [dict(source=source(PUBLIC), packages={})]
+        self.feeds[0]["source"] = dict(source(PUBLIC), issue=self.feeds[0]["source"]["issue"])
+        self.installed = {p.stem: decode(p.read_bytes()) for p in (root / "installed").glob("*.json")}
+
+    def listing(self):
+        shown = set()
+        for feed in self.feeds:
+            src = feed["source"]
+            rows = feed["packages"]
+            if src["isDefault"]:
+                # A stale cache must not hide the newer built-in contract after an app upgrade.
+                rows = self.seed | {
+                    key: val for key, val in rows.items() if val.get("runtime") and
+                    (key not in self.seed or (self.seed[key].get("runtime") and version(val) > version(self.seed[key])))
+                }
+            for slug, row in rows.items():
+                entry = self.entry(src, row)
+                if entry["installed"]:
+                    shown.add(slug)
+                yield entry
+        for slug, receipt in self.installed.items():
+            if slug not in shown:
+                yield self.entry(receipt["source"], receipt["package"])
+
+    def entry(self, src, row):
+        slug = row["id"]
+        spec = row.get("runtime", {})
+        digest = sha(encoded(row))
+        current = self.installed.get(slug)
+        same = bool(current and current["source"]["id"] == src["id"])
+        seed = self.seed.get(slug)
+        bundled = bool(seed and seed.get("runtime", {}).get("type") != "file-profile-v1")
+        reason = ""
+        if row["kind"] != "collector":
+            reason = "此包不提供采集功能。"
+        elif current and not same:
+            reason = "同名插件已由其他来源安装。请先卸载旧插件。"
+        elif "macos" not in row["platforms"]:
+            reason = "请在 iPhone 上配置。"
+        elif not spec:
+            reason = "随客户端提供。" if bundled else "需要客户端原生支持。"
+        elif seed and not src["isDefault"] and src != LOCAL:
+            reason = "其他源不能覆盖官方插件。"
+        elif slug in WORKERS or spec["type"] == "python-worker-v1":
+            if spec["type"] != "python-worker-v1" or set(spec["files"]) != WORKERS.get(slug):
+                reason = "客户端不支持此执行入口。"
+            elif slug == "weflow" and src["isDefault"] and version(row) <= version(seed):
+                reason = "随客户端提供。"
+        elif bundled:
+            reason = "无法覆盖内置插件。"
+        if seed and version(row) < version(seed):
+            reason = "客户端包含较新的版本。"
+        if same and (reason or version(row) <= version(current["package"])):
+            reason = "已安装当前或较新版本。"
+            row, digest = current["package"], current["digest"]
+        return dict(id=src["id"] + "/" + slug, package=row, source=src, installed=same,
+                    bundled=bundled and (src["isDefault"] or same), canInstall=not reason,
+                    updateAvailable=same and not reason, reason=reason, digest=digest,
+                    installedDigest=current["digest"] if same else None,
+                    installedVersion=current["package"]["version"] if same else None,
+                    installedExtensions=current["package"]["runtime"].get("extensions") if same else None,
+                    isLocal=src == LOCAL, active=False, status="")
+
+    def run(self, req):
+        op = req["op"]
+        if op == "list":
+            return
+        if op == "preview":
+            row, _ = local(req["path"])
+            item = self.entry(LOCAL, row)
+            if not item["canInstall"]:
+                raise Issue(item["reason"])
+            return item
+        if op in ("add", "refresh", "forget"):
+            if op == "add":
+                src = source(req["address"])
+                if any(f["source"]["id"] == src["id"] for f in self.feeds):
+                    raise Issue("已添加此源。")
+                if len(self.feeds) >= 16:
+                    raise Issue("源数量已达上限。")
+                self.feeds.append(dict(source=src, packages=remote(src)))
+            elif op == "forget":
+                self.feeds = [f for f in self.feeds if f["source"]["isDefault"] or f["source"]["id"] != req["source"]]
+            else:
+                for feed in self.feeds:
+                    src = feed["source"]
+                    try:
+                        feed["packages"] = remote(src)
+                        src["issue"] = ""
+                    except Issue as exc:
+                        src["issue"] = str(exc)
+            atomic(self.path, encoded(self.feeds))
+            return
+        if op not in ("install", "remove"):
+            raise ValueError("Bad request")
+        files = {}
+        if op == "install" and req.get("path"):
+            row, files = local(req["path"])
+            entry = self.entry(LOCAL, row)
+        else:
+            entry = next((v for v in self.listing() if v["id"] == req["id"]), None)
+        if not entry or entry["id"] != req["id"] or entry["digest"] != req["digest"]:
+            raise Issue("插件内容已更改，请重新确认。")
+        row = entry["package"]
+        slug = row["id"]
+        dest = self.root / "installed" / (slug + ".json")
+        packages = self.root / "packages" / slug
+        grant = self.root / "grants" / (sha(entry["id"].encode()) + ".json")
+        if op == "remove":
+            if not entry["installed"]:
+                raise Issue("插件未安装。")
+            grant.unlink(missing_ok=True)
+            dest.unlink()
+            self.installed.pop(slug)
+            shutil.rmtree(packages, ignore_errors=True)
+            return
+        if not entry["canInstall"]:
+            raise Issue(entry["reason"])
+        paths = row["runtime"].get("files", {})
+        if paths and not entry["isLocal"]:
+            files = remote(entry["source"], paths)
+        verify(row, files)
+        digest = entry["digest"]
+        if files:
+            stage = packages / digest
+            if stage.exists():
+                shutil.rmtree(stage)
+            stage.mkdir(parents=True)
+            for path, data in files.items():
+                atomic(stage / Path(path).name, data)
+            if slug in ("hi", "redoc"):
+                atomic(stage / "sync_defaults.json", (RESOURCES / "sync_defaults.json").read_bytes())
+        receipt = dict(source=entry["source"], package=row, digest=digest)
+        if not entry["installed"]:
+            grant.unlink(missing_ok=True)
+        atomic(dest, encoded(receipt))
+        self.installed[slug] = receipt
+        if files:
+            for folder in packages.iterdir():
+                if folder.name != digest:
+                    shutil.rmtree(folder, ignore_errors=True)
+
+
+def main():
+    os.umask(0o077)
+    root = Path(sys.argv[1])
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".lock").open("a") as lock:
+        request = json.load(sys.stdin)
+        if request.get("op") != "list":
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        market = Market(root)
+        try:
+            preview = market.run(request)
+            result = dict(entries=list(market.listing()), sources=[f["source"] for f in market.feeds],
+                          preview=preview, issue="")
+        except Issue as exc:
+            result = dict(issue=str(exc))
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, zipfile.BadZipFile):
+        print(json.dumps(dict(issue="无法读取插件，请检查格式、文件权限和完整性。")))

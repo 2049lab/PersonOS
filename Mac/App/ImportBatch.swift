@@ -105,7 +105,7 @@ struct ImportPlan: Sendable {
 
     static func prepare(
         _ choice: ImportChoice, _ selection: [URL], store: LocalStore, options: ImportOptions = .init(),
-        progress: Progress = { _, _ in }
+        singleFile: Bool = false, progress: Progress = { _, _ in }
     ) async throws -> Self {
         if let channel = choice.channel { try await store.checkImport(channel) }
         guard let first = selection.first, selection.allSatisfy({ choice.allowsSelection($0) }) else {
@@ -130,7 +130,7 @@ struct ImportPlan: Sendable {
                 if index.isMultiple(of: 25) { await progress(index + 1, sessions.count) }
             }
         default:
-            let files = try plan.gather(selection)
+            let files = try plan.gather(selection, singleFile: singleFile)
             let threads = choice == .log(.codex) ? SessionIndex.codexThreads(home: Library.agentHome) : [:]
             for (index, file) in files.enumerated() {
                 try Task.checkCancellation()
@@ -142,6 +142,7 @@ struct ImportPlan: Sendable {
                         let records = try format.parse(
                             file, healthDays: options.healthDays, healthMetrics: options.metrics,
                             healthThrough: options.through)
+                        if records.isEmpty && format == .taskFeed && singleFile { return plan }
                         if records.isEmpty { plan.skip("没有符合所选范围的记录。") }
                         for record in records {
                             let id = "record-" + Library.hash(format.rawValue + "/" + record.identifier)
@@ -218,7 +219,7 @@ struct ImportPlan: Sendable {
         return Library.hash(String(decoding: try encoder.encode(value), as: UTF8.self))
     }
 
-    private mutating func gather(_ roots: [URL]) throws -> [URL] {
+    private mutating func gather(_ roots: [URL], singleFile: Bool) throws -> [URL] {
         let attrs: Set<URLResourceKey> = [
             .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey,
             .isPackageKey, .ubiquitousItemDownloadingStatusKey,
@@ -253,7 +254,7 @@ struct ImportPlan: Sendable {
                 paths.insert(root)
                 continue
             }
-            guard root.path != "/", root != FileManager.default.homeDirectoryForCurrentUser, info.isPackage != true else {
+            guard !singleFile, root.path != "/", root != FileManager.default.homeDirectoryForCurrentUser, info.isPackage != true else {
                 throw LocalFailure("请选择具体的资料子文件夹。")
             }
             var unreadable = false
@@ -352,7 +353,7 @@ extension ImportChoice {
         return ["subagents", "tool-results"].contains(name) || FolderConnector.excludes(file)
     }
 
-    fileprivate func allowsSelection(_ file: URL) -> Bool {
+    func allowsSelection(_ file: URL) -> Bool {
         guard file.isFileURL, [nil, "", "localhost"].contains(file.host),
             !file.path.utf8.contains(0), !Self.isPrivateStore(file),
             !file.pathComponents.contains(".."),

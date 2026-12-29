@@ -26,8 +26,8 @@ enum NodeAgents {
         for agent in settings.agents {
             let found = agent.discover(home: Library.agentHome, includingArchived: true)
             guard !found.unreadable else { throw LinkFailure("Cannot inspect \(agent.name). Check file access.") }
-            if agent == .hermes, let file = found.files.first {
-                counts[agent.id] = try roots(file).count
+            if agent.usesDatabase, let file = found.files.first {
+                counts[agent.id] = try roots(file, agent).count
             } else {
                 counts[agent.id] = found.files.count
             }
@@ -47,9 +47,10 @@ enum NodeAgents {
         }
     }
 
-    private static func roots(_ file: AgentFile) throws -> [String] {
-        guard AgentFile(file.url) != nil else { throw LinkFailure("Cannot inspect Hermes.") }
+    private static func roots(_ file: AgentFile, _ agent: LocalAgent) throws -> [String] {
+        guard AgentFile(file.url) != nil else { throw LinkFailure("Cannot inspect \(agent.name).") }
         let db = try SQL.sessionDatabase(file.url)
+        if agent == .opencode { return try OpenCodeSessions(db).ids() }
         return try db.run("SELECT id FROM sessions WHERE parent_session_id IS NULL").map { $0["id"] }
     }
 
@@ -67,8 +68,8 @@ enum NodeAgents {
         try Task.checkCancellation()
         guard !found.unreadable else { throw LinkFailure("Cannot identify existing \(agent.name) sessions.") }
         let excluded: Set<String>
-        if agent == .hermes, let file = found.files.first {
-            excluded = Set(try roots(file).map(Library.hash))
+        if agent.usesDatabase, let file = found.files.first {
+            excluded = Set(try roots(file, agent).map(Library.hash))
         } else {
             excluded = Set(found.files.map { token($0, agent) })
         }
@@ -89,7 +90,7 @@ enum NodeAgents {
             try await box.includeHistory(for: agent)
         }
 
-        let files = found.files.filter { agent == .hermes || excluded.isEmpty || !excluded.contains(token($0, agent)) }
+        let files = found.files.filter { agent.usesDatabase || excluded.isEmpty || !excluded.contains(token($0, agent)) }
         let changed = try await box.pending(files, agent: agent)
         let threads = agent == .codex && !changed.isEmpty ? SessionIndex.codexThreads(home: Library.agentHome) : [:]
         var result = Source(eligible: files.count, rejected: found.unreadable ? 1 : 0)
@@ -98,10 +99,10 @@ enum NodeAgents {
             do {
                 let entries = try autoreleasepool {
                     if threads[file.url.path]?.isInternal == true { return [Capture]() }
-                    if agent == .hermes && !excluded.isEmpty {
+                    if agent.usesDatabase && !excluded.isEmpty {
                         // Do not open the transcript of an excluded session just
                         // because another row in this SQLite database changed.
-                        return try roots(file).filter { !excluded.contains(Library.hash($0)) }.flatMap { id in
+                        return try roots(file, agent).filter { !excluded.contains(Library.hash($0)) }.flatMap { id in
                             try Task.checkCancellation()
                             return try file.captures(from: agent, selecting: id)
                         }

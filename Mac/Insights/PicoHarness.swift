@@ -24,6 +24,8 @@ struct PicoAgent: Identifiable, Sendable {
     let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
       .filter { $0.hasPrefix("/") }.map(String.init)
     return LocalAgent.allCases.compactMap { kind in
+      // OpenCode is a transcript source, not a Pico CLI route.
+      guard kind != .opencode else { return nil }
       let candidates =
         kind == .hermes
         ? [home.path + "/.hermes/hermes-agent/venv/bin/python3"]

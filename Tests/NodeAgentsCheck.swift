@@ -21,6 +21,25 @@ import Foundation
         return path
     }
 
+    static func openCodeFixture() throws -> SQL {
+        let path = Library.agentHome.appendingPathComponent(LocalAgent.opencode.directory)
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let db = try SQL(path)
+        try db.run("PRAGMA journal_mode=WAL")
+        try db.run("CREATE TABLE session_v2(id TEXT PRIMARY KEY,parent_id,title,directory,time_created)")
+        try db.run("CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id,type,time_created,seq INTEGER,data)")
+        try db.run("INSERT INTO session_v2 VALUES('demo',NULL,'Workspace','/',1700000000123),('child','demo','','/',1)")
+        try db.run("""
+            INSERT INTO session_message VALUES
+              ('a','demo','user',1700000000123,1,'{"text":"visible","files":[{"name":"private-file"}]}'),
+              ('b','demo','assistant',1700000001456,2,'{"content":[{"type":"reasoning","text":"private-reasoning"},
+                {"type":"text","text":"first"},{"type":"tool","text":"private-tool"},{"type":"text","text":"last"}]}'),
+              ('c','demo','synthetic',1700000002345,3,'{"text":"private-synthetic"}'),
+              ('d','child','user',1700000003123,1,'{"text":"private-child"}')
+            """)
+        return db
+    }
+
     static func fixtures() throws -> SQL {
         try log(.claude, "sample/demo.jsonl",
                 #"{"type":"user","sessionId":"demo","message":{"role":"user","content":"visible"}}"#)
@@ -72,6 +91,11 @@ import Foundation
             guard let item = try await cold.next(sources: [agent]) else { throw LocalFailure("Missing retry") }
             let body = String(decoding: try JSONEncoder().encode(StudioCall.upload(item.packet)), as: UTF8.self)
             try check(body.contains("visible") && !body.contains("private-"), agent.name + " public text only")
+            if agent == .opencode {
+                let turns = item.packet.turns
+                try check(turns.count == 2 && turns[0].at == 1700000000.123 &&
+                          turns[1].text == "first\nlast" && turns[1].at == 1700000001.456, "OpenCode visible sequence and time")
+            }
             try await cold.confirm(item, receipt: StudioReceipt(id: "accepted", changed: true))
         }
         try check(try await cold.count() == 0, "confirmed")
@@ -80,7 +104,7 @@ import Foundation
         return cold
     }
 
-    static func newSessions(_ original: NodeSettings, _ db: SQL, _ all: StudioOutbox) async throws {
+    static func newSessions(_ original: NodeSettings, _ db: SQL, _ openCode: SQL, _ all: StudioOutbox) async throws {
         var settings = original
         settings.history = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, .new) })
         let target = peer()
@@ -95,6 +119,9 @@ import Foundation
         try log(.claude, "sample/demo.jsonl",
                 #"{"type":"user","sessionId":"demo","message":{"role":"user","content":"private-resumed"}}"#)
         try db.run("INSERT INTO messages VALUES(4,'demo',1700000003,'assistant','private-resumed')")
+        try openCode.run("""
+            INSERT INTO session_message VALUES('e','demo','user',1700000004123,4,'{"text":"private-resumed"}')
+            """)
         for agent in agents {
             let pass = try await NodeAgents.scan(agent, history: .new, box: box)
             try check(pass.staged == 0 && pass.rejected == 0, agent.name + " previous sessions")
@@ -105,12 +132,22 @@ import Foundation
             """)
         try db.run("INSERT INTO sessions VALUES('next',1700000004,NULL)")
         try db.run("INSERT INTO messages VALUES(5,'next',1700000004,'user','recent')")
+        try openCode.run("INSERT INTO session_v2 VALUES('next',NULL,'Later','/',1700000005123)")
+        try openCode.run("""
+            INSERT INTO session_message VALUES('f','next','user',1700000005123,1,'{"text":"recent"}')
+            """)
         try await NodeAgents.prepare(settings, peer: target)
-        for agent in [LocalAgent.hermes, .openclaw] {
+        for agent in [LocalAgent.hermes, .openclaw, .opencode] {
             let pass = try await NodeAgents.scan(agent, history: .new, box: box)
             let item = try await box.next(sources: [agent])
             try check(pass.staged == 1 && item?.packet.turns.first?.text == "recent", "persistent new-only scope")
         }
+        try check(try await NodeAgents.scan(.opencode, history: .all, box: box).staged == 1, "OpenCode history expansion")
+        try check(try await NodeAgents.scan(.opencode, history: .all, box: all).staged == 2, "OpenCode WAL change")
+        try openCode.run("""
+            UPDATE session_message SET data='{"text":"updated"}' WHERE id='f'
+            """)
+        try check(try await NodeAgents.scan(.opencode, history: .all, box: all).staged == 1, "OpenCode changed session only")
         let restored = try await NodeAgents.scan(.hermes, history: .all, box: box)
         try check(restored.staged == 1, "history expansion preserves pending")
         let first = try await NodeAgents.scan(.hermes, history: .all, box: all)
@@ -118,6 +155,55 @@ import Foundation
         try db.run("INSERT INTO messages VALUES(6,'next',1700000005,'assistant','later')")
         let second = try await NodeAgents.scan(.hermes, history: .all, box: all)
         try check(second.staged == 1, "WAL change stages only affected session")
+    }
+
+    static func migration(_ db: SQL) throws {
+        let path = Library.agentHome.appendingPathComponent(LocalAgent.opencode.directory)
+        guard let file = AgentFile(path) else { throw LocalFailure("Missing OpenCode fixture") }
+        try db.run("CREATE TABLE session(id TEXT PRIMARY KEY,parent_id,title,directory,time_created)")
+        try db.run("CREATE TABLE kv(key TEXT PRIMARY KEY,value)")
+        try db.run("CREATE TABLE message(id TEXT PRIMARY KEY,session_id,time_created,data)")
+        try db.run("CREATE TABLE part(id TEXT PRIMARY KEY,session_id,message_id,time_created,data)")
+        try db.run("""
+            INSERT INTO session VALUES ('demo',NULL,'Backup','/',1700000000123), ('child',NULL,'Backup','/',1),
+              ('internal',NULL,'Internal',?,1), ('previous',NULL,'Old','/',1700000000123)
+            """, [Library.support.appendingPathComponent("Pico/task").path])
+        try db.run("""
+            INSERT INTO message VALUES ('a','demo',1700000000123,'{"role":"user"}'),
+              ('g','demo',1700000001000,'{"role":"assistant"}'), ('h','previous',1700000001000,'{"role":"user"}')
+            """)
+        try db.run("""
+            INSERT INTO part VALUES
+              ('a','demo','a',1,'{"type":"text","text":"private-duplicate"}'),
+              ('b','demo','g',1,'{"type":"text","text":"middle"}'),
+              ('c','previous','h',1,'{"type":"text","text":"historical"}'),
+              ('d','previous','h',2,'{"type":"text","text":"private-tool","synthetic":true}')
+            """)
+        let index = try OpenCodeSessions(SQL.sessionDatabase(path)).index(file: path)
+        try check(Set(index.map(\.id)) == ["demo", "next", "previous"] &&
+                  index.first { $0.id == "demo" }?.title == "Workspace", "mixed schema root selection")
+        let selected = try file.captures(from: .opencode, selecting: "demo")
+        try check(selected.count == 1 && selected[0].turns?.map(\.text) ==
+                  ["visible", "middle", "first\nlast", "private-resumed"], "mixed version order and deduplication")
+        let previous = try file.captures(from: .opencode, selecting: "previous")
+        try check(previous.first?.turns?.map(\.text) == ["historical"], "unmigrated v1 session")
+        try db.run("""
+            INSERT INTO kv VALUES('migration.v1-v2','{"phase":"completed"}')
+            """)
+        try check(try file.captures(from: .opencode, selecting: "previous").isEmpty, "migration resurrected backup")
+        try check(try file.captures(from: .opencode, selecting: "child").isEmpty, "migration resurrected child")
+        try check(try file.captures(from: .opencode, selecting: "demo' OR '1'='1").isEmpty, "session selection")
+        try check((try? file.captures(from: .hermes)) == nil, "database read with another agent's permission")
+
+        let fm = FileManager.default
+        let alias = root.appendingPathComponent("other.db")
+        try fm.linkItem(at: path, to: alias)
+        try check(AgentFile(path) == nil && (try? file.captures(from: .opencode)) == nil, "linked database")
+        try fm.removeItem(at: alias)
+        let side = URL(fileURLWithPath: path.path + "-journal")
+        try fm.createSymbolicLink(at: side, withDestinationURL: path)
+        try check(AgentFile(path) == nil && (try? SQL.sessionDatabase(path)) == nil, "linked sidecar")
+        try fm.removeItem(at: side)
     }
 
     static func transferCost() async throws {
@@ -224,10 +310,12 @@ import Foundation
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let settings = NodeSettings(host: "studio.example.ts.net", sources: agents.map(\.id))
         let db = try fixtures()
+        let openCode = try openCodeFixture()
         let outbox = try await all(settings)
-        try await newSessions(settings, db, outbox)
+        try await newSessions(settings, db, openCode, outbox)
+        try migration(openCode)
         try await transferCost()
         try mirror()
-        print("PASS · five agent sources, history scopes, WAL, retries and transfer limits")
+        print("PASS · six agent sources, history scopes, WAL, retries and transfer limits")
     }
 }

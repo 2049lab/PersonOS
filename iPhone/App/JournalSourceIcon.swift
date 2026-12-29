@@ -5,7 +5,7 @@ struct JournalSourceIcon: View {
     let row: JournalRow
     private static let marks: [String: UIImage] = {
         var marks = [String: UIImage]()
-        for key in ["hi", "wechat", "sayver", "chatgpt", "codex", "openclaw", "hermes", "dsh"] {
+        for key in ["hi", "wechat", "sayver", "chatgpt", "codex", "openclaw", "opencode", "hermes", "dsh"] {
             if let path = Bundle.main.path(forResource: key, ofType: "png", inDirectory: "JournalIcons") {
                 marks[key] = UIImage(contentsOfFile: path)
             }

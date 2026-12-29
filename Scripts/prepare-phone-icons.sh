@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/JournalIcons"
 mkdir -p "$dest"
-cp Hub/connectors/agent-sessions/icons/{chatgpt,codex,openclaw,hermes,dsh}.png Hub/connectors/agent-sessions/icons/LobeIcons-LICENSE "$dest/"
+cp Hub/connectors/agent-sessions/icons/{chatgpt,codex,openclaw,opencode,hermes,dsh}.png Hub/connectors/agent-sessions/icons/LobeIcons-LICENSE "$dest/"
 cp Hub/connectors/cloud-apps/resources/Icons/sayver.png "$dest/"
 # Our local development installation can use the same icons as the Mac connector picker.
 for mark in hi wechat; do

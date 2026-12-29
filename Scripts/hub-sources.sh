@@ -3,7 +3,7 @@
 /bin/bash Scripts/prepare-hub.sh
 import_formats=(Hub/connectors/file-import/mac/ImportFormat{,Mail,Markup,Rows,XML}.swift)
 hub_sources=(
-    Hub/connectors/agent-sessions/mac/{AgentSources,AgentsView}.swift
+    Hub/connectors/agent-sessions/mac/{AgentSources,AgentsView,OpenCodeSessions}.swift
     "${import_formats[@]}"
     Hub/connectors/local-folder/mac/FolderConnectorFiles.swift
     Hub/connectors/weflow/mac/WeChatImport.swift

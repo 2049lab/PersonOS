@@ -57,6 +57,7 @@ def main() -> None:
         ("Scripts/knowledge_probe", "test_scenes.py"),
         ("Tests", "test_developer_id.py"),
         ("Tests", "test_private_hub.py"),
+        ("Tests", "test_hub.py"),
     ]:
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],
                        cwd=ROOT, env={**os.environ, "PATH": os.defpath}, check=True)

@@ -178,7 +178,7 @@ final class AgentSync: ObservableObject {
     if info.unreadable { return "无法读取，请检查权限" }
     if !info.present { return "未发现" }
     if info.files.isEmpty { return "暂无本机会话" }
-    if agent == .hermes { return "已找到本机数据库" }
+    if agent.usesDatabase { return "已找到本机数据库" }
     return "已找到本机会话"
   }
 
@@ -285,8 +285,7 @@ final class AgentSync: ObservableObject {
             if let queue {
               let permitted = try await store.allowedForSync(agent, entries: captures)
               try Task.checkCancellation()
-              try await queue.stage(permitted, file: file, agent: agent)
-              state.saved += permitted.count
+              state.saved += try await queue.stage(permitted, file: file, agent: agent)
             } else {
               state.saved += try await store.commitAgentFile(file, captures: captures, for: agent)
             }

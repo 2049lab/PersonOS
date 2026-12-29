@@ -222,6 +222,7 @@ private final class QuickPanel: NSPanel {
     }
 
     private func startWorkspace() {
+        HubStore.shared.start()
         let m = PersonModel()
         model = m
         m.localAccess = access
@@ -257,6 +258,7 @@ private final class QuickPanel: NSPanel {
         workspace = hosting
         m.folders.onChanged = { [weak m] in m?.reload() }
         m.folders.start()
+        HubStore.shared.startProfiles(m)
         m.hi.start()
         m.wechat.start()
         m.redoc.start()
@@ -409,6 +411,9 @@ private final class QuickPanel: NSPanel {
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.folders.stop()
+        model?.hi.stopWorker()
+        model?.wechat.stopWorker()
+        model?.redoc.stopWorker()
         if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         let center = DistributedNotificationCenter.default()

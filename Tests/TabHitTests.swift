@@ -312,6 +312,9 @@ struct TabHitTests {
     }
 
     @MainActor private static func checkConnectorIcons() -> Bool {
+        guard Connector.Filter.choices.map(\.title) == ["全部", "Agent", "应用", "智能硬件"],
+              SmartHardware.allCases.map(\.name) == ["Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo"]
+        else { print("Connector sections or hardware placeholders changed"); return false }
         let missing = Connector.all.filter { item in
             switch item {
             case .agent:
@@ -377,6 +380,36 @@ struct TabHitTests {
             try await Task.sleep(for: .milliseconds(450))
         }
         guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
+        // Opening the market must read the bundled index offline and never opt into collection.
+        try await click(w, x: rect.width - 394, top: 80)
+        guard let market = w.attachedSheet, market.contentView!.bounds.width >= 760,
+              HubStore.shared.sources.first?.isDefault == true,
+              HubStore.shared.entries.contains(where: { $0.package.id == "browser" && $0.bundled }),
+              !HubStore.shared.busy, m.cloud.busy == nil, try await m.local.activeAgents().isEmpty else {
+            print("Market did not open offline or started collection", HubStore.shared.issue)
+            return false
+        }
+        try await click(market, x: 597, top: 39)
+        guard let manager = market.attachedSheet else { print("Source manager missing"); return false }
+        try await click(manager, x: 472, top: 38)
+        guard market.attachedSheet == nil else { print("Source manager did not close"); return false }
+        m.connectorFindFocus += 1
+        try await Task.sleep(for: .milliseconds(200))
+        guard let marketSearch = market.firstResponder as? NSTextView else {
+            print("Missing market search"); return false
+        }
+        marketSearch.insertText("Chrome", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(150))
+        try await click(market, x: 371, top: 172)
+        try await Task.sleep(for: .milliseconds(350))
+        guard let connection = w.attachedSheet, connection !== market,
+              connection.contentView!.bounds.width < 760,
+              m.cloud.busy == nil, try await m.local.activeAgents().isEmpty else {
+            print("Market did not route to browser settings"); return false
+        }
+        try await click(connection, x: 482, top: 46)
+        guard w.attachedSheet == nil else { print("Browser settings did not close"); return false }
+        print("PASS  market offline browse, source management, search and native settings")
         try await click(w, x: 356, top: 308)
         guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
             print("Expected detail with no sync", w.attachedSheet != nil, w.contentView!.bounds); return false

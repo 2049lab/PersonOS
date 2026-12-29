@@ -29,8 +29,10 @@ enum LocalSmoke {
             try InsightCheck.run()
             try ChronologyCheck.run()
             try PersonalContextCheck.run()
+            try await HubChecks.run()
             #if PERSONOS_INTERNAL_HUB
             try await hiConnection()
+            try await internalWorkers()
             #else
             try unavailableConnections()
             #endif
@@ -691,10 +693,56 @@ enum LocalSmoke {
         print("PASS  Sayver validation, denied reads, private event references, follow-up, removal")
     }
 
+    @MainActor private static func installWorker(_ source: HiSource) async throws -> HubEntry {
+        let hub = HubStore.shared
+        hub.start()
+        let folder = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
+        let fixtures = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        guard let zip = fixtures.first(where: { $0.lastPathComponent.hasPrefix(source.packageID + "-") }),
+              let preview = await hub.local(zip), preview.package.id == source.packageID, preview.canInstall else {
+            throw LocalFailure("Missing local worker preview: " + hub.issue)
+        }
+        await hub.install(preview)
+        guard let installed = hub.entries.first(where: { $0.package.id == source.packageID && $0.installed }),
+              let script = source.worker, script != source.bundledWorker, script == HubStore.worker(source.packageID)
+        else { throw LocalFailure("Local worker not active: " + hub.issue) }
+        return installed
+    }
+
+    #if PERSONOS_INTERNAL_HUB
+    @MainActor private static func internalWorkers() async throws {
+        // Keep the intentionally modified preferences from hiConnection() separate.
+        // Its synthetic CLI remains installed for this fresh-library test.
+        for source in [HiSource.hi, .redoc] {
+            let archive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.moveItem(at: source.folder, to: archive)
+            let link = HiConnector(source)
+            link.start()
+            let installed = try await installWorker(source)
+            link.refreshDirectory()
+            try check(!link.connected && !link.running, "Installing a worker granted it access")
+            link.schedule()
+            for _ in 0..<240 where link.running { try await Task.sleep(for: .milliseconds(50)) }
+            try check(link.connected && link.report.updated != nil && link.issue.isEmpty,
+                      "Installed worker did not complete a sync: " + link.issue)
+            let directory = SourceDirectory(source: source)
+            let database = try directory.database(directory.account())
+            link.schedule(refresh: true)
+            await HubStore.shared.remove(installed)
+            try check(!link.connected && !link.running && !link.refreshRequested &&
+                      !FileManager.default.fileExists(atPath: source.token.path) &&
+                      FileManager.default.fileExists(atPath: database.path) && source.worker == source.bundledWorker,
+                      "Removing an installed worker lost saved data or left a live connection")
+        }
+        print("PASS  installed account workers, independent sync, cancellation, bundled fallback")
+    }
+    #endif
+
     @MainActor private static func weChatConnection() async throws {
         final class LocalVault: WeChatVault {
             var saved: Data?
-            func read() -> Data? { saved }
+            var reads = 0
+            func read() -> Data? { reads += 1; return saved }
             func replace(_ data: Data) { saved = data }
             func remove() { saved = nil }
         }
@@ -736,15 +784,52 @@ enum LocalSmoke {
         try check(try WeChatMessage.page("第一", chat: nil, before: recent.first).first?.body == "第一条", "WeChat search failed")
         try check(try WeChatMessage.page("", chat: group, before: nil).isEmpty, "Excluded WeChat group")
         link.pauseWeChat(true)
+        // A pre-market bundled connection has no package binding.
+        let root = HiSource.wechat.folder
+        try FileManager.default.removeItem(at: root.appendingPathComponent("worker-grant"))
         let restarted = HiConnector(.wechat, vault: vault)
         restarted.start()
-        try check(restarted.paused && !restarted.running && restarted.report.port == port, "WeChat resumed after pause")
+        try check(restarted.paused && !restarted.needsReconnect && !restarted.running && restarted.report.port == port,
+                  "WeChat resumed after pause or rejected an older bundled authorization")
         restarted.disconnect()
         try check(!restarted.connected && vault.saved == nil, "WeChat sign-out left a credential")
         await restarted.linkWeChat(config)
         try check(try source.load().first { $0.kind == "2" }?.mode == .excluded, "Lost WeChat exclusion")
-        restarted.disconnect()
         print("PASS  WeChat local connection, scope, pause, reader, sign-out, restart and WeFlow pagination")
+        let oldPin = try source.account()
+        let entry = try await installWorker(.wechat)
+        try check(!restarted.connected && !restarted.running && vault.saved == nil,
+                  "Replacing WeFlow retained the previous authorization")
+
+        // An old token must not grant access to an externally installed worker on startup or wake.
+        let reads = vault.reads
+        vault.saved = try JSONEncoder().encode(config)
+        try Data(oldPin.utf8).write(to: HiSource.wechat.token)
+        try Data(oldPin.utf8).write(to: root.appendingPathComponent("enabled"))
+        let stale = HiConnector(.wechat, vault: vault)
+        stale.start()
+        stale.pauseWeChat(false)
+        stale.refreshDirectory()
+        stale.schedule(refresh: true)
+        try check(stale.connected && stale.paused && stale.needsReconnect && !stale.running && vault.reads == reads,
+                  "An installed worker inherited legacy credentials")
+        stale.disconnect()
+        await restarted.linkWeChat(config)
+        try check(restarted.connected && restarted.paused, "Installed worker failed to connect: " + restarted.issue)
+        let installed = HiConnector(.wechat, vault: vault)
+        installed.start()
+        try check(installed.connected && !installed.needsReconnect && installed.paused,
+                  "A valid installed-worker grant did not survive restart")
+        installed.pauseWeChat(false)
+        try check(installed.running, "Could not enable installed worker")
+        await HubStore.shared.remove(entry)
+        try check(!installed.connected && !installed.running && !installed.refreshRequested && vault.saved == nil &&
+                  !FileManager.default.fileExists(atPath: HiSource.wechat.token.path) &&
+                  !FileManager.default.fileExists(atPath: root.appendingPathComponent("enabled").path) &&
+                  HiSource.wechat.worker == HiSource.wechat.bundledWorker &&
+                  FileManager.default.fileExists(atPath: source.database(oldPin).path),
+                  "Removing WeFlow did not revoke the running account or preserve local records")
+        print("PASS  WeFlow ZIP overrides bundled worker, explicit authorization, restart, withdrawal and fallback")
     }
 
     @MainActor private static func unavailableConnections() throws {
@@ -812,8 +897,10 @@ enum LocalSmoke {
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
         let imports = ImportChoice.general + ImportChoice.conversations + ImportChoice.documents
-        try check(imports.count == Set(imports).count && ImportFormat.allCases.allSatisfy { imports.contains(.format($0)) },
-                  "Duplicated or missing import choices")
+        // The scheduled task feed is gated by a Hub install and a dedicated folder grant.
+        try check(imports.count == Set(imports).count && ImportFormat.allCases.allSatisfy {
+            imports.contains(.format($0)) == ($0 != .taskFeed)
+        }, "Duplicated, missing or market-only import choices")
         try check(SectionID(storedTitle: "智能硬件") == .sources && SectionID(rawValue: "智能硬件") == nil,
                   "Hardware must live inside connectors")
         try check(Connector.Filter.choices.map(\.title) == ["全部", "Agent", "应用", "智能硬件"],
@@ -885,6 +972,28 @@ enum LocalSmoke {
         try hermes.run("CREATE TABLE messages(id,session_id,timestamp,role,content)")
         try hermes.run("INSERT INTO sessions VALUES('sync-demo',1700000000,NULL),('child',1700000000,'sync-demo')")
         try hermes.run("INSERT INTO messages VALUES(1,'sync-demo',1700000000,'user','pinecone-sync'),(2,'sync-demo',1700000001,'tool','hidden-sync'),(3,'child',1700000002,'user','hidden-sync')")
+        let openCodePath = home.appendingPathComponent(LocalAgent.opencode.directory)
+        try fm.createDirectory(at: openCodePath.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let openCode = try SQL(openCodePath)
+        try openCode.run("PRAGMA journal_mode=WAL")
+        try openCode.run("CREATE TABLE session(id TEXT PRIMARY KEY,parent_id,title,time_created)")
+        try openCode.run("CREATE TABLE message(id TEXT PRIMARY KEY,session_id,time_created,data)")
+        try openCode.run("CREATE TABLE part(id TEXT PRIMARY KEY,session_id,message_id,time_created,data)")
+        try openCode.run("INSERT INTO session VALUES('sync-demo',NULL,'Session',1700000000123),('child','sync-demo','Child',1)")
+        try openCode.run("""
+            INSERT INTO message VALUES ('m1','sync-demo',1700000000123,'{"role":"user"}'),
+              ('m2','sync-demo',1700000001456,'{"role":"assistant"}'),('m3','child',1,'{"role":"user"}')
+            """)
+        try openCode.run("""
+            INSERT INTO part VALUES
+              ('a','sync-demo','m1',1,'{"type":"text","text":"pinecone-sync"}'),
+              ('b','sync-demo','m1',2,'{"type":"text","synthetic":true,"text":"hidden-sync"}'),
+              ('c','sync-demo','m1',3,'{"type":"text","ignored":true,"text":"hidden-sync"}'),
+              ('d','sync-demo','m2',4,'{"type":"reasoning","text":"hidden-sync"}'),
+              ('e','sync-demo','m2',5,'{"type":"tool","text":"hidden-sync"}'),
+              ('f','sync-demo','m2',6,'{"type":"text","text":"fern"}'),
+              ('g','child','m3',1,'{"type":"text","text":"hidden-sync"}')
+            """)
         let old = home.appendingPathComponent(".codex/archived_sessions/rollout-archived.jsonl")
         try fm.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
         let raw = """
@@ -897,6 +1006,11 @@ enum LocalSmoke {
         try summaries.run("INSERT INTO threads VALUES(?,?,?,?)", ["sync-demo",original.path,"1700000000","Indexed title"])
         let catalog = SessionIndex()
         let report = try await catalog.scan(home: home)
+        let openCodeIndex = report.events.compactMap(\.session).filter { $0.agent == .opencode }
+        try check(openCodeIndex.count == 1 && openCodeIndex[0].userTimes == [1700000000.123], "OpenCode root activity")
+        let dialogue = try await SessionReader(openCodeIndex[0]).conversation()
+        try check(dialogue.map(\.text) == ["pinecone-sync", "fern"] && dialogue.last?.at == 1700000001.456,
+                  "OpenCode text visibility, order or timestamp")
         let archived = report.events.first { $0.session?.id == "archived" }
         try check(archived?.day == "2024-02-02" && archived?.clock == "20:01", "Archive date or payload precedence")
         try check(archived?.capture == nil && archived?.subtitle == "" && archived?.media == false, "Preview loaded body")
@@ -935,7 +1049,7 @@ enum LocalSmoke {
             try check(saved == 1, "Didn't save \(agent.name)")
             try check(try await LocalStore().pendingFiles(report.files, for: agent).isEmpty, "Checkpoint lost after restart")
         }
-        try check(try await store.search("pinecone-sync").count == 5, "Agent identity collision")
+        try check(try await store.search("pinecone-sync").count == LocalAgent.allCases.count, "Agent identity collision")
         try check(try await store.search("hidden-sync").isEmpty, "Indexed non-chat content")
         let append = initial + "\n" + #"{"type":"event_msg","payload":{"type":"agent_message","message":"oakleaf-sync"}}"#
         try Data(append.utf8).write(to: original)
@@ -958,7 +1072,7 @@ enum LocalSmoke {
         try check(invalid == nil,"Incomplete log accepted")
         for agent in LocalAgent.allCases { try await store.access(agent.key,enable:false) }
         try await store.access("agents",enable:false)
-        print("PASS  five agent readers, opt-in, deduplication, resume, pause, malformed logs, deletion and symlinks")
+        print("PASS  \(LocalAgent.allCases.count) agent readers, opt-in, deduplication, resume, pause, malformed logs, deletion and symlinks")
     }
 
     @MainActor

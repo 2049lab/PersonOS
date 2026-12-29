@@ -2,6 +2,12 @@
 
 新安装的 PersonOS 只展示可以实际采集的来源。云服务的账号授权和预览功能不再提供新增入口，也不计入可用采集器。当前来源和触发方式见[采集规范](connector-protocol.md)。
 
+## 已授权工具与定时任务
+
+普通程序可以直接写入 [`.posfeed` 文件](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed#中文指南)，由 Mac 上的「定时任务」采集器定期导入。脚本或应用自行完成上游账号的登录和授权，无需 Agent SDK。旧版云账号不会自动转换成后台采集权限。
+
+[Gmail 与 Google 日历示例](https://github.com/2049lab/personos-hub/blob/main/connectors/task-feed/google.md)使用已登录的命令行客户端。邮件仅包含主题、发件人和收件时间。日历仅包含主日历近期日程的标题与开始时间。各来源分别授权，用户自行设置外部任务的频率。
+
 ## 管理与撤销
 
 在「连接器 → 全部」或「连接器 → 应用」选择「管理云账号」。只有存在已连接、待授权的账号或已保存的登录信息时才会显示这一菜单。

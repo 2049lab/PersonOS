@@ -40,7 +40,10 @@ struct WeChatDetail: View {
 
     @ViewBuilder private var subscription: some View {
         if link.connected {
-            if link.paused && link.report.lastSuccess == nil {
+            if link.needsReconnect {
+                Text("采集器或账号已变化。同步已暂停，请先断开，再重新连接。")
+                    .font(.posControl).foregroundStyle(Color.hint)
+            } else if link.paused && link.report.lastSuccess == nil {
                 Text(link.report.chats == 0
                     ? "还没有获准的会话。请在 WeFlow 核对账号和授权范围，再到「会话管理」刷新。"
                     : "已连接，尚未读取正文。先选择类别，或在「会话管理」里排除个别会话，再点「开启同步」。")
@@ -55,11 +58,13 @@ struct WeChatDetail: View {
                             Button("断开连接", role: .destructive) { link.disconnect() }
                         } message: { Text("删除本机应用凭据，保留已同步的原文、进度和偏好。可用新凭据重新连接。") }
                 }
-                POSFormRow(title: "自动同步", icon: "arrow.triangle.2.circlepath") {
-                    if link.running { ProgressView().controlSize(.small) }
-                    Button(link.paused ? (link.report.lastSuccess == nil ? "开启同步" : "继续同步") : "暂停同步") {
-                        link.pauseWeChat(!link.paused)
-                    }.buttonStyle(POSChoice(primary: link.paused)).disabled(link.paused && link.running)
+                if !link.needsReconnect {
+                    POSFormRow(title: "自动同步", icon: "arrow.triangle.2.circlepath") {
+                        if link.running { ProgressView().controlSize(.small) }
+                        Button(link.paused ? (link.report.lastSuccess == nil ? "开启同步" : "继续同步") : "暂停同步") {
+                            link.pauseWeChat(!link.paused)
+                        }.buttonStyle(POSChoice(primary: link.paused)).disabled(link.paused && link.running)
+                    }
                 }
                 if !link.paused {
                     ConnectorSyncRows(frequency: SyncCadence.standard.label(.wechat),
@@ -73,12 +78,17 @@ struct WeChatDetail: View {
             .sheet(isPresented: $reading) {
                 WeChatMessages(link: link).preferredColorScheme(.light)
             }
-            HiScopeControls(connector: link, managing: $managing)
-                .sheet(isPresented: $managing) {
-                    SourceDirectoryView(connector: link).preferredColorScheme(.light)
-                }
+            if !link.needsReconnect {
+                HiScopeControls(connector: link, managing: $managing)
+                    .sheet(isPresented: $managing) {
+                        SourceDirectoryView(connector: link).preferredColorScheme(.light)
+                    }
+            }
+        } else if link.source.worker == nil {
+            Text("请在插件市场重新安装 WeFlow 采集器。本机导入仍可使用。")
+                .font(.posControl).foregroundStyle(Color.hint)
         } else {
-            WeFlowSetup(link: link)
+            WeFlowSetup(link: link).id(link.source.worker)
         }
         if !link.issue.isEmpty {
             Text(link.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
@@ -93,7 +103,7 @@ private struct WeFlowSetup: View {
     @State private var port = String(WeChatSettings.defaultPort)
     @State private var token = ""
     @State private var application: URL?
-    @State private var request = UUID()
+    @State private var request: UUID?
     @State private var checking = false
     @State private var result: HiConnector.Report?
 
@@ -102,6 +112,7 @@ private struct WeFlowSetup: View {
         return value
     }
     private var ready: Bool { result?.available == true }
+    private var autoProbe: Bool { !HubStore.hasWorker(link.source.packageID) }
     private var credential: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
     private let releases = URL(string: "https://github.com/hicccc77/WeFlow/releases")!
 
@@ -119,6 +130,8 @@ private struct WeFlowSetup: View {
             guard !link.running else { return }
             application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.weflow.lite")
                 .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+            // Showing setup must not execute a newly installed external worker.
+            guard autoProbe || request != nil else { return }
             guard let number = endpoint else { checking = false; return }
             checking = true
             let response = await link.checkWeFlow(port: number)
@@ -127,7 +140,7 @@ private struct WeFlowSetup: View {
             checking = false
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !link.running && !checking { request = UUID() }
+            if autoProbe && !link.running && !checking { request = UUID() }
         }
     }
 
@@ -164,7 +177,7 @@ private struct WeFlowSetup: View {
                         checking = false
                         token = ""
                     }
-                Button(checking ? "检测中…" : "重新检测") { request = UUID() }
+                Button(checking ? "检测中…" : result == nil ? "检测" : "重新检测") { request = UUID() }
                     .buttonStyle(POSChoice()).disabled(checking || endpoint == nil)
             }
         } detail: {
@@ -173,7 +186,7 @@ private struct WeFlowSetup: View {
             } else if ready {
                 hint("端口可访问。连接时会验证凭据和读取权限。若 WeFlow 暂时无法创建授权，可切换到「本机导入」。")
             } else {
-                hint("在 WeFlow「数据集成中心」点「开启服务」。返回此页会自动检测。")
+                hint("在 WeFlow「数据集成中心」点「开启服务」。" + (autoProbe ? "返回此页会自动检测。" : "返回此页后点「检测」。"))
                 if let issue = result?.issue, !checking {
                     hint(issue, warning: application != nil || port != String(WeChatSettings.defaultPort))
                 }

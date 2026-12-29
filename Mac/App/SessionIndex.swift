@@ -64,7 +64,9 @@ actor SessionIndex {
                 try Task.checkCancellation()
                 do {
                     let entries: [LocalSession]
-                    if agent == .hermes {
+                    if agent == .opencode {
+                        entries = try OpenCodeSessions(SQL.sessionDatabase(file.url)).index(file: file.url)
+                    } else if agent == .hermes {
                         entries = try hermes(file.url)
                     } else if var thread = threads[file.url.path] {
                         // Old Codex indexes lack thread_source. The rollout can still identify a worker.
@@ -89,7 +91,7 @@ actor SessionIndex {
                             continue
                         }
                         guard seen.insert(entry.key).inserted else { continue }
-                        if agent == .hermes {
+                        if agent.usesDatabase {
                             result.events.append(Event(entry))
                             continue
                         }
@@ -236,16 +238,22 @@ actor SessionIndex {
 extension SQL {
     /// A closed WAL database in a read-only source may lack its sidecars.
     static func sessionDatabase(_ file: URL) throws -> SQL {
-        guard file.resolvingSymlinksInPath().path == file.path else { throw LocalFailure("来源路径已变更") }
+        guard file.resolvingSymlinksInPath().path == file.path,
+              LocalAgent.allCases.contains(where: {
+                  $0.usesDatabase && Library.agentHome.appendingPathComponent($0.directory).path == file.path
+              }), AgentFile(file) != nil else { throw LocalFailure("来源路径已变更") }
+        // macOS presents its own /var and /tmp aliases even after URL normalization.
+        let disk = file.path.hasPrefix("/var/") || file.path.hasPrefix("/tmp/")
+            ? URL(fileURLWithPath: "/private" + file.path) : file
         do {
-            let db = try SQL(file, readOnly: true)
+            let db = try SQL(disk, readOnly: true, noFollow: true)
             try db.run("SELECT 1 FROM sqlite_master LIMIT 1")
             return db
         } catch {
             guard !["-wal", "-shm", "-journal"].contains(where: {
                 FileManager.default.fileExists(atPath: file.path + $0)
             }) else { throw error }
-            return try SQL(file, readOnly: true, immutable: true)
+            return try SQL(disk, readOnly: true, immutable: true, noFollow: true)
         }
     }
 }

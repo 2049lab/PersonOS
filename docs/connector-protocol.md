@@ -25,6 +25,8 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 | File import | A user confirms a selected input |
 | Local folder | File events and a periodic reconciliation scan |
 | WeFlow | Confirmed export import or periodic sync with an authorized local client |
+| Export profiles | Check a selected folder every minute for mail, calendar, contacts, notes, transcripts or tables |
+| Task feed | Check a selected folder for records produced by an independently authorized job |
 
 Only `index.json.connectors` lists collectors. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.
 
@@ -42,4 +44,12 @@ Change connector sources in the Hub repository, run its checks, then publish tha
 
 Local development builds may opt in with `PERSONOS_PRIVATE_HUB=/absolute/path/to/reviewed-checkout bash Scripts/build.sh`. This executes that checkout's packager after validating its v1 catalog. Only use a trusted revision. The host stages a fixed set of files, clears them on a default rebuild and ignores this setting for a public distribution. The private checkout is never discovered, fetched or recorded by the public project.
 
-This is a source distribution contract. Installing arbitrary packages at runtime, remote catalog subscriptions, package signing and automatic updates require a separate runtime design.
+## Mac plugin market
+
+The app ships the public [index](https://github.com/2049lab/personos-hub/blob/main/index.json) and validator from the same reviewed commit. Launch uses the local index and saved sources. A user can refresh, add an HTTPS Git repository using system Git credentials, add a local checkout, or preview a local ZIP, directory or manifest. The public source cannot be removed. Removing a source stops updates and retains installed packages.
+
+The [runtime contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#installable-packages) permits file profiles and known worker entry points. For profiles the app owns all parsing. For a worker the user must trust the code to run with their full account permissions. Review source and digests before installing. The app never runs repository packagers at runtime. SHA-256 checks content integrity only. There is no publisher signature or automatic update.
+
+The host stores source metadata, versioned payloads, install receipts and folder grants under the local library's `Hub/` directory. It confirms a package digest on installation, checks the file map and verifies worker bytes again at launch. Installing a package grants no data access. Replacing or uninstalling stops the old connection. A new version needs a fresh grant. Saved records remain available after disconnect.
+
+Agent sessions use the local reader and a per-agent switch. The [task feed](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed) provides an alternative for scheduled producers. A job retains its own authorization, writes complete batches to a dedicated local folder and can be stopped separately. The Mac checks a folder once per minute while running. It ignores hidden files, subdirectories and links. The host replays files on restart using stable record identities. Manually removing an output file never implies a deletion request.

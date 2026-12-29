@@ -88,9 +88,13 @@ open .build/PersonOS.app
 
 Run `Scripts/install.sh --app-only` to install in your user Applications directory. For a standalone preview with bundled runtimes, install `uv` and run `Scripts/dmg.sh`. It tests a disposable library and writes the image and checksum to `.build/releases/`.
 
+### Install a collector
+
+In this branch's Mac build, open **Connectors → Plugin Market** to use the public Hub, add an HTTPS Git repository or install a local package. The [runtime contract](docs/connector-protocol.md#mac-plugin-market) describes permission prompts, scheduled jobs and supported formats.
+
 ### Collect sessions from another Mac
 
-Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes and OpenClaw. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
+Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw and OpenCode. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
 
 ## Explore the project
 

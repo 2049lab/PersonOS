@@ -161,9 +161,9 @@ actor StudioOutbox {
         guard try !db.run("SELECT 1 FROM baseline WHERE agent=? LIMIT 1", [agent.id]).isEmpty else { return }
         try db.write {
             try db.run("DELETE FROM baseline WHERE agent=?", [agent.id])
-            // One Hermes database contains both included and excluded sessions.
+            // One agent database contains both included and excluded sessions.
             // Keep its per-session fingerprints when rescanning historical rows.
-            if agent == .hermes {
+            if agent.usesDatabase {
                 try db.run("DELETE FROM checkpoint WHERE agent=? AND path NOT LIKE 'session-%'", [agent.id])
             }
         }
@@ -180,7 +180,7 @@ actor StudioOutbox {
         try db.write {
             var staged = 0
             let encoder = JSONEncoder()
-            if agent == .hermes { encoder.outputFormatting = .sortedKeys }
+            if agent.usesDatabase { encoder.outputFormatting = .sortedKeys }
             for entry in entries {
                 try Task.checkCancellation()
                 // Codex can include local preview slots even on a non-preview read.
@@ -194,7 +194,7 @@ actor StudioOutbox {
                 let bytes = try encoder.encode(packet)
                 // A single WAL write can change just one out of thousands of
                 // sessions. Never enqueue another copy of an unchanged packet.
-                if agent == .hermes {
+                if agent.usesDatabase {
                     let mac = Data(HMAC<SHA256>.authenticationCode(for: bytes, using: cipher)).base64EncodedString()
                     let values = [agent.id, entry.id, mac]
                     guard try db.run("SELECT 1 FROM checkpoint WHERE agent=? AND path=? AND stamp=?", values).isEmpty
