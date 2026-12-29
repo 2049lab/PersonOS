@@ -23,6 +23,22 @@ Some runs overlapped other local tests. In one back-to-back comparison the media
 
 The worker reuses item ordering within a single revision while fetching content through the SDK. A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the Studio upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
 
+## Hub and title bar search
+
+The same unlock harness ran in three new processes after the title bar and the second performance pass were integrated. One run overlapped other test workloads. Values are milliseconds. The comparison covers application source running in a test harness. A separate local build with title bar search alone was outside this test.
+
+| Operation | Median | Range |
+| --- | ---: | ---: |
+| First unlock to timeline data | 1057.61 | 971.97–1094.05 |
+| Repeat unlock to timeline data | 23.37 | 19.22–29.10 |
+| Refresh with unchanged sources | 6.25 | 5.83–7.31 |
+
+In a back-to-back run, the initial build 13 sources took 1082.26 ms for the first timeline and the integrated sources took 971.97 ms. The new work targets interaction, memory use and idle activity. These measurements do not establish an additional cold-start improvement over build 13.
+
+Run `Tests/run.sh --media` to compare a 512-pixel thumbnail with the size needed to fill a 112-point square on a 2× display. For a synthetic 2,048 × 1,536 JPEG, decoded storage fell from 786,432 to 268,800 bytes. The check also opens the 2,048-pixel detail and verifies file replacement, removal and permission changes. This measures a single decoded bitmap and excludes the rest of the app.
+
+Use `--tabs` and `--lock` to exercise title bar search, marked input, clearing results, keyboard navigation and concealment. Use `--access` to exercise request expiry, stationary pointer privacy and cancellation after replacing 55 ms pointer polling with tracking events.
+
 ## Earlier measurements
 
 | Work | Previous | Preview | Samples |
