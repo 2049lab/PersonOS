@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';base-uri 'none';form-action 'none'">
+<title>PersonOS · 特征工程</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#192333;background:#fff;font-variant-numeric:tabular-nums}
+:root{--line:#e4e8ee;--blue:#145dce;--gray:#637184}
+main,header,footer{max-width:1250px;width:92%;margin:auto}header,.flex,nav,.tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{height:68px;border-bottom:1px solid var(--line)}header strong{letter-spacing:-.6px;font-size:19px}header svg{vertical-align:-7px;margin-right:9px}.sp{margin-left:auto}
+button,input,select{font:inherit;color:inherit;background:none;border:none;padding:0}button,select{cursor:pointer}button{color:var(--blue)}button:hover{text-decoration:underline}select,input,.export{padding:7px 12px;border:1px solid #d6dce5;border-radius:8px;background:#fff;max-width:100%}select{font-weight:550}input{cursor:text;width:185px}.export{font-size:13px}.eyebrow{color:var(--blue);font-size:12px;font-weight:600;letter-spacing:1px}
+main{padding:26px 0}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-.8px}h2{font-size:18px;margin:21px 0 11px}h3{font-size:15px}p,.small,small,footer,summary{color:var(--gray)}p{margin:6px 0 15px;line-height:1.65}.small,small{font-size:12px}nav{gap:26px;border-bottom:1px solid var(--line);margin:12px 0 22px}nav button{position:relative;padding:10px 0 12px;color:#516178;font-size:15px}nav button.on{font-weight:600;color:var(--blue);box-shadow:inset 0 -3px var(--blue)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0 16px;padding:16px 0;border:1px solid var(--line);border-radius:14px}.stats div{padding:0 22px;border-right:1px solid var(--line)}.stats div:last-child{border:0}.stats b{display:block;font-size:26px;font-weight:600;letter-spacing:-.6px;overflow-wrap:anywhere}.stats span{color:var(--gray);font-size:13px}
+.grid{display:grid;grid-template-columns:1.1fr 1fr;gap:17px;margin:16px 0}.box{border:1px solid var(--line);border-radius:14px;padding:18px 20px;min-width:0}.box h2{margin-top:0}.cloud{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 14px;padding:15px 5px;line-height:1.18}.cloud button{font-weight:550;letter-spacing:-.4px;max-width:100%;overflow-wrap:anywhere}.cloud button:nth-child(3n+1){color:#20457c}.cloud button:nth-child(3n+2){color:#217c79}.tag{border-top:1px solid var(--line);padding:10px 0}.tag:first-of-type{border:none}.tag p{margin:5px 0 0;font-size:12px}
+.track{border-radius:4px;height:6px;background:#eef3fb;overflow:hidden;margin:7px 0}.track i{background:#568cea;height:100%;display:block;border-radius:inherit}.token{background:#f0f5fc;padding:4px 9px;border-radius:6px;margin:1px 4px 1px 0;white-space:nowrap}.wrap{overflow:auto;border:1px solid var(--line);border-radius:12px;margin:10px 0 15px;max-height:620px}table{width:100%;border-collapse:separate;border-spacing:0}td,th{text-align:right;padding:10px 13px;border-bottom:1px solid var(--line);font-size:13px;white-space:nowrap}th{background:#f6f8fb;color:#52627a;font-weight:550;position:sticky;top:0;z-index:1}td:first-child,th:first-child{text-align:left}td.words{white-space:normal;min-width:220px}tr:last-child td{border:0}tr:hover{background:#f8faff}.tools{gap:8px;margin:16px 0}.banner{background:#f3f7fc;padding:16px 20px;border-radius:12px}.banner b{font-size:16px}.banner p{margin:4px 0 0}
+.heat{display:grid;grid-template-columns:36px repeat(24,1fr);gap:3px;min-width:785px;padding:14px;text-align:center;font-size:12px}.heat span{line-height:31px;border-radius:4px}dialog{border:0;border-radius:16px;width:min(680px,94%);max-height:88vh;padding:22px;color:inherit}dialog::backdrop{background:#16294150}dialog .stats{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:10px}.x{font-size:24px;line-height:1}details{border-top:1px solid var(--line);padding:13px 0}summary{cursor:pointer}footer{padding:16px 0 30px;border-top:1px solid var(--line);font-size:12px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.stats div{padding:0 11px}.stats b{font-size:22px}nav{gap:18px}header .small{display:none}}
+@media(max-width:570px){main{padding:14px 0}header{height:56px}header strong{font-size:17px}header span{display:none}header .export{margin-left:auto}h1{font-size:24px}.stats{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px;padding:12px 0}.stats div:nth-child(even){border-right:none}nav{gap:0;justify-content:space-between;margin-bottom:14px}nav button{font-size:13px}.box{padding:14px}.cloud{gap:7px 10px}.flex{gap:7px}.tools>*{flex:1;min-width:100px}td,th{padding:9px 10px}.export{font-size:12px}select{font-size:13px}dialog{padding:13px}}
+
+#jumps{display:flex;flex-wrap:wrap;gap:5px 16px;margin-top:10px;font-size:13px}#jumps button[aria-current]{color:var(--gray);font-weight:550}
+#stream{min-width:0;text-overflow:ellipsis}.ledger{border-top:1px solid var(--line)}.line{display:grid;align-items:center;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:8px;text-align:right;border-bottom:1px solid var(--line);padding:12px 0}.line div,.line button{text-align:left;overflow-wrap:anywhere}.line small{display:block}.line span,.facts span{color:var(--gray);font-size:13px}.line b{color:#192333;font-size:15px;font-weight:550}
+.facts{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:9px 0}.facts:last-child{border-bottom:0}.facts b{text-align:right;font-weight:550}
+.bars{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:clamp(2px,.6vw,8px);margin:20px 0 12px}
+.bars div{height:128px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;position:relative;border-bottom:1px solid var(--line)}
+.bars i{display:block;width:100%;max-width:34px;background:#568cea;border-radius:4px 4px 0 0}.bars small{position:absolute;top:100%;padding-top:4px}.bars+h2{margin-top:36px}
+@media(max-width:570px){.line{grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr));gap:4px}.line b{display:block}.line small{font-size:11px}.line button{font-size:13px}#stream{max-width:100%}.bars small{font-size:10px}.box .tag .flex{gap:3px}.grid{grid-template-columns:minmax(0,1fr)}}
+[hidden]{display:none!important}
+.toplinks{display:flex;gap:18px;font-size:13px}.toplinks button[aria-pressed=true]{color:#1b293c;font-weight:600}
+#jumps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-radius:12px;gap:4px;background:#f1f3f6;padding:4px;margin:18px 0}
+#jumps button,#chat-type button{font-weight:500;color:#566175;text-align:center;text-decoration:none;line-height:1.3;border-radius:9px;padding:10px 2px;font-size:15px}
+#jumps button[aria-pressed=true],#chat-type button[aria-pressed=true]{color:#142338;font-weight:600;background:white;box-shadow:0 1px 4px rgba(20,35,56,.13)}
+#jumps button b{display:none;font-weight:inherit}
+#jumps button:hover,#chat-type button:hover{color:#145dce}
+#pick{display:flex;gap:14px 20px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+#pick label{display:flex;gap:10px;align-items:center;max-width:100%;color:var(--gray)}
+#stream{max-width:min(75vw,345px);color:#182338;font-weight:500}
+#chat-type{display:flex;background:#f1f3f6;border-radius:10px;padding:3px}
+#chat-type button{padding:7px 14px;font-size:13px;border-radius:7px}
+@media(max-width:570px){#jumps button span{display:none}#jumps button b{display:inline}#jumps{margin:14px 0}#jumps button{font-size:14px;padding:9px 1px}#pick{gap:9px}#pick label,#chat-type{width:100%}#stream,#chat-type button{flex:1}#chat-type button{padding:7px 0}.toplinks{gap:10px;font-size:12px}nav{gap:2px 14px}nav button{font-size:13px}#caption p{font-size:13px}}
+
+__LAB_CSS__
+</style>
+<header><strong><svg width="27" height="27" viewBox="0 0 36 36" fill="none"><path d="M24 4A15.2 15.2 0 1 0 32.1 12.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="18" cy="18" r="5" fill="currentColor"/><circle cx="30" cy="6.5" r="4.6" fill="currentColor"/></svg>PersonOS</strong><span>特征工程</span><small class="sp small">本机快照　 /　 第一阶段 · v4.4</small><button class="export" id="save">导出统计 JSON ↓</button></header>
+<main><div class="flex"><h1>数据探索</h1>
+<div class="toplinks sp"><button data-channel="inventory">样本清单</button><button data-channel="activity" id="extra">附加统计</button></div></div>
+<div id="jumps" role="group" aria-label="输入类型"></div>
+<div id="pick"><label><span id="pick-label">来源</span><select id="stream" aria-label="筛选来源"></select></label>
+<div id="chat-type" role="group" aria-label="会话类型" hidden></div></div><div id="caption"></div><nav></nav><section id="body"></section></main><footer></footer>
+<dialog><div class="flex"><h1 id="term"></h1><button class="sp x" aria-label="关闭">×</button></div><section id="detail"></section></dialog>
+<script id="report" type="application/json">__REPORT__</script>
+<script>
+
+"use strict"
+const $=s=>document.querySelector(s),D=JSON.parse($('#report').textContent),E=Object.entries,K=Object.keys,V=Object.values
+const esc=x=>String(x??'').replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]))
+const fmt=x=>x==null?'—':typeof x==='number'?x.toLocaleString('en-US',{maximumFractionDigits:2}):esc(x)
+const pc=v=>v==null?'—':(100*v).toFixed(1)+'%',note=x=>`<p>${x}</p>`,h=x=>`<h2>${x}</h2>`,msg=note('当前来源没有达到条件的样本。')
+const track=v=>`<div class="track"><i style="width:${100*v}%"></i></div>`
+const table=(headers,rows)=>!rows.length?msg:`<div class="wrap"><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((x,i)=>`<td${!i?' class="words"':''}>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+const stats=rows=>`<div class="stats">${rows.map(([k,v])=>`<div><span>${k}</span><b>${fmt(v)}</b></div>`).join('')}</div>`
+const term=(w,chip=false)=>`<button data-word="${esc(w)}" class="${chip?'token':''}">${esc(w)}</button>`
+
+
+const src=$('#stream'),modal=$('dialog')
+const choices={im:'即时通信',prompt:'AI 对话',agent:'编程助手',speech:'语音转写',document:'文档',activity:'逐日活动',media:'影像'}
+const mediaScopes=E({photos:'照片',videos:'视频'}).filter(([key])=>D.media?.[key]?.n).map(([key,name])=>[name,{...D.media[key],kind:'media',video:key==='videos'}])
+const byType=(...kinds)=>E(D.samples).filter(([,x])=>kinds.includes(x.kind))
+const channelList=[
+ ['im','即时通信','IM',byType('im'),D.im_all],
+ ['ai','AI 对话','AI',byType('prompt','agent'),D.ai_all],
+ ['speech','语音','语音',byType('speech')],
+ ['doc','文档','文档',byType('document').sort((a,b)=>b[1].rows-a[1].rows)],
+ ['visual','影像','影像',mediaScopes]
+].filter(([, , ,rows])=>rows.length)
+const extraScopes=E(D.activity||{}).map(([label,item])=>[label,{...item,kind:'activity'}])
+const methodGroups=channelList.map(([,label,,rows])=>[label,rows])
+const channels=Object.fromEntries(channelList.map(([id,,,rows,summary])=>[id,summary&&rows.length>1?[['全部来源',summary],...rows]:rows]))
+channels.inventory=[['样本清单',{kind:'inventory'}]]
+if(extraScopes.length)channels.activity=extraScopes
+const scopes=V(channels).flat()
+let channel=channelList[0]?.[0]||'inventory',chatType='',active=0,r,unit,record,ws,source,mode=''
+function nouns(name,x){
+ if(x.material)return ['会议','发言']
+ if(x.kind==='speech')return ['录音','发言']
+ if(x.kind==='document')return ['文档',x.titles?'标题':'手记']
+ return ['会话',x.kind==='im'?'消息':'输入']
+}
+function openChannel(id, row=channels[id][0]){
+ channel=id
+ chatType=''
+ src.innerHTML=channels[id].map(pair=>{
+  const [name,x]=pair,n=x.rows??x.total??x.n
+  return `<option value="${scopes.indexOf(pair)}">${esc(name)}${n==null?'':'　·　'+fmt(n)}</option>`
+ }).join('')
+ src.value=String(scopes.indexOf(row))
+ active=0
+ mode=''
+ resetLab()
+ refresh()
+}
+function controls(){
+ $('#jumps').innerHTML=channelList.map(([id,label,short])=>`<button type="button" aria-pressed="${channel===id}" data-channel="${id}"><span>${esc(label)}</span><b>${esc(short)}</b></button>`).join('')
+ $('#jumps').hidden=!channelList.length
+ $('#pick').hidden=channel==='inventory'
+ $('#pick-label').textContent=channel==='visual'?'类型':channel==='activity'?'附加统计':'来源'
+ $('#extra').hidden=!extraScopes.length
+ for(const b of document.querySelectorAll('.toplinks button'))b.setAttribute('aria-pressed',String(channel===b.dataset.channel))
+ const filters=scopes[+src.value][1].filters
+ const selector=$('#chat-type')
+ selector.hidden=!filters||!K(filters).length
+ selector.innerHTML=selector.hidden?'':['',...K(filters)].map(k=>`<button data-type="${esc(k)}" aria-pressed="${chatType===k}">${esc(k||'全部会话')}</button>`).join('')
+}
+function currentWechat(){
+ if(source!=='微信'||!D.wechat?.sync)return null
+ const counts=E(D.wechat.sync).filter(([label])=>!chatType||label.endsWith(chatType)).map(([,row])=>row)
+ if(!counts.length)return null
+ return Object.fromEntries(K(counts[0]).map(key=>[key,counts.reduce((sum,c)=>sum+c[key],0)]))
+}
+
+function scopeText(){
+ if(r.material)return '采用全体参会者的转写发言，按会议内消息去重。无法据此区分本人和其他参会者。'
+ if(r.titles)return '标题与正文分别统计。日期来自文档记录，不能据此判断本人何时阅读或撰写。'
+ if(r.kind==='document')return '取自 PersonOS 时间线中已保存的手记正文。手记可能包含转录或粘贴的内容，原作者未核实。'
+ if(['agent','prompt'].includes(r.kind))return (D.agents?.[source]?`正式库内 ${fmt(D.agents[source].sessions)} 个可见会话，${fmt(r.groups.length)} 个有符合规则的输入。`:'')+'按来源库的 user 角色统计。输入可含自动附加的上下文，无法确定每条都由本人亲手键入。'
+ if(r.kind==='im')return (chatType?'仅统计'+chatType+'。':'单聊与群聊合并计算。')+'词表只统计本人消息。收发统计保留仅有对方发言的会话，同场对照另限双方均有发言的会话月份。'
+ return '词表仅统计本人'+record+'。'
+}
+function refresh(){
+ ;[source,r]=scopes[+src.value]
+ if(!r.filters?.[chatType])chatType=''
+ if(chatType)r=r.filters[chatType]
+ controls()
+ ;[unit,record]=nouns(source,r)
+ const inventory=r.kind==='inventory',media=r.kind==='media',numeric=r.units!=null
+ const text=!inventory&&!media&&!numeric
+ if(!mode)mode=r.idf_cap?'specificity':'n'
+ ws=text?V(r.words).sort((a,b)=>b[mode]-a[mode]||b.n-a.n||a.word.localeCompare(b.word,'zh')):[]
+ const dates=text?K(r.days).sort():[]
+ const range=dates.length?dates[0]+' 至 '+dates.at(-1)+'　·　':''
+ const caption=inventory?'按处理方法分组。选择样本查看统计，同一组使用相同的方法，分别计算基线。':
+  media?'本机导入库中当前可见的'+(r.video?'独立视频。每个视频仅取一个代表帧。':'静态图片。实况照片的动态部分不单独计数。'):
+  numeric?'逐日活动来自导入快照，重建页面时不会更新仓库数据。不同来源可能有重叠。':choices[r.kind]+'　·　'+range+scopeText()
+ $('#caption').innerHTML=note(caption)
+ const pages=inventory?[['纳入统计',inventoryRows],['来源库存',inventoryCounts],['导入资料',importLab],['筛选对照',sourceComparison],['统计一致性',checkLab]]:
+  media?[['拍摄分布',visualLab],['概览',mediaOverview],['时段',mediaTime],['系统分类',mediaLabels]]:
+  numeric?[['活动',activity]]:textPages()
+ if(active>=pages.length)active=0
+ $('nav').innerHTML=pages.map(([label],i)=>`<button class="${i===active?'on':''}" data-page="${i}">${label}</button>`).join('')
+ $('#body').innerHTML=pages[active][1]()
+ bindLab()
+ $('footer').innerHTML=`统计规则 v${esc(D.version)}　·　文本按北京时间，媒体按本机时间　·　仅本机查看，来源撤回后需重建或删除快照。`+(D.empty?.length?`<br>当前无合格输入的来源　${D.empty.map(esc).join('、')}`:'')
+}
+function inventoryRows(){
+ const rows=methodGroups.map(([label,items])=>h(esc(label))+'<div class="ledger">'+items.map(row=>{
+  const [name,x]=row,i=scopes.indexOf(row)
+  let [a,b]=nouns(name,x),n=x.groups?.length,m=x.rows,days=K(x.days||{}).length
+  if(x.units){a='项目';b='计数';n=x.units.length;m=x.total;days=x.days}
+  if(x.kind==='media'){a='有拍摄时间';b='可见'+name;n=x.dated_n;m=x.n;days=x.dated_days}
+  const sub=x.kind==='media'?'拍摄日期':x.kind==='im'?'本人发出':x.material?'全体发言':x.titles?'文档日期':x.kind==='document'?'保存日期':'有记录'
+  return `<div class="line"><div><button data-source="${i}">${esc(name)}</button><small>${sub} · ${fmt(days)} 天</small></div><span><b>${fmt(n)}</b> ${a}</span><span><b>${fmt(m)}</b> ${b}</span></div>`
+ }).join('')+'</div>').join('')
+ return (rows||msg)+note('会话、会议和录音按来源内的不同分组计数。右列为纳入统计的原生记录数。同一会话可有多条输入，跨来源不加总。')+
+ note('即时消息只列本人发出的消息及对应会话。AI 按 user 角色记录，可能含自动附加内容。')+
+ (!D.media?note('本次快照未纳入照片和视频。'):'')+
+ '<button data-page="1">查看库存与未纳入的范围 →</button>'
+}
+function facts(title,rows){
+ return `<section class="box"><h3>${title}</h3>${rows.map(([k,v])=>`<div class="facts"><span>${k}</span><b>${fmt(v)}</b></div>`).join('')}</section>`
+}
+function inventoryCounts(){
+ const {feishu:f,sayver:v,archive:a}=D.inventory||{},w=D.wechat
+ let cards=[]
+ for(const [key,x] of E(D.agents||{})){
+  const y=D.samples[key]
+  cards.push(facts(esc(key)+' · 已入库',[['可见会话',x.sessions],['可见 user 记录',x.user],['去除包装后的文字输入',x.text],['清洗后输入',y?.rows??0],['含有效输入的会话',y?.groups.length??0]]))
+ }
+ if(f)cards.push(facts('飞书会议',[['会议数',f.meetings],['转写分片',f.chunks],['去重清洗后的全体发言',f.turns],['会议摘要',f.summaries],['转写文档副本',f.source_copies],['会议概览',f.overviews]]))
+ if(v)cards.push(facts('Sayver',[['录音',v.recordings],['已有转写',v.transcribed],['已有定稿',v.final],['未见转写',v.without_transcript]]))
+ if(a)cards.push(facts('本机归档',[['浏览器来源条目',a.browser],['文件来源条目',a.files]]))
+ if(w?.imported)cards.push(facts('微信 · 独立导入库',[['会话',w.imported.chats],['消息',w.imported.count]]))
+ if(w?.sync){
+  const sum=field=>V(w.sync).reduce((n,item)=>n+item[field],0)
+  cards.push(facts('微信 · 同步范围',[['会话',sum('chats')],['消息',sum('all')],['可识别方向的纯文本',sum('text')],['其中本人发出',sum('own_text')],['清洗后收发合计',sum('included')]]))
+ }
+ if(mediaScopes.length)cards.push(facts('本机媒体',mediaScopes.map(([name,x])=>['可见'+name,x.n])))
+ return note('知识卡片和旧版课程副本不参与本报告。材料的导入时间不能代表学习时间。库存只覆盖本机获准读取的来源。录音和转写按同一录音编号核对。独立导入的微信消息未并入同步统计。')+
+ (cards.length?`<div class="grid">${cards.join('')}</div>`:note('此快照没有来源库存统计。'))+
+ note('0 表示已统计且数量为零。横线表示缺少数据或没有可用分母。未列出的来源可能未接入本次快照。')
+}
+function proportions(rows){
+ return rows.map(([title,n,total])=>{
+  const rate=n!=null&&total>0?n/total:null
+  return `<div class="tag"><div class="flex"><b>${title}</b><span class="sp">${fmt(n)} / ${fmt(total)}　${pc(rate)}</span></div>${rate==null?'':track(rate)}</div>`
+ }).join('')
+}
+function mediaOverview(){
+ const f=r.frames,clock=r.video?'QuickTime':'EXIF'
+ const cache=proportions([['匹配视觉缓存',r.vision_n,r.n],['画面可读',r.readable,r.vision_n],['命中系统分类',r.classified,r.vision_n],['识别到文字',r.ocr,r.vision_n]])
+ let scan=note('此快照未提供可核对的画面检测与定位统计，缺失项不计为零。')
+ if(f){
+  const n=f.n??0,failed=f.failed??0,ok=n-failed
+  scan=proportions([['有 GPS 元数据',f.gps??0,n],['检测失败',failed,n],['至少一个检测框',f.detected??0,ok]])+
+   note(`共 ${fmt(f.boxes??0)} 个人脸检测框。按成功检测的画面计算有框比例，不识别身份，也不计算人数。`)
+ }
+ const cards=`<div class="grid"><section class="box"><h2>视觉缓存</h2>${cache}${note('按媒体记录与内容版本匹配。识别结果合计 '+fmt(r.ocr_chars)+' 个字符，页面不含识别原文。')}</section><section class="box"><h2>定位与画面检测</h2>${scan}</section></div>`
+ return stats([['可见'+source,r.n],['按内容去重',r.distinct_bytes],['有 '+clock+' 时间',r.dated_n],['拍摄日期数',r.dated_days]])+cards+
+  (f?h('按检测框数分布')+proportions(['零个','一个','两个','三个','四个及以上'].map((name,i)=>[name,f['faces_'+i]??0,(f.n??0)-(f.failed??0)]))+note(r.video?'每个独立视频仅检测一个代表帧，无法代表整段视频。':'每张可见照片计算一次，内容相同的多条记录分别计入。'):'')+
+  note('GPS 只表示文件带有定位元数据，不能据此确认本人到场。')
+}
+function mediaTime(){
+ const names={exif_with_offset:'EXIF · 含时区',exif_local:'EXIF · 本地钟表',quicktime_with_offset:'QuickTime · 含时区',quicktime_local:'QuickTime · 本地钟表',file_created:'文件创建时间',file_modified:'文件修改时间',other:'其他时间'}
+ const dates=E(r.daily).sort(([a],[b])=>a.localeCompare(b)),hours=r.dated_hours,max=Math.max(1,...hours)
+ let details=''
+ if(dates.length){
+  const chart=hours.map((n,i)=>`<div title="${i} 时 · ${fmt(n)}"><i style="height:${100*n/max}%"></i><small>${i%3?'':String(i).padStart(2,'0')}</small></div>`).join('')
+  details=h('按本机小时分布')+note(`${esc(dates[0][0])} 至 ${esc(dates.at(-1)[0])}，共 ${fmt(r.dated_days)} 个日期。`)+`<div class="bars">${chart}</div>`+
+    h('明细')+'<details><summary>各小时计数</summary>'+table(['小时',source+'数','占比'],hours.map((n,i)=>[i+' 时',fmt(n),pc(n/r.dated_n)]))+'</details>'+
+    '<details><summary>逐日计数</summary>'+table(['日期',source+'数'],dates.map(([d,n])=>[esc(d),fmt(n)]))+'</details>'
+ }else details=note('没有可用于时段统计的拍摄时间。')
+ return note('时段仅使用 EXIF 或 QuickTime 元数据。文件创建和修改时间不计入拍摄日期。视频时间也可能来自导出操作。')+
+  h('时间来源')+proportions(E(r.clocks).map(([k,n])=>[names[k]||'其他时间',n,r.n]))+details
+}
+function mediaLabels(){
+ const zh={people:'人',outdoor:'户外',sky:'天空',document:'文档',screenshot:'截图',plant:'植物',food:'食物',crowd:'人群',road:'道路',building:'建筑',computer:'电脑',cat:'猫',vehicle:'交通工具',restaurant:'餐厅',book:'书',vegetable:'蔬菜',tree:'树',car:'汽车',sport:'运动',mountain:'山'}
+ const items=E(r.labels).sort((a,b)=>b[1]-a[1])
+ return note('仅展示系统视觉缓存中预设的 20 类标签里有命中的项目。分母为匹配缓存的画面数，同一画面可有多个标签。')+
+  (items.length?proportions(items.map(([k,n])=>[esc(zh[k]||k)+' <small>'+esc(k)+'</small>',n,r.vision_n])):note('没有匹配到可展示的系统标签。'))
+}
+function cloud(){
+ let a=ws.filter(kept).slice(0,36)
+ if(!a.length)return msg
+ return `<div class="cloud">${a.map(w=>`<button title="${fmt(w[mode])}" data-word="${esc(w.word)}" style="font-size:${12+19*Math.sqrt(w[mode]/a[0][mode])}px">${esc(w.word)}</button>`).join('')}</div>`
+}
+
+function singleMeeting(){
+ if(!r.within?.length)return ''
+ return h('单场高频词')+note('只在这场会议内计数，涵盖全体参会者。每个词至少出现于 6 条发言。跨会议词表和词簇仍要求覆盖至少 3 场。')+
+ table(['词串','总次数','发言数','不同发言文本'],r.within.map(w=>[esc(w.word),fmt(w.freq),fmt(w.n),fmt(w.unique)]))
+}
+function countMethods(){
+ const all=ws.filter(kept)
+ const fields={freq:'总次数',n:'含词'+record,unique:'不同文本'}
+ if(!r.titles){fields.rooms=unit+'数';fields.room_days=unit+'与日期组合数'}
+ let head=stats([[record+'数',r.rows],['不同文本',r.distinct_rows],['相同文本多出的记录',r.rows-r.distinct_rows],['对照词数',all.length]])
+ head+=note(`仅在当前筛选范围内比较，${r.titles?'使用标题。':''}整条${record}经清洗、大小写和空白归一后完全相同，仅在「不同文本」中合并。短回复、标题、口头重复也会被合并，不能据此认定复制粘贴。`)
+ if(!all.length)return head+(singleMeeting()||msg)
+ const top=Object.keys(fields).map(k=>[...all].sort((a,b)=>b[k]-a[k]||b.n-a.n||(a.word<b.word?-1:a.word>b.word?1:0)).slice(0,20))
+ const lines=top[0].map((_,i)=>top.map((arr,j)=>term(arr[i].word)+'　'+fmt(arr[i][Object.keys(fields)[j]])))
+ const hits=all.filter(w=>w.n>w.unique).sort((a,b)=>(b.n-b.unique)-(a.n-a.unique)||b.n-a.n).slice(0,20)
+ return head+h('不同计数方式的前 20 项')+
+ note(`每列独立排序，使用同一组词。数值相同先按含词记录数，再按字串顺序。${r.titles?'每篇只有一个标题，标题数等于覆盖的文档数。':'同一'+unit+'的同一天只记一个组合。'}`)+
+ table(V(fields),lines)+h('合并相同文本后的变化')+
+ (hits.length?table(['词串','含词记录','不同文本','减少条数','减少比例',unit+'数'],hits.map(w=>[term(w.word),fmt(w.n),fmt(w.unique),fmt(w.n-w.unique),pc((w.n-w.unique)/w.n),fmt(w.rooms)])):note('当前候选词的含词记录数与不同文本数一致。'))
+}
+
+
+function overview(){
+ let tags=r.tags.map(t=>`<div class="tag"><div class="flex"><b>${esc(t.label)}</b><span class="sp">${fmt(t.hits)} / ${fmt(t.total)} ${esc(t.unit)}　${t.total?pc(t.hits/t.total):'—'}</span></div>${track(t.total?t.hits/t.total:0)}<p>${esc(['agent','prompt'].includes(r.kind)?t.rule.replace(/本人/g,'用户角色'):t.rule)}</p></div>`).join('')
+ let statsBox=stats([[record+'数',r.rows],[r.kind==='im'?'本人发过消息的会话':unit+'数',r.groups.length],['有记录的日期',K(r.days).length],['共现词簇',currentGraph().clusters.length]])
+ let compare=''
+ if(currentGraph().comparisons.length){
+  const z=currentGraph().comparisons[0],a=r.words[z.a],b=r.words[z.b]
+  compare=`<div class="banner"><b>同样出现在 ${fmt(z.n)} 条${record}里</b><p>${term(z.a,true)} 涉及 ${a.rooms} 个${unit}、${a.days} 天，${term(z.b,true)} 涉及 ${b.rooms} 个${unit}、${b.days} 天。程序按${unit}数之差由大到小展示。</p></div>`
+ }
+ let metric=`<select class="sp" aria-label="词云大小" id="mode">${E({...(r.idf_cap?{specificity:'区分度'}:{}),n:'含词记录数',unique:'不同文本',days:'日期数',rooms:unit+'数',freq:'总次数'}).map(([k,v])=>`<option value="${k}" ${k===mode?'selected':''}>${v}</option>`).join('')}</select>`
+ const chat=currentWechat()
+ const scope=chat?note(`同步范围有 ${fmt(chat.chats)} 个会话，共 ${fmt(chat.all)} 条消息。方向可识别的纯文本 ${fmt(chat.text)} 条，其中本人 ${fmt(chat.own_text)} 条。清洗后收发合计 ${fmt(chat.included)} 条。`):''
+ let result=statsBox+scope+singleMeeting()+`<div class="grid"><div class="box"><div class="flex"><h3>词云</h3>${metric}</div>${cloud()}<small>点词看来源分布。${r.review?.checked?'保留词按所选指标排序。':'展示全部候选。'}原始计数见词表。</small></div><div class="box"><h3>${choices[r.kind]} · 规则标签</h3>${tags}</div></div>`+compare
+ if(chat&&D.wechat.imported)result+=note(`独立的本机导入库共 ${fmt(D.wechat.imported.chats)} 个会话、${fmt(D.wechat.imported.count)} 条消息。仅展示库存，未将正文并入同步统计。`)
+ if(r.rate){
+  const q=r.rate.accepted
+  result+=h('转写字速')+stats([['汉字 / 分钟',q.chars_per_minute],['汉字数',q.han_chars],['计入秒数',q.seconds],['原生发言数',q.segments]])+note('仅用标为本人、定稿、无重叠、时长 2 至 20 秒的纯汉字发言。按总汉字数除以总时长计算，分母与上方用词统计不同。')
+ }
+ if(currentGraph().clusters.length)result+=h('共现词簇')+clusterTable(currentGraph().clusters.slice(0,5))
+ if(currentGraph().comparisons.length)result+=h('相同命中数下的覆盖差异')+table(['词对','共同计数值',unit+'数对比','日期数对比'],currentGraph().comparisons.map(x=>[term(x.a,true)+term(x.b,true),x.n,r.words[x.a].rooms+' / '+r.words[x.b].rooms,r.words[x.a].days+' / '+r.words[x.b].days]))
+ return result
+}
+function lexicon(){
+ return `<div class="tools"><input type="search" id="find" placeholder="查找词串" aria-label="查找词串"><select id="visibility" aria-label="展示范围"><option value="kept">保留词</option><option value="all">全部字词</option><option value="ignored">已忽略</option></select><select id="kind" aria-label="词类"><option value="">全部类型</option>${[...new Set(ws.map(v=>v.kind))].map(x=>`<option>${esc(x)}</option>`).join('')}</select><select id="sort" aria-label="排序">${E({...(r.idf_cap?{specificity:'区分度'}:{}),n:'含词记录数',unique:'不同文本',freq:'总次数',days:'日期数',rooms:unit+'数',rest:'去掉最集中'+unit+'后',effective:'有效'+unit+'数'}).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div><div id="terms">${wordTable(ws.filter(kept).sort((a,b)=>r.idf_cap?b.specificity-a.specificity:b.n-a.n))}</div>`+note(r.titles?'在同一批有标题的文档上核对正文。去掉与标题相同的首行。标题 IDF = 1 + ln((总篇数 + 1) / (标题命中篇数 + 1))。':`按词分别移除命中最多的一个${unit}，余下记录数列在末栏。少量样本或未入选词表不能说明从未出现。`)
+}
+function wordTable(list){
+ if(r.titles)return table(['词串','提取方式','标题命中','正文命中','两处都有','仅标题','仅正文','标题 IDF'],list.map(w=>{const a=r.body[w.word];return [term(w.word),esc(w.kind),w.n,a.body,a.both,w.n-a.both,a.body-a.both,fmt(w.idf)]}))
+ return table(['词串','提取方式','总次数','含词记录','日期数',unit+'数','有效'+unit+'数','最大占比','移除后'],list.map(w=>[term(w.word),esc(w.kind),fmt(w.freq),fmt(w.n),w.days,w.rooms,fmt(w.effective),pc(w.peak/w.n),w.rest]))
+}
+function filter(){
+ const key=$('#sort').value,kind=$('#kind').value,q=$('#find').value.trim().toLowerCase()
+ $('#terms').innerHTML=wordTable(ws.filter(v=>($('#visibility').value==='all'||($('#visibility').value==='kept'?kept(v):v.review?.label==='忽略'))&&v.word.includes(q)&&(!kind||kind===v.kind)).sort((a,b)=>b[key]-a[key]||b.n-a.n))
+}
+function clusterTable(arr){
+ return table(['簇内词串','词数','覆盖记录',unit+'数','日期数'],arr.map(c=>[c.terms.slice(0,10).map(w=>term(w,true)).join(''),c.size,fmt(c.n),fmt(c.rooms),fmt(c.days)]))
+}
+function clusters(){
+ return note('同一条'+record+'内出现的词建立关联。簇内任意两词都需达到共现门槛。按保留词重组词簇，最多展示十个成员。覆盖数按全簇去重，无法由词对准确还原的记录数显示为横线。')+clusterTable(currentGraph().clusters)+h('共现次数')+pairTable(r.pairs.filter(keptPair).slice(0,100))+note('按保留词的同条共现数展示前 100 对。超过 60 个入表词的 '+r.skipped+' 条记录未参与词对计数。表中左右词的命中数也排除这些记录。')
+}
+function pairTable(arr){return table(['词对','同条出现','左词命中','右词命中'],arr.map(z=>[term(z.a,true)+term(z.b,true),z.n,z.na,z.nb]))}
+function contrast(){
+ let c=r.matched,m=c.matched
+ return stats([['会话 × 月',m.strata],['会话',m.chats],['本人消息',m.owner_messages],['他人消息',m.peer_messages]])+note('仅纳入双方各至少 10 条的会话月份。对照时以本人各会话月份的消息量为权重，计算他人的加权用词率。倍数为本人用词率除以他人用词率。末列移除本人发言最多的整个会话后重算。')+table(['词串','本人命中','他人命中','本人比例','他人加权比例','直接倍数','同场倍数','移除后倍数'],c.terms.filter(v=>kept(r.words[v.term])).map(v=>[term(v.term),v.owner_hits,v.peer_hits,pc(v.matched_owner_rate),pc(v.matched_peer_rate),fmt(v.raw_ratio),fmt(v.matched_ratio),fmt(v.without_largest_chat_ratio)]))+note('至少两个会话命中，本人至少 10 条、其他人至少 3 条。移除后命中数不足以横线表示。')
+}
+function time(){
+ let mx=Math.max(1,...r.heat.flat())
+ return h(record+'起始时刻')+`<div class="wrap"><div class="heat"><span></span>${r.heat[0].map((_,i)=>`<span>${i}</span>`).join('')}${r.heat.map((a,i)=>`<span>周${'一二三四五六日'[i]}</span>`+a.map(n=>`<span style="background:rgba(21,97,205,${.03+.9*Math.sqrt(n/mx)});color:${n/mx>.3?'white':'#27486e'}">${n||''}</span>`).join('')).join('')}</div></div>`+note('空白为零。时间沿用来源记录的时间戳，文档可能使用入库时间。')+h(unit+'分布')+table(['匿名编号',record+'数','字符数','长度中位数','最长','日期数','首日','末日'],r.groups.map(x=>[x.key,fmt(x.n),fmt(x.chars),x.med,x.longest,x.days,x.first,x.last]))
+}
+function methods(){
+ return h('统计单位')+note(`当前筛选范围内以原生${record}计算。字符采用 NFKC 规范化并折叠大小写。同条内重复命中只计一条，词频另计全部出现次数。匿名编号只在本次本来源内有效。`)+h('词表和词云')+note('枚举连续 2 至 5 个汉字。最小切分互信息至少 4 bit，左右邻字的信息熵均至少 2 bit。英文按 2 至 16 个字母的完整单词。自动词至少出现在 6 条记录、3 个不同'+unit+(r.kind==='document'?'':'和 3 个日期')+'中，最多独立发现 450 个。单聊和群聊还会计入来源总表中在当前范围有命中的候选。固定字串和附加观察词单独计数。云图展示前 36 词，字号随所选指标的平方根变化。')+h('集中度与分布')+note(`每个${unit}的命中占比平方求和，再取倒数，得到有效${unit}数。相同命中数的对比要求至少 6 条，在同一组中取覆盖${unit}最多和最少的词。`)+h('词簇')+note('排除固定字串、已忽略的词、包含或首尾重叠的词对。超过 60 个不同候选词的记录跳过建图。词对至少同时出现 3 次，Jaccard 相似度至少 0.10，提升度至少 2。按相似度、共现次数和字串依次排序，只有跨组所有词对都过线才合并。')+h('样本范围')+note('Hi 与微信采用符合条件的纯文本。微信限定已连接账号当前可见的单聊和群聊，按原始方向区分收发，排除引用和服务号。AI 按 user 角色统计，可能包括自动附加的上下文。飞书会议采用全体发言，不归为本人。Sayver 沿用原始已确认本人发言，过滤未定稿和重叠区间。文档库采用标题和正文两套统计。默认清洗会跳过敏感、超长及疑似粘贴的输入。')
+}
+function activity(){
+ let a=r.top_count,b=r.top_days
+ return stats([['合计',r.total],['日期数',r.days],['单项最高占比',pc(a?.share)],['单项最高日期覆盖',pc(b?.share)]])+table(['项目','数量','日期数','单日峰值','最长连续天数','首日','末日'],r.units.map(z=>[esc(z.unit),fmt(z.count),z.days,z.peak,z.streak,z.first,z.last]))+note('日期数以活动日期去重。日峰值先累计同一项同一天的数量。署名匹配是本机提交归属估计，GitHub 样本含所有作者且每库最多 100 条。')
+}
+function detail(w){
+ const x=r.words[w],names=Object.fromEntries(r.groups.map(g=>[g.key,g.n]))
+ $('#term').textContent=w
+ $('#detail').innerHTML=note(`${esc(x.kind)}　·　${x.first} 至 ${x.last}`)+stats([['含词记录',x.n],['出现次数',x.freq],[unit+'数',x.rooms],['日期数',x.days]])+note(`不同文本 ${fmt(x.unique)} 条，${unit}与日期组合 ${fmt(x.room_days)} 个。最大单个${unit}占比 ${pc(x.peak/x.n)}。移除后余 ${fmt(x.rest)} 条。`+(x.pmi==null?'':`　最小互信息 ${fmt(x.pmi)} bit，最小边界熵 ${fmt(x.boundary)} bit。`))+h('同条共现')+pairTable(r.pairs.filter(p=>(p.a===w&&kept(r.words[p.b]))||(p.b===w&&kept(r.words[p.a]))).slice(0,6))+h(unit+'分布')+table(['编号','命中条数','该编号总量','编号内占比'],E(x.byRoom).sort((a,b)=>b[1]-a[1]).map(([k,n])=>[k,n,names[k],pc(n/names[k])]))+h('日期分布')+table(['日期','命中条数','当日总量','当日占比'],E(x.byDay).map(([d,n])=>[d,n,r.days[d],pc(n/r.days[d])]))
+ $('#detail').insertAdjacentHTML('afterbegin',reviewNote(x)+wordSources(w)+signalNote(x))
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0
+}
+src.onchange=()=>{active=0;mode='';resetLab();refresh()}
+document.addEventListener('click',e=>{
+ const t=e.target.closest('button')
+ if(!t)return
+ if(t.hasAttribute('data-channel')){openChannel(t.dataset.channel);return}
+ if(t.hasAttribute('data-type')){active=0;chatType=t.dataset.type;mode='';resetLab();refresh();return}
+ if(t.hasAttribute('data-source')){
+  const row=scopes[+t.dataset.source]
+  const id=K(channels).find(key=>channels[key].includes(row))
+  openChannel(id,row);window.scrollTo(0,0);return
+ }
+ if(t.hasAttribute('data-page')){active=+t.dataset.page;refresh()}
+ if(t.dataset.word)detail(t.dataset.word)
+})
+document.addEventListener('input',e=>{if(e.target.id==='find')filter()})
+document.addEventListener('change',e=>{
+ if(e.target.id==='mode'){mode=e.target.value;refresh()}
+ if(['sort','kind','visibility'].includes(e.target.id))filter()
+})
+$('.x').onclick=()=>modal.close()
+$('#save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(D)],{type:'application/json'}))
+ a.download='stream-stats.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+}
+__LAB_JS__
+openChannel(channel)
+
+</script></html>
