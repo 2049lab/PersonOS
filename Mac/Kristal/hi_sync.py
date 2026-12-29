@@ -14,6 +14,7 @@ from kristal import Kristal, KristalError
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vertical_context import ensure_im
 from sync_catalog import (APP, CADENCE, DAY, USER, Client, SyncIssue, allowed, digest,
                           mark_seen, position, run, setup_preferences, verify)
 
@@ -435,6 +436,8 @@ def sync(root: Path, pin: str, client: Client, active, force: bool = False) -> d
             archive = Kristal(app=APP, data_dir=folder / "Kristal", storage="sqlite", pipeline="off",
                               llm_provider="mock", log_level="ERROR") if any(rows for _, _, rows in pages) else nullcontext()
             with archive as k:
+                if k is not None:
+                    ensure_im(k)
                 for stream, past, rows in pages:
                     if not active():
                         raise SyncIssue("同步已停止。")

@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -21,6 +22,25 @@ USER = "local"
 
 class SyncIssue(Exception):
     """Only fixed, non-content messages cross the process boundary."""
+
+    def __init__(self, message: str, *, reason: str = "other"):
+        super().__init__(message)
+        self.reason = reason
+
+
+def cli_failure(value: object) -> SyncIssue:
+    # The CLI places a bracketed error code at the start of a JSON error.
+    # Diagnostic text can include private URLs or arguments. Never forward it.
+    message = value.get("error") if isinstance(value, dict) else None
+    match = re.match(r"^\[(\d{7})\](?:\s|$)", message) if isinstance(message, str) else None
+    code = match[1] if match else None
+    if code in {"1001002", "1001003"}:
+        return SyncIssue("请检查 Hi 登录状态和访问权限。", reason="permission")
+    if code in {"1002001", "1002006"}:
+        return SyncIssue("Hi 网络请求失败，稍后重试。", reason="network")
+    if code == "1002005":
+        return SyncIssue("Hi 请求超时，稍后重试。", reason="timeout")
+    return SyncIssue("Hi 查询失败，请检查网络和本机登录状态。")
 
 
 def digest(value: str) -> str:
@@ -42,19 +62,22 @@ class Client:
     def call(self, command: str, *args: str) -> dict:
         try:
             response = subprocess.run([self.executable, command, *args], env=self.env, cwd="/",
-                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                      timeout=35 if command == "docs:get" else 15, check=True)
-            value = json.loads(response.stdout)
-            if isinstance(value, dict) and value.get("success", True) is True:
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      timeout=35 if command == "docs:get" else 15, check=False)
+            value = json.loads(response.stderr if response.returncode else response.stdout)
+            if not response.returncode and isinstance(value, dict) and value.get("success", True) is True:
                 return value
+            raise cli_failure(value)
+        except subprocess.TimeoutExpired:
+            raise SyncIssue("Hi 请求超时，稍后重试。", reason="timeout") from None
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
-        raise SyncIssue("Hi 查询失败，请检查网络和本机登录状态。")
+        raise cli_failure(None)
 
     def account(self) -> str:
         value = self.call("search:me").get("xhsContactId")
         if not isinstance(value, str) or not value:
-            raise SyncIssue("未识别到 Hi 账号，请先登录 Hi CLI。")
+            raise SyncIssue("未识别到 Hi 账号，请先登录 Hi CLI。", reason="permission")
         return value.casefold()
 
     def page(self, command: str, *args: str) -> list[dict]:

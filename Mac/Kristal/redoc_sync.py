@@ -17,13 +17,15 @@ from kristal import Kristal, KristalError
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync_catalog import (APP, CADENCE, DAY, USER, Client, SyncIssue, allowed, catalog_lock, digest,
-                          run, setup_preferences, verify)
+                          run, setup_preferences)
 
 RECONCILE = 7 * DAY
 INTERVAL = CADENCE["redoc"]
 PAGE_SIZE = 100
 OWNER_BATCH = 10
 BATCH = 3
+RETRY = 1800
+GRACE = 3600
 
 
 def setup(db: sqlite3.Connection) -> None:
@@ -50,35 +52,61 @@ def setup(db: sqlite3.Connection) -> None:
             END;
     """)
 
-    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
-        db.executescript("""
-            BEGIN IMMEDIATE;
-            CREATE TABLE owners(
-                id TEXT PRIMARY KEY, title TEXT NOT NULL, contact TEXT NOT NULL, department TEXT,
-                refreshed INTEGER DEFAULT 0, finished INTEGER DEFAULT 0, retry INTEGER DEFAULT 0);
-            CREATE TABLE owner_documents(document TEXT PRIMARY KEY, owner TEXT NOT NULL);
-            CREATE INDEX owner_index ON owner_documents(owner);
-            DROP VIEW IF EXISTS eligible;
-            DROP VIEW IF EXISTS tracked;
-            CREATE VIEW tracked AS
-                SELECT s.id,s.title,s.kind,s.refreshed,s.finished,s.retry,NULL AS contact
-                    FROM spaces s JOIN preferences p USING(id)
-                    WHERE p.listed AND p.mode!='excluded' AND s.kind IN ('personal','team')
-                UNION ALL
-                SELECT o.id,o.title,'owner',o.refreshed,o.finished,o.retry,o.contact
-                    FROM owners o JOIN preferences p USING(id) WHERE p.listed AND p.mode!='excluded';
-            CREATE VIEW eligible AS
-                SELECT d.* FROM documents d LEFT JOIN owner_documents o ON o.document=d.id
-                WHERE (d.listed AND d.space IN (SELECT id FROM tracked WHERE kind!='owner' AND retry=0))
-                   OR o.owner IN (SELECT id FROM tracked WHERE kind='owner' AND retry=0);
-            CREATE TRIGGER stop_owner AFTER UPDATE OF mode ON preferences
-                WHEN NEW.mode='excluded' AND OLD.mode!='excluded' AND NEW.id LIKE 'owner:%' BEGIN
-                    DELETE FROM owner_documents WHERE owner=NEW.id;
-                    UPDATE owners SET refreshed=0,finished=0,retry=0 WHERE id=NEW.id;
-                END;
-            PRAGMA user_version=1;
-            COMMIT;
-        """)
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version >= 2:
+        return
+    owner_schema = """
+        CREATE TABLE owners(
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, contact TEXT NOT NULL, department TEXT,
+            refreshed INTEGER DEFAULT 0, finished INTEGER DEFAULT 0, retry INTEGER DEFAULT 0);
+        CREATE TABLE owner_documents(document TEXT PRIMARY KEY, owner TEXT NOT NULL);
+        CREATE INDEX owner_index ON owner_documents(owner);
+        CREATE TRIGGER stop_owner AFTER UPDATE OF mode ON preferences
+            WHEN NEW.mode='excluded' AND OLD.mode!='excluded' AND NEW.id LIKE 'owner:%' BEGIN
+                DELETE FROM owner_documents WHERE owner=NEW.id;
+                UPDATE owners SET refreshed=0,finished=0,retry=0 WHERE id=NEW.id;
+            END;
+    """ if version == 0 else ""
+    # V1 retries have no provenance. Require a successful recheck before
+    # allowing any subsequent network failure to use their old snapshot.
+    db.executescript(f"""
+        BEGIN IMMEDIATE;
+        {owner_schema}
+        DROP VIEW IF EXISTS eligible;
+        DROP VIEW IF EXISTS tracked;
+        ALTER TABLE spaces ADD COLUMN failure TEXT NOT NULL DEFAULT '';
+        ALTER TABLE owners ADD COLUMN failure TEXT NOT NULL DEFAULT '';
+        ALTER TABLE documents ADD COLUMN failure TEXT NOT NULL DEFAULT '';
+        ALTER TABLE discovery ADD COLUMN failure TEXT NOT NULL DEFAULT '';
+        ALTER TABLE discovery ADD COLUMN retry INTEGER NOT NULL DEFAULT 0;
+        UPDATE spaces SET finished=0 WHERE retry>0;
+        UPDATE owners SET finished=0 WHERE retry>0;
+        UPDATE documents SET checked=0 WHERE retry>0;
+        CREATE VIEW tracked AS
+            SELECT s.id,s.title,s.kind,s.refreshed,s.finished,s.retry,NULL AS contact,s.failure
+                FROM spaces s JOIN preferences p USING(id)
+                WHERE p.listed AND p.mode!='excluded' AND s.kind IN ('personal','team')
+            UNION ALL
+            SELECT o.id,o.title,'owner',o.refreshed,o.finished,o.retry,o.contact,o.failure
+                FROM owners o JOIN preferences p USING(id) WHERE p.listed AND p.mode!='excluded';
+        CREATE VIEW document_scopes AS
+            SELECT d.id,t.retry,t.failure,t.refreshed,t.finished
+                FROM documents d JOIN tracked t ON d.space=t.id WHERE d.listed AND t.kind!='owner'
+            UNION ALL
+            SELECT o.document,t.retry,t.failure,t.refreshed,t.finished
+                FROM owner_documents o JOIN tracked t ON o.owner=t.id WHERE t.kind='owner';
+        CREATE VIEW sync_candidates AS
+            SELECT * FROM documents WHERE id IN (SELECT id FROM document_scopes WHERE retry=0);
+        CREATE VIEW eligible AS
+            SELECT * FROM documents WHERE stored IS NOT NULL AND version IS NOT NULL AND checked>0
+                AND (retry=0 OR (failure IN ('network','timeout')
+                    AND checked BETWEEN unixepoch()-{GRACE}+1 AND unixepoch()))
+                AND id IN (SELECT id FROM document_scopes WHERE retry=0 OR (
+                    failure IN ('network','timeout') AND finished>0
+                    AND refreshed BETWEEN unixepoch()-{GRACE}+1 AND unixepoch()));
+        PRAGMA user_version=2;
+        COMMIT;
+    """)
 
 
 def department_path(row: dict) -> tuple[str, ...]:
@@ -164,10 +192,13 @@ def search(client: Client, scope: str, key: str, active, full: bool, known=None)
                            "--page", str(page), "--page-size", str(PAGE_SIZE))
         rows = data.get("items")
         more = data.get("hasMore", False)
-        if not isinstance(rows, list) or not isinstance(more, bool) or (more and not rows):
+        if (not isinstance(rows, list) or not all(isinstance(d, dict) for d in rows)
+                or not isinstance(more, bool) or (more and not rows)):
             raise SyncIssue("空间目录不完整，请稍后重试。")
         if scope == "--space-ids" and any(d.get("spaceId") != key for d in rows):
             raise SyncIssue("空间与文档不匹配。")
+        if scope == "--space-ids" and any(d.get("hasSpacePermission") is False for d in rows):
+            raise SyncIssue("空间访问权限已变化。", reason="permission")
         signature = digest("|".join((r.get("url") or "").split("?")[0] for r in rows))
         if rows and signature in seen:
             raise SyncIssue("空间目录翻页停滞，已保留上次进度。")
@@ -178,15 +209,45 @@ def search(client: Client, scope: str, key: str, active, full: bool, known=None)
             return result
 
 
+def checked_account(db, client, pin, active):
+    if not active():
+        raise SyncIssue("同步已停止。")
+    try:
+        account = client.account()
+        if digest(account) != pin:
+            raise SyncIssue("Hi 账号已切换。请切回原账号，或断开后连接新账号。", reason="permission")
+    except SyncIssue as error:
+        # Do not serve a cached authorization if the account itself cannot
+        # be verified. Re-list the old account immediately when it returns.
+        if active():
+            with db:
+                for table in ("spaces", "owners"):
+                    db.execute(f"""UPDATE {table} SET finished=0,retry=1,failure=?
+                        WHERE id IN (SELECT id FROM tracked)""", (error.reason,))
+        raise
+    if not active():
+        raise SyncIssue("同步已停止。")
+    return account
+
+
 def suggest(db: sqlite3.Connection, client: Client, account: str, now: int, force: bool, active) -> bool:
     refreshed = db.execute("SELECT refreshed FROM discovery").fetchone()[0]
     if not force and refreshed and now - refreshed < RECONCILE:
         return False
-    rows = search(client, "--doc-owner-ids", account, active, full=True)
+    try:
+        rows = search(client, "--doc-owner-ids", account, active, full=True)
+    except (SyncIssue, TypeError, ValueError, KeyError) as error:
+        # Candidate discovery is separate from checking the scopes already
+        # selected. A failed suggestion must not prevent those checks.
+        checked_account(db, client, digest(account), active)
+        reason = error.reason if isinstance(error, SyncIssue) else "other"
+        with db:
+            db.execute("UPDATE discovery SET retry=?,failure=?", (now+RETRY, reason))
+        return False
     names = {d["spaceId"]: d["spaceName"] for d in rows if space_id(d.get("spaceId")) and d.get("spaceName")}
     personal = {d["spaceId"] for d in rows if d.get("spaceId") in names
                 and d.get("spaceName") == "我的个人空间" and d.get("hasSpacePermission") is True}
-    verify(client, account, active)
+    checked_account(db, client, digest(account), active)
     with db:
         for key, title in names.items():
             kind = "personal" if personal == {key} else "candidate"
@@ -194,7 +255,7 @@ def suggest(db: sqlite3.Connection, client: Client, account: str, now: int, forc
                 ON CONFLICT(id) DO UPDATE SET title=excluded.title""", (key, title, kind))
             db.execute("INSERT OR IGNORE INTO preferences(id,mode) VALUES(?,?)",
                        (key, "normal" if kind == "personal" else "excluded"))
-        db.execute("UPDATE discovery SET refreshed=?", (now,))
+        db.execute("UPDATE discovery SET refreshed=?,retry=0,failure=''", (now,))
     return True
 
 
@@ -220,7 +281,7 @@ def scope_batches(scopes, now):
     group = []
     names = set()
     for scope in scopes:
-        full = not scope["finished"] or now - scope["finished"] >= RECONCILE
+        full = bool(scope["retry"]) or not scope["finished"] or now - scope["finished"] >= RECONCILE
         if scope["kind"] != "owner":
             yield [scope], full
         elif full:
@@ -297,13 +358,13 @@ def record_scope(db, scope, full, title, docs, now):
         elif full:
             db.execute("UPDATE documents SET listed=seen WHERE space=?", (key,))
         table = "owners" if owner else "spaces"
-        db.execute(f"UPDATE {table} SET title=?,refreshed=?,finished=?,retry=0 WHERE id=?",
+        db.execute(f"UPDATE {table} SET title=?,refreshed=?,finished=?,retry=0,failure='' WHERE id=?",
                    (title, now, now if full else scope["finished"], key))
 
 
 def discover(db, client, account, now, force, active, root):
-    last = db.execute("SELECT refreshed FROM discovery").fetchone()[0]
-    due = not last or now - last >= RECONCILE
+    last, retry = db.execute("SELECT refreshed,retry FROM discovery").fetchone()
+    due = (not last or now - last >= RECONCILE) and (retry <= now or force)
     if not due and not force and not db.execute(
             "SELECT 1 FROM tracked WHERE retry<=? AND (refreshed<=? OR retry) LIMIT 1",
             (now, now-INTERVAL)).fetchone():
@@ -321,26 +382,29 @@ def discover(db, client, account, now, force, active, root):
                 raise SyncIssue("同步已停止。")
             try:
                 titles, docs = scan_scopes(db, client, group, active, full)
-            except (SyncIssue, TypeError, ValueError, KeyError):
+            except (SyncIssue, TypeError, ValueError, KeyError) as error:
+                checked_account(db, client, digest(account), active)
+                reason = error.reason if isinstance(error, SyncIssue) else "other"
                 with db:
                     if not all(allowed(db, s["id"]) for s in group):
                         continue
                     failed = True
                     table = "owners" if group[0]["kind"] == "owner" else "spaces"
-                    db.executemany(f"UPDATE {table} SET retry=? WHERE id=?",
-                                   ((now+1800, s["id"]) for s in group))
+                    db.executemany(f"""UPDATE {table} SET retry=?,failure=?,
+                        finished=CASE WHEN ? IN ('network','timeout') THEN finished ELSE 0 END
+                        WHERE id=?""", ((now+RETRY, reason, reason, s["id"]) for s in group))
                 continue
-            verify(client, account, active)
+            checked_account(db, client, digest(account), active)
             for scope in group:
                 key = scope["id"]
                 record_scope(db, scope, full, titles[key], docs[key], now)
     return due or bool(scopes), failed
 
 
-def plan(db: sqlite3.Connection, now: int) -> list[sqlite3.Row]:
+def plan(db: sqlite3.Connection, now: int, force: bool = False) -> list[sqlite3.Row]:
     return db.execute("""SELECT *,row_number() OVER (PARTITION BY space ORDER BY modified DESC,id) AS turn
-        FROM eligible WHERE retry<=? AND stored IS NOT modified
-        ORDER BY turn, modified DESC, id LIMIT ?""", (now, BATCH)).fetchall()
+        FROM sync_candidates WHERE (retry<=? OR ?) AND (stored IS NOT modified OR checked=0 OR retry>0)
+        ORDER BY turn, modified DESC, id LIMIT ?""", (now, force, BATCH)).fetchall()
 
 
 def read(client: Client, row: sqlite3.Row) -> dict:
@@ -363,34 +427,44 @@ def read(client: Client, row: sqlite3.Row) -> dict:
 
 
 def selected(db, identifier):
-    return db.execute("SELECT 1 FROM eligible WHERE id=?", (identifier,)).fetchone() is not None
+    return db.execute("SELECT 1 FROM sync_candidates WHERE id=?", (identifier,)).fetchone() is not None
+
+
+def issue_message(db, failures):
+    labels = {"network": "网络异常", "timeout": "请求超时", "permission": "登录或权限异常"}
+    causes = sorted({labels.get(row[0], "读取失败") for row in failures})
+    delayed = db.execute("""SELECT 1 FROM eligible WHERE retry>0
+        OR id NOT IN (SELECT id FROM sync_candidates) LIMIT 1""").fetchone()
+    if delayed:
+        detail = "部分内容暂用上次核验的版本，最长 1 小时。"
+    else:
+        detail = "未核验的内容暂不显示。"
+    return "、".join(causes) + "，同步延迟。" + detail
 
 
 def sync(root: Path, pin: str, client: Client, active, force: bool = False) -> dict:
-    account = client.account()
-    if digest(account) != pin:
-        raise SyncIssue("Hi 账号已切换。请切回原账号，或断开后连接新账号。")
+    if not re.fullmatch("[0-9a-f]{64}", pin) or not active():
+        raise SyncIssue("请重新连接账号。")
     folder = root / pin
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     now = int(time.time())
     with closing(sqlite3.connect(folder / "progress.sqlite3")) as db:
         setup(db)
+        account = checked_account(db, client, pin, active)
         discovered, partial = discover(db, client, account, now, force, active, root)
-        if force:
-            with db:
-                db.execute("UPDATE documents SET retry=0 WHERE id IN (SELECT id FROM eligible WHERE retry>0)")
         contents, errors = [], []
-        for row in plan(db, now):
+        for row in plan(db, now, force):
             if not active():
                 raise SyncIssue("同步已停止。")
             if not selected(db, row["id"]):
                 continue
             try:
                 contents.append((row, read(client, row)))
-            except (SyncIssue, ValueError, TypeError, KeyError):
-                errors.append(row["id"])
+            except (SyncIssue, ValueError, TypeError, KeyError) as error:
+                errors.append((error.reason if isinstance(error, SyncIssue) else "other", row["id"]))
+        if contents or errors:
+            checked_account(db, client, pin, active)
         if contents:
-            verify(client, account, active)
             with Kristal(app=APP, data_dir=folder / "Kristal", storage="sqlite", pipeline="off",
                          llm_provider="mock", log_level="ERROR") as k:
                 for row, item in contents:
@@ -405,28 +479,35 @@ def sync(root: Path, pin: str, client: Client, active, force: bool = False) -> d
                             try:
                                 [result] = k.add(user_id=USER, items=[item])
                                 if result["status"] not in {"accepted", "updated", "duplicate"}:
-                                    errors.append(row["id"])
+                                    errors.append(("other", row["id"]))
                                     continue
                             except KristalError:
-                                errors.append(row["id"])
+                                errors.append(("other", row["id"]))
                                 continue
-                        db.execute("UPDATE documents SET version=?, stored=modified, retry=0, checked=? WHERE id=?",
+                        db.execute("""UPDATE documents SET version=?, stored=modified, retry=0, failure='',
+                            checked=? WHERE id=?""",
                                    (version, now, row["id"]))
         with db:
-            db.executemany("UPDATE documents SET retry=? WHERE id=?", [(now+1800, i) for i in errors])
-        discovering = bool(db.execute("SELECT 1 FROM tracked WHERE refreshed<=? AND retry=0 LIMIT 1",
-                                     (now-INTERVAL,)).fetchone())
-        blocked = db.execute("SELECT count(*) FROM tracked WHERE retry>0").fetchone()[0]
-        failed, pending = db.execute("""SELECT count(CASE WHEN retry>0 THEN 1 END),
-            count(CASE WHEN stored IS NOT modified THEN 1 END) FROM eligible""").fetchone()
-        due = db.execute("SELECT min(max(refreshed+?,retry)) FROM tracked", (INTERVAL,)).fetchone()[0]
-        result = dict(nextCheck=due, didCheck=not partial and not errors and (discovered or bool(contents)),
-                      pending=pending, failed=failed+blocked, updated=now, discovering=discovering,
+            db.executemany("""UPDATE documents SET retry=?,failure=?,
+                checked=CASE WHEN ? IN ('network','timeout') THEN checked ELSE 0 END WHERE id=?""",
+                ((now+RETRY, reason, reason, i) for reason, i in errors))
+        discovering = bool(db.execute(
+            "SELECT 1 FROM tracked WHERE retry<=? AND (refreshed<=? OR retry) LIMIT 1",
+            (now, now-INTERVAL)).fetchone())
+        failures = db.execute("""SELECT failure FROM tracked WHERE retry>0
+            UNION ALL SELECT failure FROM discovery WHERE retry>0
+            UNION ALL SELECT failure FROM sync_candidates WHERE retry>0""").fetchall()
+        pending = db.execute("""SELECT count(*) FROM sync_candidates
+            WHERE stored IS NOT modified OR checked=0 OR retry>0""").fetchone()[0]
+        due = db.execute("""SELECT min(due) FROM (
+            SELECT CASE WHEN retry>0 THEN retry ELSE refreshed+? END AS due FROM tracked
+            UNION ALL SELECT retry FROM discovery WHERE retry>0
+            UNION ALL SELECT retry FROM sync_candidates WHERE retry>0)""", (INTERVAL,)).fetchone()[0]
+        result = dict(nextCheck=due, didCheck=not partial and not failures and (discovered or bool(contents)),
+                      pending=pending, failed=len(failures), updated=now, discovering=discovering,
                       busy=bool(discovering or plan(db, now)))
-        if blocked:
-            result["issue"] = "部分同步范围暂时无法读取，稍后重试。"
-        elif failed:
-            result["issue"] = "部分文档暂时无法读取，稍后重试。"
+        if failures:
+            result["issue"] = issue_message(db, failures)
         return result
 
 
