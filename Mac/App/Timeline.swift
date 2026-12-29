@@ -1,77 +1,49 @@
-import AVFoundation
 import AppKit
 import SwiftUI
 
-// Video decoding suspends the actor, so bound parallel decoders even during fast scrolling.
-private actor ThumbPool {
-    static let shared = ThumbPool()
-    private var availableDecoders = 2
-    private var waiting: [CheckedContinuation<Void, Never>] = []
-    private func acquireDecoder() async {
-        if availableDecoders > 0 {
-            availableDecoders -= 1
-            return
-        }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-    private func releaseDecoder() {
-        if waiting.isEmpty { availableDecoders += 1 } else { waiting.removeFirst().resume() }
-    }
-    private let cache = NSCache<NSString, NSImage>()
-    init() {
-        cache.totalCostLimit = 38 * 1024 * 1024
-        cache.countLimit = 240
-    }
-    func load(_ e: Event, pixels: Int) async -> NSImage? {
-        let k = (e.id + ":" + String(pixels) + (e.capture?.blobPath ?? e.path)) as NSString
-        if let img = cache.object(forKey: k) { return img }
-        guard !Task.isCancelled, let u = e.url else { return nil }
-        var result: CGImage?
-        if e.isMovie {
-            await acquireDecoder()
-            defer { releaseDecoder() }
-            guard !Task.isCancelled else { return nil }
-            if let img = cache.object(forKey: k) { return img }
-            let generator = AVAssetImageGenerator(asset: playbackAsset(u, mime: e.capture?.mimeType))
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: pixels, height: pixels)
-            result = try? await generator.image(at: .zero).image
-        } else if let src = CGImageSourceCreateWithURL(
-            u as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        {
-            result = CGImageSourceCreateThumbnailAtIndex(
-                src, 0,
-                [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                ] as CFDictionary)
-        }
-        guard let cg = result else { return nil }
-        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        if pixels <= 512 { cache.setObject(img, forKey: k, cost: cg.bytesPerRow * cg.height) }
-        return img
+extension ThumbPool {
+    func load(_ event: Event, size: ThumbnailSize) async -> CGImage? {
+        guard !Task.isCancelled, let url = event.url else { return nil }
+        return await load(url, size: size, movie: event.isMovie, mime: event.capture?.mimeType)
     }
 }
+
 struct PreviewImage: View {
     let event: Event
     var size = 180
     var fit = false
-    @State private var image: NSImage?
+    var fillEdge: CGFloat?
+    @Environment(\.displayScale) private var scale
+    @State private var loaded: (Request, CGImage)?
+
+    private struct Request: Hashable {
+        let id: String
+        let path: String
+        let version: Int?
+        let size: ThumbnailSize
+    }
+
     var body: some View {
+        let request = Request(id: event.id, path: event.capture?.blobPath ?? event.path,
+                              version: event.capture?.itemVersion,
+                              size: ThumbnailSize(limit: size, edge: fillEdge, scale: scale))
         ZStack {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+            if let loaded, loaded.0 == request {
+                Image(decorative: loaded.1, scale: 1).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
             } else {
                 Image(systemName: event.kind.icon).foregroundStyle(Color.muted)
             }
-        }.task(id: event.id + (event.capture?.blobPath ?? event.path)) {
-            image = nil
-            let img = await ThumbPool.shared.load(event, pixels: size)
-            if !Task.isCancelled { image = img }
         }
+        .task(id: request) {
+            let result = await ThumbPool.shared.load(event, size: request.size)
+            if !Task.isCancelled { loaded = result.map { (request, $0) } }
+        }
+        // Lazy stacks may preserve row state long after a tile leaves the viewport.
+        // Leave reuse to the cost-limited cache instead of pinning one bitmap per row.
+        .onDisappear { loaded = nil }
     }
 }
+
 /// The feed is newest first. A timestamp can have several independently actionable nodes.
 struct TimelineRow: Identifiable {
     let first: Event

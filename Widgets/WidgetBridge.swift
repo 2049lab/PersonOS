@@ -19,18 +19,22 @@ struct WidgetDay: Codable, Equatable, Sendable {
 enum WidgetBridge {
     static let kind = "com.personos.local.widget.today"
 
-    private static var directory: URL? {
+    private static let sharedGroup: String? = {
         // Only request a container granted to this signed process. An unsigned build
         // simply presents shortcuts, and never guesses a path in the user's home.
         guard let task = SecTaskCreateFromSelf(nil),
               let groups = SecTaskCopyValueForEntitlement(
                 task, "com.apple.security.application-groups" as CFString, nil
-              ) as? [String],
-              let group = groups.first(where: { $0.hasSuffix(".com.personos.local.widget") }),
-              let container = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: group
-              ) else { return nil }
-        return container
+              ) as? [String] else { return nil }
+        return groups.first { $0.hasSuffix(".com.personos.local.widget") }
+    }()
+
+    // Entitlements are fixed for this process. Container availability can change.
+    static var canPublish: Bool { sharedGroup != nil }
+
+    private static var directory: URL? {
+        guard let sharedGroup else { return nil }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: sharedGroup)
     }
 
     private static var file: URL? {

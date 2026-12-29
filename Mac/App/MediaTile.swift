@@ -14,7 +14,7 @@ struct MediaTile: View {
                 let frame = geo.size
                 ZStack {
                     Color.soft
-                    PreviewImage(event: event, size: 512)
+                    PreviewImage(event: event, size: 512, fillEdge: max(frame.width, frame.height))
                         .frame(width: frame.width, height: frame.height)
                         .clipped()
                 }
@@ -60,7 +60,7 @@ struct RecordImage: View {
     let event: Event
     var body: some View {
         Button { m.open(event.id, attachment: true) } label: {
-            PreviewImage(event: event, size: 512)
+            PreviewImage(event: event, size: 512, fillEdge: 116)
                 .frame(width: 116, height: 88).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous))
                 .contentShape(Rectangle())

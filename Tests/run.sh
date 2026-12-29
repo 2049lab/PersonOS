@@ -10,6 +10,12 @@ fi
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/smoke.XXXXXXXX")
 trap 'if [[ "$run" == "$PWD"/.build/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
+if [[ "${1:-}" == --media ]]; then
+    xcrun swiftc -swift-version 5 -O -parse-as-library Mac/App/OriginalTime.swift Mac/App/MediaThumbnail.swift \
+        Tests/MediaPerformanceCheck.swift -o "$run/media-check"
+    "$run/media-check"
+    exit
+fi
 if [[ "${1:-}" == --cloud ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
     "$run/Contents/Helpers/pico-node" Hub/connectors/cloud-apps/tests/CloudConnectors.mjs "$run/Contents/Resources"

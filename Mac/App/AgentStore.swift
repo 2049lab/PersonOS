@@ -31,8 +31,9 @@ extension LocalStore {
     }
     try Task.checkCancellation()
     guard agent == .codex, !changed.isEmpty else { return changed }
-    let threads = SessionIndex.codexThreads(home: Library.agentHome, matching: Set(changed.map { $0.url.path }))
-    return changed.filter { threads[$0.url.path]?.isInternal != true }
+    let hidden = SessionIndex.internalCodexPaths(home: Library.agentHome, matching: Set(changed.lazy.map { $0.url.path }))
+    try Task.checkCancellation()
+    return changed.filter { !hidden.contains($0.url.path) }
   }
   func commitAgentFile(_ file: AgentFile, captures: [Capture], for agent: LocalAgent) throws -> Int
   {

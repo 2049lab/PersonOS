@@ -130,5 +130,29 @@ enum SyncBusyCheck {
         guard subset.count == 1, subset[compressed]?.isInternal == true else {
             throw LocalFailure("Incremental lookup lost a compressed child session or included unrelated paths")
         }
+
+        let review = path + "-review"
+        let jsonChild = path + "-child"
+        let composed = path + "-café"
+        let decomposed = composed.decomposedStringWithCanonicalMapping
+        let unrelated = path + "-unrelated"
+        try db.run("ALTER TABLE threads ADD COLUMN source")
+        try db.run("""
+            INSERT INTO threads VALUES
+            ('review',?,NULL,'','guardian_review','cli'),
+            ('child',?,1700000000,'','',?),
+            ('unicode',?,1700000000,'','internal','cli'),
+            ('unrelated',?,1700000000,'','internal','cli')
+            """, [review, jsonChild, #"{"subagent":{"thread_spawn":{}}}"#, composed, unrelated])
+        // Internal files never get import checkpoints. A normal incremental scan can
+        // therefore contain hundreds of these paths even with one new conversation.
+        var paths = Set((0..<512).map { path + "-\($0).zst" })
+        paths.formUnion([compressed, review, jsonChild, path + "-other"])
+        let blocked = SessionIndex.internalCodexPaths(home: home, matching: paths)
+        guard blocked == [compressed, review, jsonChild],
+              SessionIndex.internalCodexPaths(home: home, matching: [decomposed]) == [decomposed],
+              SessionIndex.internalCodexPaths(home: home, matching: []).isEmpty else {
+            throw LocalFailure("Bulk lookup lost a hidden task or included a visible or unrelated path")
+        }
     }
 }

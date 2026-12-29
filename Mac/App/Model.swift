@@ -395,11 +395,23 @@ actor LocalStore {
         }
         return try archive().get(id).map(Event.init)
     }
+    /// Archive supplies these text fields as non-null strings. A match can only
+    /// cross fields when the query contains the space used to join them.
+    private static func originalMatch(_ query: String, folded: Bool) -> String {
+        let fields = ["title", "source", "body", "note", "url", "tags"]
+        let columns = query.utf8.contains(32) ? [fields.joined(separator: "||' '||")] : fields
+        let matches = columns.map { column in
+            folded ? "instr(lower(\(column)),lower(:term))>0" : "instr(\(column),:term)>0"
+        }
+        return "(" + matches.joined(separator: " OR ") + ")"
+    }
+
     func search(_ query: String, limit: Int = 80, category: Category = .all, liveOnly: Bool = false,
                 forTimeline: Bool = false) throws -> [Event] {
         try Task.checkCancellation()
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let tag = ContextTags.filter(q)
+        let folded = q.unicodeScalars.contains { $0.properties.isCased }
         var result = [Event]()
         // Apply the same type constraint before each limit, including the web fallback in Event.init.
         let scope = TimelineFilter(category: category, liveOnly: liveOnly)
@@ -410,7 +422,7 @@ actor LocalStore {
                 terms.append(Archive.tagPredicate)
                 values.append(tag.lowercased())
             } else if !q.isEmpty {
-                terms.append("instr(lower(title||' '||source||' '||body||' '||note||' '||url||' '||tags),lower(?)) > 0")
+                terms.append(Self.originalMatch(q, folded: folded))
                 values.append(q)
             }
             if !predicate.isEmpty { terms.append(predicate) }
@@ -418,14 +430,17 @@ actor LocalStore {
             // Keep the normal summary intact for editing, copying and references. A timeline
             // result can match far beyond the first 1,200 characters, including an annotation.
             let snippet = forTimeline && !q.isEmpty && tag == nil
+            func position(_ column: String) -> String {
+                folded ? "instr(lower(\(column)),lower(:term))" : "instr(\(column),:term)"
+            }
             let extra = snippet ? """
-                , substr(body,max(1,instr(lower(body),lower(?))-20),200) AS body_hit,
-                  substr(note,max(1,instr(lower(note),lower(?))-20),200) AS note_hit
+                , substr(body,max(1,\(position("body"))-20),200) AS body_hit,
+                  substr(note,max(1,\(position("note"))-20),200) AS note_hit
                 """ : ""
             let hits = try archive().db.cancellableRead(
                 "SELECT " + Archive.summary + extra + " FROM originals" + clause
                     + " ORDER BY \(Archive.eventTime) DESC, id DESC LIMIT \(limit)",
-                (snippet ? [q, q] : []) + values)
+                values)
             try Task.checkCancellation()
             result = hits.map { row in
                 var event = Event(Archive.decode(row))
@@ -560,11 +575,13 @@ actor LocalStore {
         }
     }
     func widget() throws {
-        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil else { return }
-        let rows = try archive().db.run(
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil, WidgetBridge.canPublish else { return }
+        try Task.checkCancellation()
+        let rows = try archive().db.cancellableRead(
             "SELECT created FROM originals WHERE kind='journal' AND created >= ?",
             [String(Dates.cal.startOfDay(for: Date()).timeIntervalSince1970)])
         let dates = rows.compactMap { Double($0["created"]).map(Date.init(timeIntervalSince1970:)) }
+        try Task.checkCancellation()
         WidgetBridge.publish(dates: dates)
     }
     func access(_ key: String, enable: Bool) throws { try archive().setEnabled(key, enable) }
@@ -831,6 +848,7 @@ final class PersonModel: ObservableObject {
         detailRefresh?.cancel()
         opening?.cancel()
         find?.cancel()
+        widgetRefresh?.cancel()
         stopFollowing()
         if fetching { fetching = false }
         if finding { finding = false }
@@ -995,7 +1013,8 @@ final class PersonModel: ObservableObject {
         }
         refreshVisibleTimeline()
         widgetRefresh?.cancel()
-        widgetRefresh = Task {
+        guard WidgetBridge.canPublish else { return }
+        widgetRefresh = Task(priority: .utility) {
             do { try await SQL.retryRead { try await local.widget() } }
             catch { reportReadFailure(error) }
         }

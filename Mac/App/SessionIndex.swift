@@ -67,8 +67,10 @@ actor SessionIndex {
             try Task.checkCancellation()
             let discovery = agent.discover(home: home, includingArchived: true)
             if discovery.unreadable { result.unavailable += 1 }
+            guard !discovery.files.isEmpty else { continue }
             let titles = agent == .codex ? AgentsView.titles(home.appendingPathComponent(".codex")) : [:]
-            let threads = agent == .codex ? Self.codexThreads(home: home) : [:]
+            let threads = agent == .codex ?
+                Self.codexThreads(home: home, matching: Set(discovery.files.lazy.map { $0.url.path })) : [:]
             for file in discovery.files {
                 try Task.checkCancellation()
                 do {
@@ -93,13 +95,13 @@ actor SessionIndex {
                         entries = [try header(file.url, agent: agent)]
                     }
                     for var entry in entries {
-                        if let title = titles[entry.id], !title.isEmpty { entry.title = title }
-                        if agent == .codex { entry.title = CodexPrompt.title(entry.title) }
                         guard !entry.isInternal else {
                             next[file.url] = (file.stamp, entry)
                             continue
                         }
                         guard seen.insert(entry.key).inserted else { continue }
+                        if let title = titles[entry.id], !title.isEmpty { entry.title = title }
+                        if agent == .codex { entry.title = CodexPrompt.title(entry.title) }
                         if agent.usesDatabase {
                             result.events.append(Event(entry))
                             continue
@@ -144,16 +146,31 @@ actor SessionIndex {
 
     // Only paths matched to a discovered regular file can become a clickable result.
     static func codexThreads(home: URL, matching paths: Set<String>? = nil) -> [String: LocalSession] {
-        // A single plugin notification typically changes only one rollout. Codex can
-        // keep the uncompressed path in SQLite after a rollout moves to its .zst file.
-        if paths?.isEmpty == true { return [:] }
-        var arguments: [String] = []
-        if let paths, paths.count <= 400 {
-            arguments = Array(paths)
-            arguments += paths.compactMap { $0.hasSuffix(".zst") ? String($0.dropLast(4)) : nil }
+        var result = [String: LocalSession]()
+        visitCodexThreads(home: home, matching: paths, includeDetails: true) { path, row, hidden in
+            let date = SourceTime.parse(row["start"])
+            guard date != nil || hidden else { return }
+            result[path] = LocalSession(agent: .codex, file: URL(fileURLWithPath: path, isDirectory: false),
+                id: row["id"], title: row["title"], started: date, origin: "会话创建", isInternal: hidden,
+                needsOrigin: !hidden && row["thread_source"].isEmpty,
+                updated: SourceTime.parse(row["updated_at_ms"]) ?? SourceTime.parse(row["updated_at"]))
         }
-        let predicate = arguments.isEmpty ? "" :
-            " WHERE rollout_path IN (" + Array(repeating: "?", count: arguments.count).joined(separator: ",") + ")"
+        return result
+    }
+
+    // Sync needs only the exclusion set. Avoid materializing every title, date and URL
+    // when previously skipped child tasks are rediscovered alongside a changed log.
+    static func internalCodexPaths(home: URL, matching paths: Set<String>) -> Set<String> {
+        var hidden = Set<String>()
+        visitCodexThreads(home: home, matching: paths, includeDetails: false) { path, _, isInternal in
+            if isInternal { hidden.insert(path) }
+        }
+        return hidden
+    }
+
+    private static func visitCodexThreads(home: URL, matching paths: Set<String>?, includeDetails: Bool,
+                                          visit: (String, DBRow, Bool) -> Void) {
+        if paths?.isEmpty == true { return }
         let folder = home.appendingPathComponent(".codex")
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         let versions = names.filter { $0.range(of: #"^state_[0-9]+\.sqlite$"#, options: .regularExpression) != nil }
@@ -162,36 +179,56 @@ actor SessionIndex {
             guard url.resolvingSymlinksInPath().path == url.path,
                   let db = try? SQL(url, readOnly: true),
                   let columns = try? db.run("PRAGMA table_info(threads)").map({ $0["name"] }) else { continue }
-            let title = columns.contains("name") ? "coalesce(nullif(name,''),title)" : "title"
-            let start = columns.contains("created_at_ms") ? "coalesce(nullif(created_at_ms,0),created_at)" : "created_at"
-            let extra = ["thread_source", "source", "updated_at_ms", "updated_at"].filter(columns.contains).map { $0 + "," }.joined()
-            let query = "SELECT id,rollout_path,\(extra)\(title) AS title,\(start) AS start FROM threads"
-            guard let rows = try? db.run(query + predicate, arguments) else { continue }
-            if rows.isEmpty { return [:] }
+            var fields = ["id", "rollout_path"] + ["thread_source", "source"].filter(columns.contains)
+            if includeDetails {
+                let title = columns.contains("name") ? "coalesce(nullif(name,''),title)" : "title"
+                let start = columns.contains("created_at_ms") ? "coalesce(nullif(created_at_ms,0),created_at)" : "created_at"
+                fields += ["updated_at_ms", "updated_at"].filter(columns.contains)
+                fields += [title + " AS title", start + " AS start"]
+            }
+            let query = "SELECT \(fields.joined(separator: ",")) FROM threads"
+            guard let rows = try? codexRows(db, query: query, paths: paths) else { continue }
+            if rows.isEmpty { return }
             let ids = paths != nil && rows.count <= 800 ? rows.map { $0["id"] } : []
             let filter = ids.isEmpty ? "" :
                 " WHERE child_thread_id IN (" + Array(repeating: "?", count: ids.count).joined(separator: ",") + ")"
             let edges = try? db.run("SELECT child_thread_id FROM thread_spawn_edges" + filter, ids)
             let children = Set(edges?.map { $0["child_thread_id"] } ?? [])
-            var result = [String: LocalSession]()
             for row in rows where !row["id"].isEmpty {
                 let path = row["rollout_path"]
-                if let paths, !paths.contains(path), !paths.contains(path + ".zst") { continue }
+                let compressed = path + ".zst"
+                let matchPlain = paths?.contains(path) ?? true
+                let matchCompressed = paths?.contains(compressed) ?? true
+                guard matchPlain || matchCompressed else { continue }
                 let hidden = children.contains(row["id"]) || CodexOrigin.isInternal(row["thread_source"], row["source"])
-                let title = row["title"]
-                let date = SourceTime.parse(row["start"])
-                guard date != nil || hidden else { continue }
-                for candidate in [path, path + ".zst"] {
-                    if let paths, !paths.contains(candidate) { continue }
-                    result[candidate] = LocalSession(agent: .codex, file: URL(fileURLWithPath: candidate, isDirectory: false),
-                        id: row["id"], title: title, started: date, origin: "会话创建", isInternal: hidden,
-                        needsOrigin: !hidden && row["thread_source"].isEmpty,
-                        updated: SourceTime.parse(row["updated_at_ms"]) ?? SourceTime.parse(row["updated_at"]))
-                }
+                if matchPlain { visit(path, row, hidden) }
+                if matchCompressed { visit(compressed, row, hidden) }
             }
-            return result
+            return
         }
-        return [:]
+    }
+
+    private static func codexRows(_ db: SQL, query: String, paths: Set<String>?) throws -> [DBRow] {
+        // SQLite compares path bytes. For non-ASCII names, leave matching to Swift so a
+        // decomposed filename cannot bypass a child exclusion stored in composed form.
+        guard let paths, paths.allSatisfy({ $0.utf8.allSatisfy { $0 < 128 } }) else {
+            return try db.run(query)
+        }
+        // Codex can keep the uncompressed path after a rollout moves to its .zst file.
+        let candidates = Array(paths) + paths.compactMap { $0.hasSuffix(".zst") ? String($0.dropLast(4)) : nil }
+        if candidates.count <= 800 {
+            let placeholders = Array(repeating: "?", count: candidates.count).joined(separator: ",")
+            return try db.run(query + " WHERE rollout_path IN (\(placeholders))", candidates)
+        }
+        // Keep a large backfill below SQLite's parameter limit. Older builds may lack json_each.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let values = String(decoding: try encoder.encode(candidates), as: UTF8.self)
+        do {
+            return try db.run(query + " WHERE rollout_path IN (SELECT value FROM json_each(?))", [values])
+        } catch let failure as LocalFailure where !failure.databaseBusy {
+            return try db.run(query)
+        }
     }
 
     private func hermes(_ file: URL) throws -> [LocalSession] {
