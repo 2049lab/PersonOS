@@ -21,10 +21,10 @@ MAGIC = {bytes.fromhex(value) for value in (
 )}
 # Only V8 and the JavaScriptCore runtime embedded in OpenCode need executable JIT pages.
 ENTITLEMENTS = {
-    "pico-node": "com.apple.security.cs.allow-jit",
-    "opencode": "com.apple.security.cs.allow-jit",
-    "PersonOSWidget.appex": "com.apple.security.app-sandbox",
-    "PersonOS.app": "com.apple.security.device.audio-input",
+    "pico-node": ("com.apple.security.cs.allow-jit",),
+    "opencode": ("com.apple.security.cs.allow-jit",),
+    "PersonOSWidget.appex": ("com.apple.security.app-sandbox",),
+    "PersonOS.app": ("com.apple.security.device.audio-input", "com.apple.security.automation.apple-events"),
 }
 
 
@@ -103,8 +103,8 @@ def sign(targets: list[Path], fingerprint: str) -> None:
         entitlements = Path(directory) / "entitlements.plist"
         for target in targets:
             args = [CODESIGN, "--force", "--options", "runtime", "--timestamp", "--sign", fingerprint]
-            if key := ENTITLEMENTS.get(target.name):
-                entitlements.write_bytes(plistlib.dumps({key: True}))
+            if keys := ENTITLEMENTS.get(target.name):
+                entitlements.write_bytes(plistlib.dumps(dict.fromkeys(keys, True)))
                 args.extend(["--entitlements", str(entitlements)])
             subprocess.run([*args, target], check=True, timeout=180)
             # Python extension modules under Resources need their own verification.
@@ -137,7 +137,7 @@ def main() -> None:
     if args.dry_run:
         for target in targets:
             label = str(target.relative_to(app.parent))
-            grant = ENTITLEMENTS.get(target.name)
+            grant = " ".join(ENTITLEMENTS.get(target.name, ()))
             print(f"{label}  {grant}" if grant else label)
         print(f"{len(targets)} targets, hardened runtime and secure timestamps. No files modified.")
         return

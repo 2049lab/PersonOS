@@ -4,6 +4,17 @@ import UniformTypeIdentifiers
 
 extension HubEntry {
     private static let descriptions = [
+        "apple-notes": "指定文件夹内的个人备忘录，跳过锁定和共享内容",
+        "things": "指定项目里的任务和完成状态", "bear": "指定标签下的未锁定笔记",
+        "obsidian": "本地库近期笔记、任务、属性与双链", "anki": "指定牌组近七天的复习和评分",
+        "siyuan": "打开的笔记本中近期修改的文档", "joplin": "个人笔记本里近期修改的笔记",
+        "dida": "我的待办和近七天完成的任务", "ticktick": "我的待办和近七天完成的任务",
+        "tencent-meeting": "近期会议和录制中指派给我的待办", "feishu": "主日历日程和我负责的任务",
+        "dingtalk": "主日历和我负责的待办", "wecom": "我参与的日程和待办",
+        "yuque": "指定知识库中我最近编辑的已发布文档",
+        "zhihu": "本人发布的公开创作", "flomo": "近期个人笔记（实验性）",
+        "cursor": "新回合的提问与可见回复", "trae": "中国版 IDE 的新会话回合",
+        "copilot": "Copilot CLI 或 VS Code 的本地会话",
         "instapaper": "稍后读文章和阅读进度", "zotero": "个人文献、作者、摘要和标签",
         "miniflux": "星标文章和订阅来源", "karakeep": "未归档的链接收藏与手动标签",
         "devto": "我发布的技术文章和标签", "mastodon": "在 mastodon.social 公开发布的原创帖",
@@ -50,6 +61,7 @@ extension HubEntry {
 
     var snapshotSummary: String {
         if snapshotUsesRepositories { return "按作者邮箱同步所选仓库的提交摘要，包括未推送的提交" }
+        if supportsGitLabInstance { return "GitLab.com 或自建实例里我负责的 Issue、发起或评审的合并请求" }
         if source.isDefault && package.version.compare("0.2.0", options: .numeric) != .orderedAscending {
             if package.id == "github" { return "我创建或被指派的最近 100 条记录，含标题、状态和描述" }
             if package.id == "gitlab" { return "GitLab.com 上我负责的 Issue、我发起或被指定评审的合并请求" }
@@ -63,6 +75,8 @@ extension HubEntry {
     }
 
     var snapshotMethod: String {
+        if scope != .standard { return scopedMethod }
+        if supportsGitLabInstance { return "每 15 分钟读取一次。请使用该实例的 read_api 令牌。" }
         if snapshotUsesRepositories { return "每 15 分钟检查所选仓库的本地分支和 HEAD。每次从每个仓库读取近 30 天最多 100 条本人提交摘要，不保存代码或差异。" }
         if snapshotUsesFile { return "每分钟检查一次所选文件，内容变动后导入。需要先从原应用导出记录。" }
         if snapshotUsesGraph { return "使用 Microsoft 登录，勾选同步范围。每 15 分钟检查一次，仅保存所选摘要。" }
@@ -87,6 +101,10 @@ extension HubEntry {
                        "pinboard": "pin.fill", "linkhut": "bookmark.fill", "raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
                        "harvest": "timer", "telegram": "paperplane.fill", "spotify": "waveform.circle.fill", "chrome": "bookmark",
                        "safari": "safari.fill", "strava": "figure.run", "googlecontacts": "person.crop.circle.fill"]
+        if let badge = scopedBadge {
+            return AppIcon(logo: AppIcon.image(at: "CloudApps/Icons/\(package.id).png"),
+                           symbol: badge.0, tint: badge.1, size: size, scale: 0.74)
+        }
         let colors: [String: Color] = ["telegram": .blue, "spotify": .green, "safari": .blue, "strava": .orange]
         let aliases = ["githubnotifications": "github", "slack-live": "slack", "discord-live": "discord",
                        "dropbox-live": "dropbox", "box-live": "box", "huggingface": "hugging_face",
@@ -136,6 +154,9 @@ private struct SnapshotSetup: View {
     @State private var channel = ""
     @State private var order = "dmy"
     @State private var token = ""
+    @State private var instance = "https://gitlab.com"
+    @State private var selfManaged = false
+    @State private var permitBilling = false
     @State private var key = ""
     @State private var issue = ""
     @State private var resource = ""
@@ -187,7 +208,8 @@ private struct SnapshotSetup: View {
     ]
 
     private var accountHint: String? {
-        switch slug {
+        if item.scope == .account { return item.scopedHint }
+        return switch slug {
         case "readwise", "readwisereader", "linkhut", "wakatime", "habitify", "rescuetime": "固定账号代号（用于区分账号）"
         case "habitica": "用户 ID（User ID）"
         case "fathom": "本人录制会议的邮箱"
@@ -222,6 +244,9 @@ private struct SnapshotSetup: View {
 
     private var tokenHint: String {
         switch slug {
+        case "anki": "AnkiConnect API Key（如未设置可留空）"
+        case "zhihu": "Access Secret"
+        case "flomo": "MCP Token"
         case "discord-live": "Discord Bot Token（仅限机器人）"
         case "slack-live": "已获频道授权的 Slack Token"
         case "wakatime", "wordpress": "OAuth 访问令牌"
@@ -250,17 +275,29 @@ private struct SnapshotSetup: View {
 
     private func chooseFile() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [inputType]
+        if !item.snapshotUsesDirectory { panel.allowedContentTypes = [inputType] }
         panel.resolvesAliases = false
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
+        panel.canChooseFiles = !item.snapshotUsesDirectory
+        panel.canChooseDirectories = item.snapshotUsesDirectory
+        if item.snapshotUsesDirectory { panel.showsHiddenFiles = true }
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        if item.snapshotUsesDirectory {
+            do { _ = try HubDirectory.fingerprint(url.path) }
+            catch { issue = "请选择具体资料目录，避开链接和受保护的位置。"; return }
+            input = url
+            issue = ""
+            return
+        }
         guard ImportChoice.files.allowsSelection(url) else { issue = "请选择普通文件，避开链接和受保护的目录。"; return }
         input = url
         issue = ""
     }
 
     private var ready: Bool {
+        if item.scope == .session || item.scope == .local { return !clean(account).isEmpty }
+        if item.snapshotUsesDirectory { return input != nil || item.supportsAgentHook }
+        if selfManaged && (clean(instance).isEmpty || (try? GitLabServer.normalized(clean(instance))) == nil) { return false }
+        if slug == "zhihu" && !permitBilling { return false }
         if item.snapshotUsesRepositories && repositories.isEmpty { return false }
         if item.snapshotUsesCLIAccount || item.snapshotUsesRepositories {
             let parts = clean(account).split(separator: "@", omittingEmptySubsequences: false)
@@ -274,6 +311,7 @@ private struct SnapshotSetup: View {
         if slug == "zoho-office" && (zohoFeeds.isEmpty || clean(zohoUser).isEmpty) { return false }
         if appKeys { return !clean(account).isEmpty && !clean(key).isEmpty && !clean(token).isEmpty }
         if item.snapshotUsesGoogle { return clean(account).contains("@") }
+        if slug == "anki" && item.scope == .account { return true }
         return !clean(token).isEmpty && (slug != "trello" || !clean(key).isEmpty)
     }
 
@@ -281,7 +319,31 @@ private struct SnapshotSetup: View {
 
     private func connect() {
         var options = [String: String](), credentials = [String: String]()
-        if item.snapshotUsesRepositories {
+        if item.snapshotUsesDirectory {
+            do {
+                let root: URL
+                if item.supportsAgentHook {
+                    root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+                        "Library/Application Support/PersonOS Agent Events/" + slug)
+                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                            attributes: [.posixPermissions: 0o700])
+                    options["managedHook"] = "yes"
+                } else if let input { root = input } else { return }
+                options["input"] = root.path
+                options["directoryGrant"] = try HubDirectory.fingerprint(root.path)
+                options["account"] = "local"
+                if item.supportsAgentHook {
+                    Task {
+                        await hub.connectHook(item, options: options)
+                        if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
+                    }
+                    return
+                }
+            } catch {
+                issue = (error as? LocalFailure)?.message ?? "无法打开目录。"
+                return
+            }
+        } else if item.snapshotUsesRepositories {
             do {
                 let paths = repositories.map(\.path)
                 credentials["repositoryGrant"] = try HubRepositories.fingerprint(paths)
@@ -291,7 +353,7 @@ private struct SnapshotSetup: View {
                 issue = (error as? LocalFailure)?.message ?? "无法读取仓库。"
                 return
             }
-        } else if item.snapshotUsesCLIAccount {
+        } else if item.snapshotUsesCLIAccount || item.scope == .local || item.scope == .session {
             credentials["account"] = clean(account)
         } else if item.snapshotUsesFile, let input {
             options = ["input": input.path, "account": Library.hash(clean(account).isEmpty ? "default" : clean(account))]
@@ -307,6 +369,10 @@ private struct SnapshotSetup: View {
                 credentials["feeds"] = zohoFeeds.sorted().joined(separator: ",")
             }
         } else {
+            if item.supportsGitLabInstance {
+                do { credentials["instance"] = try GitLabServer.normalized(selfManaged ? clean(instance) : "") }
+                catch { issue = "请检查 GitLab 实例地址。"; return }
+            }
             if !item.snapshotUsesGoogle { credentials["token"] = clean(token) }
             if item.snapshotUsesGoogle || accountHint != nil { credentials["account"] = clean(account) }
             if resourceHint != nil { credentials["resource"] = clean(resource) }
@@ -326,7 +392,19 @@ private struct SnapshotSetup: View {
             }
             Text(item.snapshotSummary + "。" + item.snapshotMethod)
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-            if item.snapshotUsesRepositories {
+            if item.snapshotUsesDirectory {
+                if item.supportsAgentHook {
+                    Label("仅保存新提问和可见回复，不保存工具调用。", systemImage: "lock")
+                        .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack {
+                        Button("选择目录…", action: chooseFile).buttonStyle(POSChoice())
+                        if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
+                    }
+                }
+            } else if item.scope == .local || item.scope == .session {
+                TextField(item.scopedHint ?? "已授权范围", text: $account)
+            } else if item.snapshotUsesRepositories {
                 RepositoryPicker(folders: $repositories, issue: $issue, email: $account)
             } else if item.snapshotUsesCLIAccount {
                 TextField("本机命令行工具已登录的主邮箱", text: $account)
@@ -348,6 +426,26 @@ private struct SnapshotSetup: View {
                     Text("采用本机时区 " + TimeZone.current.identifier).foregroundStyle(Color.hint)
                 }
             } else {
+                if item.supportsGitLabInstance {
+                    Picker("服务器", selection: $selfManaged) {
+                        Text("GitLab.com").tag(false)
+                        Text("自建 GitLab").tag(true)
+                    }.pickerStyle(.segmented)
+                        .onChange(of: selfManaged) { _, custom in
+                            instance = custom ? "" : "https://gitlab.com"
+                            token = ""
+                        }
+                    if selfManaged {
+                        TextField("实例根地址，例如 https://git.example.org", text: $instance)
+                            .onChange(of: instance) { _, _ in token = "" }
+                        if !clean(instance).isEmpty, (try? GitLabServer.normalized(clean(instance))) == nil {
+                            Text("填写 HTTPS 根地址，可含端口和子路径。").foregroundStyle(POS.posTextDanger)
+                        }
+                    }
+                }
+                if slug == "zhihu" {
+                    Toggle("已了解超额计费，允许每天请求一次", isOn: $permitBilling).toggleStyle(.checkbox)
+                }
                 if appKeys {
                     if slug == "zoho-office" {
                         TextField("美国数据中心 · 固定账号代号", text: $zohoUser)
@@ -382,11 +480,11 @@ private struct SnapshotSetup: View {
             }
             if item.source.isDefault {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let help = Self.grantHelp[slug] {
+                    if let help = Self.grantHelp[slug], !item.supportsGitLabInstance {
                         Text(help.hint).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 18) {
-                        if let help = Self.grantHelp[slug], let destination = URL(string: help.address) {
+                        if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
                             Link(help.title, destination: destination)
                         }
                         Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
@@ -397,9 +495,9 @@ private struct SnapshotSetup: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                Button("允许采集", action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
+                Button(item.supportsAgentHook ? "安装会话钩子并采集" : "允许采集", action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
             }
-        }.padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
+        }.interactiveDismissDisabled(hub.busy).padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
             .textFieldStyle(.roundedBorder).controlSize(.large).background(Color.white)
     }
 }

@@ -114,7 +114,11 @@ extension HubEntry {
     func matchesMarket(_ query: String) -> Bool {
         if query.isEmpty { return true }
         if let native, native.matches(query) { return true }
-        let mode = snapshotUsesRepositories ? "本地仓库 Git 提交 自动同步" : needsExport ? "文件导入 手动导出" : snapshotProfile ? "账号直连 自动同步" : ""
+        let mode: String
+        if snapshotUsesRepositories { mode = "本地仓库 Git 提交 自动同步" }
+        else if needsExport { mode = "文件导入 手动导出" }
+        else if scope == .local || scope == .directory { mode = "本地直连 自动同步" }
+        else { mode = snapshotProfile ? "账号直连 自动同步" : "" }
         let labels = [mode, marketName, cardName, codeCollector?.section ?? "", displayName, package.name, package.id, source.name, dataSources, summary]
         let index = (labels + package.sources + (package.runtime?.extensions ?? [])).joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
@@ -172,12 +176,12 @@ enum HubCategory: String, CaseIterable {
         let groups: [Self: [String]] = [
             .messages: ["mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
                         "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
-            .organize: ["apple-planner", "habitica", "habitify", "amazingmarvin", "beeminder", "calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
-            .reading: ["instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
+            .organize: ["apple-planner", "dida", "ticktick", "things", "habitica", "habitify", "amazingmarvin", "beeminder", "calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
+            .reading: ["apple-notes", "obsidian", "joplin", "yuque", "siyuan", "bear", "anki", "zhihu", "flomo", "instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
                        "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
-            .assistant: ["chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
-            .work: ["rescuetime", "zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
+            .assistant: ["cursor", "trae", "copilot", "chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
+            .work: ["tencent-meeting", "feishu", "dingtalk", "wecom", "rescuetime", "zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
                     "airtable", "figma", "git-activity", "github", "githubnotifications", "gitlab", "linear", "toggl", "clockify", "harvest", "jira"],
             .life: ["listenbrainz", "bangumi", "lichess", "hevy", "eventbrite", "splitwise", "exist", "apple-health", "health", "strava", "spotify", "youtube"],
             .automation: ["file-import", "folder", "scheduled_tasks", "app-activity"]
@@ -522,7 +526,8 @@ extension ConnectorGallery {
 
 extension HubEntry {
     var displayName: String {
-        let titles = ["git-activity": "Git 本地提交", "githubnotifications": "GitHub 通知",
+        let titles = ["feishu": "飞书", "tencent-meeting": "腾讯会议", "apple-notes": "Apple 备忘录", "siyuan": "思源笔记", "dingtalk": "钉钉", "wecom": "企业微信",
+                      "git-activity": "Git 本地提交", "githubnotifications": "GitHub 通知",
                       "slack-live": "Slack", "discord-live": "Discord", "dropbox-live": "Dropbox", "box-live": "Box",
                       "googleclassroom": "Google 课堂", "googledocs": "Google 文档", "googlesheets": "Google 表格",
                       "googleslides": "Google 幻灯片", "note-exports": "笔记", "table-exports": "表格", "mail-exports": "邮件",

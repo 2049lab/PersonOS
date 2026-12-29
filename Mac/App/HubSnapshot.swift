@@ -13,7 +13,7 @@ extension HubEntry {
         let prefix = "connectors/" + package.id + "/"
         return paths.contains(prefix + "collect.py") && paths.contains(prefix + "repository_scope.py")
     }
-    var snapshotUsesFile: Bool { package.permissions.contains("selected-files") && !snapshotUsesRepositories }
+    var snapshotUsesFile: Bool { package.permissions.contains("selected-files") && !snapshotUsesRepositories && !snapshotUsesDirectory }
     // The package digest pins both the reader and its account verification helper.
     var snapshotUsesCLIAccount: Bool {
         guard snapshotProfile, Set(package.permissions) == ["local-client", "network"],
@@ -128,7 +128,7 @@ struct HubSnapshot: Codable, Sendable {
     }
 
     /// Execute only an immutable copy of the files just verified against the reviewed grant.
-    private func stage(_ item: HubEntry, in directory: URL) throws -> URL {
+    func stage(_ item: HubEntry, in directory: URL) throws -> URL {
         let root = HubStore.root.appendingPathComponent("packages/\(item.package.id)/\(digest)")
         let fm = FileManager.default
         let invalid = LocalFailure("插件内容已变化，请重新安装。")
@@ -172,7 +172,21 @@ struct HubSnapshot: Codable, Sendable {
                 payload.merge(credentials) { _, new in new }
             }
         }
-        if item.snapshotUsesRepositories { try HubRepositories.verify(&payload) }
+        // Use the installed grant when an updated catalog is already available.
+        let scope = SnapshotScope(files)
+        if files.keys.contains(where: { $0.hasSuffix("/repository_scope.py") }) {
+            try HubRepositories.verify(&payload)
+        }
+        if scope == .directory {
+            try HubDirectory.verify(&payload)
+            payload.removeValue(forKey: "managedHook")
+        }
+        if let instance = payload["instance"] {
+            guard item.package.id == "gitlab", files["connectors/gitlab/gitlab_instance.py"] != nil,
+                  try GitLabServer.normalized(instance) == instance else {
+                throw LocalFailure("请更新 GitLab 并重新连接实例。")
+            }
+        }
         payload["id"] = item.package.id
         payload["output"] = output.path
         let request = try JSONEncoder().encode(payload)
@@ -196,7 +210,10 @@ struct HubSnapshot: Codable, Sendable {
         process.standardError = FileHandle.nullDevice
         process.currentDirectoryURL = output
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let path = item.snapshotUsesGoogle ? "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:" + home + "/.local/bin" : "/usr/bin:/bin"
+        let cli = item.snapshotUsesGoogle || item.snapshotUsesCLIAccount || scope == .session
+        let bins = ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin",
+                    home + "/.npm-global/bin", home + "/.volta/bin", home + "/Library/pnpm"]
+        let path = cli ? bins.joined(separator: ":") : "/usr/bin:/bin"
         process.environment = ["HOME": home, "PATH": path, "LANG": "en_US.UTF-8"]
         try Task.checkCancellation()
         try process.run()
@@ -218,6 +235,9 @@ struct HubSnapshot: Codable, Sendable {
         }
         if let reply { try rotation.drain(reply, atEnd: true, save: save) }
         guard process.terminationStatus == 0 else {
+            if scope == .local { throw LocalFailure("请检查应用是否可用、所选范围和系统自动化权限。") }
+            if scope == .session { throw LocalFailure("请检查命令行工具、当前登录账号与读取权限。") }
+            if scope == .directory { throw LocalFailure("请检查资料目录和应用的会话记录设置。") }
             if item.snapshotUsesRepositories { throw LocalFailure("无法读取本地提交，请检查所选仓库和提交邮箱。") }
             if item.snapshotUsesFile { throw LocalFailure("无法读取导出，请检查文件格式和账号设置。") }
             if item.snapshotUsesCLIAccount { throw LocalFailure("请检查本机命令行工具、登录邮箱和读取权限。") }

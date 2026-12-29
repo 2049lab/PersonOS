@@ -340,7 +340,7 @@ extension ImportChoice {
         FolderFiles.diskURL($0.standardizedFileURL).path.lowercased()
     }
 
-    fileprivate static func isPrivateStore(_ file: URL) -> Bool {
+    static func isPrivateStore(_ file: URL) -> Bool {
         let path = FolderFiles.diskURL(file).path.lowercased()
         return stores.contains { path == $0 || path.hasPrefix($0 + "/") }
     }

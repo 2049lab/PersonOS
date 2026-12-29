@@ -77,10 +77,13 @@ def check(row):
 def catalog(data):
     obj = decode(data)
     if (type(obj.get("format")) is not int or obj["format"] != 1 or not isinstance(obj.get("connectors"), list)
-            or not 1 <= len(obj["connectors"]) <= 512):
+            or len(obj["connectors"]) > 512):
         raise ValueError("Invalid index")
     result = {}
-    for row in obj["connectors"]:
+    scoped = obj.get("scoped", [])
+    if not isinstance(scoped, list) or not 1 <= len(obj["connectors"]) + len(scoped) <= 512:
+        raise ValueError("Invalid scoped catalog")
+    for row in obj["connectors"] + scoped:
         path = row.pop("manifest")
         check(row)
         slug = row["id"]
@@ -199,7 +202,8 @@ def snapshot(row):
     names = {Path(path).name for path in files}
     return (row["id"] not in WORKERS and spec.get("type") == "python-worker-v1"
             and row["collection"] == ["scheduled"] and row["capabilities"] == ["sync"]
-            and set(row["permissions"]) in ({"local-client", "network"}, {"local-client", "selected-files"})
+            and (set(row["permissions"]) in ({"local-client", "network"}, {"local-client", "selected-files"})
+                 or (row["permissions"] == ["local-client"] and "local_scope.py" in names))
             and len(names) == len(files) and "collect.py" in names)
 
 

@@ -9,6 +9,7 @@ enum HubChecks {
                              "Opening the market during unlock must join the same background load")
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
+        try CollectorScopes.check(hub.entries)
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(tour.cloud?.package.id == "gmail", "Early welcome screen missed the Hub directory")
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
@@ -170,6 +171,8 @@ enum HubChecks {
         try await remainingFileProfiles(hub, root: folder)
         let fixtures = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
         try await snapshotFeeds(hub, root: fixtures.appendingPathComponent("feeds"), scratch: folder)
+        try await CollectorScopes.checkVault(hub, fixtures: fixtures, scratch: folder)
+        try await CollectorScopes.checkHook(hub, fixtures: fixtures)
         let zip = try fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)
             .first { $0.lastPathComponent.hasPrefix("telegram-") }
         guard let zip, let preview = await hub.local(zip), preview.snapshotProfile, preview.canInstall

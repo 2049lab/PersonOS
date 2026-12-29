@@ -29,7 +29,7 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 | Export profiles | Check the selected file or folder every minute for changed exports |
 | Task feed | Check a selected folder for records produced by an independently authorized job |
 
-Only `index.json.connectors` lists collectors. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.
+Combine `index.json.connectors` with the optional `index.json.scoped` array for the full list. Mac builds before 22 read the first array only. A package ID must occur at most once across the two arrays. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.
 
 ## Catalog
 
@@ -57,11 +57,17 @@ Agent sessions use the local reader and a per-agent switch. The [task feed](http
 
 The market separates exported files from services that poll an account without another manual export. Search for an app to see both routes. A file-only grant cannot count as a connected account. See [the review of the previous catalog](https://github.com/2049lab/personos-hub/blob/main/docs/coverage.zh-CN.md).
 
-Scheduled Python workers use the fixed `collect.py` [snapshot protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user's permissions, and write records into a temporary directory. File jobs check for changes every minute. Account jobs run every 15 minutes. Secrets are held in the Mac Keychain and supplied only to the selected worker during an authorized run. An install never starts a job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
+Scheduled Python workers use the fixed `collect.py` [snapshot protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user's permissions, and write records into a temporary directory. The Mac checks file and directory jobs every minute. Directory jobs re-read nested changes even when the parent timestamp is unchanged. Most account jobs run every 15 minutes. Zhihu requires billing acknowledgement and persists the last attempt across launches to limit calls to one per 24 hours. Secrets are held in the Mac Keychain and supplied only to the selected worker during an authorized run. An install never starts a job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
 
+
+### Selecting a scope
+
+Build 22 recognizes the four [scoped worker contracts](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#connection-forms-in-mac-build-22). The host binds each directory grant to the selected folder identity. Local app and signed-in CLI workers receive the user's chosen scope or identity. Account workers receive their own token and account label or resource ID. Check the package guide for time windows, paging limits and required external software.
+
+Cursor and TRAE ask for a separate opt-in before installing editor hooks. New prompt and visible reply pairs can be queued while PersonOS is closed. Stop or remove the collector to unregister the receiver. Retained originals and completed local events remain on disk. Updating a managed hook removes its previous registration and requires a new authorization.
 
 ### Account credentials
 
-The default connection form accepts a service token. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.
+The default connection form accepts a service token. GitLab 0.3.0 supports one HTTPS instance per connection. Changing the instance clears the token, and each instance has a separate record namespace. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.
 
 Dropbox, Box, Zoom and Webex workers use a private pipe for OAuth rotation. A provider may replace its refresh token before returning any data. The Mac saves one bounded replacement to the matching Keychain item independently of the later collection result. Stopping mid-refresh or losing Keychain access can require reconnecting. A rotated credential is never imported as a record.

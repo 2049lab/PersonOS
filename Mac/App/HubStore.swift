@@ -196,6 +196,11 @@ private struct HubReply: Decodable, Sendable {
             if item != nil || (initialLoad && onImported != nil) { resumeProfiles() }
         }
         do {
+            if let item, let oldSnapshot, oldSnapshot.options["managedHook"] == "yes" {
+                try await oldSnapshot.changeHook(item, install: false)
+                try HubSnapshot.revoke(item, hadSecret: false)
+                setSnapshot(item.id, active: false, status: "")
+            }
             let reply = try await Self.call(request)
             if item != nil, reply.issue.isEmpty { selected = nil }
             load(reply)
@@ -282,6 +287,32 @@ private struct HubReply: Decodable, Sendable {
         resumeProfiles()
     }
 
+    func connectHook(_ item: HubEntry, options: [String: String]) async {
+        guard !busy, item.supportsAgentHook, item.installed, !item.active,
+              item.installedDigest == item.digest, options["managedHook"] == "yes",
+              entries.contains(where: { $0.id == item.id && $0.digest == item.digest && !$0.active && $0.installed }) else {
+            issue = "插件状态已变化，请重试。"
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            try HubSnapshot.allow(item, options: options, credentials: [:])
+            guard let grant = HubSnapshot.grant(item) else { throw LocalFailure("无法核对会话记录授权。") }
+            do {
+                try await grant.changeHook(item, install: true)
+            } catch {
+                try HubSnapshot.revoke(item, hadSecret: false)
+                throw error
+            }
+            issue = ""
+            setSnapshot(item.id, active: true, status: "正在准备同步…")
+            resumeProfiles()
+        } catch {
+            issue = (error as? LocalFailure)?.message ?? "无法配置会话记录，请检查目录权限。"
+        }
+    }
+
     func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
               !current.active, current.installed else {
@@ -311,6 +342,7 @@ private struct HubReply: Decodable, Sendable {
         await stop(item.id)
         do {
             if let snapshot = HubSnapshot.grant(item) {
+                try await snapshot.changeHook(item, install: false)
                 setSnapshot(item.id, active: false, status: "")
                 try HubSnapshot.revoke(item, hadSecret: snapshot.secret)
             } else {
@@ -319,7 +351,7 @@ private struct HubReply: Decodable, Sendable {
             issue = ""
             update(item.id, folder: nil, status: "")
         } catch {
-            issue = "已暂停本次同步。请检查资料库和钥匙串权限，确认授权已清除。"
+            issue = (error as? LocalFailure)?.message ?? "请检查目录、会话配置和钥匙串权限，确认授权已清除。"
         }
     }
 
@@ -350,7 +382,13 @@ private struct HubReply: Decodable, Sendable {
                     var lastStamp: String?
                     while !Task.isCancelled {
                         do {
-                            let stamp = snapshot.inputStamp
+                            let stamp = item.snapshotUsesFile ? snapshot.inputStamp : nil
+                            let wait = try snapshot.nextCheck(item)
+                            if wait > 0 {
+                                await self?.report(item.id, status: "已限制为每天一次，稍后自动检查")
+                                try await Task.sleep(for: .seconds(wait))
+                                continue
+                            }
                             if stamp == nil || stamp != lastStamp {
                                 let report = try await snapshot.scan(item)
                                 try Task.checkCancellation()
@@ -363,7 +401,7 @@ private struct HubReply: Decodable, Sendable {
                             let message = (error as? LocalFailure)?.message ?? "同步未完成，稍后重试。"
                             await self?.report(item.id, status: message)
                         }
-                        do { try await Task.sleep(for: .seconds(item.snapshotUsesFile ? 60 : 900)) } catch { return }
+                        do { try await Task.sleep(for: .seconds(item.checkInterval)) } catch { return }
                     }
                     return
                 }

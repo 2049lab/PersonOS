@@ -95,6 +95,7 @@ class SigningTests(unittest.TestCase):
         plan = self.invoke(self.app, "--dry-run")
         self.assertIn("10 targets", plan)
         self.assertEqual(plan.count("allow-jit"), 2)
+        self.assertEqual(plan.count("automation.apple-events"), 1)
         self.assertEqual(before, files())
         self.identities.assert_not_called()
         self.command.assert_not_called()
@@ -157,7 +158,8 @@ class SigningTests(unittest.TestCase):
         self.assertEqual([path.suffix for path in signed[:2]], [".dylib", ".so"])
         self.assertEqual(signed[-2:], [self.widget, self.app])
         self.assertEqual(grants, {
-            "PersonOS.app": {"com.apple.security.device.audio-input": True},
+            "PersonOS.app": {"com.apple.security.device.audio-input": True,
+                               "com.apple.security.automation.apple-events": True},
             "PersonOSWidget.appex": {"com.apple.security.app-sandbox": True},
             "opencode": {"com.apple.security.cs.allow-jit": True},
             "pico-node": {"com.apple.security.cs.allow-jit": True},
