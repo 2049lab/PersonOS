@@ -88,11 +88,15 @@ open .build/PersonOS.app
 
 运行 `Scripts/install.sh --app-only` 安装到当前用户的「应用程序」。要制作自带运行环境的独立安装包，先安装 `uv`，再运行 `Scripts/dmg.sh`。脚本会用临时资料库自测，并将 DMG 与校验文件写到 `.build/releases/`。
 
+### 从另一台 Mac 采集会话
+
+用 `Scripts/build-node.sh` 构建[轻量节点](docs/studio.md)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes 和 OpenClaw 可分别选择历史范围。文件夹和已有本地连接的文字需单独授权。每轮采集后进程退出。[查看面板动图](docs/images/node-terminal.gif)。
+
 ## 项目导航
 
 - [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](Browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)
-- [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
+- [个人主机与轻量节点](docs/studio.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
 - [设计](design.md) · [性能测试](docs/performance.md) · [参与贡献](CONTRIBUTING.md)
 
 PersonOS 代码采用 [MIT 许可证](LICENSE)。第三方软件、字体和品牌素材各自保留原有条款，详见[来源和许可说明](docs/credits.md)。

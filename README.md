@@ -88,11 +88,15 @@ open .build/PersonOS.app
 
 Run `Scripts/install.sh --app-only` to install in your user Applications directory. For a standalone preview with bundled runtimes, install `uv` and run `Scripts/dmg.sh`. It tests a disposable library and writes the image and checksum to `.build/releases/`.
 
+### Collect sessions from another Mac
+
+Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes and OpenClaw. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
+
 ## Explore the project
 
 - [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](Browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
-- [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
+- [Personal host](docs/studio.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)
 
 PersonOS code is released under the [MIT License](LICENSE). Third-party software, fonts and brand assets retain their own terms. See the [upstream notices](docs/credits.md).
