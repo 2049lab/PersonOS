@@ -59,17 +59,12 @@ enum HubChecks {
         let status = hub.entries.first(where: { $0.id == entry.id })?.status ?? ""
         try LocalSmoke.check(status.contains("新增或更新 1 条"), "Profile import \(status) \(hub.issue)")
         guard let grant = HubFolder.grant(entry) else { throw LocalFailure("Missing grant") }
-        let replay = try await grant.scan(entry, previous: [:])
-        try LocalSmoke.check(replay.writes == 0 && Array(replay.checkpoint.keys) == ["note.md"], "Replay/filter")
+        let replay = try await verifyReplay(entry, grant: grant, file: "note.md", marker: "Synthetic note.md")
         try Data("# New\nScheduled entry".utf8).write(to: folder.appendingPathComponent("new.markdown"))
         let next = try await grant.scan(entry, previous: replay.checkpoint)
         try LocalSmoke.check(next.writes == 1 && next.checkpoint.count == 2, "Incremental collection")
         await hub.disconnect(entry)
-        try LocalSmoke.check(HubFolder.grant(entry) == nil, "Folder grant survived disconnect")
-        do {
-            _ = try await grant.scan(entry, previous: [:])
-            throw LocalFailure("Stale grant still active")
-        } catch let error as LocalFailure where error.message.contains("授权") {}
+        try await verifyRevocation(entry, grant: grant)
         await hub.remove(entry)
         try LocalSmoke.check(hub.entries.contains { $0.id == profile.id && !$0.installed }, "Uninstall")
         guard let task = hub.entries.first(where: { $0.package.id == "task-feed" }) else {
@@ -88,6 +83,7 @@ enum HubChecks {
               let permission = HubFolder.grant(active), active.status.contains("新增或更新 1 条") else {
             throw LocalFailure("Scheduled task ingestion " + hub.issue)
         }
+        try await verifyReplay(active, grant: permission, file: "tasks.posfeed", marker: "[calendar]\nGarden")
         try Data(batch.replacingOccurrences(of: "Garden", with: "Park").utf8).write(to: feed)
         let edited = try await permission.scan(active, previous: [:])
         try LocalSmoke.check(edited.writes == 1, "Task update")
@@ -95,8 +91,10 @@ enum HubChecks {
         let empty = try await permission.scan(active, previous: [:])
         try LocalSmoke.check(empty.writes == 0 && empty.failures == 0, "Empty task window")
         await hub.remove(active)
-        try LocalSmoke.check(HubFolder.grant(active) == nil, "Uninstalled task retained a grant")
+        try await verifyRevocation(active, grant: permission)
+        try await remainingFileProfiles(hub, root: folder)
         let fixtures = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
+        try await snapshotFeeds(hub, root: fixtures.appendingPathComponent("feeds"), scratch: folder)
         let zip = try fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)
             .first { $0.lastPathComponent.hasPrefix("telegram-") }
         guard let zip, let preview = await hub.local(zip), preview.snapshotProfile, preview.canInstall
@@ -131,6 +129,129 @@ enum HubChecks {
         await hub.remove(worker)
         print("PASS  Snapshot package, explicit consent, local export, edit, replay, tamper and revoke")
         print("PASS  Offline Hub, install, consent, scheduled import, task updates, scope and disconnect")
+    }
+
+    /// Match the Hub inventory to outputs from the packaged workers, then use the real importer twice.
+    @MainActor private static func snapshotFeeds(_ hub: HubStore, root: URL, scratch: URL) async throws {
+        let fm = FileManager.default
+        let expected = Set(hub.entries.filter { $0.source.isDefault && $0.snapshotProfile }.map { $0.package.id })
+        let folders = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        try LocalSmoke.check(!expected.isEmpty && Set(folders.map(\.lastPathComponent)) == expected,
+                             "Snapshot tests and the default market differ")
+        var files = [URL](), count = 0
+        for folder in folders {
+            let outputs = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            try LocalSmoke.check(!outputs.isEmpty, "Missing output from " + folder.lastPathComponent)
+            for output in outputs {
+                let file = scratch.appendingPathComponent("\(folder.lastPathComponent)-\(output.lastPathComponent)")
+                try fm.copyItem(at: output, to: file)
+                let rows = try JSONDecoder().decode([[String: String]].self, from: Data(contentsOf: file))
+                try LocalSmoke.check(!rows.isEmpty, "Empty record set from " + folder.lastPathComponent)
+                count += rows.count
+                files.append(file)
+            }
+        }
+        let store = LocalStore.shared
+        let plan = try await ImportPlan.prepare(.format(.taskFeed), files, store: store, singleFile: true)
+        try LocalSmoke.check(plan.newCount == count && plan.skipped == 0 && plan.duplicates == 0,
+                             "Dropped or conflicting worker records \(plan.newCount)/\(count) \(plan.issue)")
+        let receipt = try await plan.commit(store: store)
+        try LocalSmoke.check(receipt.added == count && receipt.failed == 0 && receipt.skipped == 0,
+                             "Snapshot archive writes \(receipt.added)/\(count)")
+        let retry = try await ImportPlan.prepare(.format(.taskFeed), files, store: store, singleFile: true)
+        try LocalSmoke.check(retry.duplicates == count && retry.total == 0 && retry.skipped == 0,
+                             "Repeated worker output was not deduplicated")
+        print("PASS  \(expected.count) packaged collectors, \(count) synthetic archive writes, no replay changes")
+    }
+
+    @discardableResult
+    private static func verifyReplay(_ item: HubEntry, grant: HubFolder, file: String, marker: String) async throws
+        -> HubFolder.Report {
+        let slug = item.package.id
+        let saved = try await LocalStore.shared.search(marker)
+        guard saved.count == 1, let record = saved.first?.capture, record.text.contains(marker),
+              let itemID = record.itemID else { throw LocalFailure("Missing or duplicate saved record for \(slug)") }
+        // Force a full rescan to exercise archive deduplication even after losing the folder checkpoint.
+        let replay = try await grant.scan(item, previous: [:])
+        try LocalSmoke.check(replay.writes == 0 && replay.failures == 0 && Array(replay.checkpoint.keys) == [file],
+                             "Unexpected files, errors or writes on replay for \(slug)")
+        let repeated = try await LocalStore.shared.search(marker)
+        try LocalSmoke.check(repeated.count == 1 && repeated.first?.capture?.itemID == itemID,
+                             "Replay changed the stored identity for \(slug)")
+        return replay
+    }
+
+    private static func verifyRevocation(_ item: HubEntry, grant: HubFolder) async throws {
+        try LocalSmoke.check(HubFolder.grant(item) == nil, "Folder grant survived for \(item.package.id)")
+        do {
+            _ = try await grant.scan(item, previous: [:])
+            throw LocalFailure("Stale grant still active for \(item.package.id)")
+        } catch let error as LocalFailure where error.message.contains("授权") {}
+    }
+
+    @MainActor private static func remainingFileProfiles(_ hub: HubStore, root: URL) async throws {
+        let samples: [(slug: String, file: String, marker: String, body: String)] = [
+            ("calendar-exports", "meeting.ics", "Orchard planning", """
+                BEGIN:VCALENDAR
+                VERSION:2.0
+                BEGIN:VEVENT
+                UID:orchard@example.invalid
+                DTSTART:20260501T080000Z
+                SUMMARY:Orchard planning
+                END:VEVENT
+                END:VCALENDAR
+                """),
+            ("contact-exports", "person.vcf", "Meadow Nursery", """
+                BEGIN:VCARD
+                VERSION:3.0
+                FN:Sample Gardener
+                ORG:Meadow Nursery
+                EMAIL:gardener@example.invalid
+                END:VCARD
+                """),
+            ("mail-exports", "letter.eml", "Seed inventory", """
+                From: Sender <sender@example.invalid>
+                To: Reader <reader@example.invalid>
+                Subject: Spring update
+                Date: Fri, 1 May 2026 08:00:00 +0000
+                Message-ID: <inventory@example.invalid>
+                Content-Type: text/plain; charset=UTF-8
+
+                Seed inventory is ready.
+                """),
+            ("table-exports", "plants.csv", "Purple sage", "title,body\nPlants,Purple sage\n"),
+            ("transcript-exports", "captions.vtt", "Water the seedlings",
+             "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nWater the seedlings.\n")
+        ]
+        let official = hub.entries.filter { $0.source.isDefault && $0.folderProfile }.map { $0.package.id }
+        let covered = Set(samples.map { $0.slug } + ["note-exports", "task-feed"])
+        try LocalSmoke.check(Set(official) == covered, "Missing or stale Hub file profile samples")
+        for sample in samples {
+            guard let profile = hub.entries.first(where: { $0.package.id == sample.slug && $0.canInstall })
+            else { throw LocalFailure("Cannot install \(sample.slug)") }
+            await hub.install(profile)
+            guard let entry = hub.entries.first(where: { $0.id == profile.id && $0.installed && !$0.active }),
+                  HubFolder.grant(entry) == nil else { throw LocalFailure("Install \(sample.slug) \(hub.issue)") }
+            let folder = root.appendingPathComponent(sample.slug)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try Data(sample.body.utf8).write(to: folder.appendingPathComponent(sample.file))
+            await hub.connect(entry, folder: folder)
+            for _ in 0..<200 {
+                if hub.entries.first(where: { $0.id == entry.id })?.status.contains("已检查") == true { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard let active = hub.entries.first(where: { $0.id == entry.id && $0.active }),
+                  let grant = HubFolder.grant(active), active.status.contains("新增或更新 1 条") else {
+                let status = hub.entries.first(where: { $0.id == entry.id })?.status ?? ""
+                throw LocalFailure("First scan \(sample.slug) \(status) \(hub.issue)")
+            }
+            try await verifyReplay(active, grant: grant, file: sample.file, marker: sample.marker)
+            await hub.disconnect(active)
+            try await verifyRevocation(active, grant: grant)
+            await hub.remove(active)
+            try LocalSmoke.check(hub.entries.contains { $0.id == entry.id && !$0.installed }, "Uninstall \(sample.slug)")
+        }
+        print("PASS  All \(covered.count) Hub file profiles saved records, replayed without duplicates and revoked access")
     }
 
     private static func credentialLifecycle() async throws {
