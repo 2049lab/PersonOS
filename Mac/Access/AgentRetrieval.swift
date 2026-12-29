@@ -1,14 +1,12 @@
 import Foundation
 
-/// An opt-in request for related originals. A path such as ~/Documents stays literal.
 extension AgentQuery {
-    static func topic(_ query: String) -> String? {
+    static func hybridTopic(_ query: String, in scope: ContextScope) -> String? {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard term.hasPrefix("~"), !term.hasPrefix("~/") else { return nil }
-        return term.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard permitsTopic(term, in: scope),
+              !(term.contains("/") && (term as NSString).isAbsolutePath) else { return nil }
+        return term
     }
-
-    var topic: String? { Self.topic(query) }
 
     static func permitsTopic(_ topic: String, in scope: ContextScope) -> Bool {
         [.all, .note, .web, .file, .audio, .session].contains(scope)
@@ -23,11 +21,57 @@ struct AgentReference: Codable, Equatable, Sendable {
     let version: Int
     let turn: Int?
     let anchor: Range<Int>?
+    // Old receipts have just an absolute anchor. New citations also bind the
+    // ordinal, speaker, time and unabridged text of every approved source turn.
+    struct Evidence: Codable, Equatable, Sendable {
+        let index: Int
+        let role: String
+        let at: Double
+        let digest: String
+        let quote: Range<Int>?
+    }
+    let evidence: [Evidence]?
+
+    init(hit: OriginalVectors.Hit, row: DBRow, turns: [SessionTurn]) throws {
+        guard row["kind"] == "conversation" else { throw LinkFailure() }
+        var sources = [Evidence]()
+        for (index, citation) in hit.citedSources(in: turns).prefix(8) {
+            let source = turns[index]
+            guard let at = source.at, !source.text.isEmpty, ["user", "assistant"].contains(source.role),
+                  row["body"].range(of: source.text, options: .literal) != nil else { continue }
+            var quote: Range<Int>?
+            let scalars = source.text.unicodeScalars
+            if hit.raw == true {
+                // The raw locator counts Unicode scalars in the trimmed message.
+                let start = scalars.prefix(while: { $0.properties.isWhitespace }).count
+                let count = source.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count
+                guard let offset = citation.offset, let length = citation.length,
+                      offset >= 0, length > 0, offset <= count, length <= count - offset else { continue }
+                let range = (start + offset)..<(start + offset + length)
+                if sources.isEmpty, let excerpt = hit.excerpt,
+                   try Self.slice(source.text, range).range(of: excerpt, options: .literal) == nil { continue }
+                quote = range
+            } else if hit.kind == "引文", let text = hit.excerpt, !text.isEmpty,
+                      let span = source.text.range(of: text, options: .literal) {
+                let lower = scalars.distance(from: scalars.startIndex, to: span.lowerBound)
+                quote = lower..<(lower + text.unicodeScalars.count)
+            }
+            sources.append(Evidence(index: index, role: source.role, at: at,
+                                    digest: Library.hash(source.text), quote: quote))
+        }
+        guard !sources.isEmpty else { throw LinkFailure("无法核对会话引文。") }
+        item = hit.item
+        version = hit.version
+        turn = nil
+        anchor = nil
+        evidence = sources
+    }
 
     init(hit: OriginalVectors.Hit, text: String, hint: String?, turn: Int?) throws {
         item = hit.item
         version = hit.version
         self.turn = turn
+        evidence = nil
         if let hint, !hint.isEmpty, let match = text.range(of: hint, options: .literal) {
             // A long turn can be larger than the approval excerpt. Only narrow it to
             // a quotation we can verify inside that turn, never to a generated claim.
@@ -48,29 +92,75 @@ struct AgentReference: Codable, Equatable, Sendable {
         }
     }
 
-    func excerpt(_ row: DBRow, topic: String) throws -> LinkedItem {
+    private func citedText(_ sources: [Evidence], in turns: [SessionTurn], row: DBRow, topic: String) throws -> String {
+        guard row["kind"] == "conversation", (1...8).contains(sources.count),
+              Set(sources.map(\.index)).count == sources.count else { throw LinkFailure() }
+        let date = ISO8601DateFormatter()
+        date.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let budget = LinkedItem.excerptLimit / sources.count
+        return try sources.map { ref in
+            guard turns.indices.contains(ref.index) else { throw LinkFailure() }
+            let current = turns[ref.index]
+            guard current.role == ref.role, current.at == ref.at, Library.hash(current.text) == ref.digest,
+                  row["body"].range(of: current.text, options: .literal) != nil else { throw LinkFailure() }
+            let header = sources.count == 1 ? "" :
+                "【\(ref.role) · \(date.string(from: Date(timeIntervalSince1970: ref.at)))】\n"
+            let size = budget - header.unicodeScalars.count - (sources.count == 1 ? 0 : 2)
+            guard size > 2 else { throw LinkFailure() }
+            let text = try ref.quote.map { try Self.slice(current.text, $0) } ?? current.text
+            return header + LinkedItem.excerpt(text, matching: topic, limit: size)
+        }.joined(separator: "\n\n")
+    }
+
+    private static func slice(_ text: String, _ anchor: Range<Int>) throws -> String {
+        let scalars = text.unicodeScalars
+        guard anchor.lowerBound >= 0, !anchor.isEmpty,
+              let start = scalars.index(scalars.startIndex, offsetBy: anchor.lowerBound, limitedBy: scalars.endIndex),
+              let end = scalars.index(start, offsetBy: anchor.count, limitedBy: scalars.endIndex)
+        else { throw LinkFailure() }
+        return String(scalars[start..<end])
+    }
+
+    func excerpt(_ row: DBRow, topic: String, turns: [SessionTurn] = [], phone: Bool = false) throws -> LinkedItem {
         guard row["item_id"] == item, Int(row["version"]) == version else { throw LinkFailure() }
-        let text = LocalStore.originalText(row)
-        var focus = topic
-        if let anchor {
-            let scalars = text.unicodeScalars
-            guard anchor.lowerBound >= 0, !anchor.isEmpty,
-                  let start = scalars.index(scalars.startIndex, offsetBy: anchor.lowerBound, limitedBy: scalars.endIndex),
-                  let end = scalars.index(start, offsetBy: anchor.count, limitedBy: scalars.endIndex)
-            else { throw LinkFailure() }
-            focus = String(scalars[start..<end])
+        if let evidence {
+            let text = try citedText(evidence, in: turns, row: row, topic: topic)
+            return try LocalStore.originalItem(row, term: topic, phone: phone, passage: text)
         }
+        let text = LocalStore.originalText(row)
+        let focus = try anchor.map { try Self.slice(text, $0) } ?? topic
         if turn != nil {
             guard row["kind"] == "conversation", anchor != nil else { throw LinkFailure() }
-            return try LocalStore.originalItem(row, term: topic, phone: false, passage: focus)
+            return try LocalStore.originalItem(row, term: topic, phone: phone, passage: focus)
         }
-        return try LocalStore.originalItem(row, term: focus, phone: false, passage: text)
+        return try LocalStore.originalItem(row, term: focus, phone: phone, passage: text)
     }
 }
 
 struct AgentCandidates: Sendable {
     var items = [LinkedItem]()
     var references = [String: AgentReference]()
+    var remoteOneTime = Set<String>()
+
+    var oneTimeIDs: Set<String> {
+        remoteOneTime.union(references.keys).intersection(items.map(\.id))
+    }
+
+    static func studio(_ reply: StudioReply, term: String, scope: ContextScope) throws -> AgentCandidates {
+        guard let rows = reply.items else { throw LinkFailure() }
+        let ids = Set(rows.map(\.id))
+        let fallback = AgentQuery.hybridTopic(term, in: scope) == nil ? Set<String>() : ids
+        let once = reply.oneTimeIDs ?? fallback
+        guard ids.count == rows.count, once.isSubset(of: ids) else { throw LinkFailure() }
+        var result = AgentCandidates()
+        for row in rows {
+            let id = "studio-" + Library.hash(row.id)
+            result.items.append(LinkedItem(id: id, kind: row.kind, title: row.title, text: row.text,
+                                           source: "个人主机 · " + row.source, created: row.created))
+            if once.contains(row.id) { result.remoteOneTime.insert(id) }
+        }
+        return result
+    }
 }
 
 extension LocalStore {
@@ -85,9 +175,19 @@ extension LocalStore {
         ].filter { !$0.isEmpty }.joined(separator: " AND ")
     }
 
-    func semanticCandidates(scope: ContextScope, topic: String, limit: Int) async throws -> AgentCandidates {
-        guard AgentQuery.permitsTopic(topic, in: scope), (1...20).contains(limit) else { throw LinkFailure() }
+    /// Preserve direct matches and their approval text. Only an explicitly reviewed
+    /// request (or a paired reader) may receive additional evidence from Kristal.
+    func hybridCandidates(scope: ContextScope, topic: String, limit: Int, offset: Int = 0,
+                          sharedOnly: Bool = false, phone: Bool = false) async throws -> AgentCandidates {
+        guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
+        func page(_ context: AgentCandidates = AgentCandidates()) throws -> AgentCandidates {
+            try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
+                                   phone: phone, sharedOnly: sharedOnly, context: context)
+        }
+        var result = AgentCandidates()
+        let count = min(20, max(limit, OriginalResults.highlights + 1))
         let library = try archive()
+        let revision = library.revision
         let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + agentScope(scope))
         var allowed = [String: Int]()
         var ids = [String: String]()
@@ -96,41 +196,51 @@ extension LocalStore {
             allowed[row["item_id"]] = version
             ids[row["item_id"]] = row["id"]
         }
-        guard !allowed.isEmpty else { return AgentCandidates() }
+        guard !allowed.isEmpty else { return try page() }
         let readings = try (scope == .all || scope == .session) && library.allowed("agents")
             && FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3").path)
-        let hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [], limit: limit)
+        let hits: [OriginalVectors.Hit]
+        do {
+            hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [], limit: count)
+        } catch is LocalFailure {
+            try Task.checkCancellation()
+            return try page()
+        } catch is IndexRevisionChanged {
+            return try page()
+        }
         try Task.checkCancellation()
-        guard !hits.isEmpty else { return AgentCandidates() }
-        guard hits.count <= limit else { throw LinkFailure() }
-        let visible = try agentOriginals(scope: scope, items: hits.map(\.item))
-        var result = AgentCandidates()
+        // The actor can process edits and revocations during the context request.
+        guard !hits.isEmpty, try archive().revision == revision else { return try page() }
+        if phone { try Self.registerLibraryURL(in: library.db) }
+        guard hits.count <= count else { throw LinkFailure() }
+        let visible = try agentOriginals(scope: scope, items: hits.map(\.item), phone: phone)
         for hit in hits {
             guard !hit.segment.isEmpty, allowed[hit.item] == hit.version, let row = visible[hit.item],
-                  ids[hit.item] == row["id"], result.references[row["id"]] == nil else { throw LinkFailure() }
-            var turn: Int?
-            var hint = hit.excerpt
+                  ids[hit.item] == row["id"], !result.items.contains(where: { $0.id == row["id"] })
+            else { throw LinkFailure() }
+            let ref: AgentReference
+            var turns = [SessionTurn]()
             if hit.citations != nil {
-                guard readings, row["kind"] == "conversation" else { throw LinkFailure() }
-                let turns = try library.dialogue(row["id"])
-                guard let index = hit.citedTurn(in: turns) else { throw LinkFailure() }
-                hint = turns[index].text
-                turn = index
+                guard hit.raw == true || readings, row["kind"] == "conversation" else { throw LinkFailure() }
+                turns = try library.dialogue(row["id"])
+                ref = try AgentReference(hit: hit, row: row, turns: turns)
+            } else {
+                ref = try AgentReference(hit: hit, text: Self.originalText(row), hint: hit.excerpt, turn: nil)
             }
-            let ref = try AgentReference(hit: hit, text: Self.originalText(row), hint: hint, turn: turn)
-            result.items.append(try ref.excerpt(row, topic: topic))
+            result.items.append(try ref.excerpt(row, topic: topic, turns: turns, phone: phone))
             result.references[row["id"]] = ref
         }
-        return result
+        return try page(result)
     }
 
     /// Approval, delivery and receipt review read from the same current projection.
-    func agentOriginals(scope: ContextScope, items: [String]) throws -> [String: DBRow] {
+    func agentOriginals(scope: ContextScope, items: [String], phone: Bool = false) throws -> [String: DBRow] {
         guard (1...20).contains(items.count) else { throw LinkFailure() }
         let marks = Array(repeating: "?", count: items.count).joined(separator: ",")
+        let metadata = phone ? ",phone_url(url) AS original_url,tags,duration" : ""
         let rows = try archive().db.cancellableRead("""
             SELECT id,item_id,version,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
-                   body,note,coalesce(\(Archive.eventTime),created) AS at
+                   body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
             FROM originals WHERE \(agentScope(scope)) AND item_id IN (\(marks))
             """, items)
         guard rows.count == items.count else { throw LinkFailure("原件已变化或已停止共享。") }

@@ -327,7 +327,7 @@ def _linked(db, key, window, bounds):
     return [dict(row) for row in rows]
 
 
-def _window_stories(db, kind, query, off, window, bounds):
+def _window_stories(db, kind, query, off, window, bounds, limit):
     # Start with the date index so zooming into a day does not touch every story.
     sql = f"""
         select s.id,s.title,{_WINDOW_FIELDS}
@@ -344,11 +344,11 @@ def _window_stories(db, kind, query, off, window, bounds):
         sql += """ having instr(lower(s.title),lower(?))
                    or max(instr(lower(coalesce(p.head,'')||' '||p.body),lower(?)))"""
         args.extend([query, query])
-    sql += " order by at desc,s.id limit 51 offset ?"
-    return db.execute(sql, args + [off]).fetchall()
+    sql += " order by at desc,s.id limit ? offset ?"
+    return db.execute(sql, args + [limit + 1, off]).fetchall()
 
 
-def read(path, stamp, request):
+def read(path, stamp, request, *, limit=50):
     if not path.is_file() or path.is_symlink():
         return None
     mode = request.get("mode", 0)
@@ -382,8 +382,8 @@ def read(path, stamp, request):
             return dict(reply, steps=[dict(x) for x in rows[:40]], more=len(rows) > 40)
         query = request.get("query", "").strip()
         if bounds:
-            rows = _window_stories(db, kind, query, off, window, bounds)
-            return dict(reply, items=[dict(x) for x in rows[:50]], more=len(rows) > 50)
+            rows = _window_stories(db, kind, query, off, window, bounds, limit)
+            return dict(reply, items=[dict(x) for x in rows[:limit]], more=len(rows) > limit)
         sql = "select id,title,names,at,amount,summary from stories where kind=?"
         args = ["thread" if mode == 7 else kind]
         if mode == 7:
@@ -400,7 +400,7 @@ def read(path, stamp, request):
                 if mode == 4
                 else ""
             )
-            + "at desc,id limit 51 offset ?"
+            + "at desc,id limit ? offset ?"
         )
-        rows = db.execute(sql, args + [off]).fetchall()
-        return dict(reply, items=[dict(x) for x in rows[:50]], more=len(rows) > 50)
+        rows = db.execute(sql, args + [limit + 1, off]).fetchall()
+        return dict(reply, items=[dict(x) for x in rows[:limit]], more=len(rows) > limit)

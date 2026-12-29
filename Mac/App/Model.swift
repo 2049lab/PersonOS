@@ -621,7 +621,7 @@ final class PersonModel: ObservableObject {
     }
     private var timelineDeferred = false
     @Published var readingLens = MemoryLens()
-    @Published var memoryTab: MemoryTab = .manual(.profile)
+    @Published var memoryTab: MemoryTab = .manual(.project)
     @Published var timelineSource: String?
     let timelineContext = TimelineContextStore()
     let sessionReadingStore = TimelineReadingStore()

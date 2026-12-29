@@ -294,14 +294,21 @@ struct QuickSearch: View {
         do {
             try await Task.sleep(for: .milliseconds(90))
             guard key == request else { return }
+            let limit = 12
             let rows = try await m.local.timelineSearch(key.term, filter: TimelineFilter(category: key.category),
-                                                        limit: 12, sessions: m.sessionPreviews) { hits in
+                                                        limit: limit, sessions: m.sessionPreviews) { hits in
                 guard !Task.isCancelled, key == request else { return }
-                results = hits
+                // Leave room for the leading context rows so a selected preview
+                // cannot fall off the end when the full page arrives.
+                results = Array(hits.prefix(limit - OriginalResults.highlights))
                 refining = true
                 completed = key
             }
             guard !Task.isCancelled, key == request else { return }
+            if results.indices.contains(selected) {
+                let id = results[selected].id
+                selected = rows.firstIndex { $0.id == id } ?? -1
+            }
             results = rows
         } catch {
             guard !Task.isCancelled, key == request else { return }

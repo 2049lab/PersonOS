@@ -5,6 +5,7 @@ struct MemoryDateButton: View {
     @Binding var lens: MemoryLens
     let focus: DateInterval?
     let window: DateInterval
+    var iconOnly = false
     @State private var showing = false
     @State private var draft = Date()
 
@@ -25,12 +26,15 @@ struct MemoryDateButton: View {
             showing = true
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "calendar").font(.posControl)
-                Text(Self.label(focus ?? window)).font(.posTitle).monospacedDigit()
-                Image(systemName: "chevron.down").font(.caption2)
+                Image(systemName: "calendar").font(iconOnly ? .posTitle : .posControl)
+                if !iconOnly {
+                    Text(Self.label(focus ?? window)).font(.posTitle).monospacedDigit()
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
             }.foregroundStyle(focus == nil ? POS.posTextMain : TimelinePlot.ink)
                 .frame(height: POS.posSizeButton).contentShape(Rectangle())
         }.buttonStyle(.plain).help("定位到某一天")
+            .accessibilityLabel(iconOnly ? "按日期回看" : Self.label(focus ?? window))
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(spacing: 12) {
                     DatePicker("截至日期", selection: $draft, in: ...Date(), displayedComponents: .date)

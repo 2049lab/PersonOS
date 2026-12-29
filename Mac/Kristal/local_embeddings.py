@@ -62,7 +62,7 @@ class LocalEmbeddings:
             if os.path.exists(self._socket):
                 try:
                     response = self._http("GET", "/health")
-                    if response.get("status") == "ok":
+                    if isinstance(response, dict) and response.get("status") == "ok":
                         return
                 except (OSError, http.client.HTTPException):
                     pass
@@ -93,18 +93,28 @@ class LocalEmbeddings:
             batch = texts[pos:pos + 16]
             if query:
                 batch = [f"Instruct: {instruct}\nQuery: {t}" if instruct else f"Query: {t}" for t in batch]
-            data = sorted(self._request(batch), key=lambda row: row["index"])
-            if [r["index"] for r in data] != list(range(len(batch))):
-                raise ValueError("Missing or duplicate local embeddings")
-            for row in data:
-                if len(row["embedding"]) != 1024:
-                    raise ValueError("Unexpected model dimension")
-                vec = row["embedding"][:self.dim]
-                norm = math.hypot(*vec)
-                if not norm or not math.isfinite(norm):
-                    raise ValueError("Invalid embedding")
-                result.append([x / norm for x in vec])
+            try:
+                result.extend(self._vectors(self._request(batch), len(batch)))
+            except http.client.HTTPException:
+                raise OSError("Local embedding transport failed") from None
+            except (KeyError, TypeError, OverflowError, ValueError):
+                raise ValueError("Invalid local embedding response") from None
         return result
+
+    def _vectors(self, rows, count):
+        if not isinstance(rows, list) or len(rows) != count:
+            raise ValueError("Unexpected embedding count")
+        for i, row in enumerate(sorted(rows, key=lambda entry: entry["index"])):
+            if type(row["index"]) is not int or row["index"] != i:
+                raise ValueError("Missing or duplicate local embeddings")
+            values = row["embedding"]
+            if not isinstance(values, list) or len(values) != 1024:
+                raise ValueError("Unexpected model dimension")
+            vec = values[:self.dim]
+            norm = math.hypot(*vec)
+            if not norm or not math.isfinite(norm):
+                raise ValueError("Invalid embedding")
+            yield [x / norm for x in vec]
 
     def close(self):
         with self._lock:

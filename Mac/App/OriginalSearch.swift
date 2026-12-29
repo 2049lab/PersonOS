@@ -31,6 +31,31 @@ struct OriginalText {
     }
 }
 
+/// Pin the literal default action, then show Kristal's leading results in their
+/// returned order. The remaining literal rows retain their original order.
+enum OriginalResults {
+    static let highlights = 3
+
+    static func ordered<T: Identifiable>(literal: [T], context: [T], limit: Int) -> [T] {
+        guard limit > 0 else { return [] }
+        var evidence = [T.ID: T]()
+        var leading = [T]()
+        for row in context where evidence[row.id] == nil {
+            evidence[row.id] = row
+            if row.id != literal.first?.id, leading.count < highlights { leading.append(row) }
+        }
+        var seen = Set<T.ID>()
+        var result = [T]()
+        for group in [Array(literal.prefix(1)), leading, literal, context] {
+            for row in group where seen.insert(row.id).inserted {
+                result.append(evidence[row.id] ?? row)
+                if result.count == limit { return result }
+            }
+        }
+        return result
+    }
+}
+
 extension LocalStore {
     func matchingOriginals(_ words: [String], tag: String?, predicate: String, limit: Int,
                            excerpts: Bool) throws -> [Event] {
@@ -65,23 +90,23 @@ extension LocalStore {
         OriginalText(words: [term]).predicate(in: ["path", "coalesce(local_time,'')", "'iPhone'", "custom_title", "custom_note"])
     }
 
-    /// All desktop entry points use the same ordering. Publish literal hits before
-    /// loading the local language model, and only ever append to an existing selection.
+    /// A full literal page is still provisional. Send all eligible originals so
+    /// even an exact match can receive its citations from the shared context.
     func timelineSearch(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event],
                         onLiteral: (@MainActor ([Event]) -> Void)? = nil) async throws -> [Event] {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard limit > 0, !query.isEmpty || filter.category == .session else { return [] }
         var hits = try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
-        guard hits.count < limit, !query.isEmpty, ContextTags.filter(query) == nil,
+        guard !query.isEmpty, ContextTags.filter(query) == nil,
               let predicate = filter.capturePredicate else { return hits }
         let words = OriginalText.components(query)
-        if !words.isEmpty {
+        if hits.count < limit, !words.isEmpty {
             let seen = Set(hits.map(\.id))
             let matches = try matchingOriginals(words, tag: nil, predicate: predicate, limit: limit, excerpts: true)
             hits += matches.lazy.filter { !seen.contains($0.id) }.prefix(limit - hits.count)
         }
-        guard hits.count < limit, (2...160).contains(query.count),
-              !["图片", "照片", "视频"].contains(query), let revision = try archive().revision else { return hits }
+        guard query.unicodeScalars.count <= 256, let revision = try archive().revision else { return hits }
+        try Task.checkCancellation()
         if !hits.isEmpty { await onLiteral?(hits) }
         try Task.checkCancellation()
         let sessionsInScope = filter.category == .all || filter.category == .session
@@ -92,9 +117,8 @@ extension LocalStore {
             let scope = predicate.isEmpty ? "" : " WHERE " + predicate
             let eligible = try archive().db.cancellableRead("SELECT item_id,version FROM originals" + scope)
             let allowed = Dictionary(uniqueKeysWithValues: eligible.map { ($0["item_id"], Int($0["version"]) ?? 0) })
-            related = try await vectors.context(query, allowed: allowed, readings: readings,
-                                                excluded: hits.compactMap { $0.capture?.itemID },
-                                                limit: min(3, limit - hits.count))
+            related = try await vectors.context(query, allowed: allowed, readings: readings, excluded: [],
+                                                limit: max(limit, OriginalResults.highlights + 1))
         } catch is IndexRevisionChanged {
             return try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
         } catch is LocalFailure where !hits.isEmpty {
@@ -110,23 +134,28 @@ extension LocalStore {
         guard !related.isEmpty else { return hits }
         let scope = predicate.isEmpty ? "" : " AND " + predicate
         let placeholders = Array(repeating: "?", count: related.count).joined(separator: ",")
-        let rows = try library.db.cancellableRead(
-            "SELECT " + Archive.summary + " FROM originals WHERE item_id IN (\(placeholders))" + scope,
-            related.map(\.item))
+        // Preferences can change while the worker is reading, independently of an archive edit.
+        let rows = try library.db.cancellableRead("""
+            SELECT \(Archive.summary) FROM originals WHERE item_id IN (\(placeholders))\(scope)
+            AND \(Self.visibleSource) AND \(Self.sharedOriginal)
+            AND NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')
+            """, related.map(\.item))
         let current = Dictionary(uniqueKeysWithValues: rows.map { ($0["item_id"], $0) })
-        var seen = Set(hits.map(\.id))
-        for hit in related where hits.count < limit {
+        var excerpts = [String: String]()
+        for row in hits { excerpts[row.id] = row.searchExcerpt }
+        var context = [Event]()
+        for hit in related {
             guard let row = current[hit.item], Int(row["version"]) == hit.version,
-                  seen.insert(row["id"]).inserted, !hit.segment.isEmpty else { continue }
+                  !hit.segment.isEmpty else { continue }
             if hit.citations != nil {
-                guard readings, row["kind"] == "conversation", try library.allowed("agents"),
-                      try library.allowed("restore:" + row["id"]) else { continue }
+                guard row["kind"] == "conversation", hit.raw == true || readings else { continue }
             }
             var event = Event(Archive.decode(row))
             event.searchMatch = hit
-            event.searchExcerpt = hit.excerpt
-            hits.append(event)
+            event.searchExcerpt = excerpts[event.id] ?? hit.excerpt
+            context.append(event)
         }
-        return hits
+        try Task.checkCancellation()
+        return OriginalResults.ordered(literal: hits, context: context, limit: limit)
     }
 }

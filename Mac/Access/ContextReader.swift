@@ -64,14 +64,14 @@ extension LinkedItem {
     }
 
     /// Use the exact same bounded text on the approval screen and on the wire.
-    static func excerpt(_ value: String, matching query: String) -> String {
+    static func excerpt(_ value: String, matching query: String, limit: Int = excerptLimit) -> String {
         let scalars = value.unicodeScalars
-        guard scalars.index(scalars.startIndex, offsetBy: excerptLimit + 1, limitedBy: scalars.endIndex) != nil
+        guard scalars.index(scalars.startIndex, offsetBy: limit + 1, limitedBy: scalars.endIndex) != nil
         else { return value }
         let match = Self.match(value, query: query)
-        let start = match.flatMap { scalars.index($0.lowerBound, offsetBy: -1200, limitedBy: scalars.startIndex) }
+        let start = match.flatMap { scalars.index($0.lowerBound, offsetBy: -min(1200, limit / 4), limitedBy: scalars.startIndex) }
             ?? scalars.startIndex
-        let end = scalars.index(start, offsetBy: excerptLimit - 2, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        let end = scalars.index(start, offsetBy: limit - 2, limitedBy: scalars.endIndex) ?? scalars.endIndex
         return (start == scalars.startIndex ? "" : "…") + String(scalars[start..<end]) +
             (end == scalars.endIndex ? "" : "…")
     }
@@ -86,11 +86,11 @@ extension LocalStore {
 
     func linkedItems(scope: ContextScope, query: String, limit: Int, offset: Int = 0, sharedOnly: Bool = false) async throws -> [LinkedItem] {
         let term = try searchTerm(query, limit: limit, offset: offset)
-        if scope == .memory { return try await linkedMemories(term, limit: limit, offset: offset) }
+        if scope == .memory { return try await linkedMemories(term, limit: limit, offset: offset, literalOnly: sharedOnly) }
         let modes: [ContextScope: Int] = [.library: 2, .matter: 1, .goal: 3, .person: 4, .day: 6]
         if let mode = modes[scope] {
             let reply = try await StoryWorker.call(scope == .library ? "library" : "facet", mode: mode,
-                                                   query: term, offset: offset)
+                                                   query: term, offset: offset, literalOnly: sharedOnly)
             guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
             return (reply.items ?? []).prefix(limit).map { entry in
                 LinkedItem(id: scope.rawValue + "-" + entry.id, kind: scope.rawValue,
@@ -98,9 +98,8 @@ extension LocalStore {
                            source: scope == .library ? entry.names : scope.title + " · 自动整理", created: entry.at)
             }
         }
-        if let topic = AgentQuery.topic(term) {
-            guard !sharedOnly, offset == 0 else { throw LinkFailure() }
-            return try await semanticCandidates(scope: scope, topic: topic, limit: limit).items
+        if !sharedOnly, let topic = AgentQuery.hybridTopic(term, in: scope) {
+            return try await hybridCandidates(scope: scope, topic: topic, limit: limit, offset: offset).items
         }
         return try originalPage(scope: scope, term: term, limit: limit, offset: offset, originalID: nil,
                                 phone: false, sharedOnly: sharedOnly)
@@ -134,6 +133,12 @@ extension LocalStore {
 
     private func originalPage(scope: ContextScope, term: String, limit: Int, offset: Int,
                               originalID: String?, phone: Bool, sharedOnly: Bool = false) throws -> [LinkedItem] {
+        try originalCandidates(scope: scope, term: term, limit: limit, offset: offset, originalID: originalID,
+                               phone: phone, sharedOnly: sharedOnly, context: AgentCandidates()).items
+    }
+
+    func originalCandidates(scope: ContextScope, term: String, limit: Int, offset: Int, originalID: String? = nil,
+                            phone: Bool, sharedOnly: Bool, context: AgentCandidates) throws -> AgentCandidates {
         try Task.checkCancellation()
         let archive = try archive()
         if phone { try Self.registerLibraryURL(in: archive.db) }
@@ -144,11 +149,12 @@ extension LocalStore {
         if phone || sharedOnly {
             terms.append(Self.sharedOriginal)
         }
+        if !predicate.isEmpty { terms.append(predicate) }
+        let visibility = terms.joined(separator: " AND ")
         if let originalID {
             terms.append("id=?")
             values.append(originalID)
         }
-        if !predicate.isEmpty { terms.append(predicate) }
         if let tag = ContextTags.filter(term) {
             terms.append(Archive.tagPredicate)
             values.append(tag.lowercased())
@@ -180,21 +186,36 @@ extension LocalStore {
             ? "substr(body,1,\(prefix)) AS body,substr(note,1,\(prefix)) AS note"
             : "body,note"
         try Task.checkCancellation()
-        let rows = try archive.db.run("""
-            WITH page AS MATERIALIZED (
-                SELECT rowid AS rid,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
-                FROM originals WHERE \(terms.joined(separator: " AND "))
-                ORDER BY exact_phrase DESC,at DESC,id LIMIT ? OFFSET ?
-            )
-            SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
-                   \(content),page.at \(metadata)
-            FROM page JOIN originals ON originals.rowid=page.rid
-            ORDER BY page.exact_phrase DESC,page.at DESC,id
-            """, values + [String(limit), String(offset)])
-        return try rows.map { row in
-            try Task.checkCancellation()
-            return try Self.originalItem(row, term: term, phone: phone)
+        // Merge IDs before paging. A related result on page one must neither
+        // duplicate an original nor push the last literal of that page out of reach.
+        struct Key: Identifiable { let id: String }
+        let skip = context.items.isEmpty ? offset : 0
+        let end = limit + offset - skip
+        let ids = try archive.db.cancellableRead("""
+            SELECT id,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
+            FROM originals WHERE \(terms.joined(separator: " AND "))
+            ORDER BY exact_phrase DESC,at DESC,id LIMIT ? OFFSET ?
+            """, values + [String(end), String(skip)]).map { Key(id: $0["id"]) }
+        let ordered = OriginalResults.ordered(literal: ids, context: context.items.map { Key(id: $0.id) }, limit: end)
+        let page = ordered.dropFirst(offset - skip)
+        let direct = Set(ids.map(\.id))
+        let visible = page.map(\.id).filter { direct.contains($0) && context.references[$0]?.evidence == nil }
+        var items = Dictionary(uniqueKeysWithValues: context.items.map { ($0.id, $0) })
+        var references = context.references
+        if !visible.isEmpty {
+            let marks = Array(repeating: "?", count: visible.count).joined(separator: ",")
+            let rows = try archive.db.cancellableRead("""
+                SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
+                       \(content),coalesce(\(Archive.eventTime),created) AS at \(metadata)
+                FROM originals WHERE id IN (\(marks)) AND \(visibility)
+                """, visible)
+            guard rows.count == visible.count else { throw LinkFailure() }
+            for row in rows {
+                items[row["id"]] = try Self.originalItem(row, term: term, phone: phone)
+                references[row["id"]] = nil
+            }
         }
+        return AgentCandidates(items: page.compactMap { items[$0.id] }, references: references)
     }
 
     static func originalText(_ row: DBRow) -> String {
@@ -231,22 +252,66 @@ extension LocalStore {
             ? try JSONDecoder().decode([MemoryEntry].self, from: Data(contentsOf: file)) : []
     }
 
-    private func linkedMemories(_ query: String, limit: Int, offset: Int) async throws -> [LinkedItem] {
-        let matches = try memoryEntries().compactMap { entry -> LinkedItem? in
+    private func manualPage(_ query: String, category: Perspective? = nil, literalOnly: Bool) async throws -> [MemoryEntry] {
+        let all = try memoryEntries()
+        let entries = all.filter { category == nil || $0.category.tab == category }
+        let literal = entries.filter { entry in
             let fact = entry.latest
-            let text = [fact.state, fact.summary, fact.focus, fact.context, fact.pending]
-                .filter { !$0.isEmpty }.joined(separator: "\n")
-            guard query.isEmpty || (fact.name + " " + text).localizedCaseInsensitiveContains(query) else { return nil }
+            let fields = [fact.name, fact.summary, fact.state, fact.focus, fact.context, fact.pending]
+            if category != nil {
+                return query.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+            return query.isEmpty || (fact.name + " " + Self.manualBody(fact)).localizedCaseInsensitiveContains(query)
+        }
+        let matches = category == nil ? literal.sorted { $0.latest.date > $1.latest.date } : literal
+        guard !literalOnly, !query.isEmpty, matches.count < min(50, entries.count) else { return matches }
+        let seen = Set(matches.map(\.id))
+        let eligible = entries.prefix(500)
+        let rows = eligible.map { entry in
+            StoryWorker.Manual(id: entry.id.uuidString, title: String(entry.latest.name.prefix(320)),
+                               summary: String(Self.manualBody(entry.latest).prefix(2_000)),
+                               at: entry.latest.date.timeIntervalSince1970)
+        }
+        let reply: StoryReply?
+        do {
+            let excluded = eligible.filter { seen.contains($0.id) }.map { $0.id.uuidString }
+            reply = try await StoryWorker.call("manual", query: query, excluded: excluded, manual: rows)
+        } catch is LocalFailure {
+            reply = nil
+        }
+        try Task.checkCancellation()
+        let current = try memoryEntries()
+        guard current.map(\.id) == all.map(\.id), current.map(\.latest) == all.map(\.latest),
+              current.map(\.category) == all.map(\.category) else { throw LinkFailure("记忆已变化，请重新查询。") }
+        var result = matches
+        var used = seen
+        for hit in reply?.items ?? [] where result.count < 50 {
+            guard let entry = eligible.first(where: { $0.id.uuidString == hit.id }),
+                  used.insert(entry.id).inserted else { throw LinkFailure() }
+            result.append(entry)
+        }
+        return result
+    }
+
+    private static func manualBody(_ fact: InsightFact) -> String {
+        [fact.state, fact.summary, fact.focus, fact.context, fact.pending]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private func linkedMemories(_ query: String, limit: Int, offset: Int, literalOnly: Bool) async throws -> [LinkedItem] {
+        let matches = try await manualPage(query, literalOnly: literalOnly)
+        var page = matches.dropFirst(offset).prefix(limit).map { entry in
+            let fact = entry.latest
             return LinkedItem(id: "memory-" + entry.id.uuidString, kind: "memory",
-                              title: String(fact.name.prefix(320)), text: LinkedItem.excerpt(text, matching: query),
+                              title: String(fact.name.prefix(320)), text: LinkedItem.excerpt(Self.manualBody(fact), matching: query),
                               source: entry.category.name, created: fact.date.timeIntervalSince1970)
-        }.sorted { $0.created > $1.created }
-        var page = Array(matches.dropFirst(offset).prefix(limit))
+        }
         let index = Library.support.appendingPathComponent("TiMem/engine")
         guard page.count < limit, ["atlas.sqlite3", "index.sqlite3"].contains(where: {
             FileManager.default.fileExists(atPath: index.appendingPathComponent($0).path)
         }) else { return page }
-        let reply = try await StoryWorker.call("threads", query: query, offset: max(0, offset - matches.count))
+        let reply = try await StoryWorker.call("threads", query: query, offset: max(0, offset - matches.count),
+                                               literalOnly: literalOnly)
         if reply.status == "ready" {
             page += (reply.items ?? []).prefix(limit - page.count).map {
                 LinkedItem(id: "thread-" + $0.id, kind: "memory", title: String($0.title.prefix(320)),
@@ -258,8 +323,8 @@ extension LocalStore {
     }
 
     /// Phone-only projections must never become new scopes for AgentQuery.
-    private func phoneLibrary(_ term: String, limit: Int, offset: Int, allowRefresh: Bool) async throws -> [LinkedItem] {
-        var result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset)
+    private func phoneLibrary(_ term: String, limit: Int, offset: Int, allowRefresh: Bool, literalOnly: Bool) async throws -> [LinkedItem] {
+        var result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset, literalOnly: literalOnly)
         // The desktop refresh timer pauses while its window is concealed. A paired read may
         // refresh the same local index, but must recheck visibility before returning any rows.
         if allowRefresh && (result.status == "waiting" || result.status == "changed") {
@@ -267,7 +332,7 @@ extension LocalStore {
             for attempt in 0..<4 {
                 try Task.checkCancellation()
                 if attempt > 0 || refresh.status == "waiting" { try await Task.sleep(for: .seconds(1)) }
-                result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset)
+                result = try await StoryWorker.call("phone_library", mode: 2, query: term, offset: offset, literalOnly: literalOnly)
                 if result.status != "waiting" { break }
             }
         }
@@ -279,27 +344,37 @@ extension LocalStore {
         }
     }
 
-    func phonePage(scope: String, query: String, limit: Int, offset: Int, allowRefresh: Bool = true) async throws -> (title: String, items: [LinkedItem]) {
+    func phonePage(scope: String, query: String, limit: Int, offset: Int, allowRefresh: Bool = true,
+                   literalOnly: Bool = false) async throws -> (title: String, items: [LinkedItem], oneTimeIDs: Set<String>) {
         let term = try searchTerm(query, limit: limit, offset: offset)
+        if !literalOnly, let shared = ContextScope(rawValue: scope), let topic = AgentQuery.hybridTopic(term, in: shared) {
+            let result = try await hybridCandidates(scope: shared, topic: topic, limit: limit, offset: offset,
+                                                    sharedOnly: true, phone: true)
+            return (shared.title, result.items, result.oneTimeIDs)
+        }
+        let page = try await phoneProjection(scope: scope, term: term, limit: limit, offset: offset,
+                                             allowRefresh: allowRefresh, literalOnly: literalOnly)
+        return (page.title, page.items, [])
+    }
+
+    private func phoneProjection(scope: String, term: String, limit: Int, offset: Int, allowRefresh: Bool,
+                                 literalOnly: Bool) async throws -> (title: String, items: [LinkedItem]) {
         if ["media", "photo", "movie"].contains(scope) {
             return ("图库", try phoneMedia(scope: scope, query: term, limit: limit, offset: offset))
         }
         if scope == "library" {
-            return (ContextScope.library.title, try await phoneLibrary(term, limit: limit, offset: offset, allowRefresh: allowRefresh))
+            return (ContextScope.library.title, try await phoneLibrary(term, limit: limit, offset: offset, allowRefresh: allowRefresh, literalOnly: literalOnly))
         }
         if let shared = ContextScope(rawValue: scope) {
             if [.all, .note, .web, .file, .audio, .session].contains(shared) {
                 return (shared.title, try originalPage(scope: shared, term: term, limit: limit, offset: offset,
                                                        originalID: nil, phone: true))
             }
-            return (shared.title, try await linkedItems(scope: shared, query: query, limit: limit, offset: offset))
+            return (shared.title, try await linkedItems(scope: shared, query: term, limit: limit, offset: offset, sharedOnly: literalOnly))
         }
         if let category = Self.phoneCategories[scope] {
-            let page = try memoryEntries().filter { entry in
-                let f = entry.latest
-                return entry.category.tab == category && (term.isEmpty ||
-                    [f.name, f.summary, f.state, f.focus, f.context, f.pending].contains { $0.localizedCaseInsensitiveContains(term) })
-            }.dropFirst(offset).prefix(limit)
+            let page = try await manualPage(term, category: category, literalOnly: literalOnly)
+                .dropFirst(offset).prefix(limit)
             return (category.name, page.map { $0.phoneItem(scope: scope, term: term) })
         }
         if scope == "knowledge" {
@@ -308,7 +383,7 @@ extension LocalStore {
         guard let section = Self.phoneStories[scope] else { throw LinkFailure("请检查记忆分类或更新 Mac 上的 PersonOS。") }
         let excluded = scope == "storyOriginals" ? try hiddenOriginals() : nil
         let reply = try await StoryWorker.call(section.action, mode: section.mode, query: term,
-                                               offset: offset, excluded: excluded)
+                                               offset: offset, excluded: excluded, literalOnly: literalOnly)
         guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
         if let excluded, excluded != (try hiddenOriginals()) { throw LinkFailure("可见资料已变化，请重新读取。") }
         return (section.title, (reply.items ?? []).prefix(limit).map { row in

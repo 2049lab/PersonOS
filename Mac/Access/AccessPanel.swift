@@ -158,14 +158,14 @@ struct ApprovalBatch: Identifiable {
     }
 }
 
-/// Only an explicit action selects items. Removing the last item discards any repeat choice.
+/// A repeat choice applies only to the selection the owner reviewed.
 struct ApprovalSelection {
     private(set) var ids = Set<String>()
     var period: RepeatDuration?
 
     mutating func toggle(_ batch: Set<String>) {
         if batch.isSubset(of: ids) { ids.subtract(batch) } else { ids.formUnion(batch) }
-        if ids.isEmpty { period = nil }
+        period = nil
     }
 
     func contents(for request: LinkedRequest) -> [LinkedItem] {
@@ -179,6 +179,12 @@ extension LinkedRequest {
         return AgentQuery(client: client, purpose: purpose, query: query, scope: scope, limit: limit).eligibleForGrant
     }
 
+    func permitsRepeat(_ selected: Set<String>, oneTimeIDs: Set<String>) -> Bool {
+        guard mayRepeat else { return false }
+        let eligible = Set(items.map(\.id)).subtracting(oneTimeIDs)
+        return selected.isEmpty ? !eligible.isEmpty : selected.isSubset(of: eligible)
+    }
+
     var requestedScope: String { ContextScope(rawValue: scope)?.title ?? "本机资料" }
     /// Report the actual matches, not the potentially much broader search scope.
     var readSummary: String {
@@ -189,7 +195,7 @@ extension LinkedRequest {
         return "申请读取 \(items.count) 条\(label)"
     }
     var reviewSearch: String {
-        let search = AgentQuery.topic(query).map { "语义检索「\($0)」" } ?? (query.isEmpty ? "最近记录" : "「\(query)」")
+        let search = query.isEmpty ? "最近记录" : "「\(query)」"
         let prefix = items.isEmpty ? "查找\(requestedScope)" : readSummary
         return "\(prefix)  ·  \(search)"
     }
@@ -218,7 +224,8 @@ struct AgentApprovalView: View {
     private var separator: some View { (island ? Color.white.opacity(0.16) : Color.line).frame(height: 1) }
     private var single: Bool { ticket.items.count == 1 }
     private var sending: [LinkedItem] { selection.contents(for: ticket) }
-    private var period: RepeatDuration? { ticket.mayRepeat ? selection.period : nil }
+    private var canRepeat: Bool { ticket.mayRepeat && access.canRepeat(ticket.id, selected: Set(sending.map(\.id))) }
+    private var period: RepeatDuration? { canRepeat ? selection.period : nil }
     private var totalHeight: CGFloat { head + middle + foot }
 
     var body: some View {
@@ -436,7 +443,7 @@ struct AgentApprovalView: View {
                         Text("将发送 \(sending.count) 条 · 正文 \(count) 字").monospacedDigit()
                     }
                     Spacer(minLength: 0)
-                    if ticket.mayRepeat && !sending.isEmpty {
+                    if canRepeat && !sending.isEmpty {
                         Menu {
                             Button("仅这一次") { interacted(); selection.period = nil }
                             ForEach(RepeatDuration.allCases, id: \.self) { choice in
@@ -454,7 +461,7 @@ struct AgentApprovalView: View {
                          "含标题、来源、时间、类型和标识。同一凭据按相同条件可重读这些摘录，新增或变化的内容除外。锁定即失效。")
                         .font(.system(size: 12)).foregroundStyle(secondaryInk)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 5)
-                } else if ticket.mayRepeat {
+                } else if canRepeat {
                     Text("勾选后可设置重读时长。").font(.system(size: 12)).foregroundStyle(secondaryInk).padding(.top, 5)
                 }
             }

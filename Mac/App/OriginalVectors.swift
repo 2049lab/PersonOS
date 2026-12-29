@@ -1,13 +1,14 @@
 import Foundation
 
 /// Both interactive search and approved Agent requests use the same Kristal worker.
-/// Only the visible item IDs, versions and the query cross the pipe.
+/// Original searches supply only visible item IDs, versions and the query.
 actor OriginalVectors {
     struct Hit: Decodable, Sendable {
         let item, kind, segment: String
         let version: Int
         let excerpt: String?
         let citations: [Citation]?
+        var raw: Bool? = nil
 
         var label: String {
             if kind == "摘要" { return "会话摘要" }
@@ -16,24 +17,38 @@ actor OriginalVectors {
         }
 
         func citedTurn(in turns: [SessionTurn]) -> Int? {
+            citedSources(in: turns).first?.index
+        }
+
+        func citedTurns(in turns: [SessionTurn]) -> [Int] {
+            citedSources(in: turns).map(\.index)
+        }
+
+        /// Keep the worker's evidence order, skipping stale pointers and repeat references.
+        func citedSources(in turns: [SessionTurn]) -> [(index: Int, citation: Citation)] {
             let date = ISO8601DateFormatter()
+            var result = [(index: Int, citation: Citation)]()
             for citation in citations ?? [] {
-                guard citation.id.hasPrefix("turn-"), let i = Int(citation.id.dropFirst(5)),
-                      turns.indices.contains(i), turns[i].role == citation.role, let at = turns[i].at else { continue }
+                let ordinal = citation.id.dropFirst(5)
+                guard citation.id.hasPrefix("turn-"), ordinal.utf8.allSatisfy({ (48...57).contains($0) }),
+                      let i = Int(ordinal), turns.indices.contains(i), !result.contains(where: { $0.index == i }),
+                      turns[i].role == citation.role, let at = turns[i].at else { continue }
                 date.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
                 var time = date.date(from: citation.at)
                 if time == nil {
                     date.formatOptions = [.withInternetDateTime]
                     time = date.date(from: citation.at)
                 }
-                if let time, abs(time.timeIntervalSince1970 - at) < 0.001 { return i }
+                if let time, abs(time.timeIntervalSince1970 - at) < 0.001 { result.append((i, citation)) }
             }
-            return nil
+            return result
         }
     }
 
     struct Citation: Decodable, Sendable {
         let id, role, at: String
+        var offset: Int? = nil
+        var length: Int? = nil
     }
 
     private struct Request: Encodable, Sendable {
@@ -48,9 +63,21 @@ actor OriginalVectors {
         let hits: [Hit]
     }
 
+    private struct StoryRequest: Encodable, Sendable {
+        let story: StoryWorker.Request
+        let archive = Library.kristal.path
+        let media = Library.media.path
+    }
+
     private let pipe = KristalSearchPipe()
 
     func clear() { pipe.close() }
+
+    func story(request: StoryWorker.Request) async throws -> StoryReply {
+        let reply = try await pipe.call(StoryRequest(story: request), as: StoryReply.self)
+        try Task.checkCancellation()
+        return reply
+    }
 
     func context(_ term: String, allowed: [String: Int], readings: Bool,
                  excluded: [String], limit: Int) async throws -> [Hit] {

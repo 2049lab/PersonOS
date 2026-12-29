@@ -68,8 +68,8 @@ def _guard(disabled, app, grants):
     return digest([FORMAT, sorted(disabled), app, grants])
 
 
-def _current_guard(support, root, generation):
-    with closing(story_sources.readonly(root / "kristal.db")) as db:
+def _current_guard(support, db, generation):
+    with db:
         db.execute("begin")
         return _guard(_policy(support, generation[0]), *_permissions(db))
 
@@ -225,7 +225,7 @@ def snapshot(support: Path, archive: Path, *, readings: bool = True) -> Snapshot
                 raise RevisionChanged("Ambiguous session reading")
             approved[item] = reading
             items[item] = digest([items[item], reading])
-    view = Snapshot(version, items, {k: v.copy() for k, v in catalog.metadata.items()},
+    view = Snapshot(version, items, catalog.fingerprints.copy(), {k: v.copy() for k, v in catalog.metadata.items()},
                     approved, support, archive, readings, catalog.guard)
     view._check()
     return view
@@ -235,6 +235,7 @@ def snapshot(support: Path, archive: Path, *, readings: bool = True) -> Snapshot
 class Snapshot:
     stamp: str
     items: dict[str, str]
+    raw_items: dict[str, str]
     metadata: dict[str, dict]
     readings: dict[str, dict]
     _support: Path
@@ -246,25 +247,31 @@ class Snapshot:
         if self.stamp != stamp(self._support, self._root, readings=self._enabled):
             raise RevisionChanged("Search inputs changed")
 
-    def documents(self, ids: Iterable[str]) -> Iterator[dict]:
+    def documents(self, ids: Iterable[str], *, include_readings: bool = True) -> Iterator[dict]:
         keys = list(dict.fromkeys(ids))
         if not keys:
             return
         if not set(keys) <= self.items.keys():
             raise RevisionChanged("Unapproved source")
         self._check()
+        with _reader(self._root) as service, closing(story_sources.readonly(self._root / "kristal.db")) as db:
+            yield from self._documents(keys, service, db, include_readings)
+        self._check()
+
+    def _documents(self, keys, service, db, include_readings):
         generation = _files(self._support, self._root)
+        identity = generation[1][0][:2]
         for offset in range(0, len(keys), BATCH):
             if offset and _files(self._support, self._root) != generation:
                 self._check()
             batch = keys[offset:offset + BATCH]
-            originals = _read(self._root, batch)
+            originals = _read(self._root, batch, service)
             generation = _files(self._support, self._root)
-            if _current_guard(self._support, self._root, generation) != self._guard:
+            if generation[1][0][:2] != identity or _current_guard(self._support, db, generation) != self._guard:
                 raise RevisionChanged("Read permissions changed")
             for item in originals:
                 key = item["item_id"]
-                doc = _document(item, self.metadata[key], self.readings.get(key))
+                doc = _document(item, self.metadata[key], self.readings.get(key) if include_readings else None)
                 # The caller may spend time building the previous document.
                 # Never release the next one under an approval that changed meanwhile.
                 live = _files(self._support, self._root)
@@ -272,11 +279,11 @@ class Snapshot:
                     self._check()
                     generation = live
                 yield doc
-        self._check()
 
 
-def _read(root, keys):
-    """Use the exact service behind Kristal.get_items without installing process-wide log sinks."""
+@contextmanager
+def _reader(root):
+    """Reuse one local SDK runtime across the batches of a single authorized read."""
     from loguru import logger
 
     try:
@@ -285,14 +292,20 @@ def _read(root, keys):
         pass
     settings = _LocalSettings(_env_file=None, data_dir=root, storage="sqlite", pipeline="off",
                               db_auto_schema=False, llm_provider="mock", log_level="ERROR")
-    caller = Caller(APP, DOMAIN, USER, None, "aksk")
-    request = ItemsGetRequest(item_ids=keys, access=Access(purpose="更新本机原件检索"))
-    with _lease(root, write=True), closing(build_infra(settings)) as infra:
-        runtime = build_runtime(settings, infra, settings.public_base_url.rstrip("/"))
+    with closing(build_infra(settings)) as infra:
+        with _lease(root, write=True):
+            runtime = build_runtime(settings, infra, settings.public_base_url.rstrip("/"))
         try:
-            result = runtime.services.items.get_many(caller, request)
+            yield runtime.services.items
         finally:
             runtime.stop()
+
+
+def _read(root, keys, service):
+    caller = Caller(APP, DOMAIN, USER, None, "aksk")
+    request = ItemsGetRequest(item_ids=keys, access=Access(purpose="更新本机原件检索"))
+    with _lease(root, write=True):
+        result = service.get_many(caller, request)
     items = result["items"]
     if result["not_found"] or [item["item_id"] for item in items] != keys:
         raise RevisionChanged("Incomplete original read")

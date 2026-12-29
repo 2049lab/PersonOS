@@ -44,7 +44,7 @@ enum StudioCall: Codable, Sendable {
     case join(UUID)
     case status
     case library(LibraryRequest)
-    case page(scope: String, term: String, offset: Int, limit: Int)
+    case page(scope: String, term: String, offset: Int, limit: Int, literalOnly: Bool? = nil)
     case upload(StudioTranscript)
     case folder(StudioFolderPacket)
     case connection(StudioConnectionPacket)
@@ -64,6 +64,8 @@ struct StudioReply: Codable, Sendable {
     var joined: StudioPeer?
     var name: String?
     var items: [LinkedItem]?
+    // Nil means a legacy host that cannot attest which excerpts allow a repeat read.
+    var oneTimeIDs: Set<String>?
     var library: LibraryResult?
     var receipt: StudioReceipt?
     var acceptsFiles: Bool?

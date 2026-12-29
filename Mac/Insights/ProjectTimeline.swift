@@ -27,6 +27,18 @@ struct ProjectTimeline {
             change = row
             fact = nil
         }
+
+        func matches(_ term: String) -> Bool {
+            if let fact {
+                return [fact.name, fact.state, fact.summary, fact.focus, fact.context, fact.pending,
+                        fact.completedStep ?? ""].contains { $0.localizedStandardContains(term) } ||
+                    fact.links.contains { $0.title.localizedStandardContains(term) }
+            }
+            guard let change else { return false }
+            return label.localizedStandardContains(term) || change.title.localizedStandardContains(term) ||
+                change.summary.localizedStandardContains(term) ||
+                change.refs.contains { $0.quote.localizedStandardContains(term) }
+        }
     }
 
     struct Lane: Identifiable {
@@ -41,6 +53,12 @@ struct ProjectTimeline {
         var firstDate: Date { steps.first?.date ?? .distantPast }
         var isTopic: Bool { kind == nil }
         var isClue: Bool { entry == nil && kind != nil }
+
+        func matchingStep(_ query: String) -> Step? {
+            let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty, !title.localizedStandardContains(term) else { return nil }
+            return steps.last { $0.matches(term) }
+        }
     }
 
     struct Row: Identifiable {
@@ -54,8 +72,10 @@ struct ProjectTimeline {
     private(set) var roots = [String]()
     private(set) var count = 0
     private(set) var saved = 0
+    let cutoff: Date?
 
     init(entries: [MemoryEntry], snapshot: SessionReadings.Snapshot, interval: DateInterval?) {
+        cutoff = interval?.end
         let records = PersonalContext(entries, knownAt: interval?.end).entries.filter {
             $0.category == .project || $0.category == .goal
         }
@@ -138,7 +158,7 @@ struct ProjectTimeline {
         func append(_ id: String, depth: Int, matched: Bool) {
             guard let lane = lanes[id] else { return }
             let matches = matched || lane.title.localizedStandardContains(term) ||
-                lane.steps.contains { $0.label.localizedStandardContains(term) || $0.detail.localizedStandardContains(term) }
+                lane.steps.contains { $0.matches(term) }
             let start = result.count
             result.append(Row(lane: lane, depth: depth, expandable: !lane.children.isEmpty))
             if !term.isEmpty || !collapsed.contains(id) {

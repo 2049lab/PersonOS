@@ -297,24 +297,36 @@ def insight_sources(path, stamp, excluded, *, start=None, end=None):
         return dict(status="ready", stamp=stamp, steps=[dict(row) for row in rows])
 
 
-def summary_candidates(db, scope, terms, excluded):
-    """Keep the same publication and exclusions for literal and multi-term queries."""
-    terms = terms[:12]
-    if len(terms) < 2:
-        return []
-    hits = " + ".join(["(instr(lower(title || ' ' || summary), ?) > 0)"] * len(terms))
-    sql = f"""SELECT * FROM (SELECT *, ({hits}) AS matches FROM ({scope}))
-              WHERE matches >= ? ORDER BY matches DESC, at DESC, id"""
-    rows = []
-    for record in db.execute(sql, (*terms, max(2, math.ceil(len(terms) / 2)))):
-        if excluded.intersection(record["names"].split(" · ")):
-            continue
-        row = dict(record)
-        del row["matches"]
-        rows.append(row)
-        if len(rows) == 20:
+# A scoped reader reuses exactly the same published pages as the calling surface.
+SUMMARY_LIMIT = 500
+PUBLISHED_SUMMARIES = 4096
+LIST_PAGE = 50
+
+
+def related_page(read_page, request, related, *, read_summaries=None):
+    """Preserve all literal pages. Only fill unused positions in the first page."""
+    offset = max(0, int(request.get("offset", 0)))
+    query = request.get("query", "").strip()
+    if not related or not query or request.get("id") or offset >= LIST_PAGE:
+        return read_page(request)
+    first = read_page(dict(request, offset=0))
+    if not first or first.get("status") != "ready":
+        return first
+    items = first["items"]
+    if first.get("more") or len(items) >= LIST_PAGE:
+        return read_page(request) if offset else first
+    eligible = []
+    # Atlas summary columns fit in one bounded query. Keep long excerpts on their normal pages.
+    offsets = (0,) if read_summaries else range(0, SUMMARY_LIMIT, LIST_PAGE)
+    for start in offsets:
+        page = (read_summaries or read_page)(dict(request, query="", offset=start))
+        if not page or page.get("status") != "ready" or page["stamp"] != first["stamp"]:
+            return None
+        eligible.extend(page["items"])
+        if not page.get("more"):
             break
-    return rows
+    extra = related(query, eligible, excluding={item["id"] for item in items}, limit=LIST_PAGE - len(items))
+    return dict(first, items=(items + extra)[offset:])
 
 
 def question_memories(path, stamp, request, *, formal, related=None):
@@ -360,8 +372,14 @@ def question_memories(path, stamp, request, *, formal, related=None):
                 break
         # Keep the first match of each kind ahead of repeated hits from a single activity.
         items = [bucket[i] for i in range(limit) for bucket in buckets.values() if i < len(bucket)]
-        if related and not items and query and not key and request.get("action") == "question":
-            items = related(query, lambda terms: summary_candidates(db, scope, terms, excluded))
+        if related and len(items) < limit and query and not key and request.get("action") == "question":
+            eligible = []
+            for record in db.execute(scope + " ORDER BY at DESC,id"):
+                if not excluded.intersection(record["names"].split(" · ")):
+                    eligible.append(dict(record))
+                    if len(eligible) == (PUBLISHED_SUMMARIES if formal else SUMMARY_LIMIT):
+                        break
+            items += related(query, eligible, excluding={r["id"] for r in items}, limit=limit - len(items))
         return dict(status="ready", stamp=stamp, items=items[:limit])
 
 

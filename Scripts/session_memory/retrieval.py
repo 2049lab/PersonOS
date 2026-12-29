@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 
 from kristal.starter.passages import PassageMemory, PassageSource
 
 RESULT_LIMIT = 10
+CITATION_LIMIT = 8
+
+
+class Changed(RuntimeError):
+    """The desktop and CLI snapshots must describe the same authorized readings."""
+
+
+def _material(rows):
+    if isinstance(rows, dict):
+        return rows
+    result = {}
+    for row in rows:
+        key = row.get("item", row["id"])
+        if key in result:
+            raise ValueError("Ambiguous material")
+        result[key] = row
+    return result
 
 
 def parts(row):
@@ -50,31 +69,24 @@ class ReadingIndex:
         if rows is None:
             return
         try:
-            if not isinstance(rows, dict):
-                material = {}
-                for row in rows:
-                    key = row.get("item", row["id"])
-                    if key in material:
-                        raise ValueError("Ambiguous material")
-                    material[key] = row
-                rows = material
-            self.sync(rows, revisions)
+            self.sync(_material(rows), revisions)
         except BaseException:
             self.close()
             raise
 
-    def sync(self, rows, revisions, *, versions=None):
+    def sync(self, rows, revisions, *, versions=None, originals=None, load_originals=None):
         if len({r["id"] for r in rows.values()}) != len(rows):
             raise ValueError("Ambiguous material")
         # The CLI receives only completed readings. Desktop scope also includes
-        # originals without a reading, which have no prepared text passages.
+        # the authorized originals, including turns omitted from the readings.
         if revisions is None:
             revisions = {key: row["id"] for key, row in rows.items()}
         if versions is None:
             versions = {key: row.get("item_version", 1) for key, row in rows.items()}
             revisions = {key: revisions[key] for key in rows}
         self.memory.prepare(
-            revisions, versions, lambda key: _source(rows[key]) if key in rows else None
+            revisions, versions, lambda key: _source(rows[key]) if key in rows else None,
+            originals=originals, load_originals=load_originals,
         )
         self._scope = dict(revisions)
         self._items = rows.copy()
@@ -84,7 +96,16 @@ class ReadingIndex:
 
     def match(self, hit):
         row = self._items[hit.item]
-        return dict(row, match=list(parts(row))[hit.part])
+        if hit.part is None:
+            from search_index import passages
+
+            return dict(row, match=passages(row)[hit.vector["chunk"]])
+        passages = list(parts(row))
+        primary = passages[hit.part]
+        # Keep the primary text and its references first. Additional passages
+        # from the same session can contribute different supporting turns.
+        refs = dict.fromkeys(ref for i in (hit.part, *hit.parts) for ref in passages[i]["refs"])
+        return dict(row, match=dict(primary, refs=list(refs)[:CITATION_LIMIT]))
 
     def search(self, term, allowed=None):
         scope = self._scope if allowed is None else {
@@ -93,7 +114,7 @@ class ReadingIndex:
         hits = self.memory.context(term, allowed=scope, limit=RESULT_LIMIT)
         return [
             self.match(hit) for hit in hits
-            if hit.item in scope and hit.part is not None
+            if hit.item in scope and not hit.raw and hit.segment
             and hit.version == self._items[hit.item].get("item_version", 1)
         ]
 
@@ -112,3 +133,35 @@ class ReadingIndex:
 def search(rows, term):
     with ReadingIndex(rows) as index:
         return index.search(term)
+
+
+def search_installed(rows, term, *, support, archive):
+    """Attach the existing desktop collection only for this CLI's authorized L2 scope."""
+    import search_sources
+    from search_index import SharedIndex
+
+    material = _material(rows)
+    if not material:
+        return []
+    try:
+        view = search_sources.snapshot(support, archive)
+        # Fingerprint the ordered payload. Evidence order determines window numbers.
+        if material.keys() != view.readings.keys() or any(
+            search_sources.digest(row) != search_sources.digest(view.readings[key])
+            for key, row in material.items()
+        ):
+            raise Changed()
+        index = ReadingIndex(material, view.items)
+        with closing(SharedIndex(support, catalog=index)) as shared:
+            try:
+                shared.acquire(existing_only=True)
+            except (OSError, RuntimeError, ValueError, sqlite3.Error):
+                # The optional store may be unavailable or use a different encoder.
+                # Keep only this CLI's prepared text and never repair a shared store.
+                pass
+            result = index.search(term)
+        if view.stamp != search_sources.stamp(support, archive):
+            raise Changed()
+        return result
+    except search_sources.RevisionChanged as exc:
+        raise Changed() from exc

@@ -57,11 +57,17 @@ extension ProjectTimeline.Lane {
 }
 
 struct ProjectSwimlanes<Ruler: View>: View {
+    private struct Visit: Identifiable {
+        let id: String
+        let step: String?
+    }
+
     let board: ProjectBoard
     let plot: TimelinePlot
     @ViewBuilder let ruler: () -> Ruler
     @State private var hovered: String?
     @State private var crosshair: CGFloat?
+    @State private var visit: Visit?
 
     private var model: ProjectTimeline { board.timeline }
     private var collapsed: Set<String> { board.query.isEmpty ? board.focus.collapsed : [] }
@@ -102,9 +108,21 @@ struct ProjectSwimlanes<Ruler: View>: View {
                 }
                 if let selected {
                     Rule()
-                    ProjectInspector(board: board, lane: selected)
+                    ProjectInspector(board: board, lane: selected) {
+                        visit = Visit(id: selected.id, step: board.selected(in: selected)?.id)
+                    }
                         .id(selected.id).frame(height: min(150, max(110, space.size.height * 0.29)))
                 }
+            }
+        }
+        .sheet(item: $visit) { route in
+            if let lane = model.lanes[route.id] {
+                ProjectDossier(board: board, lane: lane, highlight: route.step) { visit = nil }
+            } else {
+                VStack(spacing: 16) {
+                    Text("当前没有可查看的记录")
+                    Button("关闭") { visit = nil }
+                }.padding(32)
             }
         }
     }
@@ -193,7 +211,7 @@ struct ProjectSwimlanes<Ruler: View>: View {
                         .help(lane.supports ? "服务于上方目标" : "下一级")
                 } else { Color.clear.frame(width: 18) }
                 Button {
-                    if active { board.focus.close() } else { board.choose(lane) }
+                    visit = Visit(id: lane.id, step: lane.matchingStep(board.query)?.id)
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: lane.icon).foregroundStyle(lane.tint).frame(width: 16)
@@ -206,7 +224,7 @@ struct ProjectSwimlanes<Ruler: View>: View {
                         else if lane.isClue && !grouped { Text("线索").font(.posMeta).foregroundStyle(Color.muted) }
                         else if lane.isTopic { Text("同主题").font(.posMeta).foregroundStyle(Color.muted) }
                     }.frame(maxHeight: .infinity).contentShape(Rectangle())
-                }.buttonStyle(.plain).help(([lane.title] + lane.relations).joined(separator: " · "))
+                }.buttonStyle(.plain).help((["查看来龙去脉", lane.title] + lane.relations).joined(separator: " · "))
             }
             .padding(.leading, CGFloat(level) * 17)
             .padding(.trailing, 13).frame(width: column)

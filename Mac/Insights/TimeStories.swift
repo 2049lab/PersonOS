@@ -37,7 +37,12 @@ struct StoryReply: Decodable, Sendable {
 }
 
 enum StoryWorker {
-    private struct Request: Encodable {
+    struct Manual: Encodable, Sendable, Equatable {
+        let id, title, summary: String
+        let at: Double
+    }
+
+    struct Request: Encodable, Sendable {
         let action: String
         let mode: Int
         let query: String
@@ -46,9 +51,9 @@ enum StoryWorker {
         let excluded: [String]?
         let start, end: Double?
         let newest: Bool
+        var manual: [Manual]? = nil
     }
-    // Each request starts Python and walks every visible source version. Keep blocking
-    // pipe reads off Swift's cooperative pool and leave room for the axis beside the page.
+    // Publishing, direct reads and literal-only checks use independent short-lived workers.
     private static let readers: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "com.personos.local.story-readers"
@@ -58,12 +63,24 @@ enum StoryWorker {
 
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
-                     newest: Bool = false) async throws -> StoryReply {
+                     newest: Bool = false, literalOnly: Bool = false,
+                     manual: [Manual]? = nil) async throws -> StoryReply {
         try Task.checkCancellation()
         let writer = action == "sync" || action == "reflect"
         let request = Request(action: action, mode: mode, query: query, id: id, offset: offset,
                               excluded: excluded, start: interval?.start.timeIntervalSince1970,
-                              end: interval?.end.timeIntervalSince1970, newest: newest)
+                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual)
+        if !literalOnly, id == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           ["question", "list", "library", "phone_library", "facet", "threads", "phone_threads",
+            "phone_originals", "manual"].contains(action) {
+            do {
+                return try await LocalStore.shared.vectors.story(request: request)
+            } catch is LocalFailure {
+                try Task.checkCancellation()
+                // A missing optional reader must not prevent the ordinary scoped list from opening.
+                if action == "manual" { throw LocalFailure("本机记忆检索暂时不可用。") }
+            }
+        }
         let job = Process()
         let cancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {

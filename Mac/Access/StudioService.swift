@@ -55,13 +55,14 @@ extension StudioGateway {
             let receipt = try await local.ingest(packet, from: device)
             if receipt.changed { changed() }
             return StudioReply(receipt: receipt)
-        case let .page(scope, term, offset, limit):
+        case let .page(scope, term, offset, limit, literalOnly):
             try check(peer, .browse)
             guard (1...24).contains(limit) else { throw LinkFailure("请减少条数。") }
-            let page = try await local.phonePage(scope: scope, query: term, limit: limit, offset: offset)
+            let page = try await local.phonePage(scope: scope, query: term, limit: limit, offset: offset,
+                                                 literalOnly: literalOnly == true)
             try await local.logDeviceAccess("Mac \(source) · \(page.title) · \(page.items.count) 条")
             try check(peer, .browse)
-            return StudioReply(items: page.items)
+            return StudioReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
         case .join, .leave: throw LinkFailure()
         }
     }

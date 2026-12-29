@@ -112,10 +112,11 @@ struct SessionOriginal: View {
                         Button("重新加载") { attempt += 1 }.buttonStyle(POSChoice())
                     }
                 } else if let turns {
+                    let pointer = current.readingCitation?.citedTurn(in: turns)
                     ConversationTranscript(turns: turns, source: event.source,
                                            query: m.showingSearch ? m.searchTerm : "",
-                                           citedTurn: current.readingCitation?.citedTurn(in: turns)
-                                               ?? current.searchMatch?.citedTurn(in: turns)) {
+                                           citedTurns: pointer.map { [$0] }
+                                               ?? current.searchMatch?.citedTurns(in: turns) ?? []) {
                         issue = "暂时无法显示这段对话。"
                     }
                 } else {
@@ -157,10 +158,31 @@ struct ConversationTranscript: View {
     let turns: [SessionTurn]
     let source: String
     var query = ""
-    var citedTurn: Int?
+    var citedTurns: [Int] = []
     let failed: () -> Void
+    @State private var selection = 0
 
     var body: some View {
+        let index = min(selection, max(0, citedTurns.count - 1))
+        VStack(spacing: 0) {
+            if citedTurns.count > 1 {
+                HStack(spacing: POS.posSpace8) {
+                    Text("相关引文 \(index + 1) / \(citedTurns.count)").font(.posMeta).monospacedDigit()
+                    POSIconButton(symbol: "chevron.up", label: "上一条引文") { selection = index - 1 }
+                        .disabled(index == 0)
+                    POSIconButton(symbol: "chevron.down", label: "下一条引文") { selection = index + 1 }
+                        .disabled(index + 1 == citedTurns.count)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, POS.posSpace24).padding(.vertical, POS.posSpace4)
+            }
+            let turn = citedTurns.isEmpty ? nil : citedTurns[index]
+            // Each jump starts the renderer's bounded page at the selected evidence.
+            transcript(citedTurn: turn).id(turn)
+        }
+    }
+
+    private func transcript(citedTurn: Int?) -> some View {
         TranscriptSurface(source: source, query: query, history: {
             turns.enumerated().map { index, message in
                 var row: [String: Any] = ["role": message.role, "text": message.caption]

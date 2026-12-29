@@ -16,6 +16,7 @@ extension ProjectBoard {
 struct ProjectInspector: View {
     let board: ProjectBoard
     let lane: ProjectTimeline.Lane
+    let showHistory: () -> Void
 
     var body: some View {
         if let step = board.selected(in: lane),
@@ -23,7 +24,7 @@ struct ProjectInspector: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Image(systemName: lane.icon).foregroundStyle(lane.tint)
-                    Text(verbatim: lane.title).font(.posTitle).lineLimit(1)
+                    Text(verbatim: step.fact?.name ?? lane.title).font(.posTitle).lineLimit(1)
                     if let date = step.date {
                         Button {
                             board.owner.readingLens.selectDay(date)
@@ -37,9 +38,7 @@ struct ProjectInspector: View {
                     Text("\(index + 1) / \(lane.steps.count)").monospacedDigit().foregroundStyle(Color.muted)
                     POSIconButton(symbol: "chevron.right", label: "下一条变化") { board.step(in: lane, by: 1) }
                         .disabled(index == lane.steps.count - 1)
-                    if let item = lane.entry {
-                        Button("完整记录") { board.select(item) }.buttonStyle(.plain).foregroundStyle(lane.tint)
-                    }
+                    Button("来龙去脉", action: showHistory).buttonStyle(.plain).foregroundStyle(lane.tint)
                     POSIconButton(symbol: "xmark", label: "关闭详情") { board.focus.close() }
                 }.font(.posControl)
                 ScrollView {

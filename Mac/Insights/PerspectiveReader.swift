@@ -149,7 +149,7 @@ struct PerspectiveReader: View {
                     }
                 } else if category == .cognition {
                     Button("知识库") { owner.memoryTab = .knowledge }
-                    Text("认知记录").font(.posControl.weight(.semibold))
+                    Text(MemoryTab.manual(.cognition).title).font(.posControl.weight(.semibold))
                 } else {
                     Text(category == .project ? "项目与线索" : "目标与意向")
                         .font(.posTitle)

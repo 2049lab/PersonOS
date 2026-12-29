@@ -8,7 +8,7 @@ import select
 import signal
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 from contextlib import closing
 from pathlib import Path
 
@@ -18,15 +18,14 @@ if LIB.parent.name == "Mac":
     sys.path.insert(1, str(LIB.parents[1] / "Scripts/session_memory"))
 
 import search_sources
-from retrieval import ReadingIndex as ReadingCatalog
-from search_index import SharedIndex, documents, passages
+from retrieval import CITATION_LIMIT, ReadingIndex as ReadingCatalog
+from search_index import SharedIndex, passages
+
+INITIAL_INDEX_TIMEOUT = 5.5
+IMMEDIATE_TIMEOUT = 1.5
 
 
-def cited(row, match, term=None):
-    citations = [row["citations"][key] for key in match["refs"]]
-    if not citations:
-        raise ValueError("Missing reading source")
-    excerpt = match["text"]
+def excerpt_of(excerpt, term):
     if term and len(excerpt) > 240:
         # Keep a literal identifier in view even deep in an older, long quotation.
         found = re.search(re.escape(term), excerpt, re.IGNORECASE)
@@ -36,7 +35,18 @@ def cited(row, match, term=None):
             excerpt = excerpt[start:start + width]
         else:
             excerpt = excerpt[:240]
-    return dict(kind=match["kind"], excerpt=excerpt, citations=citations)
+    return excerpt
+
+
+def cited(row, match, term=None):
+    citations = [row["citations"][key] for key in match["refs"][:CITATION_LIMIT]]
+    if not citations:
+        raise ValueError("Missing reading source")
+    return dict(kind=match["kind"], excerpt=excerpt_of(match["text"], term), citations=citations)
+
+
+class InteractiveRequest(Exception):
+    """An interactive reader needs the leased directory at the next batch boundary."""
 
 
 class DesktopSearch:
@@ -48,52 +58,106 @@ class DesktopSearch:
         self.shared = SharedIndex(support, embedder, catalog=self.catalog)
         self.pool = ThreadPoolExecutor(2, thread_name_prefix="retrieval")
         self.pending = self.view = None
+        self.warming = False
+        self.initial_deadline = 0.0
+        self.stories = None
         self.archive = None
         self.stopping = False
 
     def close(self):
         self.stopping = True
         self.pool.shutdown(wait=True)
-        self.shared.close()
+        try:
+            if self.stories is not None:
+                self.stories.close()
+        finally:
+            self.shared.close()
 
     def snapshot(self):
         if self.view is None or self.view.stamp != search_sources.stamp(self.support, self.archive):
             self.view = search_sources.snapshot(self.support, self.archive)
         return self.view
 
+    def connect(self, *, wait):
+        try:
+            return self.shared.acquire()
+        except PermissionError:
+            raise
+        except (OSError, RuntimeError, ValueError):
+            if wait:
+                raise
+            return False
+
+    def finish_pending(self):
+        try:
+            self.pending.result()
+        finally:
+            self.pending = None
+            self.warming = False
+
     def maintain(self, view, *, wait=False):
+        connected = self.connect(wait=wait)
         self.shared.prepare(view)
+        if self.shared.waiting:
+            # The scheduled writer may have yielded while text was being prepared.
+            connected = self.connect(wait=wait)
         if self.pending:
             if not self.pending.done() and not wait:
                 return
-            done, self.pending = self.pending, None
-            done.result()
-        if not self.shared.acquire():
+            self.finish_pending()
+        if not connected or not self.shared.memory.needs_sync(view.items):
+            return
+
+        def current():
+            return not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive)
+
+        if not self.shared.embedder.installed:
+            self.shared.prune(view, reconcile=current)
             return
         changed = self.shared.changes(view)
-        if not changed and self.shared.memory.items | self.shared.skipped.keys() == view.items.keys():
-            return
         # Refreshing a single long session can require tens of model calls. Let searches
         # use other current records while it is being updated. Keep new notes read-after-write.
-        immediate = len(changed) <= 8 and (
-            not self.shared.ready or all(view.metadata[i].get("channel") == "manual" for i in changed)
+        initial = not self.shared.ready
+        immediate = len(changed) <= 8 and self.shared.small_update(changed) and (
+            initial or all(view.metadata[i].get("channel") == "manual" for i in changed)
         )
+        self.initial_deadline = time.monotonic() + INITIAL_INDEX_TIMEOUT if initial and immediate else 0.0
         self.pending = self.pool.submit(
-            self.shared.sync_vectors, view, reconcile=lambda: (
-                not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive)))
-        if wait or immediate:
-            task, self.pending = self.pending, None
-            task.result()
+            self.shared.sync_vectors, view, best_effort=not wait, reconcile=current)
+        if wait:
+            self.finish_pending()
+        elif immediate:
+            if wait_for([self.pending], timeout=IMMEDIATE_TIMEOUT).done:
+                self.finish_pending()
+            else:
+                # Text stays available while the same writer finishes.
+                self.warming = True
+
+    def finish_initial_write(self):
+        # An empty text result can still have a semantic match. Share one deadline
+        # across successive keystrokes and never restart a timed-out write.
+        remaining = self.initial_deadline - time.monotonic()
+        if not self.warming or remaining <= 0 or self.stopping:
+            return False
+        if not wait_for([self.pending], timeout=remaining).done:
+            return False
+        self.finish_pending()
+        return True
 
     def call(self, request):
-        term = request["term"].strip()
-        limit = min(20, request["limit"])
-        if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
-            return dict(hits=[])
         archive = Path(request["archive"])
         if self.archive is not None and self.archive != archive:
             raise ValueError("Cannot switch archive within a search session")
         self.archive = archive
+        if request.get("story") is not None:
+            if self.stories is None:
+                from stories import StoryReader
+                self.stories = StoryReader(self.support, self.shared.embedder)
+            return self.stories.call(request["story"], archive, Path(request["media"]))
+        term = request["term"].strip()
+        limit = min(20, request["limit"])
+        if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
+            return dict(hits=[])
         for _ in range(2):
             try:
                 view = self.snapshot()
@@ -101,51 +165,62 @@ class DesktopSearch:
                 allowed = {k for k, v in request["allowed"].items()
                            if k in view.metadata and view.metadata[k]["version"] == v}
                 allowed.difference_update(request["excluded"])
-                if not request["readings"]:
-                    allowed.difference_update(view.readings)
-                hits = self.find(view, term, allowed, limit)
+                hits = self.find(view, term, allowed, limit, readings=request["readings"])
+                if not hits and allowed and self.finish_initial_write():
+                    hits = self.find(view, term, allowed, limit, readings=request["readings"])
                 if view.stamp == search_sources.stamp(self.support, self.archive):
                     return dict(hits=hits)
             except search_sources.RevisionChanged:
                 self.view = None
         return dict(hits=[])
 
-    def find(self, view, term, allowed, limit):
+    def find(self, view, term, allowed, limit, *, readings=True):
         self.shared.prepare(view)
         scope = {item: view.items[item] for item in allowed if item in view.items}
-        hits = self.shared.memory.context(term, allowed=scope, executor=self.pool, limit=limit)
-        details, anchors = {}, {}
+        hits = self.shared.memory.context(term, allowed=scope, executor=self.pool, limit=limit,
+                                          readings=readings, vectors=not self.warming and self.shared.embedder.installed)
+        details = {}
         for hit in hits:
             item, vector = hit.item, hit.vector
             if item not in scope or hit.version != view.metadata[item]["version"] or not hit.segment:
                 continue
             row = view.readings.get(item)
-            if hit.part is not None:
+            if hit.raw:
+                text, citations = self.shared.raw_match(hit)
+                kind = "原文" if hit.part is not None else "语义相近"
+                info = dict(kind=kind, raw=True, excerpt=excerpt_of(text, term))
+                if citations:
+                    info.update(kind="引文", citations=citations)
+            elif not readings or not row:
+                continue
+            elif hit.part is not None:
                 info = cited(row, self.catalog.match(hit)["match"], term)
-            elif row:
-                info = cited(row, passages(row)[vector["chunk"]])
             else:
-                info = dict(kind="语义相近")
-                anchors[item] = vector["chunk"]
+                info = cited(row, passages(row)[vector["chunk"]])
             details[item] = dict(item=item, version=hit.version, segment=hit.segment, **info)
-
-        # Reopen raw material only for authorized hits that survived fusion.
-        if anchors:
-            for doc in documents(view, anchors):
-                item = doc["item"]
-                details[item]["excerpt"] = doc["chunks"][anchors[item]][:200]
         return list(details.values())
 
 
 def sync(support, archive):
     with closing(DesktopSearch(support)) as worker:
         worker.archive = archive
+        shared = worker.shared
+        if not shared.acquire(scheduled=True) or shared.requested():
+            return
         for _ in range(3):
             try:
                 view = worker.snapshot()
-                worker.maintain(view, wait=True)
+                if shared.memory.needs_sync(view.items, originals=view.raw_items, readings=set(view.readings)):
+                    def current():
+                        if shared.requested():
+                            raise InteractiveRequest()
+                        return view.stamp == search_sources.stamp(support, archive)
+
+                    shared.scheduled(view, reconcile=current)
                 if view.stamp == search_sources.stamp(support, archive):
                     return
+            except InteractiveRequest:
+                return
             except search_sources.RevisionChanged:
                 worker.view = None
         raise search_sources.RevisionChanged("Unable to confirm stable input")
@@ -156,7 +231,7 @@ def serve():
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             if not select.select([sys.stdin.buffer], [], [], min(45, max(0, deadline-time.monotonic())))[0]:
-                if worker.archive:
+                if worker.view is not None:
                     try:
                         worker.maintain(worker.snapshot())
                     except search_sources.RevisionChanged:

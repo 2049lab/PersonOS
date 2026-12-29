@@ -165,25 +165,23 @@ enum MemoryTab: Hashable {
 
     // Keep deep links to the individual views independent of their place in the header.
     static let sections: [(title: String, tabs: [Self])] = [
-        ("画像", [.manual(.profile), .manual(.person)]),
         ("项目与目标", [.manual(.project), .manual(.goal)]),
-        ("知识", [.knowledge, .manual(.cognition)]),
-        ("摘要", [.summaries]),
-        ("变化", [.changes]),
-        ("回顾", [.stories, .insights])
+        ("画像", [.manual(.profile), .manual(.person)]),
+        ("知识", [.knowledge, .manual(.cognition)])
     ]
-    var section: Int {
-        Self.sections.firstIndex { $0.tabs.contains(self) } ?? 0
+    static let tools: [Self] = [.summaries, .changes, .stories, .insights]
+    var section: Int? {
+        Self.sections.firstIndex { $0.tabs.contains(self) }
     }
     var title: String {
         switch self {
         case .summaries: "会话摘要"
-        case .changes: "变化"
-        case .stories: "主线"
-        case .insights: "洞察"
+        case .changes: "变化记录"
+        case .stories: "跨来源主线"
+        case .insights: "主题洞察"
         case .manual(.profile): "本人"
         case .manual(.person): "其他人"
-        case .manual(.cognition): "认知记录"
+        case .manual(.cognition): "想法与变化"
         case .manual(let category): category.name
         case .knowledge: "知识库"
         }
@@ -241,6 +239,7 @@ struct InsightsMemoryView: View {
     @State private var selections = [Perspective: UUID]()
     @State private var topicIDs = [Perspective: String]()
     @State private var projectFocus = ProjectFocus()
+    @State private var returnTab = MemoryTab.manual(.project)
     @State private var linkedRecord: UUID?
     private var planning: Bool { tab == .manual(.goal) || tab == .manual(.project) }
     private var overview: Bool { planning && !useLibrary.contains(category) }
@@ -372,7 +371,16 @@ struct InsightsMemoryView: View {
         return VStack(spacing: POS.posSpace12) {
             header()
                 .onGeometryChange(for: Bool.self) { $0.size.width < 940 } action: { compactActions = $0 }
-            if !overview { MemoryTimeBand(owner: owner, brushing: $brushing) }
+            if tab.section == nil {
+                MemoryTimeBand(owner: owner, brushing: $brushing)
+            } else if !overview, let interval = owner.readingLens.interval {
+                HStack(spacing: 14) {
+                    MemoryDateButton(lens: $owner.readingLens, focus: interval, window: TimelineViewport.initial(owner.readingLens))
+                    Button("全部时间", action: showLatest).buttonStyle(.plain)
+                        .font(.posControl).foregroundStyle(POS.posTextSecond)
+                    Spacer()
+                }.padding(.leading, POS.posSpace8)
+            }
             switch tab {
             case .summaries, .changes:
                 TimelineReadings(owner: owner, store: readings, layer: tab == .summaries ? .summaries : .changes)
@@ -424,11 +432,13 @@ struct InsightsMemoryView: View {
         .frame(maxWidth: TimelineFeed.maximumWidth)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: owner.readingLens.key) { _, _ in linkedRecord = nil }
-        .onChange(of: tab) { _, _ in
+        .onChange(of: tab) { old, new in
+            if old.section != nil && new.section == nil { returnTab = old }
             query = ""
         }
         .onExitCommand {
             if !query.isEmpty { query = "" }
+            else if tab.section == nil { owner.memoryTab = returnTab }
             else if overview && projectFocus.lane != nil { projectFocus.close() }
             else if case .manual(let kind) = tab { backToOverview(kind) }
         }
@@ -463,16 +473,26 @@ struct InsightsMemoryView: View {
     }
 
     @ViewBuilder private func header() -> some View {
-        POSPageHeader(SectionID.memory.rawValue) {
-            POSSegments(labels: Self.tabs, selected: tab.section,
-                        width: Self.tabWidth(compact: compactActions)) { index in
-                if let first = MemoryTab.sections[index].tabs.first {
-                    if case .manual(let kind) = first { backToOverview(kind) }
-                    owner.memoryTab = first
+        POSPageHeader(tab.section == nil ? tab.title : SectionID.memory.rawValue) {
+            if let section = tab.section {
+                POSSegments(labels: Self.tabs, selected: section,
+                            width: Self.tabWidth(compact: compactActions)) { index in
+                    if let first = MemoryTab.sections[index].tabs.first {
+                        if case .manual(let kind) = first { backToOverview(kind) }
+                        owner.memoryTab = first
+                    }
                 }
             }
         } actions: {
             HStack(spacing: POS.posSpace8) {
+                if tab.section == nil {
+                    Button { owner.memoryTab = returnTab } label: {
+                        Label("返回记忆", systemImage: "chevron.left")
+                    }.buttonStyle(.plain).font(.posControl)
+                } else if !overview && owner.readingLens.interval == nil {
+                    MemoryDateButton(lens: $owner.readingLens, focus: nil,
+                                     window: TimelineViewport.initial(owner.readingLens), iconOnly: true)
+                }
                 switch tab {
                 case .changes, .summaries:
                     EmptyView()
@@ -500,10 +520,17 @@ struct InsightsMemoryView: View {
                     }
                 }
                 Menu {
-                    if overview {
-                        Button("从原件发现目标", systemImage: "scope", action: discoverGoals)
-                        Divider()
+                    Section("回看资料") {
+                        ForEach(MemoryTab.tools, id: \.self) { tool in
+                            Button(tool.title) { owner.memoryTab = tool }.disabled(tab == tool)
+                        }
+                        Button(MemoryTab.manual(.cognition).title) {
+                            backToOverview(.cognition)
+                            owner.memoryTab = .manual(.cognition)
+                        }
                     }
+                    Divider()
+                    if overview { Button("从原件发现目标", systemImage: "scope", action: discoverGoals) }
                     Button("整理文件夹", systemImage: "folder.badge.plus") { reviewingFolder = true }
                     Button("打开记忆预览…", systemImage: "doc.text.magnifyingglass", action: openPreview)
                 } label: {
@@ -514,21 +541,13 @@ struct InsightsMemoryView: View {
                 .accessibilityLabel("更多记忆操作")
             }
         }
-        let choices = MemoryTab.sections[tab.section].tabs
-        if case .manual(let kind) = tab, useLibrary.contains(kind) {
+        if case .manual(let kind) = tab, let section = tab.section, useLibrary.contains(kind) {
             HStack {
                 Button { backToOverview(kind) } label: {
-                    Label("返回" + Self.tabs[tab.section], systemImage: "chevron.left")
+                    Label("返回" + Self.tabs[section], systemImage: "chevron.left")
                 }.buttonStyle(.plain).foregroundStyle(Color.iris)
                 Spacer()
             }.font(.posControl).padding(.leading, POS.posSpace8)
-        } else if tab == .stories || tab == .insights || tab == .knowledge {
-            HStack {
-                POSSegments(labels: choices.map(\.title), selected: choices.firstIndex(of: tab) ?? 0, width: 86) {
-                    owner.memoryTab = choices[$0]
-                }
-                Spacer()
-            }
         }
     }
 

@@ -73,10 +73,11 @@ enum AccessHistory {
         let term = saved.event.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let items: [LinkedItem]
         if let reference = proof.reference {
-            guard let topic = AgentQuery.topic(term), AgentQuery.permitsTopic(topic, in: scope),
+            guard AgentQuery.permitsTopic(term, in: scope),
                   let row = try store.agentOriginals(scope: scope, items: [reference.item])[reference.item],
                   row["id"] == proof.id else { throw LinkFailure() }
-            items = [try reference.excerpt(row, topic: topic)]
+            let turns = try reference.evidence == nil ? [] : store.archive().dialogue(proof.id)
+            items = [try reference.excerpt(row, topic: term, turns: turns)]
         } else {
             items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
         }

@@ -420,7 +420,7 @@ import WebKit
         for section in MemoryTab.sections {
             for tab in section.tabs {
                 m.memoryTab = tab
-                guard MemoryTab.sections[tab.section].tabs.contains(tab) else { return false }
+                guard let section = tab.section, MemoryTab.sections[section].tabs.contains(tab) else { return false }
             }
         }
         m.openMemoryInsights()
@@ -568,7 +568,7 @@ import WebKit
         let days = model.feedItems.map(\.day)
         let cursor = model.selected
         model.route(.memory)
-        precondition(model.memoryTab == .manual(.profile) && model.readingLens.interval == nil)
+        precondition(model.memoryTab == .manual(.project) && model.readingLens.interval == nil)
         var legacy = MemoryEntry(.project)
         legacy.latest.name = "Early field notes"
         precondition(PersonalContext([legacy], knownAt: model.readingLens.interval?.end).entries.count == 1)
@@ -753,6 +753,15 @@ import WebKit
         let top = host.frame.height - frame.minY + 30
         let first = entry.prior.first!
         let x = frame.minX + frame.width * first.savedAt!.timeIntervalSince(span.start) / span.duration
+        click(window, x: frame.minX - 100, top: top)
+        try await wait("Lane name should open its history") { window.attachedSheet != nil }
+        guard let sheet = window.attachedSheet, let content = sheet.contentView else {
+            throw LocalFailure("Project history not presented")
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        click(sheet, x: content.bounds.width - 39, top: 41)
+        try await wait("History should close over the same chart") { window.attachedSheet == nil }
+        precondition(m.readingLens == lens && focus.lane == nil)
         click(window, x: x, top: top)
         try await wait("Lane marker missed its dated observation") {
             focus.lane == entry.id.uuidString && focus.step == first.id.uuidString

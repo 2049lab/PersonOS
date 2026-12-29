@@ -1,10 +1,11 @@
 import Foundation
 
 enum PersonalContextCheck {
+    private static func check(_ valid: Bool, _ failure: String) throws {
+        if !valid { throw LocalFailure(failure) }
+    }
+
     static func run() throws {
-        func check(_ valid: Bool, _ failure: String) throws {
-            if !valid { throw LocalFailure(failure) }
-        }
         func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
             MemoryLens.calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))!
         }
@@ -32,7 +33,8 @@ enum PersonalContextCheck {
                   lens.collectionInterval!.contains(older), "One day uses the same selection as every other range")
         lens.setScale(.month)
         try check(lens.selection == nil && lens.includes(now) && !lens.includes(older), "Zoom retains focus")
-        try check(MemoryTab.sections.map(\.title) == ["画像", "项目与目标", "知识", "摘要", "变化", "回顾"] &&
+        try check(MemoryTab.sections.map(\.title) == ["项目与目标", "画像", "知识"] &&
+                  MemoryTab.manual(.project).section == 0 &&
                   MemoryTab.manual(.project).section == MemoryTab.manual(.goal).section &&
                   MemoryTab.manual(.person).section == MemoryTab.manual(.profile).section &&
                   MemoryTab.manual(.cognition).section == MemoryTab.knowledge.section, "Memory navigation")
@@ -55,6 +57,7 @@ enum PersonalContextCheck {
         project.latest.name = "February field visit"
         project.latest.relations = [ContextRelation(kind: .serves, target: walk.id)]
         let records = [life, coast, album, walk, today, unrelated, project]
+        try checkProjectHistory(parent: walk, from: older, to: now)
         let overview = ProjectTimeline(entries: records, snapshot: .empty, interval: nil)
         let expanded = overview.rows(collapsed: [], query: "")
         try check(Set(expanded.map(\.id)).count == records.count && expanded.count == records.count,
@@ -116,18 +119,49 @@ enum PersonalContextCheck {
         let restored = try JSONDecoder().decode([MemoryEntry].self, from: JSONEncoder().encode(records))
         try check(PersonalContext(restored).upstream(of: today.id).count == 4, "Round trip lost relationships")
         try checkHistory(in: week.interval!, edit: now, originalDate: older)
-        try check(MemoryTab.sections.map { $0.title } == ["画像", "项目与目标", "知识", "摘要", "变化", "回顾"] &&
-                  MemoryTab.stories.section == MemoryTab.insights.section &&
-                  MemoryTab.manual(.profile).section == MemoryTab.manual(.person).section &&
-                  MemoryTab.knowledge.section == MemoryTab.manual(.cognition).section,
+        try check(MemoryTab.tools == [.summaries, .changes, .stories, .insights] &&
+                  MemoryTab.tools.allSatisfy { $0.section == nil } &&
+                  MemoryTab.sections.enumerated().allSatisfy { i, group in group.tabs.allSatisfy { $0.section == i } },
                   "Grouped memory navigation lost a secondary destination")
         print("PASS  Personal context hierarchy, multiple goals, corrections, explicit periods and evidence")
     }
 
+    private static func checkProjectHistory(parent: MemoryEntry, from start: Date, to end: Date) throws {
+        let draft = MemoryEntry(.project)
+        var first = draft.latest
+        first.name = "Fieldwork"
+        first.summary = "A first visit"
+        first.context = "Before the rainy season"
+        first.relations = [ContextRelation(kind: .serves, target: parent.id)]
+        let saved = draft.corrected(first, savedAt: start)
+        var next = saved.latest
+        next.name = "Resurvey"
+        next.context = "After the storm"
+        next.pending = "Inspect the bridge"
+        next.relations = []
+        let revised = saved.corrected(next, savedAt: end)
+        let past = ProjectTimeline(entries: [parent, revised], snapshot: .empty,
+                                   interval: .init(start: start, end: end))
+        guard let lane = past.lanes[draft.id.uuidString] else { throw LocalFailure("Missing past project") }
+        let pastBrief = ProjectBrief(lane: lane, timeline: past)
+        try check(lane.title == first.name && pastBrief.fields.contains { $0.text == first.context } &&
+                  pastBrief.related.contains { $0.entry.id == parent.id } &&
+                  !pastBrief.question.contains(next.name) && !pastBrief.question.contains(first.context) &&
+                  pastBrief.question.contains(Dates.day(end.addingTimeInterval(-0.001))) &&
+                  past.rows(collapsed: [], query: "Inspect").isEmpty, "Future detail in a historical brief")
+        let current = ProjectTimeline(entries: [parent, revised], snapshot: .empty, interval: nil)
+        let rows = current.rows(collapsed: [], query: "rainy season")
+        try check(rows.count == 1 && rows.first?.lane.matchingStep("rainy season")?.id == saved.latest.id.uuidString,
+                  "Find must locate the revision that supplies the background")
+    }
+
     private static func checkClues(start: Date, end: Date) throws {
+        let citation = SessionReadings.Reference(sessionID: "mock-session", originalID: "mock-origin",
+            agent: "Notes", label: "U1", quote: "Before the ferry leaves", date: start,
+            item: "mock-item", version: 1, pointer: nil, role: "user")
         func clue(_ id: String, _ kind: String, _ date: Date) -> SessionReadings.Change {
             .init(id: id, topic: "Field trip", kind: kind, title: "Observation " + id,
-                  summary: "Short note", date: date, reviewed: true, refs: [])
+                  summary: "Short note", date: date, reviewed: true, refs: [citation])
         }
         let shared = clue("shared", "委托", start)
         let changes = [shared, clue("project", "决定", start.addingTimeInterval(10)), clue("goal", "意向", end)]
@@ -135,6 +169,14 @@ enum PersonalContextCheck {
         let period = DateInterval(start: start, end: end)
         let board = ProjectTimeline(entries: [], snapshot: snapshot, interval: period)
         let rows = board.rows(collapsed: [], query: "")
+        try check(!board.rows(collapsed: [], query: "Short note").isEmpty, "Find a step by its summary")
+        guard let topic = board.rows(collapsed: [], query: "ferry").first?.lane else {
+            throw LocalFailure("Missing quote search result")
+        }
+        let brief = ProjectBrief(lane: topic, timeline: board)
+        try check(brief.sourceCount == 1 && brief.related.isEmpty &&
+                  !brief.question.contains(citation.quote) && !brief.question.contains(citation.originalID),
+                  "Count each original once and keep the handoff free of citations and internal IDs")
         guard rows.count == 3, rows[0].lane.isTopic, rows[1].depth == 1, rows[2].depth == 1,
               board.count == 2, board.saved == 0, rows[0].lane.steps.count == 2,
               rows.allSatisfy({ $0.lane.relations.isEmpty }) else { throw LocalFailure("Topic or shared event counted as a saved link") }
