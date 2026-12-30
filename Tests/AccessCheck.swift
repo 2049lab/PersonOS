@@ -558,7 +558,7 @@ import SwiftUI
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         if CommandLine.arguments.contains("--handoff-inbox") {
             try verify(root.lastPathComponent.hasPrefix("smoke.") &&
-                       Library.support == root.appendingPathComponent("handoff-inbox", isDirectory: true))
+                       Library.support.path == root.appendingPathComponent("handoff-inbox").path)
             try await handoffInbox()
             return
         }
@@ -1210,6 +1210,12 @@ import SwiftUI
             guard let receipt = try await sender.call(.upload(delivery.packet)).receipt,
                   let retry = try await sender.call(.upload(delivery.packet)).receipt else { throw LinkFailure() }
             try verify(receipt.changed && !retry.changed && receipt.id == retry.id)
+            if delivery.packet.base == nil {
+                // A second device with a mirrored history must not become
+                // the author of these turns or of the first peer's later updates.
+                let mirror = try await node.call(.upload(delivery.packet)).receipt
+                try verify(mirror?.changed == false && mirror?.id == receipt.id)
+            }
             try await box.confirm(delivery, receipt: retry)
             try verify(try await box.count() == 0)
         }
@@ -1221,6 +1227,11 @@ import SwiftUI
         do {
             _ = try await read.fromNode(sender)
             throw LocalFailure("Upload-only peer read handoffs")
+        } catch is LinkFailure {}
+        do {
+            let mcp = AgentHandoffRead(route: .mcp, selector: selector, limit: 1, receiver: .hermes)
+            _ = try await node.call(.handoff(mcp))
+            throw LocalFailure("Library grant substituted for browse")
         } catch is LinkFailure {}
         let reader = try Plugin(.claude)
         defer { reader.client.terminate() }
@@ -1255,8 +1266,8 @@ import SwiftUI
             throw LocalFailure("Delivered withdrawn handoff")
         } catch is LinkFailure {}
         try await reader.expect("unavailable")
-        let child = AgentHandoffRead(route: .node, selector: selector + "/test", limit: 1, receiver: .codex)
-        try verify(try await child.fromNode(node).count == 1)
+        let child = AgentHandoffRead(route: .node, selector: selector + "/test", limit: 1, receiver: .hermes)
+        try verify(try await child.fromNode(node).map(\.text) == [turns[2].text])
         try await control("revoke")
         try verify(try await child.fromNode(node).isEmpty)
         try input.fileHandleForWriting.write(contentsOf: Data("stop\n".utf8))

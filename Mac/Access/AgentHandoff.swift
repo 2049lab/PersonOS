@@ -30,6 +30,29 @@ struct AgentHandoff {
 
     func header(_ agent: LocalAgent) -> String { "#handoff/\(agent.id)/\(project)" }
 
+    /// studio_origins records *every* device that has ever uploaded a prefix.
+    /// Replaying that prefix must not transfer authorship of a later handoff.
+    /// Store only the first uploader of each new marked turn, never its text.
+    static func recordOrigins(in db: SQL, id: String, agent: LocalAgent, device: UUID,
+                              appended: ArraySlice<SessionTurn>) throws {
+        guard writers.contains(agent) else { return }
+        let marks = appended.indices.filter { index in
+            let turn = appended[index]
+            return turn.role == "assistant" && turn.text.hasPrefix("#handoff/\(agent.id)/")
+        }
+        guard !marks.isEmpty else { return }
+        try db.write {
+            try db.run("""
+                CREATE TABLE IF NOT EXISTS handoff_origins(
+                    item TEXT, ordinal INTEGER, device TEXT NOT NULL, PRIMARY KEY(item, ordinal))
+                """)
+            for mark in marks {
+                try db.run("INSERT OR IGNORE INTO handoff_origins VALUES(?,?,?)",
+                           [id, String(mark), device.uuidString])
+            }
+        }
+    }
+
     /// A disconnect or removal may race an archive read or a contended audit
     /// write. Check the durable policy once more before releasing any text.
     static func stillShared(_ items: [LinkedItem]) -> Bool {
@@ -53,29 +76,23 @@ struct AgentHandoff {
 
     /// A copied response cannot become a new handoff when imported by another
     /// client. Only the original speaker's explicitly marked, dated turn counts.
-    private func latest(_ turns: [SessionTurn], writer: LocalAgent, row: DBRow) -> LinkedItem? {
+    private func latest(_ turns: [SessionTurn], writer: LocalAgent) -> Int? {
         let marker = header(writer)
-        let origin = row["node"].isEmpty ? "" : " · 节点 " + Library.hash(row["node"]).prefix(8)
-        var newest: LinkedItem?
+        var newest: Int?
+        var time = since
         for (index, turn) in turns.enumerated() {
             guard turn.role == "assistant", let stamp = turn.at, stamp.isFinite, stamp > since,
-                  stamp >= (newest?.created ?? 0), turn.text.hasPrefix(marker),
+                  stamp >= time, turn.text.hasPrefix(marker),
                   turn.text.unicodeScalars.count <= LinkedItem.excerptLimit,
                   let newline = turn.text.firstIndex(where: \.isNewline),
                   turn.text[..<newline] == marker else { continue }
             let body = turn.text[turn.text.index(after: newline)...]
-            guard !body.allSatisfy(\.isWhitespace), !body.contains("#handoff/") else { continue }
-            // Do not disclose the original title (often the first user prompt).
-            // The receipt and a repeat grant bind the original version and ordinal
-            // as well as the exact text, source, time and unchanged session ID.
-            newest = LinkedItem(id: row["id"], kind: "session",
-                                title: "\(project) · 第 \(index + 1) 条 · v\(row["version"])",
-                                text: turn.text, source: writer.name + origin, created: stamp)
+            let value = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, !value.contains("#handoff/") else { continue }
+            time = stamp
+            // Only this session, writer and exact project can withdraw its handoff.
+            newest = value == "!withdraw" ? nil : index
         }
-        // An explicit follow-up in this same project, session and source can
-        // withdraw its earlier handoff without deleting any original turns.
-        if let text = newest?.text, text.drop(while: { !$0.isNewline })
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "!withdraw" { return nil }
         return newest
     }
 
@@ -88,36 +105,42 @@ struct AgentHandoff {
         // A received session has no local sync:<agent> setting. Its authority
         // comes from a still-paired uploader recorded by ingest, never a label.
         var join = ""
-        var node = "NULL"
+        var imported = "0"
+        var hasOrdinals = false
         var clauses = [String](), parameters = [String]()
-        if !devices.isEmpty, try !archive.db.run(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_origins'"
-        ).isEmpty {
+        let tables = try devices.isEmpty ? [] : archive.db.run(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('studio_origins','handoff_origins')"
+        ).map { $0["name"] }
+        if tables.contains("studio_origins") {
+            hasOrdinals = tables.contains("handoff_origins")
             parameters = devices.map(\.uuidString).sorted()
             let marks = Array(repeating: "?", count: parameters.count).joined(separator: ",")
+            // Records from earlier hosts are attributable only when the original
+            // has exactly one uploader, including peers that are now revoked.
             join = """
-                LEFT JOIN (SELECT item,min(device) AS node FROM studio_origins
-                           WHERE device IN (\(marks)) GROUP BY item) ON item=originals.id
+                LEFT JOIN (SELECT item,CASE WHEN min(device)=max(device) THEN min(device) END AS node
+                           FROM studio_origins GROUP BY item HAVING max(device IN (\(marks))))
+                           AS uploads ON uploads.item=originals.id
                 """
-            node = "node"
+            imported = "id GLOB 'studio-*' AND uploads.item IS NOT NULL"
         }
         for writer in Self.writers {
             let same = writer.name.lowercased() == name || writer.id == name
-            let local = same && reader == nil ? "0" : "EXISTS (SELECT 1 FROM policy WHERE key=? AND value='on')"
+            let allowLocal = !same || reader != nil
+            let local = allowLocal ? "EXISTS (SELECT 1 FROM policy WHERE key=? AND value='on')" : "0"
             clauses.append("""
-                (source=? AND ((id GLOB 'session-*' AND \(local))
-                    OR (id GLOB 'studio-*' AND \(node) IS NOT NULL AND \(node)<>?))
+                (source=? AND ((id GLOB 'session-*' AND \(local)) OR (\(imported)))
                  AND (instr(body,?)>0 OR instr(body,?)>0))
                 """)
             parameters.append(writer.name)
-            if local != "0" { parameters.append(writer.key) }
-            parameters += [same ? reader?.uuidString ?? "" : "", header(writer) + "\n", header(writer) + "\r\n"]
+            if allowLocal { parameters.append(writer.key) }
+            parameters += [header(writer) + "\n", header(writer) + "\r\n"]
         }
         if let originalID { parameters.append(originalID) }
         // Bound dialogue loads. Only the structured archive can distinguish an
         // actual assistant turn from a quoted speaker label in a user's message.
         let rows = try archive.db.cancellableRead("""
-            SELECT id,source,version,\(node) AS node FROM originals \(join)
+            SELECT id,source,version \(join.isEmpty ? "" : ",uploads.node") FROM originals \(join)
             WHERE \(visibility) AND channel='agents'
               AND (\(clauses.joined(separator: " OR "))) \(originalID == nil ? "" : "AND id=?")
             ORDER BY updated DESC,id LIMIT 40
@@ -128,7 +151,20 @@ struct AgentHandoff {
             guard let writer = Self.writers.first(where: { $0.name == row["source"] }) else { continue }
             let turns = try archive.dialogue(row["id"])
             guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
-            if let item = latest(turns, writer: writer, row: row) { items.append(item) }
+            guard let index = latest(turns, writer: writer), let stamp = turns[index].at else { continue }
+            var source = writer.name
+            if row["id"].hasPrefix("studio-") {
+                let origin = try hasOrdinals ? archive.db.run(
+                    "SELECT device FROM handoff_origins WHERE item=? AND ordinal=?", [row["id"], String(index)]
+                ).first?["device"] : nil
+                guard let device = UUID(uuidString: origin ?? row["node"]), devices.contains(device) else { continue }
+                if device == reader && (writer.id == name || writer.name.lowercased() == name) { continue }
+                source += " · 节点 " + Library.hash(device.uuidString).prefix(8)
+            }
+            // Never disclose a session title, which often quotes the first user prompt.
+            items.append(LinkedItem(id: row["id"], kind: "session",
+                                    title: "\(project) · 第 \(index + 1) 条 · v\(row["version"])",
+                                    text: turns[index].text, source: source, created: stamp))
         }
         try archive.refresh()
         guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
@@ -146,7 +182,9 @@ struct AgentHandoff {
 extension LocalStore {
     func agentHandoffs(_ request: AgentHandoff, client: String, limit: Int,
                        originalID: String? = nil, devices: Set<UUID> = [], reader: UUID? = nil) throws -> [LinkedItem] {
-        try request.read(in: archive(), visibility: agentScope(.session), client: client,
-                         limit: limit, originalID: originalID, devices: devices, reader: reader)
+        let items = try request.read(in: archive(), visibility: agentScope(.session), client: client,
+                                     limit: limit, originalID: originalID, devices: devices, reader: reader)
+        if let reader { try logDeviceAccess("Mac \(reader.uuidString.prefix(8)) · 项目交接 · \(items.count) 条") }
+        return items
     }
 }

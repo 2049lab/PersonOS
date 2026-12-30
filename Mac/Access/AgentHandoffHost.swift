@@ -62,8 +62,6 @@ extension PersonalHostGateway {
         let devices = try authorize()
         let rows = try await local.agentHandoffs(read.request(), client: read.receiver?.name ?? "",
                                                  limit: read.limit, devices: devices, reader: peer.id)
-        guard try authorize() == devices else { throw LinkFailure() }
-        try await local.logDeviceAccess("Mac \(peer.id.uuidString.prefix(8)) · 项目交接 · \(rows.count) 条")
         guard try authorize() == devices, AgentHandoff.stillShared(rows) else { throw LinkFailure() }
         return PersonalHostReply(handoffs: rows)
     }
