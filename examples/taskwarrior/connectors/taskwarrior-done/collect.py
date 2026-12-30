@@ -64,14 +64,31 @@ def records(tasks, account, source):
                    timestamp=datetime.strptime(end, "%Y%m%dT%H%M%SZ").isoformat() + "Z")
 
 
+def pages(rows):
+    # Keep each complete record together even when feed metadata expands the export.
+    data = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(data) > publish.MAX_BYTES and len(rows) > 1:
+        middle = len(rows) // 2
+        yield from pages(rows[:middle])
+        yield from pages(rows[middle:])
+    else:
+        publish.batch(data)
+        yield data
+
+
 def collect(request):
     output = Path(request["output"])
     if not output.is_absolute() or ".." in output.parts:
         raise ValueError
     tasks = read_export(Path(request["input"]))
     rows = list(records(tasks, request["account"], request["id"]))
-    if rows:
-        publish.publish(output / "tasks.posfeed", json.dumps(rows, ensure_ascii=False).encode())
+    # Hub gives each scan a fresh outbox. Validate all pages and global IDs
+    # before exposing the first file, including a malformed final completion.
+    if len(rows) > 10_000 or len({row["id"] for row in rows}) != len(rows):
+        raise ValueError
+    batches = [data for start in range(0, len(rows), 2000) for data in pages(rows[start:start + 2000])]
+    for number, data in enumerate(batches, 1):
+        publish.publish(output / f"tasks-{number:04d}.posfeed", data)
 
 
 if __name__ == "__main__":

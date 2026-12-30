@@ -39,6 +39,6 @@ The test compares two runs with [one expected record](fixtures/taskwarrior-done/
 3. While running, PersonOS checks for file changes every minute. Save the same data again, then edit the completed description and save. Expect one updated item. The source, stable account label and UUID identify it across exports.
 4. **Stop collecting** and edit again. The saved item remains unchanged. Uninstall to remove the code. Removing the market alone keeps the installed copy.
 
-Only completed tasks contribute a description, optional project and UTC `end` time (`YYYYMMDDTHHMMSSZ`). Use a regular UTF-8 file up to 8 MiB and at most 2,000 completed tasks. An invalid completion or duplicate completed UUID rejects the batch. Missing or reopened tasks never delete saved records.
+Only completed tasks contribute a description, optional project and UTC `end` time (`YYYYMMDDTHHMMSSZ`). Use a regular UTF-8 file up to 8 MiB and at most 10,000 completed tasks. Snapshots contain at most 2,000 tasks per file. An invalid completion or duplicate completed UUID rejects the batch. Missing or reopened tasks never delete saved records.
 
 To adapt this Hub, keep the [MIT notice](LICENSE), edit the worker, disclosure and fixtures, bump the package version, run `python3.11 -IB Hub/scripts/connector.py update "$source_dir"`, then repeat the checks. Installation of an update requires a new connection. The example registration authorizes no publication.

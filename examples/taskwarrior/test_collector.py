@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 ID = "taskwarrior-done"
@@ -21,9 +22,9 @@ class ExportTest(unittest.TestCase):
         self.input = work / "tasks.json"
         self.output = work / "output"
         self.output.mkdir()
-        self.done, self.pending = json.loads((ROOT / f"fixtures/{ID}/input.json").read_bytes())
+        self.done, self.pending, *_ = json.loads((ROOT / f"fixtures/{ID}/input.json").read_bytes())
 
-    def run_worker(self, *, success=False):
+    def run_worker(self, *, success=False, counts=()):
         job = dict(id=ID, account="demo", input=str(self.input), output=str(self.output))
         result = subprocess.run([sys.executable, "-IB", self.script], input=json.dumps(job).encode(),
                                 env=dict(HOME=str(self.script.parent), PATH=os.defpath), cwd=self.output,
@@ -32,7 +33,27 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"" if success else
                          b"Check the selected Taskwarrior JSON export and the output folder.\n")
-        self.assertEqual(list(self.output.iterdir()), [])
+        outputs = sorted(self.output.iterdir())
+        self.assertEqual([p.name for p in outputs], [f"tasks-{i:04d}.posfeed" for i in range(1, len(counts)+1)])
+        batches = [json.loads(p.read_bytes()) for p in outputs]
+        self.assertEqual(tuple(map(len, batches)), counts)
+        return [row for batch in batches for row in batch]
+
+    def test_page_boundaries_and_late_errors(self):
+        rows = [dict(self.done, uuid=str(UUID(int=i))) for i in range(1, 2002)]
+        for last in (rows[0], dict(rows[-1], description="")):
+            self.input.write_text(json.dumps(rows[:-1] + [last]))
+            self.run_worker()
+        self.input.write_text(json.dumps(rows))
+        emitted = self.run_worker(success=True, counts=(2000, 1))
+        self.assertEqual([row["id"] for row in emitted], [task["uuid"] for task in rows])
+        self.assertTrue(all(set(row) == {"source", "account", "id", "title", "text", "timestamp"}
+                            for row in emitted))
+
+    def test_completed_task_limit(self):
+        rows = [dict(self.done, uuid=str(UUID(int=i))) for i in range(1, 10002)]
+        self.input.write_text(json.dumps(rows))
+        self.run_worker()
 
     def test_empty_selection_is_successful(self):
         for records in ([], [self.pending, dict(self.done, status="deleted")]):

@@ -21,7 +21,7 @@
       ],
       "runtime": {
         "files": {
-          "connectors/taskwarrior-done/collect.py": "f10c9029fb7ba246378ba4dee8cc9ca139709a40b407e11b5a770e419b902530",
+          "connectors/taskwarrior-done/collect.py": "0405ff656d639e0a81b5597707ed562122df22c4b5f30f06d56b22c32b4ed110",
           "shared/publish.py": "408112e7010c42a94f44f7436e5f4433eed79b9437e22cdb24912cab49f151f4"
         },
         "type": "python-worker-v1"
@@ -29,7 +29,7 @@
       "sources": [
         "taskwarrior-done"
       ],
-      "version": "0.1.0"
+      "version": "0.2.0"
     }
   ],
   "disclosures": {
