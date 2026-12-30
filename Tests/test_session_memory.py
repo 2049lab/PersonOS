@@ -96,6 +96,16 @@ class Cases(unittest.TestCase):
             db.commit()
             self.assertTrue(maas.authorize(root, "model", 1, "a"))
             self.assertEqual(db.execute("select count(*) from audit").fetchone()[0], 1)
+            db.executescript("""
+                pragma user_version=1;
+                pragma application_id=0x504F5352;
+                create trigger writer before insert on audit when personos_writer_version()!=1
+                begin select raise(abort, 'writer version'); end;
+            """)
+            self.assertTrue(maas.authorize(root, "model", 1, "a"))
+            db.execute("pragma user_version=2")
+            self.assertFalse(maas.authorize(root, "model", 1, "a"))
+            self.assertEqual(db.execute("select count(*) from audit").fetchone()[0], 2)
 
     def test_busy_audit_never_sends_or_aborts_the_batch(self):
         import sqlite3

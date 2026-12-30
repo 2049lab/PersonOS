@@ -127,15 +127,20 @@ actor PersonalHostOutbox {
     init(folder: URL, peer: PersonalHostPeer) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        db = try SQL(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3"))
+        let store = StoreUpgrade(file: folder.appendingPathComponent(peer.id.uuidString + ".sqlite3"),
+                                 applicationID: 0x504F5351, columns: [
+            "checkpoint": "agent,path,stamp", "baseline": "agent,token",
+            "pending": "seq,agent,id,payload", "receipts": "id,object,turns,digest",
+        ], primaryKeys: ["checkpoint": "agent,path", "baseline": "agent,token"])
+        db = try store.open { db in
+            try db.run("CREATE TABLE IF NOT EXISTS checkpoint(agent TEXT,path TEXT,stamp TEXT,PRIMARY KEY(agent,path))")
+            try db.run("CREATE TABLE IF NOT EXISTS baseline(agent TEXT,token TEXT,PRIMARY KEY(agent,token))")
+            try db.run("CREATE TABLE IF NOT EXISTS pending(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent TEXT,id TEXT UNIQUE,payload TEXT)")
+            try db.run("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, object TEXT, turns INTEGER, digest TEXT)")
+        }
         cipher = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: peer.key),
                                        info: Data("PersonOS Studio Outbox v1".utf8), outputByteCount: 32)
-        try db.run("PRAGMA synchronous=FULL")
         try db.run("PRAGMA cache_size=-1024")
-        try db.run("CREATE TABLE IF NOT EXISTS checkpoint(agent TEXT,path TEXT,stamp TEXT,PRIMARY KEY(agent,path))")
-        try db.run("CREATE TABLE IF NOT EXISTS baseline(agent TEXT,token TEXT,PRIMARY KEY(agent,token))")
-        try db.run("CREATE TABLE IF NOT EXISTS pending(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent TEXT,id TEXT UNIQUE,payload TEXT)")
-        try db.run("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, object TEXT, turns INTEGER, digest TEXT)")
     }
 
     /// A marker distinguishes an empty initial inventory from a source that has

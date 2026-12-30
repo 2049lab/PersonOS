@@ -75,7 +75,7 @@ import Foundation
                 } catch {
                     guard token == epoch, !Task.isCancelled else { return }
                     connected = false
-                    issue = Self.outboxIssue
+                    issue = (error as? StoreUpgrade.Failure)?.localizedDescription ?? Self.outboxIssue
                     return
                 }
             }

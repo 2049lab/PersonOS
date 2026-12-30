@@ -69,7 +69,12 @@ def authorize(support, model, count, key, stage="L2"):
         ) as db,
         db,
     ):
+        db.create_function("personos_writer_version", 0, lambda: 1)
         db.execute("begin immediate")
+        version = db.execute("pragma user_version").fetchone()[0]
+        application = db.execute("pragma application_id").fetchone()[0]
+        if (version, application) not in ((0, 0), (1, 0x504F5352)):
+            return False
         if db.execute(
             """select 1 from policy where value='off'
                    and key in ('agents','chat',?,?)""",

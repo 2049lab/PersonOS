@@ -104,7 +104,7 @@ import CryptoKit
         let note = try await local.save("樱花\n三号温室 #花园/花期/春", file: nil)
         _ = try await local.save("水仙 #花园/花期", file: nil)
         _ = try await local.save("除外 #花园/花期间隔", file: nil)
-        let db = try SQL(Library.database)
+        let db = try Archive.openRegistry()
         var biometrics = false
         let access = LocalAccess(local: local, preferences: preferences, authenticate: { _, _ in biometrics })
         var wakes = 0

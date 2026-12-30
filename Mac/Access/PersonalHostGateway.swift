@@ -4,6 +4,10 @@ import LocalAuthentication
 import SystemConfiguration
 
 struct PersonalHostConfiguration: Codable {
+    // Absent in legacy pairings. Unknown versions must fail before a write
+    // could silently drop new permissions, key references or replay records.
+    enum Format: Int, Codable { case v1 = 1 }
+    var formatVersion: Format? = .v1
     var owner = UUID()
     var hosting = false
     var bindAddress: String?
@@ -49,6 +53,7 @@ struct PersonalHostConfiguration: Codable {
     private var localReader: LinkListener?
     private var generation = UUID()
     private var loaded = false
+    private var loadedBytes: Data?
     private var pairing: LinkListener?
     private var expiry: Task<Void, Never>?
     private var joinTask: Task<Void, Never>?
@@ -72,10 +77,17 @@ struct PersonalHostConfiguration: Codable {
         unlocked = true
         if !loaded {
             do {
-                if let data = try vault.read() { config = try JSONDecoder().decode(PersonalHostConfiguration.self, from: data) }
+                let data = try vault.read()
+                if let data { config = try JSONDecoder().decode(PersonalHostConfiguration.self, from: data) }
+                loadedBytes = data
                 loaded = true
+                issue = ""
                 remoteView = browsing
-            } catch { issue = "无法打开主机配置，请检查钥匙串后重试。"; return }
+            } catch {
+                unlocked = false
+                issue = "未能读取主机配置，请检查应用版本和钥匙串权限。已保留原配对。"
+                return
+            }
         }
         startServices()
     }
@@ -199,8 +211,13 @@ struct PersonalHostConfiguration: Codable {
 
     private func persist(_ next: PersonalHostConfiguration) throws {
         guard loaded else { throw LinkFailure("请先恢复钥匙串访问。") }
-        try vault.replace(JSONEncoder().encode(next))
-        config = next
+        guard try vault.read() == loadedBytes else { throw LinkFailure("主机配置已更改，请重新打开 PersonOS。") }
+        var updated = next
+        updated.formatVersion = .v1
+        let data = try JSONEncoder().encode(updated)
+        try vault.replace(data)
+        loadedBytes = data
+        config = updated
     }
 
     func host(enabled: Bool, background: Bool, phone: Bool, bindAddress: String? = nil) throws {

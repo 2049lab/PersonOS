@@ -64,7 +64,7 @@ enum LocalSmoke {
         try FileManager.default.createDirectory(at: Library.attachments, withIntermediateDirectories: true)
         let failed = Result { try Archive() }
         guard case .failure = failed else { throw LocalFailure("Migrated a missing attachment") }
-        try check(try old.run("SELECT * FROM policy WHERE key='archive-v1'").isEmpty, "Marked incomplete migration")
+        try check(try old.run("SELECT 1 FROM sqlite_master WHERE name='policy'").isEmpty, "Committed partial schema")
         try Data("file".utf8).write(to: file)
         let a = try Archive()
         guard let imported = try a.get("before"), let blob = Event(imported).url else { throw LocalFailure("Missing migrated item") }
@@ -1234,7 +1234,7 @@ enum LocalSmoke {
                   pictures.pages["2024-01"]?.events.map(\.id) == ["media-a"], "Missing previous month")
         let unchanged = try await window(.photo, previous: pictures)
         try check(unchanged.sameContent(as: pictures), "Unchanged unlock rebuilt the timeline")
-        let external = try SQL(Library.database)
+        let external = try Archive.openRegistry()
         try external.run("INSERT INTO media_edits VALUES('b','Edited elsewhere','',0)")
         let changed = try await window(.photo, previous: pictures)
         try check(changed.pages["2024-02"]?.events.last?.title == "Edited elsewhere",

@@ -499,8 +499,7 @@ import SwiftUI
 
     static func backgroundCheck() async throws {
         try Library.prepare()
-        let db = try SQL(Library.database)
-        try db.run("CREATE TABLE IF NOT EXISTS policy(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        let db = try Archive.openRegistry()
         try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'on')", [LocalAgent.codex.key])
         defer { _ = try? db.run("DELETE FROM policy WHERE key=?", [LocalAgent.codex.key]) }
         let lock = AppLock(device: MacSecurity())
@@ -669,7 +668,7 @@ import SwiftUI
         try verify(audit.first?.titles == [note.title] && audit.first?.device == "iPhone")
         print("PASS real CLI, locked start, one-use pairing, TLS, subset approval, receipt and replay")
 
-        let storage = try SQL(Library.database)
+        let storage = try Archive.openRegistry()
         let entry = audit[0]
         try verify(entry.resultLabel == "已允许 1/2 条" && entry.characters == choice.text.count)
         try verify(entry.canReview == true)

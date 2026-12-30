@@ -56,6 +56,7 @@ def run(home):
     with sqlite3.connect(home / 'PersonOS.sqlite3') as db:
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name IN ('captures','originals')").fetchall()
         # Simulate an independent sync writer throughout a fresh host's entire index build.
+        db.create_function('personos_writer_version', 0, lambda: 1)
         db.execute('BEGIN IMMEDIATE')
         db.execute("INSERT OR REPLACE INTO policy VALUES('browser', 'off')")
         try:
