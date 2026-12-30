@@ -207,6 +207,7 @@ class SharedIndex:
         self._prepared = None
         self._clean = False
         self._raw = {}
+        self._dialogues = set()
         self._fingerprints = {}
         self._lock = None
         self._waiting = None
@@ -235,6 +236,7 @@ class SharedIndex:
         self.catalog.sync(view.readings, view.items, versions=versions, originals=originals or None,
                           load_originals=lexical)
         self._raw, self._fingerprints = raw, originals.copy()
+        self._dialogues = {key for key, doc in raw.items() if doc.dialogue}
         self._prepared = (view.stamp, view.items.copy())
 
     def needs_sync(self, view):
@@ -255,6 +257,13 @@ class SharedIndex:
             source.update(doc["parts"][chunk])
         return source
 
+    def has_discussions(self, scope):
+        return not scope.keys().isdisjoint(self._dialogues)
+
+    def discussions(self, scope, seen):
+        """Narrow a hybrid supplement without traversing the media or message catalog."""
+        return {key: scope[key] for key in self._dialogues if key in scope and key not in seen}
+
     def keyword_priority(self, query, item, found, strength):
         """Surface corroborating turns before a dated page can crowd them out."""
         original = self._raw.get(item)
@@ -274,10 +283,8 @@ class SharedIndex:
         if not self._prepared:
             return []
         revisions = self._prepared[1]
-        documents = (original.lexical() for k, revision in scope.items()
-                     if revisions.get(k) == revision and (original := self._raw.get(k))
-                     and (not rank or original.dialogue))
-        return raw_matches(query, documents, limit, rank)
+        keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
+        return raw_matches(query, (self._raw[k].lexical() for k in keys if k in self._raw), limit, rank)
 
     def original(self, hit):
         original = self._raw.get(hit.item)
@@ -366,6 +373,7 @@ class SharedIndex:
 
     def close(self):
         self._raw, self._fingerprints, self._prepared = {}, {}, None
+        self._dialogues.clear()
         try:
             self.catalog.close()
         finally:

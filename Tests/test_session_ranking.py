@@ -94,6 +94,21 @@ class SessionRanking(unittest.TestCase):
                 self.assertNotIn("copies", hits[key])
             self.assertEqual(len(search("kites", limit=5, deduplicate=False)), 5)
 
+    def test_repeated_exchanges_leave_space_without_merging_different_numbers(self):
+        rows = [
+            ("outing", "On the water", "Should we rent a paddle?", "Use the spare paddle in the boathouse."),
+            *[(f"run{i}", "Paddle", f"Check the paddle count for batch {i}.",
+               f"Batch {i} recorded a paddle count of {i + 1}.") for i in range(27)],
+        ]
+        with sessions(rows) as (search, _):
+            hits = search("paddle")
+            self.assertIn("outing", list(hits)[:4])
+            self.assertIn("run26", hits)
+            self.assertEqual(len(hits), 4)
+            self.assertFalse(any("copies" in h for h in hits.values()))
+            self.assertNotIn("outing", search("paddle", deduplicate=False))
+            self.assertIn("run25", search("paddle", exclude=["run26"]))
+
     def test_same_matching_turn_with_different_follow_ups_is_not_a_copy(self):
         question = "雾灯要装在哪边？"
         rows = [
@@ -106,6 +121,25 @@ class SessionRanking(unittest.TestCase):
             self.assertEqual(set(hits), {"left", "echo"})
             self.assertEqual(hits["echo"]["copies"], {ids["right"]: 1})
             self.assertTrue(all(len(hit["citations"]) == 1 for hit in hits.values()))
+
+    def test_overlapping_windows_do_not_count_as_independent_turns(self):
+        rows = [
+            ("bridge", "Trail", "Which bridge is open?", "Take the bridge near the dam."),
+            ("one", "Bridge", "bridge " + "x" * 440 + " bridge " + "y" * 330 + " bridge", "Thanks."),
+        ]
+        with sessions(rows) as (search, _):
+            hits = search("bridge")
+            self.assertEqual(list(hits), ["bridge", "one"])
+            self.assertEqual(len(hits["one"]["citations"]), 1)
+
+    def test_recent_correction_survives_many_older_conversations(self):
+        rows = [
+            *[(f"trip{i}", "Field trip", f"Hike {i}: where is the trailhead?",
+               f"The trailhead for hike {i} is by the lake.") for i in range(63)],
+            ("move", "Correction", "The revised trailhead is next to the station."),
+        ]
+        with sessions(rows) as (search, _):
+            self.assertEqual(list(search("trailhead", topK=1)), ["move"])
 
     def test_revisions_and_equally_supported_recent_questions_keep_priority(self):
         rows = [
