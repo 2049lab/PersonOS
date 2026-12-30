@@ -1,6 +1,6 @@
 'use strict';
 // Only data cross the native boundary. The renderer and math engine ship with the app.
-function knowledgeReader(json) {
+function knowledgeReader(json, ui = {}) {
  const cards = JSON.parse(json).map(c => ({
     method: '', application: '', kind: '知识', cardType: 'concept', reviewGroup: '其他',
     aliases: [], chartLessons: [], originalTitle: c.title, ...c, ...c.view
@@ -26,7 +26,7 @@ const index=new Map(cards.map(c=>[c,{
  short:[c.term,c.signals,...c.aliases,c.content.split('\n\n',2).join(' ')].join(' '),
  aliases:[...c.aliases,...(c.variants||[]).map(t=>t.title)].map(norm),
  impl:(c.implementations||[]).map(f=>norm(f.name)),
- info:norm([c.reviewGroup,c.kind,c.term,c.heading,c.aliases,...(c.variants||[]).map(v=>v.title),c.signals].join(' ')),
+ info:norm([c.reviewGroup,knowledgeTopic(c.reviewGroup,ui),c.kind,c.term,c.heading,c.aliases,...(c.variants||[]).map(v=>v.title),c.signals].join(' ')),
  text:norm(c.content)
 }]));
 
@@ -135,7 +135,7 @@ function diagrams22(fig){
     for(let t of [-.53,.53])s+=path(u,v,u-12*Math.cos(r+t),v-12*Math.sin(r+t),color,2);
   });
  }
- return '<figure class="market mini"><div class="chartTitle"><b>'+esc(fig.title)+'</b><span>合成示例</span></div><svg role="img" aria-label="'+esc(fig.caption)+'" viewBox="0 0 354 '+h+'">'+s+'</svg><figcaption>'+esc(fig.caption)+'</figcaption></figure>';
+ return '<figure class="market mini"><div class="chartTitle"><b>'+esc(fig.title)+'</b><span>'+esc(ui.example ?? '合成示例')+'</span></div><svg role="img" aria-label="'+esc(fig.caption)+'" viewBox="0 0 354 '+h+'">'+s+'</svg><figcaption>'+esc(fig.caption)+'</figcaption></figure>';
 }
 function grid22(c){
  const g=c.grid;
@@ -157,11 +157,11 @@ function paint(c,narrow){
  const text=(x,y,t,color='#63708b',a='middle',bold=false)=>'<text font-size="'+fs+'" x="'+x+'" y="'+y+'" text-anchor="'+a+'" fill="'+color+'" font-weight="'+(bold?670:480)+'">'+esc(t)+'</text>';
  const box=(x,y,w,h,color)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+color+'" rx=".7"/>';
  const green='#078679',red='#ce5361',grid='#e4e8f1',strong='#807aa1';
- let content='<div class="chartTitle"><b>'+esc(fig.title)+'</b><span>'+(c.editedBatch||fig.axis&&fig.axis!=='日序'?'教学示例':'合成日线')+'</span></div>';
+ let content='<div class="chartTitle"><b>'+esc(fig.title)+'</b><span>'+esc(c.editedBatch||fig.axis&&fig.axis!=='日序' ? ui.teaching ?? '教学示例' : ui.daily ?? '合成日线')+'</span></div>';
  if(fig.ladder){
    const levels=fig.ladder,lines=fig.panels[0].lines,H=narrow?31:34;
    const peak=Math.max(...lines.flatMap(x=>x.values)),mid=width/2,extent=mid-61;
-   let b=text(mid,15,'元','#485470','middle',true);
+   let b=text(mid,15,(ui.yuan ?? '元'),'#485470','middle',true);
    for(let side=0;side<2;side++){
      const l=lines[side];
      b+=text(side?mid+30:mid-30,15,l.label+' · '+fig.panels[0].unit,l.color,side?'start':'end',true);
@@ -180,7 +180,7 @@ function paint(c,narrow){
    const rows=fig.matrix,h=narrow?28:31,pad=narrow?36:56,sp=narrow?13:32;
    const x2=split?pad+(width-pad+sp)/2:pad+(width-pad)*.52+sp/2;
    const w1=x2-pad-sp,w2=width-x2,barMax=split?90:100;
-   let b=text(pad,16,split?'A–D · 手数':'时段 · 每格 30 分钟','#384056','start',true)+text(x2,16,split?'E–H · 手数':'成交量 · 手','#384056','start',true);
+   let b=text(pad,16,split?(ui.lotsAD ?? 'A–D · 手数'):(ui.period ?? '时段 · 每格 30 分钟'),'#384056','start',true)+text(x2,16,split?(ui.lotsEH ?? 'E–H · 手数'):(ui.volume ?? '成交量 · 手'),'#384056','start',true);
    let total=v=>v.reduce((p,x)=>p+x,0);
    function bar(x,y,len,n,hot){
      if(n)b+=box(x,y+5,(len-34)*n/barMax,h-10,hot?'#6142bd':'#7493c9');
@@ -205,7 +205,7 @@ function paint(c,narrow){
      bar(x2,y,w2,total(r),!useT&&total(r)===100)
     }
    }
-   b+=text(pad-8,16,'元','#485470','end',true);
+   b+=text(pad-8,16,(ui.yuan ?? '元'),'#485470','end',true);
    content+=svg(26+h*N,b,fig.title+'。'+fig.caption);
    return '<figure class="market">'+content+'<figcaption>'+esc(fig.caption)+'</figcaption></figure>'
  }
@@ -285,7 +285,7 @@ function paint(c,narrow){
    for(const v of candidates)if(!labelDates.includes(v)&&labelDates.every(z=>Math.abs(dates.indexOf(z)-dates.indexOf(v))*step>Math.max(32,(String(v).length+String(z).length)*4+7)))labelDates.push(v);
    for(const v of labelDates){const x=sx(dates.indexOf(v));const offset=fig.marks.some(a=>a!==v&&Math.abs(dates.indexOf(a)-dates.indexOf(v))*step<23)?(fig.marks.indexOf(v)>0?6:-6):0;
    body+=text(Math.min(W-1,Math.max(Math.max(13,4*String(v).length),x))+offset,y1+17,v,fig.marks.includes(v)?'#5445a6':'#69718a','middle',fig.marks.includes(v))}
-   body+=text(width-2,y1+17,fig.axis||'日序','#69718a','end')
+   body+=text(width-2,y1+17,fig.axis && fig.axis !== '日序' ? fig.axis : ui.day ?? '日序','#69718a','end')
   }
   content+=svg(y1+(bottom?24:4),body,p.name+'，'+p.lines.map(l=>l.label).join('、')+'。'+fig.caption)
  });
@@ -295,9 +295,9 @@ function paint(c,narrow){
 
 function reference(c){
  const x=c.chartLessons[0];
- let tag=c.needsExternal?'<span>含数据要求</span>':'';
- if(!x&&!byId.has(c.bridge))return tag;if(!x){const t=byId.get(c.bridge);return '<a href="#'+esc(t.id)+'">对照 '+esc(t.title)+' →</a>'+tag;}
- return '<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+(x.type==='主讲'?'原文':'参考资料')+' ↗</a>'+tag;
+ let tag=c.needsExternal?'<span>'+esc(ui.requiresData ?? '含数据要求')+'</span>':'';
+ if(!x&&!byId.has(c.bridge))return tag;if(!x){const t=byId.get(c.bridge);return '<a href="#'+esc(t.id)+'">'+esc(ui.compare ?? '对照')+' '+esc(t.title)+' →</a>'+tag;}
+ return '<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+esc(x.type==='主讲' ? ui.original ?? '原文' : ui.sources ?? '参考资料')+' ↗</a>'+tag;
 }
 
 function lesson(c,query,narrow){
@@ -319,7 +319,7 @@ function lesson(c,query,narrow){
  const source=reference(c);
  if(source) html+='<div class="byline">'+source+'</div>';
  const rel=[...new Set([...(c.related||[]),...(c.insight?.relatedTopics||[])])].map(x=>byId.get(x)).filter(Boolean).slice(0,7);
- if(rel.length)html+='<nav><b>对照阅读</b>'+rel.map(t=>'<a href="#'+esc(t.id)+'">'+esc(t.title)+'</a>').join('')+'</nav>';
+ if(rel.length)html+='<nav><b>'+esc(ui.related ?? '对照阅读')+'</b>'+rel.map(t=>'<a href="#'+esc(t.id)+'">'+esc(t.title)+'</a>').join('')+'</nav>';
  if(html){
   const footer=document.createElement('footer');
   footer.innerHTML=html;
@@ -344,24 +344,39 @@ function fitMath(){
 return {cards, byId, $, article, main, expand, arrow, notice, lookup, lesson, fitMath, paint, esc, markdown};
 }
 
-window.showKnowledge = function (json, initialID) {
-const {cards, byId, $, article, main, expand, arrow, notice, lookup, lesson, fitMath, paint} = knowledgeReader(json);
+// Bind only the reader controls declared in cards.html, before rendering any card.
+function knowledgeControls(ui, language) {
+ document.documentElement.lang = language;
+ for (const [marker, attribute] of [['label','aria-label'], ['title','title'], ['placeholder','placeholder'], ['text',null]]) {
+  const name = 'data-ui-' + marker;
+  for (const element of document.querySelectorAll('[' + name + ']')) {
+   const label = ui[element.getAttribute(name)];
+   if (typeof label !== 'string') continue;
+   if (attribute) element.setAttribute(attribute, label);
+   else element.textContent = label;
+  }
+ }
+}
+
+window.showKnowledge = function (json, initialID, ui = {}, language = 'zh-Hans') {
+knowledgeControls(ui, language);
+const {cards, byId, $, article, main, expand, arrow, notice, lookup, lesson, fitMath, paint} = knowledgeReader(json, ui);
 let current=null, narrow=true, sections=[];
 const jump=$('#jump'), progress=$('#progress'), crumb=$('#crumb');
 $('#chapters').insertAdjacentHTML('beforeend',arrow);
 function chapters(){
  sections=[article.querySelector('h1')];
- const options=[new Option('从头阅读')];
+ const options=[new Option(ui.start ?? '从头阅读')];
  let math=false;
  for(const el of article.querySelectorAll('.prose > :is(h2,details,.frame,figure),.equation,footer nav')){
   let name;
   if(el.matches('.equation')){
    if(math||el.closest('details'))continue;
    math=true;
-   name='计算公式';
-  }else if(el.matches('.frame,figure'))name=el.querySelector('.chartTitle b')?.textContent||'图表';
+   name=ui.formula ?? '计算公式';
+  }else if(el.matches('.frame,figure'))name=el.querySelector('.chartTitle b')?.textContent||(ui.chart ?? '图表');
   else if(el.tagName==='DETAILS')name=el.querySelector('summary').textContent;
-  else if(el.tagName==='NAV')name='对照阅读';
+  else if(el.tagName==='NAV')name=ui.related ?? '对照阅读';
   else name=el.textContent;
   sections.push(el);
   options.push(new Option(name));
@@ -384,7 +399,7 @@ function scrollHint(){
  const offset=Math.max(0,article.scrollTop);
  let i=0;
  while(i+1<sections.length&&sections[i+1].offsetTop<=offset+20)i++;
- const title=offset>sections[0].offsetHeight?current.title:current.reviewGroup;
+ const title=offset>sections[0].offsetHeight?current.title:knowledgeTopic(current.reviewGroup,ui);
  article.classList.toggle('more',offset<total-4);
  article.classList.toggle('scrolled',offset>2);
  progress.style.transform='scaleX('+(total?Math.min(1,offset/total):0)+')';
@@ -410,7 +425,7 @@ document.addEventListener('toggle',e=>{
 // Reading changes only the overlay. The canvas and its camera stay mounted.
 function setExpanded(on){
  main.classList.toggle('expanded',on);
- expand.title=on?'收起阅读':'展开阅读';
+ expand.title=on?(ui.collapse ?? '收起阅读'):(ui.expand ?? '展开阅读');
  expand.setAttribute('aria-label',expand.title);
 }
 function go(c,query=''){
@@ -421,7 +436,7 @@ function go(c,query=''){
  article.replaceChildren(lesson(c,query,narrow));
  chapters();
  article.scrollTop=0;
- document.title=c.title+' · 知识卡片';
+ document.title=c.title+' · '+(ui.cards ?? '知识卡片');
  sky.select(sky.node(c.id));
  article.focus({preventScroll:true});
  layoutArticle();
@@ -433,11 +448,11 @@ function dismiss(){
  main.hidden=true;
  setExpanded(false);
  sky.select(null);
- document.title='知识星云';
+ document.title=ui.galaxy ?? '知识星云';
  $('#stars').focus({preventScroll:true});
  return true;
 }
-const sky=knowledgeSky({cards,lookup,read:go,dismiss,occupied:()=>!main.hidden});
+const sky=knowledgeSky({cards,ui,lookup,read:go,dismiss,occupied:()=>!main.hidden});
 window.findKnowledge=()=>{dismiss();sky.focus()};
 $('#backSky').onclick=dismiss;
 expand.onclick=()=>{
@@ -473,7 +488,7 @@ document.addEventListener('keydown',e=>{
 });
 window.openKnowledge=id=>{
  if(byId.has(id))go(byId.get(id));
- else notice('这张卡片已不在当前集合中');
+ else notice(ui.missing ?? '这张卡片已不在当前集合中');
 };
 sky.show();
 if(initialID)window.openKnowledge(initialID);

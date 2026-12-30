@@ -15,11 +15,11 @@ enum CodeCollector: String, CaseIterable {
 
     var section: String {
         switch self {
-        case .github: "Issue 和 PR"
-        case .notices: "参与或被提及的通知"
-        case .gitlab: "Issue 和合并请求"
+        case .github: String(localized: "Issue 和 PR")
+        case .notices: String(localized: "参与或被提及的通知")
+        case .gitlab: String(localized: "Issue 和合并请求")
         case .bitbucket: "Pull Request"
-        case .local: "本地提交"
+        case .local: String(localized: "本地提交")
         }
     }
 
@@ -33,10 +33,10 @@ enum CodeCollector: String, CaseIterable {
 
     var caption: String {
         switch self {
-        case .github, .notices: "Issue、PR、通知和本地提交"
-        case .gitlab: "Issue、合并请求和本地提交"
-        case .bitbucket: "拉取请求和本地提交"
-        case .local: "同步本地提交，无需托管账号"
+        case .github, .notices: String(localized: "Issue、PR、通知和本地提交")
+        case .gitlab: String(localized: "Issue、合并请求和本地提交")
+        case .bitbucket: String(localized: "拉取请求和本地提交")
+        case .local: String(localized: "同步本地提交，无需托管账号")
         }
     }
 }
@@ -71,6 +71,8 @@ extension HubListing {
     mutating func groupCodeCollectors(installedOnly: Bool, query: String) {
         let candidates = updates + (groups[.work] ?? []) + unavailable
         let code = candidates.filter { $0.codeCollector != nil }
+        let wholeCategory = query.isEmpty || query == HubCategory.work.rawValue ||
+            query.localizedCaseInsensitiveCompare(HubCategory.work.title) == .orderedSame
         for entries in Dictionary(grouping: code, by: { $0.source.id }).values {
             if let first = entries.first(where: { $0.codeCollector == .github }),
                let second = entries.first(where: { $0.codeCollector == .notices }) {
@@ -81,7 +83,7 @@ extension HubListing {
             if !installedOnly, let local = entries.first(where: { $0.codeCollector == .local }),
                !local.isUpdate, entries.contains(where: {
                    $0.codeCollector != .local && !folded.contains($0.id) && ($0.canInstall || $0.installed)
-               }), query.isEmpty || query == HubCategory.work.rawValue {
+               }), wholeCategory {
                 folded.insert(local.id)
             }
         }
@@ -96,7 +98,7 @@ extension ConnectorGallery {
                     HubBadge(item: item, size: 42)
                     Text(family.title).font(.system(size: 20, weight: .semibold))
                 }
-                if !item.source.issue.isEmpty { Text(item.source.issue).foregroundStyle(POS.posTextWarning) }
+                if !item.source.issue.isEmpty { Text(item.source.displayIssue).foregroundStyle(POS.posTextWarning) }
                 ForEach(item.codeSections(in: hub.entries)) { entry in
                     Rule()
                     VStack(alignment: .leading, spacing: 8) {
@@ -107,18 +109,18 @@ extension ConnectorGallery {
                         }
                         HubCollectionPreview(item: entry)
                         if entry.snapshotUsesRepositories && family != .local {
-                            Text("各平台共用本机选择的仓库。")
+                            Text(String(localized: "各平台共用本机选择的仓库。"))
                                 .foregroundStyle(Color.hint)
                         }
                         if !entry.status.isEmpty { Text(entry.status).foregroundStyle(Color.hint) }
-                        if let issue = entry.publicationIssue {
+                        if let issue = entry.displayPublicationIssue {
                             Text(issue).foregroundStyle(POS.posTextWarning)
                         } else if !entry.installed && !entry.canInstall && !entry.reason.isEmpty {
-                            Text(entry.reason).foregroundStyle(POS.posTextWarning)
+                            Text(entry.displayReason).foregroundStyle(POS.posTextWarning)
                         }
-                        DisclosureGroup("权限与来源") {
+                        DisclosureGroup(String(localized: "权限与来源")) {
                             VStack(alignment: .leading, spacing: 10) {
-                                fact("可读取", HubLabels.text(entry.package.permissions, HubLabels.permissions))
+                                fact(String(localized: "可读取"), HubLabels.text(entry.package.permissions, HubLabels.permissions))
                                 packageFacts(entry)
                             }.padding(.top, 10)
                         }

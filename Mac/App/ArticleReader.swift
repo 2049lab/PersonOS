@@ -79,12 +79,12 @@ struct ArticleContent: View {
     var body: some View {
         HStack(spacing: 10) {
             if !info.author.isEmpty { Text(info.author).lineLimit(1) }
-            if !info.published.isEmpty { Text(String(info.published.prefix(10)) + " 发布") }
+            if !info.published.isEmpty { Text(String(localized: "\(String(info.published.prefix(10))) 发布")) }
             Spacer()
-            if failed { Text("附件不可用，已显示保存的正文") }
+            if failed { Text(String(localized: "附件不可用，已显示保存的正文")) }
             else if info.count > 0 {
-                Text(info.offline == info.count ? "\(info.count) 张图片 · 已离线保存"
-                     : "\(info.offline) / \(info.count) 张已离线保存")
+                Text(info.offline == info.count ? String(localized: "\(info.count.formatted()) 张图片 · 已离线保存")
+                     : String(localized: "\(info.offline.formatted()) / \(info.count.formatted()) 张已离线保存"))
             }
         }.font(.posMeta).foregroundStyle(Color.muted).padding(.top, 12)
         Group {

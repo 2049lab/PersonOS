@@ -1,6 +1,10 @@
 import Foundation
 import NaturalLanguage
 
+extension InsightReading {
+    var displayModel: String { model == "本机模型" ? DesktopLabels.source(model) : model }
+}
+
 /// A topic is a set of independent passages. Repetition alone says nothing about the owner's beliefs.
 struct InsightTopic: Identifiable, Sendable {
     struct Sample: Identifiable, Sendable {
@@ -29,7 +33,9 @@ struct InsightTopic: Identifiable, Sendable {
         entry.latest.state = "待核对"
         if let reading {
             entry.latest.summary = reading.observation
-            entry.latest.interpretation = reading.model + " 生成" + (reading.question.isEmpty ? "" : " · " + reading.question)
+            entry.latest.interpretation = reading.question.isEmpty
+                ? String(localized: "\(reading.displayModel) 生成")
+                : String(localized: "\(reading.displayModel) 生成 · \(reading.question)")
         }
         var seen = Set<String>()
         entry.latest.links = (reading?.references ?? samples).compactMap { item in

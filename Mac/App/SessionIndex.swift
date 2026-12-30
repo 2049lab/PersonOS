@@ -294,7 +294,7 @@ actor SessionIndex {
                 }
             } catch is HeaderComplete {}
         }
-        guard let id, !id.isEmpty else { throw LocalFailure("缺少会话标识") }
+        guard let id, !id.isEmpty else { throw LocalFailure(String(localized: "缺少会话标识")) }
         return LocalSession(agent: agent, file: url, id: id, title: "", started: start,
                             origin: agent == .kimi ? "首条事件" : "会话创建")
     }
@@ -331,7 +331,7 @@ actor SessionIndex {
                 }
             }
         } catch is HeaderComplete {}
-        guard let id, !id.isEmpty else { throw LocalFailure("缺少会话标识") }
+        guard let id, !id.isEmpty else { throw LocalFailure(String(localized: "缺少会话标识")) }
         return LocalSession(agent: agent, file: url, id: id, title: title, started: start, origin: origin, isInternal: hidden)
     }
 }
@@ -342,7 +342,7 @@ extension SQL {
         guard file.resolvingSymlinksInPath().path == file.path,
               LocalAgent.allCases.contains(where: {
                   $0.usesDatabase && Library.agentHome.appendingPathComponent($0.directory).path == file.path
-              }), AgentFile(file) != nil else { throw LocalFailure("来源路径已变更") }
+              }), AgentFile(file) != nil else { throw LocalFailure(String(localized: "来源路径已变更")) }
         // macOS presents its own /var and /tmp aliases even after URL normalization.
         let disk = file.path.hasPrefix("/var/") || file.path.hasPrefix("/tmp/")
             ? URL(fileURLWithPath: "/private" + file.path) : file

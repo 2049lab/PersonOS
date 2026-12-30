@@ -193,7 +193,7 @@ final class AgentSync: ObservableObject {
         return String(localized: "已保存 \(state.saved.formatted()) · 待检查 \(state.pending.formatted())") + retry
       }
       if !state.issue.isEmpty {
-        let issue = state.issue == "请检查来源目录与读取权限" ? String(localized: "请检查来源目录与读取权限") : state.issue
+        let issue = state.issue == "请检查来源目录与读取权限" ? String(localized: "请检查来源目录与读取权限") : ImportMessages.display(state.issue)
         return state.failed > 0 ? String(localized: "\(state.failed.formatted()) 份未导入 · \(issue)") : issue
       }
       if state.scanning { return String(localized: "正在检查历史记录") }

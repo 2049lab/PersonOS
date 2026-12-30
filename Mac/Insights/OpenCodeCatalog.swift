@@ -22,7 +22,7 @@ enum OpenCodeCatalog {
     let auth = data.appendingPathComponent("opencode/auth.json")
     let file = config.appendingPathComponent("opencode/opencode.json")
     guard FileManager.default.fileExists(atPath: file.path) else {
-      throw LocalFailure("未找到本机 OpenCode 的 opencode.json。")
+      throw LocalFailure(String(localized: "未找到本机 OpenCode 的 opencode.json。"))
     }
     return try convert(
       Data(contentsOf: file),
@@ -30,7 +30,7 @@ enum OpenCodeCatalog {
   }
 
   static func convert(_ config: Data, auth: Data?) throws -> Data {
-    let invalid = LocalFailure("未找到支持的 OpenCode 模型。需要 JSON 配置、明确的服务地址和模型 ID。")
+    let invalid = LocalFailure(String(localized: "未找到支持的 OpenCode 模型。需要 JSON 配置、明确的服务地址和模型 ID。"))
     guard let raw = try JSONSerialization.jsonObject(with: config) as? Object,
       let source = raw["provider"] as? [String: Object]
     else { throw invalid }

@@ -39,8 +39,8 @@ import UserNotifications
     static func request(count: Int) -> UNNotificationRequest? {
         guard count > 0 else { return nil }
         let content = UNMutableNotificationContent()
-        content.title = "采集器有更新"
-        content.body = "\(count) 个采集器可更新，点按查看。"
+        content.title = String(localized: "采集器有更新")
+        content.body = String(localized: "\(count.formatted()) 个采集器可更新，点按查看。")
         return UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
     }
 

@@ -27,9 +27,9 @@ struct MediaEvidenceControls: View {
 
     private func name(_ kind: String) -> String {
         switch kind {
-        case "speech": "转写"
-        case "description": "图片描述"
-        default: "画面文字"
+        case "speech": String(localized: "转写")
+        case "description": String(localized: "图片描述")
+        default: String(localized: "画面文字")
         }
     }
 
@@ -37,15 +37,15 @@ struct MediaEvidenceControls: View {
         if let capture = event.capture {
             VStack(alignment: .leading, spacing: 6) {
                 if let kinds {
-                    Text(options.map { (kinds.contains($0) ? "已有" : "暂无") + name($0) }.joined(separator: " · "))
+                    Text(options.map { kinds.contains($0) ? String(localized: "已有\(name($0))") : String(localized: "暂无\(name($0))") }.joined(separator: " · "))
                         .foregroundStyle(Color.muted)
-                    Menu("本机文字") {
+                    Menu(String(localized: "本机文字")) {
                         ForEach(options, id: \.self) { kind in
-                            Button((kinds.contains(kind) ? "替换" : "添加") + name(kind) + "…") {
+                            Button(kinds.contains(kind) ? String(localized: "替换\(name(kind))…") : String(localized: "添加\(name(kind))…")) {
                                 select(kind, capture: capture)
                             }
                             if kinds.contains(kind) {
-                                Button("移除" + name(kind), role: .destructive) { removal = kind }
+                                Button(String(localized: "移除\(name(kind))"), role: .destructive) { removal = kind }
                             }
                         }
                     }.fixedSize().disabled(busy)
@@ -57,29 +57,29 @@ struct MediaEvidenceControls: View {
                 let current = try? await model.local.mediaKinds(capture)
                 if !Task.isCancelled { kinds = current }
             }
-            .confirmationDialog("移除所选文字？原文件会保留。", isPresented: Binding(
+            .confirmationDialog(String(localized: "移除所选文字？原文件会保留。"), isPresented: Binding(
                 get: { removal != nil }, set: { if !$0 { removal = nil } }
             ), titleVisibility: .visible, presenting: removal) { kind in
-                Button("移除" + name(kind), role: .destructive) {
+                Button(String(localized: "移除\(name(kind))"), role: .destructive) {
                     save(kind, from: nil, capture: capture)
                 }
-                Button("取消", role: .cancel) {}
+                Button(String(localized: "取消"), role: .cancel) {}
             }
-            .alert("无法更新原件文字", isPresented: Binding(
+            .alert(String(localized: "无法更新原件文字"), isPresented: Binding(
                 get: { !failure.isEmpty }, set: { if !$0 { failure = "" } }
-            )) { Button("好") { failure = "" } } message: { Text(failure) }
+            )) { Button(String(localized: "好")) { failure = "" } } message: { Text(failure) }
         }
     }
 
     private func select(_ kind: String, capture: Capture) {
         let picker = NSOpenPanel()
         let audio = kind == "speech"
-        picker.message = audio ? "选取这段录音的 SRT、VTT 或 TXT 转写。仅在这台 Mac 上保存。"
-                              : "选取这张图片的\(name(kind))（UTF-8 TXT）。仅在这台 Mac 上保存。"
-        picker.prompt = (kinds?.contains(kind) == true ? "替换" : "添加") + name(kind)
+        picker.message = audio ? String(localized: "选取这段录音的 SRT、VTT 或 TXT 转写。仅在这台 Mac 上保存。")
+                              : String(localized: "选取这张图片的\(name(kind))（UTF-8 TXT）。仅在这台 Mac 上保存。")
+        picker.prompt = kinds?.contains(kind) == true ? String(localized: "替换\(name(kind))") : String(localized: "添加\(name(kind))")
         picker.allowedContentTypes = (audio ? ["srt", "vtt", "txt"] : ["txt"]).compactMap { UTType(filenameExtension: $0) }
         guard picker.runModal() == .OK, let file = picker.url else { return }
-        guard ImportChoice.files.allowsSelection(file) else { failure = "请选择可读取的本机文字文件。"; return }
+        guard ImportChoice.files.allowsSelection(file) else { failure = String(localized: "请选择可读取的本机文字文件。"); return }
         save(kind, from: file, capture: capture)
     }
 
@@ -105,7 +105,7 @@ struct MediaEvidenceControls: View {
                 let updated = try await model.local.editMedia(edit, on: capture)
                 if model.detail?.id == capture.id { model.detail = updated }
                 model.reload()
-            } catch { failure = error.localizedDescription }
+            } catch { failure = ImportMessages.display(error.localizedDescription) }
         }
     }
 }

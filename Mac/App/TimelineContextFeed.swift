@@ -78,13 +78,13 @@ struct TimelineContextFeed: View {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
                 if !sources.isEmpty, let span {
                     HStack(spacing: POS.posSpace4) {
-                        Text(date, format: .dateTime.locale(Locale(identifier: "zh_CN")).month().day())
+                        Text(date, format: .dateTime.month().day())
                             .font(.posTime).foregroundStyle(Color.muted)
-                        choice(nil, title: "本机", count: owner.timeline.index.dayCounts[Dates.day(date), default: 0],
+                        choice(nil, title: String(localized: "本机"), count: owner.timeline.index.dayCounts[Dates.day(date), default: 0],
                                selected: active == nil)
                         ForEach(sources.indices, id: \.self) { i in
                             let row = sources[i]
-                            choice(row.kind.title, title: row.kind.title, count: row.count(in: span),
+                            choice(row.kind.title, title: row.kind.displayTitle, count: row.count(in: span),
                                    selected: active?.kind == row.kind)
                         }
                         Spacer(minLength: 0)
@@ -180,11 +180,11 @@ private struct ConnectorDay: View {
             if loading { ProgressView().controlSize(.small) }
             else if failed {
                 VStack {
-                    Text("资料已更新或连接已变化")
-                    Button("重新读取") { retry += 1 }
+                    Text(String(localized: "资料已更新或连接已变化"))
+                    Button(String(localized: "重新读取")) { retry += 1 }
                 }
             } else if content.rows.isEmpty {
-                Text("当天没有可查看的\(source)资料").foregroundStyle(Color.muted)
+                Text(String(localized: "当天没有可查看的\(DesktopLabels.source(source))资料")).foregroundStyle(Color.muted)
             } else {
                 ScrollViewReader { reader in
                     reading.onChange(of: owner.dateJump, initial: true) {
@@ -236,7 +236,7 @@ private struct ConnectorDay: View {
         HStack {
             Text(String(format: "%02d:00", hour)).font(.posReading.monospacedDigit().weight(.medium))
             Spacer()
-            Text("\(content.counts[hour, default: 0].formatted()) 条").font(.posTime).foregroundStyle(Color.muted)
+            Text(String(localized: "\(content.counts[hour, default: 0].formatted()) 条")).font(.posTime).foregroundStyle(Color.muted)
         }
         .padding(.horizontal, POS.posSpace16).frame(height: POS.posSpace40)
         .background(POS.posSurfaceSubtle).accessibilityAddTraits(.isHeader)
@@ -259,7 +259,7 @@ private struct ConnectorDay: View {
                 .font(.posReading).lineSpacing(4).foregroundStyle(Color.ink).textSelection(.enabled)
                 .lineLimit(long && !open ? 6 : nil).fixedSize(horizontal: false, vertical: true)
             if long {
-                Button(open ? "收起" : "展开全文") {
+                Button(open ? String(localized: "收起") : String(localized: "展开全文")) {
                     if open { expanded.remove(entry.id) } else { expanded.insert(entry.id) }
                 }.buttonStyle(.plain).foregroundStyle(Color.iris).font(.posControl)
             }

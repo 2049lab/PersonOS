@@ -74,7 +74,7 @@ struct JournalWidgetView: View {
             Link(destination: JournalLink.timeline) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
-                        Text("今日手记").font(.system(size: 14, weight: .semibold))
+                        Text(String(localized: "今日手记")).font(.system(size: 14, weight: .semibold))
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                         Spacer(minLength: 0)
@@ -87,11 +87,11 @@ struct JournalWidgetView: View {
                             Text("\(day.count)")
                                 .font(.system(size: 38, weight: .semibold, design: .rounded))
                                 .foregroundStyle(ink).widgetAccentable()
-                            Text("条").font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text(String(localized: "条")).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         .lineLimit(1).minimumScaleFactor(0.6).privacySensitive()
                     } else {
-                        Text("回看时间线")
+                        Text(String(localized: "回看时间线"))
                             .font(.system(size: 13, weight: .medium)).foregroundStyle(ink)
                     }
                     Spacer(minLength: 4)
@@ -103,7 +103,7 @@ struct JournalWidgetView: View {
                 Link(destination: JournalLink.record) {
                     HStack(spacing: 4) {
                         Image(systemName: "plus").font(.system(size: 13, weight: .bold))
-                        Text("记一笔").font(.system(size: 13, weight: .semibold))
+                        Text(String(localized: "记一笔")).font(.system(size: 13, weight: .semibold))
                     }
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(ink).widgetAccentable()
@@ -118,7 +118,7 @@ struct JournalWidgetView: View {
                         .background(.primary.opacity(0.065), in: Circle())
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("搜索本机原件")
+                .accessibilityLabel(String(localized: "搜索本机原件"))
             }
         }
     }
@@ -127,10 +127,9 @@ struct JournalWidgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             Link(destination: JournalLink.timeline) {
                 HStack {
-                    Text(entry.date, format: .dateTime.month(.defaultDigits).day().weekday(.abbreviated)
-                        .locale(Locale(identifier: "zh_CN")))
+                    Text(entry.date, format: .dateTime.month(.defaultDigits).day().weekday(.abbreviated))
                     Spacer(minLength: 4)
-                    Text("回顾").foregroundStyle(ink)
+                    Text(String(localized: "回顾")).foregroundStyle(ink)
                 }
                 .font(.system(size: 12, weight: .medium))
                 .lineLimit(1)
@@ -141,13 +140,13 @@ struct JournalWidgetView: View {
                 Link(destination: JournalLink.timeline) {
                     hourlyChart(day).privacySensitive()
                 }
-                .accessibilityLabel("查看今天的记录时段")
+                .accessibilityLabel(String(localized: "查看今天的记录时段"))
             } else {
                 Link(destination: JournalLink.record) {
                     VStack(alignment: .leading, spacing: 9) {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 20, weight: .medium)).foregroundStyle(ink).widgetAccentable()
-                        Text(entry.day == nil ? "随手记下一个想法" : "写下今天的第一条手记")
+                        Text(entry.day == nil ? String(localized: "随手记下一个想法") : String(localized: "写下今天的第一条手记"))
                             .font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,8 +193,8 @@ struct PersonOSWidget: Widget {
         StaticConfiguration(kind: WidgetBridge.kind, provider: JournalProvider()) { entry in
             JournalWidgetView(entry: entry)
         }
-        .configurationDisplayName("今日手记")
-        .description("记一笔，回顾今天的记录，或搜索本机原件。")
+        .configurationDisplayName(Text(String(localized: "今日手记")))
+        .description(Text(String(localized: "记一笔，回顾今天的记录，或搜索本机原件。")))
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }

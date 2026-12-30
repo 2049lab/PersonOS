@@ -6,7 +6,7 @@ struct IntradayHour: Identifiable {
     let id: Int
     let rows: [TimelineRow]
     var count: Int { rows.reduce(0) { $0 + $1.items.count } }
-    var label: String { id < 0 ? "时刻待定" : String(format: "%02d:00", id) }
+    var label: String { id < 0 ? String(localized: "时刻待定") : String(format: "%02d:00", id) }
 
     static func grouped(_ rows: [TimelineRow]) -> [Self] {
         Dictionary(grouping: rows) { DayActivity.period(of: $0.first) ?? -1 }
@@ -64,7 +64,7 @@ struct TimelineDirectory: View, Equatable {
                     m.route(.memory)
                 } label: {
                     HStack(spacing: POS.posSpace4) {
-                        Text("当天的记忆")
+                        Text(String(localized: "当天的记忆"))
                         Image(systemName: "chevron.right").font(.caption2)
                     }.font(.posControl).foregroundStyle(Color.iris)
                         .frame(maxWidth: .infinity, minHeight: POS.posSizeButton).contentShape(Rectangle())
@@ -101,10 +101,11 @@ private struct ConnectorHistogram: View {
         let peak = max(1, hours.max() ?? 0)
         VStack(spacing: POS.posSpace8) {
             HStack {
-                Text(date, format: .dateTime.locale(Locale(identifier: "zh_CN")).month().day()).font(.posTitle)
+                Text(date, format: .dateTime.month().day()).font(.posTitle)
                 Spacer()
                 if let hovered { Text(String(format: "%02d:00", hovered)) }
-                Text("\(hovered.map { hours[$0] } ?? hours.reduce(0, +)) 条")
+                let total = hovered.map { hours[$0] } ?? hours.reduce(0, +)
+                Text(String(localized: "\(total.formatted()) 条"))
             }.font(.posTime).foregroundStyle(Color.muted)
             HStack(alignment: .bottom, spacing: 0) {
                 ForEach(0..<24, id: \.self) { hour in
@@ -118,7 +119,7 @@ private struct ConnectorHistogram: View {
                             .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                         .focusable(hours[hour] > 0)
-                        .accessibilityLabel("\(hour) 时，\(hours[hour]) 条")
+                        .accessibilityLabel(String(localized: "\(String(hour)) 时，\(hours[hour].formatted()) 条"))
                         .onHover { active in hovered = active ? hour : nil }
                 }
             }.overlay(alignment: .bottom) { POS.posLineStrong.frame(height: 1) }

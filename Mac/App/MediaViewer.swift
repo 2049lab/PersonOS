@@ -17,7 +17,7 @@ struct MediaViewer: View {
             ZStack {
                 Button { m.detail = nil } label: {
                     POS.posTextMain.opacity(0.40).contentShape(Rectangle())
-                }.buttonStyle(POSNavigationButton()).accessibilityLabel("返回时间线")
+                }.buttonStyle(POSNavigationButton()).accessibilityLabel(String(localized: "返回时间线"))
                 GalleryPresentation(m: m, event: event, session: session, size: geo.size)
                     .id(event.id)
                 if m.adjacentMedia(-1) != nil {
@@ -38,7 +38,7 @@ struct MediaViewer: View {
 
     private func arrow(_ step: Int) -> some View {
         POSIconButton(symbol: step < 0 ? "chevron.left" : "chevron.right",
-                      label: step < 0 ? "上一个" : "下一个", filled: true) {
+                      label: step < 0 ? String(localized: "上一个") : String(localized: "下一个"), filled: true) {
             m.moveMedia(step)
         }.padding(.horizontal, POS.posSpace16)
     }
@@ -158,11 +158,11 @@ private struct GalleryContent: View {
             if failed {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle").font(.title)
-                    Text(event.isMovie ? "无法播放这个视频" : "无法显示这张照片")
+                    Text(event.isMovie ? String(localized: "无法播放这个视频") : String(localized: "无法显示这张照片"))
                     if !event.media {
-                        Button("导出文件…") { exportOriginal(event, model: model) }.buttonStyle(POSChoice())
+                        Button(String(localized: "导出文件…")) { exportOriginal(event, model: model) }.buttonStyle(POSChoice())
                     } else if let url = event.url {
-                        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        Button(String(localized: "在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                             .buttonStyle(POSChoice())
                     }
                 }
@@ -530,15 +530,15 @@ private struct GalleryDetails: Sendable {
         func add(_ label: String, _ text: String?) {
             if let text, !text.isEmpty { result.rows.append(GalleryDatum(id: label, value: text)) }
         }
-        add("格式", (name as NSString).pathExtension.uppercased())
+        add(String(localized: "格式"), (name as NSString).pathExtension.uppercased())
         if let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-            add("文件大小", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+            add(String(localized: "文件大小"), ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
         }
         if movie {
             let asset = playbackAsset(file, mime: mime)
             if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds >= 0 {
                 let total = Int(seconds.rounded())
-                add("时长", String(format: "%d:%02d", total / 60, total % 60))
+                add(String(localized: "时长"), String(format: "%d:%02d", total / 60, total % 60))
             }
             if let track = try? await asset.loadTracks(withMediaType: .video).first,
                 let dimensions = try? await track.load(.naturalSize),
@@ -546,9 +546,9 @@ private struct GalleryDetails: Sendable {
             {
                 let size = dimensions.applying(rotation)
                 if abs(size.width) > 0 && abs(size.height) > 0 { result.aspect = abs(size.width / size.height) }
-                add("尺寸", "\(Int(abs(size.width))) × \(Int(abs(size.height)))")
+                add(String(localized: "尺寸"), "\(Int(abs(size.width))) × \(Int(abs(size.height)))")
                 if let fps = try? await track.load(.nominalFrameRate), fps > 0 {
-                    add("帧率", String(format: "%.2f fps", fps))
+                    add(String(localized: "帧率"), String(format: "%.2f fps", fps))
                 }
             }
         } else if let source = CGImageSourceCreateWithURL(
@@ -560,28 +560,29 @@ private struct GalleryDetails: Sendable {
             {
                 let rotated = (props[kCGImagePropertyOrientation] as? Int ?? 1) > 4
                 if w > 0 && h > 0 { result.aspect = rotated ? CGFloat(h) / CGFloat(w) : CGFloat(w) / CGFloat(h) }
-                add("尺寸", rotated ? "\(h) × \(w)" : "\(w) × \(h)")
+                add(String(localized: "尺寸"), rotated ? "\(h) × \(w)" : "\(w) × \(h)")
             }
             let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
             let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
             if let captured = exif?[kCGImagePropertyExifDateTimeOriginal] as? String, captured.count == 19 {
                 add(
-                    "拍摄时间",
+                    String(localized: "拍摄时间"),
                     captured.prefix(10).replacingOccurrences(of: ":", with: "-") + String(captured.dropFirst(10)))
             }
-            add("相机", tiff?[kCGImagePropertyTIFFModel] as? String)
-            add("镜头", exif?[kCGImagePropertyExifLensModel] as? String)
+            add(String(localized: "相机"), tiff?[kCGImagePropertyTIFFModel] as? String)
+            add(String(localized: "镜头"), exif?[kCGImagePropertyExifLensModel] as? String)
             if let aperture = exif?[kCGImagePropertyExifFNumber] as? NSNumber {
-                add("光圈", "ƒ/" + aperture.stringValue)
+                add(String(localized: "光圈"), "ƒ/" + aperture.stringValue)
             }
             if let focal = exif?[kCGImagePropertyExifFocalLength] as? NSNumber {
-                add("焦距", String(format: "%.1f mm", focal.doubleValue))
+                add(String(localized: "焦距"), String(format: "%.1f mm", focal.doubleValue))
             }
             if let iso = exif?[kCGImagePropertyExifISOSpeedRatings] as? [NSNumber] {
                 add("ISO", iso.first?.stringValue)
             }
             if let time = exif?[kCGImagePropertyExifExposureTime] as? Double, time > 0 {
-                add("曝光时间", time < 0.5 ? String(format: "1/%.0f 秒", 1 / time) : "\(time) 秒")
+                let exposure = time < 0.5 ? String(format: "1/%.0f", 1 / time) : String(time)
+                add(String(localized: "曝光时间"), String(localized: "\(exposure) 秒"))
             }
         }
         return result
@@ -598,7 +599,7 @@ private struct GalleryInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack(spacing: POS.posSpace8) {
-                Text(event.title).font(.posTitle).lineLimit(2).truncationMode(.middle)
+                Text(event.displayTitle).font(.posTitle).lineLimit(2).truncationMode(.middle)
                     .textSelection(.enabled)
                 Spacer(minLength: 0)
                 RecordActions(m: model, event: event)
@@ -615,7 +616,7 @@ private struct GalleryInspector: View {
                                     session.player?.play()
                                 } label: {
                                     Label(match.heading, systemImage: "play.circle").foregroundStyle(Color.iris)
-                                }.help("从匹配处播放")
+                                }.help(String(localized: "从匹配处播放"))
                             } else {
                                 Text(match.heading).foregroundStyle(POS.posTextMuted)
                             }
@@ -624,18 +625,18 @@ private struct GalleryInspector: View {
                         }
                         Rule()
                     }
-                    row(event.timeSource.isEmpty ? "时间" : event.timeSource, event.dated ? event.day + "  " + event.clock : "—")
-                    row("来源", event.source)
+                    row(event.timeSource.isEmpty ? String(localized: "时间") : event.displayTimeSource, event.dated ? event.day + "  " + event.clock : "—")
+                    row(String(localized: "来源"), event.displaySource)
                     if event.isImage, event.kind == .file {
                         MediaEvidenceControls(model: model, event: event)
                     }
-                    if !event.live.isEmpty { row("类型", "实况照片") }
+                    if !event.live.isEmpty { row(String(localized: "类型"), String(localized: "实况照片")) }
                     if event.media, let name = event.url?.lastPathComponent, name != event.title {
-                        row("文件名", name)
+                        row(String(localized: "文件名"), name)
                     }
                     ForEach(properties) { pair in row(pair.id, pair.value) }
                     let note = event.capture?.note ?? event.mediaNote
-                    if !note.isEmpty { row("备注", note) }
+                    if !note.isEmpty { row(String(localized: "备注"), note) }
                     if let text = event.capture?.text, !text.isEmpty {
                         Rule()
                         Text(text).textSelection(.enabled).lineSpacing(5)
@@ -644,7 +645,7 @@ private struct GalleryInspector: View {
             }.scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
             Rule()
             HStack(spacing: POS.posSpace8) {
-                Button("查看当天") {
+                Button(String(localized: "查看当天")) {
                     model.route(.timeline)
                     model.endSearch()
                     model.category = .all
@@ -652,12 +653,12 @@ private struct GalleryInspector: View {
                 }.buttonStyle(POSChoice()).disabled(!event.dated)
                 Spacer()
                 if !event.media {
-                    POSIconButton(symbol: "square.and.arrow.up", label: "导出文件") { exportOriginal(event, model: model) }
+                    POSIconButton(symbol: "square.and.arrow.up", label: String(localized: "导出文件")) { exportOriginal(event, model: model) }
                 } else if let file = event.url {
-                    POSIconButton(symbol: "folder", label: "在访达中显示") {
+                    POSIconButton(symbol: "folder", label: String(localized: "在访达中显示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([file])
                     }
-                    POSIconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: "复制文件") {
+                    POSIconButton(symbol: copied ? "checkmark" : "doc.on.doc", label: String(localized: "复制文件")) {
                         let board = NSPasteboard.general
                         board.clearContents()
                         copied = board.writeObjects([file as NSURL])

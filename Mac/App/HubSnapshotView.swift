@@ -3,94 +3,94 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension HubEntry {
-    private static let descriptions = [
-        "wanikani": "日语复习和易错词", "vnote": "待办、截止日期和完成记录",
-        "audiobookshelf": "有声书和播客的收听时长", "gadgetbridge": "小米手环的每日步数",
-        "zotero-local": "本机个人文库的书目、作者和批注统计",
-        "koreader": "每天每本书的阅读时长和页数", "logseq": "文件图谱中的日记、页面和任务状态",
-        "calibre": "本地电子书、阅读位置和批注统计",
-        "linkding": "个人收藏、待读与归档状态", "memos": "自己写下的随手记",
-        "home-assistant": "选定设备的状态变化和环境记录",
-        "simpread": "简悦最近七天的稍后读与标签", "v2ex": "回复与提及提醒的标题和链接",
-        "apple-notes": "指定文件夹中的个人备忘录",
-        "things": "指定项目里的任务和完成状态", "bear": "指定标签下的未锁定笔记",
-        "obsidian": "本地库近期笔记、任务、属性与双链", "anki": "指定牌组近七天的复习和评分",
-        "siyuan": "打开的笔记本中近期修改的文档", "joplin": "个人笔记本里近期修改的笔记",
-        "dida": "我的待办和近七天完成的任务", "ticktick": "我的待办和近七天完成的任务",
-        "tencent-meeting": "近期会议和录制中指派给我的待办", "feishu": "主日历日程和我负责的任务",
-        "dingtalk": "主日历和我负责的待办", "wecom": "我参与的日程和待办",
-        "yuque": "我最后编辑的已发布文档标题和更新时间",
-        "zhihu": "本人发布的公开创作", "flomo": "近期个人笔记",
-        "cursor": "新回合的提问与可见回复", "trae": "中国版 IDE 的新会话回合",
-        "copilot": "Copilot CLI 或 VS Code 的本地会话",
-        "instapaper": "稍后读文章和阅读进度", "zotero": "个人文献、作者、摘要和标签",
-        "miniflux": "星标文章和订阅来源", "karakeep": "未归档的链接收藏与手动标签",
-        "devto": "已发文章的标题、简介和标签", "mastodon": "在 mastodon.social 公开发布的原创帖",
-        "wordpress": "我在授权站点发布的文章与摘要，包括受限站点",
-        "listenbrainz": "最近收听的歌曲和音乐人", "bangumi": "番剧收藏、评分和进度",
-        "lichess": "国际象棋战术训练记录", "hevy": "力量训练时长、动作数和组数",
-        "rescuetime": "过去两周的每日时长和专注情况（不含今天）", "habitica": "最近完成的个人待办及完成时间（最多 30 条）",
-        "amazingmarvin": "今天安排的任务和项目", "habitify": "今天的习惯及完成状态",
-        "beeminder": "近七天新增或更新的目标测量记录",
-        "dart": "本人负责的任务", "capsulecrm": "我的待办事项", "zoom": "近七天我主持会议的预定时间", "webex": "我主持的近期会议",
-        "bitbucket": "指定仓库中我发起的拉取请求",
-        "slack-live": "自动同步指定 Slack 频道消息", "discord-live": "通过机器人同步指定频道",
-        "dropbox-live": "根目录文件名和服务器修改时间", "box-live": "每个文件最近一次操作的类型和时间",
-        "microsoft-365": "Outlook 邮件、日历、待办与文档", "zoho-office": "邮件、日程、个人任务与笔记",
-        "googledocs": "指定文档首页签的段落", "googlesheets": "指定范围的单元格显示值",
-        "googleslides": "指定演示文稿的幻灯片文字", "googlechat": "指定空间的最近消息",
-        "googlemeet": "可见会议的空间标识和起止时间", "googleclassroom": "指定课程已发布的作业",
-        "calcom": "我主持的近期预约", "calendly": "近期日程与取消状态",
-        "fathom": "指定录制者的会议和可用摘要", "pagerduty": "分配给我的未解决事件",
-        "sentry": "指定组织中分配给我的问题", "monday": "指定看板中分配给我的条目",
-        "attio": "分配给指定成员的任务", "wrike": "我负责的近期任务", "pipedrive": "我负责的近期活动",
-        "pushbullet": "发给自己的文字和链接", "splitwise": "本人参与的分账与份额",
-        "readwise": "个人划线和批注", "readwisereader": "稍后读文章和笔记",
-        "linkhut": "近期书签、标签和备注", "pinboard": "近期书签、标签和备注",
-        "wakatime": "近七天编程时长与语言分布", "exist": "近七天的个人活动指标",
-        "eventbrite": "我的活动订单与时间", "huggingface": "本人创建的收藏集",
-        "jira": "分配给我的工作项", "confluence": "我创建的页面标题和可用搜索摘要", "figma": "指定文件的评论",
-        "airtable": "指定数据表的记录",
-        "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与或被提及的最近 50 条通知",
-        "clockify": "近七天已完成的个人工时", "toggl": "最近七天的工时记录", "harvest": "最近七天的个人工时",
-        "github": "分配给我的 Issue 和 PR", "gitlab": "分配给我的 Issue",
-        "linear": "分配给我的工单", "notion": "共享给集成的页面摘要",
-        "todoist": "跟进个人待办", "trello": "我参与的卡片",
-        "asana": "分配给我的未完成任务", "clickup": "我的未完成任务",
-        "gmail": "收件箱主题、发件人和时间", "googlecalendar": "未来两周的主日历日程",
-        "googledrive": "账号可见文件的名称、链接和修改时间", "googletasks": "尚未完成的任务",
-        "googlecontacts": "同步个人通讯录", "telegram": "导入桌面端导出的 JSON 对话",
-        "discord": "读取 DiscordChatExporter 的聊天记录", "slack": "读取频道导出的每日 JSON",
-        "whatsapp": "读取 TXT 聊天记录", "chatgpt": "读取导出对话的当前分支",
-        "claude": "读取 Claude 网页版对话导出", "spotify": "导入扩展播放历史",
-        "youtube": "导入 Takeout 观看历史", "safari": "读取导出的阅读列表",
-        "chrome": "导入书签管理器导出的 HTML", "strava": "导入活动记录和运动指标"
+    private static let descriptions: [String: String] = [
+        "wanikani": String(localized: "日语复习和易错词"), "vnote": String(localized: "待办、截止日期和完成记录"),
+        "audiobookshelf": String(localized: "有声书和播客的收听时长"), "gadgetbridge": String(localized: "小米手环的每日步数"),
+        "zotero-local": String(localized: "本机个人文库的书目、作者和批注统计"),
+        "koreader": String(localized: "每天每本书的阅读时长和页数"), "logseq": String(localized: "文件图谱中的日记、页面和任务状态"),
+        "calibre": String(localized: "本地电子书、阅读位置和批注统计"),
+        "linkding": String(localized: "个人收藏、待读与归档状态"), "memos": String(localized: "自己写下的随手记"),
+        "home-assistant": String(localized: "选定设备的状态变化和环境记录"),
+        "simpread": String(localized: "简悦最近七天的稍后读与标签"), "v2ex": String(localized: "回复与提及提醒的标题和链接"),
+        "apple-notes": String(localized: "指定文件夹中的个人备忘录"),
+        "things": String(localized: "指定项目里的任务和完成状态"), "bear": String(localized: "指定标签下的未锁定笔记"),
+        "obsidian": String(localized: "本地库近期笔记、任务、属性与双链"), "anki": String(localized: "指定牌组近七天的复习和评分"),
+        "siyuan": String(localized: "打开的笔记本中近期修改的文档"), "joplin": String(localized: "个人笔记本里近期修改的笔记"),
+        "dida": String(localized: "我的待办和近七天完成的任务"), "ticktick": String(localized: "我的待办和近七天完成的任务"),
+        "tencent-meeting": String(localized: "近期会议和录制中指派给我的待办"), "feishu": String(localized: "主日历日程和我负责的任务"),
+        "dingtalk": String(localized: "主日历和我负责的待办"), "wecom": String(localized: "我参与的日程和待办"),
+        "yuque": String(localized: "我最后编辑的已发布文档标题和更新时间"),
+        "zhihu": String(localized: "本人发布的公开创作"), "flomo": String(localized: "近期个人笔记"),
+        "cursor": String(localized: "新回合的提问与可见回复"), "trae": String(localized: "中国版 IDE 的新会话回合"),
+        "copilot": String(localized: "Copilot CLI 或 VS Code 的本地会话"),
+        "instapaper": String(localized: "稍后读文章和阅读进度"), "zotero": String(localized: "个人文献、作者、摘要和标签"),
+        "miniflux": String(localized: "星标文章和订阅来源"), "karakeep": String(localized: "未归档的链接收藏与手动标签"),
+        "devto": String(localized: "已发文章的标题、简介和标签"), "mastodon": String(localized: "在 mastodon.social 公开发布的原创帖"),
+        "wordpress": String(localized: "我在授权站点发布的文章与摘要，包括受限站点"),
+        "listenbrainz": String(localized: "最近收听的歌曲和音乐人"), "bangumi": String(localized: "番剧收藏、评分和进度"),
+        "lichess": String(localized: "国际象棋战术训练记录"), "hevy": String(localized: "力量训练时长、动作数和组数"),
+        "rescuetime": String(localized: "过去两周的每日时长和专注情况（不含今天）"), "habitica": String(localized: "最近完成的个人待办及完成时间（最多 30 条）"),
+        "amazingmarvin": String(localized: "今天安排的任务和项目"), "habitify": String(localized: "今天的习惯及完成状态"),
+        "beeminder": String(localized: "近七天新增或更新的目标测量记录"),
+        "dart": String(localized: "本人负责的任务"), "capsulecrm": String(localized: "我的待办事项"), "zoom": String(localized: "近七天我主持会议的预定时间"), "webex": String(localized: "我主持的近期会议"),
+        "bitbucket": String(localized: "指定仓库中我发起的拉取请求"),
+        "slack-live": String(localized: "自动同步指定 Slack 频道消息"), "discord-live": String(localized: "通过机器人同步指定频道"),
+        "dropbox-live": String(localized: "根目录文件名和服务器修改时间"), "box-live": String(localized: "每个文件最近一次操作的类型和时间"),
+        "microsoft-365": String(localized: "Outlook 邮件、日历、待办与文档"), "zoho-office": String(localized: "邮件、日程、个人任务与笔记"),
+        "googledocs": String(localized: "指定文档首页签的段落"), "googlesheets": String(localized: "指定范围的单元格显示值"),
+        "googleslides": String(localized: "指定演示文稿的幻灯片文字"), "googlechat": String(localized: "指定空间的最近消息"),
+        "googlemeet": String(localized: "可见会议的空间标识和起止时间"), "googleclassroom": String(localized: "指定课程已发布的作业"),
+        "calcom": String(localized: "我主持的近期预约"), "calendly": String(localized: "近期日程与取消状态"),
+        "fathom": String(localized: "指定录制者的会议和可用摘要"), "pagerduty": String(localized: "分配给我的未解决事件"),
+        "sentry": String(localized: "指定组织中分配给我的问题"), "monday": String(localized: "指定看板中分配给我的条目"),
+        "attio": String(localized: "分配给指定成员的任务"), "wrike": String(localized: "我负责的近期任务"), "pipedrive": String(localized: "我负责的近期活动"),
+        "pushbullet": String(localized: "发给自己的文字和链接"), "splitwise": String(localized: "本人参与的分账与份额"),
+        "readwise": String(localized: "个人划线和批注"), "readwisereader": String(localized: "稍后读文章和笔记"),
+        "linkhut": String(localized: "近期书签、标签和备注"), "pinboard": String(localized: "近期书签、标签和备注"),
+        "wakatime": String(localized: "近七天编程时长与语言分布"), "exist": String(localized: "近七天的个人活动指标"),
+        "eventbrite": String(localized: "我的活动订单与时间"), "huggingface": String(localized: "本人创建的收藏集"),
+        "jira": String(localized: "分配给我的工作项"), "confluence": String(localized: "我创建的页面标题和可用搜索摘要"), "figma": String(localized: "指定文件的评论"),
+        "airtable": String(localized: "指定数据表的记录"),
+        "raindrop": String(localized: "最近 50 条个人收藏与笔记"), "githubnotifications": String(localized: "我参与或被提及的最近 50 条通知"),
+        "clockify": String(localized: "近七天已完成的个人工时"), "toggl": String(localized: "最近七天的工时记录"), "harvest": String(localized: "最近七天的个人工时"),
+        "github": String(localized: "分配给我的 Issue 和 PR"), "gitlab": String(localized: "分配给我的 Issue"),
+        "linear": String(localized: "分配给我的工单"), "notion": String(localized: "共享给集成的页面摘要"),
+        "todoist": String(localized: "跟进个人待办"), "trello": String(localized: "我参与的卡片"),
+        "asana": String(localized: "分配给我的未完成任务"), "clickup": String(localized: "我的未完成任务"),
+        "gmail": String(localized: "收件箱主题、发件人和时间"), "googlecalendar": String(localized: "未来两周的主日历日程"),
+        "googledrive": String(localized: "账号可见文件的名称、链接和修改时间"), "googletasks": String(localized: "尚未完成的任务"),
+        "googlecontacts": String(localized: "同步个人通讯录"), "telegram": String(localized: "导入桌面端导出的 JSON 对话"),
+        "discord": String(localized: "读取 DiscordChatExporter 的聊天记录"), "slack": String(localized: "读取频道导出的每日 JSON"),
+        "whatsapp": String(localized: "读取 TXT 聊天记录"), "chatgpt": String(localized: "读取导出对话的当前分支"),
+        "claude": String(localized: "读取 Claude 网页版对话导出"), "spotify": String(localized: "导入扩展播放历史"),
+        "youtube": String(localized: "导入 Takeout 观看历史"), "safari": String(localized: "读取导出的阅读列表"),
+        "chrome": String(localized: "导入书签管理器导出的 HTML"), "strava": String(localized: "导入活动记录和运动指标")
     ]
 
     var snapshotSummary: String {
-        if snapshotUsesRepositories { return "按作者邮箱同步所选仓库的提交摘要，包括未推送的提交" }
-        if supportsGitLabInstance { return "GitLab.com 或自建实例里我负责的 Issue、发起或评审的合并请求" }
+        if snapshotUsesRepositories { return String(localized: "按作者邮箱同步所选仓库的提交摘要，包括未推送的提交") }
+        if supportsGitLabInstance { return String(localized: "GitLab.com 或自建实例里我负责的 Issue、发起或评审的合并请求") }
         if source.isDefault && package.version.compare("0.2.0", options: .numeric) != .orderedAscending {
-            if package.id == "github" { return "我创建或被指派的最近 100 条记录，含标题、状态和描述" }
-            if package.id == "gitlab" { return "GitLab.com 上我负责的 Issue、我发起或被指定评审的合并请求" }
+            if package.id == "github" { return String(localized: "我创建或被指派的最近 100 条记录，含标题、状态和描述") }
+            if package.id == "gitlab" { return String(localized: "GitLab.com 上我负责的 Issue、我发起或被指定评审的合并请求") }
         }
         if snapshotUsesCLIAccount {
-            if package.sources.contains("calendar") { return "通过本机登录账号同步个人日程" }
-            if package.sources.contains("gitlab") { return "同步我发起、负责或需要评审的合并请求" }
-            return "通过本机登录账号定时同步"
+            if package.sources.contains("calendar") { return String(localized: "通过本机登录账号同步个人日程") }
+            if package.sources.contains("gitlab") { return String(localized: "同步我发起、负责或需要评审的合并请求") }
+            return String(localized: "通过本机登录账号定时同步")
         }
-        return Self.descriptions[package.id] ?? (snapshotUsesFile ? "同步所选导出文件" : "定时同步已授权的账号")
+        return Self.descriptions[package.id] ?? (snapshotUsesFile ? String(localized: "同步所选导出文件") : String(localized: "定时同步已授权的账号"))
     }
 
     var snapshotMethod: String {
         if scope != .standard { return scopedMethod }
-        if supportsGitLabInstance { return "每 15 分钟读取一次。请使用该实例的 read_api 令牌。" }
-        if snapshotUsesRepositories { return "每 15 分钟检查所选仓库的本地分支和 HEAD。每次从每个仓库读取近 30 天最多 100 条本人提交摘要，不保存代码或差异。" }
-        if snapshotUsesFile { return "每分钟检查一次所选文件，内容变动后导入。需要先从原应用导出记录。" }
-        if snapshotUsesGraph { return "使用 Microsoft 登录，勾选同步范围。每 15 分钟检查一次，仅保存所选摘要。" }
-        if snapshotUsesCLIAccount { return "每 15 分钟使用本机命令行工具读取一次。插件将获得你填写的邮箱，用来核对当前登录账号。" }
-        if snapshotUsesGoogle { return "每 15 分钟通过本机 Google Workspace CLI 同步。连接时校验登录账号。" }
-        return "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。"
+        if supportsGitLabInstance { return String(localized: "每 15 分钟读取一次。请使用该实例的 read_api 令牌。") }
+        if snapshotUsesRepositories { return String(localized: "每 15 分钟检查所选仓库的本地分支和 HEAD。每次从每个仓库读取近 30 天最多 100 条本人提交摘要，不保存代码或差异。") }
+        if snapshotUsesFile { return String(localized: "每分钟检查一次所选文件，内容变动后导入。需要先从原应用导出记录。") }
+        if snapshotUsesGraph { return String(localized: "使用 Microsoft 登录，勾选同步范围。每 15 分钟检查一次，仅保存所选摘要。") }
+        if snapshotUsesCLIAccount { return String(localized: "每 15 分钟使用本机命令行工具读取一次。插件将获得你填写的邮箱，用来核对当前登录账号。") }
+        if snapshotUsesGoogle { return String(localized: "每 15 分钟通过本机 Google Workspace CLI 同步。连接时校验登录账号。") }
+        return String(localized: "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。")
     }
 
     func snapshotIcon(size: CGFloat) -> some View {
@@ -136,7 +136,7 @@ struct HubSnapshotActions: View {
     @State private var stopping = false
 
     var body: some View {
-        Button(item.active ? "停止采集" : "连接…") {
+        Button(item.active ? String(localized: "停止采集") : String(localized: "连接…")) {
             if item.active { stopping = true } else { editing = true }
         }.buttonStyle(POSChoice(primary: !item.active && !item.isUpdate))
         .disabled(item.isUpdate && !item.active)
@@ -147,11 +147,11 @@ struct HubSnapshotActions: View {
                 SnapshotSetup(item: item, hub: hub).preferredColorScheme(.light)
             }
         }
-        .alert("停止采集“\(item.displayName)”？", isPresented: $stopping) {
-            Button("取消", role: .cancel) {}
-            Button("停止采集", role: .destructive) { Task { await hub.disconnect(item) } }
+        .alert(String(localized: "停止采集“\(item.displayName)”？"), isPresented: $stopping) {
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "停止采集"), role: .destructive) { Task { await hub.disconnect(item) } }
         } message: {
-            Text("清除这个插件的本机授权，保留已保存的记录。服务端授权需在原应用撤销。")
+            Text(String(localized: "清除这个插件的本机授权，保留已保存的记录。服务端授权需在原应用撤销。"))
         }
     }
 }
@@ -183,55 +183,55 @@ private struct SnapshotSetup: View {
     @State private var includeSender = false
     @State private var zohoUser = ""
     @State private var zohoFeeds: Set<String> = []
-    private let zohoChoices = [("mail", "邮件"), ("calendar", "日程"), ("tasks", "任务"), ("notes", "笔记")]
+    private let zohoChoices = [("mail", String(localized: "邮件")), ("calendar", String(localized: "日程")), ("tasks", String(localized: "任务")), ("notes", String(localized: "笔记"))]
 
     // Keep credential destinations independent of catalog-provided metadata.
     private static let grantHelp: [String: (title: String, address: String)] = [
-        "wanikani": ("创建 WaniKani 令牌", "https://www.wanikani.com/settings/personal_access_tokens"),
-        "github": ("创建 GitHub 令牌", "https://github.com/settings/personal-access-tokens/new"),
-        "githubnotifications": ("创建通知令牌", "https://github.com/settings/tokens/new"),
-        "gitlab": ("创建 GitLab 令牌", "https://gitlab.com/-/user_settings/personal_access_tokens"),
-        "instapaper": ("注册 Instapaper 应用", "https://www.instapaper.com/developers/applications/create"),
-        "zotero": ("创建 Zotero 私钥", "https://www.zotero.org/settings/keys/new"),
-        "karakeep": ("创建 Karakeep 密钥", "https://cloud.karakeep.com/settings/api-keys"),
-        "miniflux": ("创建 Miniflux 密钥", "https://reader.miniflux.app/keys/create"),
-        "devto": ("打开 DEV 扩展设置", "https://dev.to/settings/extensions"),
-        "wordpress": ("注册 WordPress.com 应用", "https://developer.wordpress.com/apps/new/"),
-        "mastodon": ("打开 Mastodon 开发设置", "https://mastodon.social/settings/applications"),
-        "listenbrainz": ("获取 ListenBrainz 令牌", "https://listenbrainz.org/settings/"),
-        "bangumi": ("生成 Bangumi 令牌", "https://next.bgm.tv/demo/access-token"),
-        "lichess": ("创建 Lichess 令牌", "https://lichess.org/account/oauth/token"),
-        "amazingmarvin": ("打开 Marvin API 设置", "https://app.amazingmarvin.com/pre?api"),
-        "beeminder": ("打开 Beeminder 授权设置", "https://www.beeminder.com/settings/account#account-permissions"),
-        "habitify": ("打开 Habitify 网页版", "https://app.habitify.me/"),
-        "hevy": ("获取 Hevy 密钥", "https://developers.hevy.com/api-key"),
-        "habitica": ("打开 Habitica API 设置", "https://habitica.com/user/settings/api"),
-        "rescuetime": ("管理 RescueTime 密钥", "https://www.rescuetime.com/rtx/settings/api/key_management")
+        "wanikani": (String(localized: "创建 WaniKani 令牌"), "https://www.wanikani.com/settings/personal_access_tokens"),
+        "github": (String(localized: "创建 GitHub 令牌"), "https://github.com/settings/personal-access-tokens/new"),
+        "githubnotifications": (String(localized: "创建通知令牌"), "https://github.com/settings/tokens/new"),
+        "gitlab": (String(localized: "创建 GitLab 令牌"), "https://gitlab.com/-/user_settings/personal_access_tokens"),
+        "instapaper": (String(localized: "注册 Instapaper 应用"), "https://www.instapaper.com/developers/applications/create"),
+        "zotero": (String(localized: "创建 Zotero 私钥"), "https://www.zotero.org/settings/keys/new"),
+        "karakeep": (String(localized: "创建 Karakeep 密钥"), "https://cloud.karakeep.com/settings/api-keys"),
+        "miniflux": (String(localized: "创建 Miniflux 密钥"), "https://reader.miniflux.app/keys/create"),
+        "devto": (String(localized: "打开 DEV 扩展设置"), "https://dev.to/settings/extensions"),
+        "wordpress": (String(localized: "注册 WordPress.com 应用"), "https://developer.wordpress.com/apps/new/"),
+        "mastodon": (String(localized: "打开 Mastodon 开发设置"), "https://mastodon.social/settings/applications"),
+        "listenbrainz": (String(localized: "获取 ListenBrainz 令牌"), "https://listenbrainz.org/settings/"),
+        "bangumi": (String(localized: "生成 Bangumi 令牌"), "https://next.bgm.tv/demo/access-token"),
+        "lichess": (String(localized: "创建 Lichess 令牌"), "https://lichess.org/account/oauth/token"),
+        "amazingmarvin": (String(localized: "打开 Marvin API 设置"), "https://app.amazingmarvin.com/pre?api"),
+        "beeminder": (String(localized: "打开 Beeminder 授权设置"), "https://www.beeminder.com/settings/account#account-permissions"),
+        "habitify": (String(localized: "打开 Habitify 网页版"), "https://app.habitify.me/"),
+        "hevy": (String(localized: "获取 Hevy 密钥"), "https://developers.hevy.com/api-key"),
+        "habitica": (String(localized: "打开 Habitica API 设置"), "https://habitica.com/user/settings/api"),
+        "rescuetime": (String(localized: "管理 RescueTime 密钥"), "https://www.rescuetime.com/rtx/settings/api/key_management")
     ]
 
     private var accountHint: String? {
         if item.scope == .account { return item.scopedHint }
         return switch slug {
-        case "readwise", "readwisereader", "linkhut", "wakatime", "habitify", "rescuetime": "固定账号代号（用于区分账号）"
-        case "habitica": "用户 ID（User ID）"
-        case "fathom": "录制者邮箱"
-        case "sentry": "组织标识（slug）"
-        case "monday": "看板 ID"
-        case "attio": "指定成员的 Workspace Member ID"
-        case "jira", "confluence": "Atlassian 账号邮箱"
+        case "readwise", "readwisereader", "linkhut", "wakatime", "habitify", "rescuetime": String(localized: "固定账号代号（用于区分账号）")
+        case "habitica": String(localized: "用户 ID（User ID）")
+        case "fathom": String(localized: "录制者邮箱")
+        case "sentry": String(localized: "组织标识（slug）")
+        case "monday": String(localized: "看板 ID")
+        case "attio": String(localized: "指定成员的 Workspace Member ID")
+        case "jira", "confluence": String(localized: "Atlassian 账号邮箱")
         default: nil
         }
     }
 
     private var resourceHint: String? {
         switch slug {
-        case "googledocs", "googlesheets", "googleslides": "文件 ID（链接中 /d/ 后的一段）"
-        case "googlechat": "空间 ID（省略 spaces/）"
-        case "googleclassroom": "课程 ID"
+        case "googledocs", "googlesheets", "googleslides": String(localized: "文件 ID（链接中 /d/ 后的一段）")
+        case "googlechat": String(localized: "空间 ID（省略 spaces/）")
+        case "googleclassroom": String(localized: "课程 ID")
         case "jira", "confluence": "Cloud ID"
-        case "bitbucket": "工作区/仓库（workspace/repo-slug）"
-        case "figma": "文件 Key"
-        case "airtable": "Base ID（app…）"
+        case "bitbucket": String(localized: "工作区/仓库（workspace/repo-slug）")
+        case "figma": String(localized: "文件 Key")
+        case "airtable": String(localized: "Base ID（app…）")
         default: nil
         }
     }
@@ -239,26 +239,26 @@ private struct SnapshotSetup: View {
     private var channelAPI: Bool { ["slack-live", "discord-live"].contains(slug) }
     private var appKeys: Bool { item.snapshotRotates || slug == "zoho-office" }
     private var rangeHint: String? {
-        if slug == "googlesheets" { return "单元格范围（如 Sheet1!A1:F30）" }
-        if slug == "airtable" { return "Table ID（tbl…）" }
+        if slug == "googlesheets" { return String(localized: "单元格范围（如 Sheet1!A1:F30）") }
+        if slug == "airtable" { return String(localized: "Table ID（tbl…）") }
         return nil
     }
 
     private var tokenHint: String {
         switch slug {
-        case "anki": "AnkiConnect API Key（如未设置可留空）"
+        case "anki": String(localized: "AnkiConnect API Key（如未设置可留空）")
         case "zhihu": "Access Secret"
         case "flomo": "MCP Token"
-        case "discord-live": "Discord Bot Token（仅限机器人）"
-        case "slack-live": "已获频道授权的 Slack Token"
-        case "wakatime", "wordpress": "OAuth 访问令牌"
+        case "discord-live": String(localized: "Discord Bot Token（仅限机器人）")
+        case "slack-live": String(localized: "已获频道授权的 Slack Token")
+        case "wakatime", "wordpress": String(localized: "OAuth 访问令牌")
         case "habitica", "amazingmarvin": "API Token"
         case "zotero", "hevy", "rescuetime", "devto", "habitify", "miniflux", "karakeep": "API Key"
         case "listenbrainz": "User Token"
-        case "mastodon": "mastodon.social 访问令牌"
-        case "beeminder": "个人授权令牌（auth_token）"
-        case "pinboard": "用户名:API 令牌"
-        default: "访问令牌（Token）"
+        case "mastodon": String(localized: "mastodon.social 访问令牌")
+        case "beeminder": String(localized: "个人授权令牌（auth_token）")
+        case "pinboard": String(localized: "用户名:API 令牌")
+        default: String(localized: "访问令牌（Token）")
         }
     }
 
@@ -285,12 +285,12 @@ private struct SnapshotSetup: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if item.snapshotUsesDirectory {
             do { _ = try HubDirectory.fingerprint(url.path) }
-            catch { issue = "请选择具体资料目录，避开链接和受保护的位置。"; return }
+            catch { issue = String(localized: "请选择具体资料目录，避开链接和受保护的位置。"); return }
             input = url
             issue = ""
             return
         }
-        guard ImportChoice.files.allowsSelection(url) else { issue = "请选择普通文件，避开链接和受保护的目录。"; return }
+        guard ImportChoice.files.allowsSelection(url) else { issue = String(localized: "请选择普通文件，避开链接和受保护的目录。"); return }
         input = url
         issue = ""
     }
@@ -347,7 +347,7 @@ private struct SnapshotSetup: View {
                     return
                 }
             } catch {
-                issue = (error as? LocalFailure)?.message ?? "无法打开目录。"
+                issue = (error as? LocalFailure)?.message ?? String(localized: "无法打开目录。")
                 return
             }
         } else if item.snapshotUsesRepositories {
@@ -357,7 +357,7 @@ private struct SnapshotSetup: View {
                 credentials["repositories"] = String(decoding: try JSONEncoder().encode(paths), as: UTF8.self)
                 credentials["account"] = clean(account)
             } catch {
-                issue = (error as? LocalFailure)?.message ?? "无法读取仓库。"
+                issue = (error as? LocalFailure)?.message ?? String(localized: "无法读取仓库。")
                 return
             }
         } else if usesServer {
@@ -381,7 +381,7 @@ private struct SnapshotSetup: View {
         } else {
             if item.supportsGitLabInstance {
                 do { credentials["instance"] = try GitLabServer.normalized(selfManaged ? clean(instance) : "") }
-                catch { issue = "请检查 GitLab 实例地址。"; return }
+                catch { issue = String(localized: "请检查 GitLab 实例地址。"); return }
             }
             if !item.snapshotUsesGoogle { credentials["token"] = clean(token) }
             if item.snapshotUsesGoogle || accountHint != nil { credentials["account"] = clean(account) }
@@ -400,7 +400,7 @@ private struct SnapshotSetup: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
                 item.snapshotIcon(size: 38)
-                Text("连接 " + item.displayName).font(.system(size: 21, weight: .semibold))
+                Text(String(localized: "连接 \(item.displayName)")).font(.system(size: 21, weight: .semibold))
             }
             HubSheetContent(limit: 480) {
                 VStack(alignment: .leading, spacing: 16) {
@@ -408,7 +408,7 @@ private struct SnapshotSetup: View {
                         HubCollectionPreview(item: item, feeds: slug == "zoho-office" ? zohoFeeds : ["mail"],
                                              includeSender: includeSender)
                         if item.offersMailFields && (slug == "gmail" || zohoFeeds.contains("mail")) {
-                            Toggle("同时保存发件人", isOn: $includeSender).toggleStyle(.checkbox)
+                            Toggle(String(localized: "同时保存发件人"), isOn: $includeSender).toggleStyle(.checkbox)
                         }
                         Rule()
                     }
@@ -418,8 +418,8 @@ private struct SnapshotSetup: View {
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: 10) {
                 Spacer()
-                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                Button(item.supportsAgentHook ? "安装会话钩子并采集" : "允许采集", action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
+                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(item.supportsAgentHook ? String(localized: "安装会话钩子并采集") : String(localized: "允许采集"), action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
             }
         }.interactiveDismissDisabled(hub.busy).padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
             .textFieldStyle(.roundedBorder).controlSize(.large).background(Color.white)
@@ -429,55 +429,55 @@ private struct SnapshotSetup: View {
         if item.snapshotUsesDirectory {
             if !item.supportsAgentHook {
                 HStack {
-                    Button("选择目录…", action: chooseFile).buttonStyle(POSChoice())
+                    Button(String(localized: "选择目录…"), action: chooseFile).buttonStyle(POSChoice())
                     if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
                 }
             }
         } else if item.scope == .local || item.scope == .session {
-            TextField(item.scopedHint ?? "已授权范围", text: $account)
+            TextField(item.scopedHint ?? String(localized: "已授权范围"), text: $account)
         } else if item.snapshotUsesRepositories {
             RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
         } else if item.snapshotUsesCLIAccount {
-            TextField("本机命令行工具已登录的主邮箱", text: $account)
+            TextField(String(localized: "本机命令行工具已登录的主邮箱"), text: $account)
         } else if item.snapshotUsesFile {
             HStack {
-                Button("选择导出文件…", action: chooseFile).buttonStyle(POSChoice())
+                Button(String(localized: "选择导出文件…"), action: chooseFile).buttonStyle(POSChoice())
                 if let input { Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle).help(input.path) }
             }
-            TextField("账号代号（区分多个账号，可选）", text: $account)
-            if needsChat { TextField(slug == "slack" ? "频道名称" : "会话名称", text: $channel) }
+            TextField(String(localized: "账号代号（区分多个账号，可选）"), text: $account)
+            if needsChat { TextField(slug == "slack" ? String(localized: "频道名称") : String(localized: "会话名称"), text: $channel) }
             if slug == "whatsapp" {
-                Picker("日期顺序", selection: $order) {
-                    Text("日 / 月 / 年").tag("dmy")
-                    Text("月 / 日 / 年").tag("mdy")
-                    Text("年 / 月 / 日").tag("ymd")
+                Picker(String(localized: "日期顺序"), selection: $order) {
+                    Text(String(localized: "日 / 月 / 年")).tag("dmy")
+                    Text(String(localized: "月 / 日 / 年")).tag("mdy")
+                    Text(String(localized: "年 / 月 / 日")).tag("ymd")
                 }
-                Text("采用本机时区 " + TimeZone.current.identifier).foregroundStyle(Color.hint)
+                Text(String(localized: "采用本机时区 \(TimeZone.current.identifier)")).foregroundStyle(Color.hint)
             }
         } else {
             if item.supportsGitLabInstance {
-                Picker("服务器", selection: $selfManaged) {
+                Picker(String(localized: "服务器"), selection: $selfManaged) {
                     Text("GitLab.com").tag(false)
-                    Text("自建 GitLab").tag(true)
+                    Text(String(localized: "自建 GitLab")).tag(true)
                 }.pickerStyle(.segmented)
                     .onChange(of: selfManaged) { _, custom in
                         instance = custom ? "" : "https://gitlab.com"
                         token = ""
                     }
                 if selfManaged {
-                    TextField("实例根地址，例如 https://git.example.org", text: $instance)
+                    TextField(String(localized: "实例根地址，例如 https://git.example.org"), text: $instance)
                         .onChange(of: instance) { _, _ in token = "" }
                     if !clean(instance).isEmpty, (try? GitLabServer.normalized(clean(instance))) == nil {
-                        Text("填写 HTTPS 根地址，可含端口和子路径。").foregroundStyle(POS.posTextDanger)
+                        Text(String(localized: "填写 HTTPS 根地址，可含端口和子路径。")).foregroundStyle(POS.posTextDanger)
                     }
                 }
             }
             if slug == "zhihu" {
-                Toggle("已了解超额计费，允许每天请求一次", isOn: $permitBilling).toggleStyle(.checkbox)
+                Toggle(String(localized: "已了解超额计费，允许每天请求一次"), isOn: $permitBilling).toggleStyle(.checkbox)
             }
             if appKeys {
                 if slug == "zoho-office" {
-                    TextField("美国数据中心 · 固定账号代号", text: $zohoUser)
+                    TextField(String(localized: "美国数据中心 · 固定账号代号"), text: $zohoUser)
                     HStack(spacing: 14) {
                         ForEach(zohoChoices, id: \.0) { value, title in
                             Toggle(title, isOn: Binding(get: { zohoFeeds.contains(value) }, set: { enabled in
@@ -486,26 +486,26 @@ private struct SnapshotSetup: View {
                         }
                     }
                 }
-                TextField("应用 ID（Client ID）", text: $account)
-                SecureField("应用密钥（Client Secret）", text: $key)
-                SecureField("可续期令牌（Refresh Token）", text: $token)
+                TextField(String(localized: "应用 ID（Client ID）"), text: $account)
+                SecureField(String(localized: "应用密钥（Client Secret）"), text: $key)
+                SecureField(String(localized: "可续期令牌（Refresh Token）"), text: $token)
             } else {
                 if usesServer {
-                    TextField("HTTPS 实例根地址，可含端口和子路径", text: $server)
+                    TextField(String(localized: "HTTPS 实例根地址，可含端口和子路径"), text: $server)
                         .onChange(of: server) { _, _ in token = "" }
                     if !clean(server).isEmpty, (try? GitLabServer.normalized(clean(server))) == nil {
-                        Text("填写 HTTPS 实例根地址。").foregroundStyle(POS.posTextDanger)
+                        Text(String(localized: "填写 HTTPS 实例根地址。")).foregroundStyle(POS.posTextDanger)
                     }
                 }
                 if let accountHint { TextField(accountHint, text: $account) }
                 if let resourceHint { TextField(resourceHint, text: $resource) }
                 if let rangeHint { TextField(rangeHint, text: $range) }
-                if channelAPI { TextField("已获授权的频道 ID", text: $channel) }
+                if channelAPI { TextField(String(localized: "已获授权的频道 ID"), text: $channel) }
                 if item.snapshotUsesGoogle {
-                    TextField("Google 账号主邮箱", text: $account)
-                    Link("Google Workspace CLI 登录指南 ↗", destination: URL(string: "https://github.com/googleworkspace/cli")!)
+                    TextField(String(localized: "Google 账号主邮箱"), text: $account)
+                    Link(String(localized: "Google Workspace CLI 登录指南 ↗"), destination: URL(string: "https://github.com/googleworkspace/cli")!)
                 } else {
-                    if slug == "trello" { SecureField("Trello API Key", text: $key) }
+                    if slug == "trello" { SecureField(String(localized: "Trello API 密钥"), text: $key) }
                     SecureField(tokenHint, text: $token)
                 }
             }
@@ -516,7 +516,7 @@ private struct SnapshotSetup: View {
                     if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
                         Link(help.title, destination: destination)
                     }
-                    Link("查看配置指南", destination: links.code)
+                    Link(String(localized: "查看配置指南"), destination: links.code)
                 }
             }
         }

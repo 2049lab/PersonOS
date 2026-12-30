@@ -48,7 +48,7 @@ struct LibraryReader: Sendable {
     static let blockSize = 1024 * 1024
     static let maximum = 200 * 1024 * 1024
     private let request: @Sendable (LibraryRequest) async throws -> LibraryResult
-    private static let invalid = LinkFailure("资料回复不完整，请重新打开。")
+    private static let invalid = LinkFailure(String(localized: "资料回复不完整，请重新打开。"))
 
     static func local(_ store: LocalStore) -> Self {
         Self { try await store.readLibrary($0, reader: "local") }
@@ -93,7 +93,7 @@ struct LibraryReader: Sendable {
         switch part {
         case .text: size = item.textBytes
         case .attachment:
-            guard let attachment = item.attachment else { throw LinkFailure("此原件没有可下载的附件。") }
+            guard let attachment = item.attachment else { throw LinkFailure(String(localized: "此原件没有可下载的附件。")) }
             size = attachment.size
         }
         var offset = 0
@@ -117,7 +117,7 @@ struct LibraryReader: Sendable {
 
     func article(_ item: LibraryItem) async throws -> String {
         guard item.article != nil, let file = item.attachment, file.size <= 16_000_000
-        else { throw LinkFailure("此原件没有可阅读的图文附件。") }
+        else { throw LinkFailure(String(localized: "此原件没有可阅读的图文附件。")) }
         var bytes = Data()
         try await transfer(item, part: .attachment) { bytes.append($0) }
         guard let markdown = String(data: bytes, encoding: .utf8) else { throw Self.invalid }
@@ -135,7 +135,7 @@ struct LibraryReader: Sendable {
     func export(_ item: LibraryItem, to destination: URL) async throws {
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".personos-\(UUID().uuidString)")
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw LinkFailure("无法在目标目录创建文件。") }
+        guard fd >= 0 else { throw LinkFailure(String(localized: "无法在目标目录创建文件。")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close(); _ = unlink(temporary.path) }
         try await transfer(item, part: .attachment) { try file.write(contentsOf: $0) }
@@ -143,7 +143,7 @@ struct LibraryReader: Sendable {
         try file.close()
         try Task.checkCancellation()
         guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            throw LinkFailure("请指定一个可写的新文件名，已有文件不会覆盖。")
+            throw LinkFailure(String(localized: "请指定一个可写的新文件名，已有文件不会覆盖。"))
         }
     }
 }

@@ -30,31 +30,31 @@ struct ProjectInspector: View {
                             board.owner.readingLens.selectDay(date)
                         } label: {
                             Label(Dates.day(date), systemImage: "calendar").font(.posControl)
-                        }.buttonStyle(.plain).foregroundStyle(lane.tint).help("将时间线定位到这一天")
+                        }.buttonStyle(.plain).foregroundStyle(lane.tint).help(String(localized: "将时间线定位到这一天"))
                     }
                     Spacer(minLength: 6)
-                    POSIconButton(symbol: "chevron.left", label: "上一条变化") { board.step(in: lane, by: -1) }
+                    POSIconButton(symbol: "chevron.left", label: String(localized: "上一条变化")) { board.step(in: lane, by: -1) }
                         .disabled(index == 0)
                     Text("\(index + 1) / \(lane.steps.count)").monospacedDigit().foregroundStyle(Color.muted)
-                    POSIconButton(symbol: "chevron.right", label: "下一条变化") { board.step(in: lane, by: 1) }
+                    POSIconButton(symbol: "chevron.right", label: String(localized: "下一条变化")) { board.step(in: lane, by: 1) }
                         .disabled(index == lane.steps.count - 1)
-                    Button("来龙去脉", action: showHistory).buttonStyle(.plain).foregroundStyle(lane.tint)
-                    POSIconButton(symbol: "xmark", label: "关闭详情") { board.focus.close() }
+                    Button(String(localized: "来龙去脉"), action: showHistory).buttonStyle(.plain).foregroundStyle(lane.tint)
+                    POSIconButton(symbol: "xmark", label: String(localized: "关闭详情")) { board.focus.close() }
                 }.font(.posControl)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let fact = step.fact {
-                            let summary = [fact.state, fact.horizon?.title ?? "", step.detail].filter { !$0.isEmpty }
+                            let summary = [fact.displayState, fact.horizon?.title ?? "", step.detail].filter { !$0.isEmpty }
                             Text(verbatim: summary.joined(separator: "  ·  ")).font(.posReading)
                             if index > 0, let previous = lane.steps[index-1].fact, previous.state != fact.state {
-                                Text(verbatim: previous.state + " → " + fact.state).foregroundStyle(lane.tint)
+                                Text(verbatim: previous.displayState + " → " + fact.displayState).foregroundStyle(lane.tint)
                             }
-                            if !fact.pending.isEmpty { Text(verbatim: "下一步  " + fact.pending) }
+                            if !fact.pending.isEmpty { Text(verbatim: String(localized: "下一步  \(fact.pending)")) }
                             if index == lane.steps.count - 1 && !lane.relations.isEmpty {
                                 Text(verbatim: lane.relations.joined(separator: "   ·   ")).foregroundStyle(POS.posTextSecond)
                             }
                             ForEach(fact.links) { link in
-                                Button(link.title) { board.owner.open(link.id) }.buttonStyle(.plain).foregroundStyle(lane.tint)
+                                Button(link.displayTitle) { board.owner.open(link.id) }.buttonStyle(.plain).foregroundStyle(lane.tint)
                             }
                         }
                         if let change = step.change {
@@ -66,7 +66,7 @@ struct ProjectInspector: View {
                                 HStack(alignment: .top) {
                                     Text(verbatim: ref.agent + "   “" + ref.quote + "”").foregroundStyle(POS.posTextSecond)
                                     Spacer()
-                                    Button("查看原件") {
+                                    Button(String(localized: "查看原件")) {
                                         board.owner.open(ref.originalID, attachment: false, citation: ref)
                                     }.buttonStyle(.plain).foregroundStyle(lane.tint).fixedSize()
                                 }

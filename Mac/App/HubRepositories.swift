@@ -18,7 +18,7 @@ enum HubRepositories {
     }
 
     static func fingerprint(_ paths: [String]) throws -> String {
-        let denied = LocalFailure("请选择普通本地 Git 仓库的根目录，避开链接、工作树和受保护的目录。")
+        let denied = LocalFailure(String(localized: "请选择普通本地 Git 仓库的根目录，避开链接、工作树和受保护的目录。"))
         guard (1...limit).contains(paths.count), Set(paths).count == paths.count else { throw denied }
         var identities = [String]()
         for path in paths {
@@ -42,7 +42,7 @@ enum HubRepositories {
               let value = request["repositories"],
               let paths = try? JSONDecoder().decode([String].self, from: Data(value.utf8)),
               try fingerprint(paths) == expected else {
-            throw LocalFailure("已选仓库有变化，请重新连接。")
+            throw LocalFailure(String(localized: "已选仓库有变化，请重新连接。"))
         }
     }
 }
@@ -55,14 +55,14 @@ struct RepositoryPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField(multiple ? "本人 Git 提交邮箱，多个用英文逗号分隔（最多 5 个）" : "本人 Git 提交邮箱", text: $email)
+            TextField(multiple ? String(localized: "本人 Git 提交邮箱，多个用英文逗号分隔（最多 5 个）") : String(localized: "本人 Git 提交邮箱"), text: $email)
             if !email.isEmpty && !HubRepositories.validAuthors(email, multiple: multiple) {
-                Text("请核对邮箱格式并移除重复项。").foregroundStyle(POS.posTextDanger)
+                Text(String(localized: "请核对邮箱格式并移除重复项。")).foregroundStyle(POS.posTextDanger)
             }
             HStack {
-                Text("本地仓库").fontWeight(.medium)
+                Text(String(localized: "本地仓库")).fontWeight(.medium)
                 Spacer()
-                Button("选择仓库…", action: choose).buttonStyle(POSChoice())
+                Button(String(localized: "选择仓库…"), action: choose).buttonStyle(POSChoice())
                     .disabled(folders.count >= HubRepositories.limit)
             }
             if !folders.isEmpty {
@@ -75,33 +75,33 @@ struct RepositoryPicker: View {
                                 Spacer()
                                 Button { folders.removeAll { $0 == folder }; issue = "" } label: {
                                     Image(systemName: "xmark").frame(width: 24, height: 24)
-                                }.buttonStyle(.plain).accessibilityLabel("移除 " + folder.lastPathComponent)
+                                }.buttonStyle(.plain).accessibilityLabel(String(localized: "移除 \(folder.lastPathComponent)"))
                             }.frame(height: 28)
                         }
                     }
                 }.frame(height: CGFloat(min(folders.count, 4) * 32))
             }
-            Text("邮箱和目录保存在本机钥匙串。提交标题可能包含敏感信息，请只选择允许留存的仓库。")
+            Text(String(localized: "邮箱和目录保存在本机钥匙串。提交标题可能包含敏感信息，请只选择允许留存的仓库。"))
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func choose() {
         let panel = NSOpenPanel()
-        panel.title = "选择本地 Git 仓库"
+        panel.title = String(localized: "选择本地 Git 仓库")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.resolvesAliases = false
         guard panel.runModal() == .OK else { return }
         let selected = folders + panel.urls.filter { !folders.contains($0) }
-        guard selected.count <= HubRepositories.limit else { issue = "最多可选 12 个仓库。"; return }
+        guard selected.count <= HubRepositories.limit else { issue = String(localized: "最多可选 12 个仓库。"); return }
         do {
             _ = try HubRepositories.fingerprint(selected.map(\.path))
             folders = selected
             issue = ""
         } catch {
-            issue = (error as? LocalFailure)?.message ?? "无法验证仓库。"
+            issue = (error as? LocalFailure)?.message ?? String(localized: "无法验证仓库。")
         }
     }
 }

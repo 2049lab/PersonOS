@@ -4,7 +4,7 @@ extension HubSnapshot {
     /// Installing a package never changes another app. Only explicit hook grants run this helper.
     func changeHook(_ item: HubEntry, install: Bool) async throws {
         guard options["managedHook"] == "yes" else { return }
-        let invalid = LocalFailure("无法更新会话记录配置。请检查应用的 hooks.json 和目录权限后重试。")
+        let invalid = LocalFailure(String(localized: "无法更新会话记录配置。请检查应用的 hooks.json 和目录权限后重试。"))
         let slug = item.package.id
         guard ["cursor", "trae"].contains(slug), SnapshotScope(files) == .directory,
               files["shared/agenthooks/setup_hook.py"] != nil,
@@ -42,7 +42,7 @@ extension HubSnapshot {
         if FileManager.default.fileExists(atPath: url.path) {
             let text = try String(contentsOf: url, encoding: .utf8)
             guard let start = TimeInterval(text), start.isFinite else {
-                throw LocalFailure("无法确认上次知乎请求时间，已暂停请求。")
+                throw LocalFailure(String(localized: "无法确认上次知乎请求时间，已暂停请求。"))
             }
             let remaining = start + Double(item.checkInterval) - now.timeIntervalSince1970
             if remaining > 0 { return Int(min(remaining.rounded(.up), Double(item.checkInterval))) }

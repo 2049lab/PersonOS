@@ -120,8 +120,8 @@ struct ProjectSwimlanes<Ruler: View>: View {
                 ProjectDossier(board: board, lane: lane, highlight: route.step) { visit = nil }
             } else {
                 VStack(spacing: 16) {
-                    Text("当前没有可查看的记录")
-                    Button("关闭") { visit = nil }
+                    Text(String(localized: "当前没有可查看的记录"))
+                    Button(String(localized: "关闭")) { visit = nil }
                 }.padding(32)
             }
         }
@@ -129,15 +129,15 @@ struct ProjectSwimlanes<Ruler: View>: View {
 
     private var tools: some View {
         VStack(alignment: .leading, spacing: 10) {
-            MemorySearchField(title: "查找项目或目标", query: board.$query, findFocus: board.owner.memoryFindFocus)
+            MemorySearchField(title: String(localized: "查找项目或目标"), query: board.$query, findFocus: board.owner.memoryFindFocus)
             HStack(spacing: 12) {
-                Label("目标", systemImage: "scope").foregroundStyle(Color(po: 0x705EA7))
-                Label("项目", systemImage: "folder").foregroundStyle(TimelinePlot.ink)
+                Label(String(localized: "目标"), systemImage: "scope").foregroundStyle(Color(po: 0x705EA7))
+                Label(String(localized: "项目"), systemImage: "folder").foregroundStyle(TimelinePlot.ink)
                 Spacer(minLength: 0)
                 let groups = Set(model.lanes.values.filter { !$0.children.isEmpty }.map(\.id))
                 if !groups.isEmpty && board.query.isEmpty {
                     let folded = groups.isSubset(of: collapsed)
-                    Button(folded ? "全部展开" : "全部折叠") {
+                    Button(folded ? String(localized: "全部展开") : String(localized: "全部折叠")) {
                         board.focus.collapsed = folded ? [] : groups
                     }.buttonStyle(.plain).foregroundStyle(POS.posTextSecond)
                 }
@@ -150,14 +150,14 @@ struct ProjectSwimlanes<Ruler: View>: View {
             if board.owner.sessionReadingStore.loading {
                 ProgressView().controlSize(.small)
             } else if !board.query.isEmpty {
-                Text("没有匹配的项目或目标")
-                Button("清除搜索") { board.query = "" }
+                Text(String(localized: "没有匹配的项目或目标"))
+                Button(String(localized: "清除搜索")) { board.query = "" }
             } else if board.owner.readingLens.interval != nil {
-                Text("截至这一天还没有记录")
-                Button("回到最新", action: board.owner.showCurrentMemory)
+                Text(String(localized: "截至这一天还没有记录"))
+                Button(String(localized: "回到最新"), action: board.owner.showCurrentMemory)
             } else {
-                Text("还没有项目或目标").font(.posTitle)
-                Button("从原件发现目标", action: board.discover)
+                Text(String(localized: "还没有项目或目标")).font(.posTitle)
+                Button(String(localized: "从原件发现目标"), action: board.discover)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -203,12 +203,12 @@ struct ProjectSwimlanes<Ruler: View>: View {
                         Image(systemName: folded ? "chevron.right" : "chevron.down")
                             .font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.muted)
                             .frame(width: 18, height: 30).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(folded ? "展开" + lane.title : "折叠" + lane.title)
+                    }.buttonStyle(.plain).accessibilityLabel(folded ? String(localized: "展开\(lane.title)") : String(localized: "折叠\(lane.title)"))
                 } else if level > 0 {
                     Image(systemName: lane.supports ? "arrow.turn.up.left" : "arrow.turn.down.right")
                         .font(.system(size: 10)).foregroundStyle(Color.muted)
                         .frame(width: 18)
-                        .help(lane.supports ? "服务于上方目标" : "下一级")
+                        .help(lane.supports ? String(localized: "服务于上方目标") : String(localized: "下一级"))
                 } else { Color.clear.frame(width: 18) }
                 Button {
                     visit = Visit(id: lane.id, step: lane.matchingStep(board.query)?.id)
@@ -216,15 +216,15 @@ struct ProjectSwimlanes<Ruler: View>: View {
                     HStack(spacing: 7) {
                         Image(systemName: lane.icon).foregroundStyle(lane.tint).frame(width: 16)
                         let grouped = lane.parents.first.flatMap { model.lanes[$0] }?.isTopic == true
-                        let label = grouped ? (lane.kind == .goal ? "目标线索" : "项目线索") : lane.title
+                        let label = grouped ? (lane.kind == .goal ? String(localized: "目标线索") : String(localized: "项目线索")) : lane.title
                         Text(verbatim: label).font(.system(size: 13.5, weight: row.expandable ? .semibold : .medium))
                             .lineLimit(1).foregroundStyle(active ? lane.tint : POS.posTextMain)
                         Spacer(minLength: 0)
-                        if lane.supports { Text("支持").font(.posMeta).foregroundStyle(Color.muted) }
-                        else if lane.isClue && !grouped { Text("线索").font(.posMeta).foregroundStyle(Color.muted) }
-                        else if lane.isTopic { Text("同主题").font(.posMeta).foregroundStyle(Color.muted) }
+                        if lane.supports { Text(String(localized: "支持")).font(.posMeta).foregroundStyle(Color.muted) }
+                        else if lane.isClue && !grouped { Text(String(localized: "线索")).font(.posMeta).foregroundStyle(Color.muted) }
+                        else if lane.isTopic { Text(String(localized: "同主题")).font(.posMeta).foregroundStyle(Color.muted) }
                     }.frame(maxHeight: .infinity).contentShape(Rectangle())
-                }.buttonStyle(.plain).help((["查看来龙去脉", lane.title] + lane.relations).joined(separator: " · "))
+                }.buttonStyle(.plain).help(([String(localized: "查看来龙去脉"), lane.title] + lane.relations).joined(separator: " · "))
             }
             .padding(.leading, CGFloat(level) * 17)
             .padding(.trailing, 13).frame(width: column)

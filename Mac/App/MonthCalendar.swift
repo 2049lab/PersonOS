@@ -31,8 +31,8 @@ struct MonthMoment: Identifiable {
         switch first.kind {
         case .photo: return String(localized: "\(count.formatted()) 张")
         case .video: return String(localized: "\(count.formatted()) 段")
-        case .session: return first.source
-        default: return first.title.isEmpty ? first.kind.title : first.title
+        case .session: return first.displaySource
+        default: return first.displayTitle
         }
     }
 

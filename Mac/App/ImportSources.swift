@@ -3,8 +3,8 @@ import Foundation
 extension LocalStore {
     func checkImport(_ channel: String) throws {
         guard try archive().allowed(channel) else {
-            let name = channel == "agents" ? "本地 AI 会话" : "文件与录音"
-            throw LocalFailure("「\(name)」已暂停，可在「授权 → 访问权限」中开启。")
+            let name = channel == "agents" ? String(localized: "本地 AI 会话") : String(localized: "文件与录音")
+            throw LocalFailure(String(localized: "「\(name)」已暂停，可在「授权 → 访问权限」中开启。"))
         }
     }
 

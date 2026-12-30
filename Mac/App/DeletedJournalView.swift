@@ -20,11 +20,11 @@ private struct DeletedJournalView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("最近删除").font(.title2.weight(.semibold))
+                Text(String(localized: "最近删除")).font(.title2.weight(.semibold))
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("手记保留 30 天，恢复后回到原来的日期。已同步手记会在两端恢复。")
+            Text(String(localized: "手记保留 30 天，恢复后回到原来的日期。已同步手记会在两端恢复。"))
                 .font(.callout).foregroundStyle(.secondary)
             Divider()
             if let problem { Text(verbatim: problem).foregroundStyle(.red) }
@@ -36,10 +36,10 @@ private struct DeletedJournalView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(verbatim: entry.record.text.isEmpty ? entry.record.attachment : entry.record.text)
                                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                                    Text(entry.expires.formatted(date: .abbreviated, time: .shortened) + " 到期")
+                                    Text(String(localized: "\(entry.expires.formatted(date: .abbreviated, time: .shortened)) 到期"))
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
-                                Button("恢复") { restore(entry) }.disabled(restoring)
+                                Button(String(localized: "恢复")) { restore(entry) }.disabled(restoring)
                             }
                             Divider()
                         }
@@ -50,7 +50,7 @@ private struct DeletedJournalView: View {
                     if entries == nil && problem == nil { ProgressView() }
                     else if problem == nil {
                         Image(systemName: "trash").font(.system(size: 30))
-                        Text("没有最近删除的手记")
+                        Text(String(localized: "没有最近删除的手记"))
                     }
                 }.foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -74,7 +74,7 @@ private struct DeletedJournalView: View {
                 try await m.local.restoreJournal(entry.id, deletedAt: entry.deletedAt)
                 entries?.removeAll { $0.id == entry.id }
                 m.reload()
-                m.notify("手记已恢复")
+                m.notify(String(localized: "手记已恢复"))
             } catch { problem = error.localizedDescription }
         }
     }

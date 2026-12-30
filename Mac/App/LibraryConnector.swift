@@ -3,7 +3,7 @@ import Darwin
 import SwiftUI
 
 extension WorkerSource {
-    var manager: String { isChat ? "会话管理" : "空间管理" }
+    var manager: String { isChat ? String(localized: "会话管理") : String(localized: "空间管理") }
     var folder: URL { Library.support.appendingPathComponent(rawValue) }
     var token: URL { folder.appendingPathComponent("connected") }
 
@@ -123,7 +123,7 @@ extension WorkerSource {
     }
 
     private func saveConnection(_ pin: String) throws {
-        guard let script = source.worker else { throw LocalFailure("请先在插件市场安装采集器。") }
+        guard let script = source.worker else { throw LocalFailure(String(localized: "请先在插件市场安装采集器。")) }
         try Data(source.binding(script, pin: pin).utf8).write(to: source.grant, options: .atomic)
         try Data(pin.utf8).write(to: token, options: .atomic)
         needsReconnect = false
@@ -134,7 +134,7 @@ extension WorkerSource {
         connected = true
         if let data = try? Data(contentsOf: summary), let saved = try? JSONDecoder().decode(Report.self, from: data) {
             report = saved
-            issue = saved.issue ?? ""
+            issue = displayIssue(saved) ?? ""
         }
         needsReconnect = source.worker.map { !authorized($0) } ?? true
         paused = needsReconnect
@@ -174,7 +174,7 @@ extension WorkerSource {
             }
             if FileManager.default.fileExists(atPath: token.path) { try FileManager.default.removeItem(at: token) }
         } catch {
-            issue = "未能断开连接，请检查本机目录权限。"
+            issue = String(localized: "未能断开连接，请检查本机目录权限。")
             return
         }
         connected = false
@@ -209,7 +209,7 @@ extension WorkerSource {
                     var state = try await invoke(manual ? "refresh" : "sync")
                     try Task.checkCancellation()
                     guard state.updated != nil else {
-                        throw LocalFailure(state.issue ?? "同步未完成，会自动重试。")
+                        throw LocalFailure(displayIssue(state) ?? String(localized: "同步未完成，会自动重试。"))
                     }
                     if source == .wechat {
                         state.port = report.port
@@ -218,12 +218,12 @@ extension WorkerSource {
                     state.lastSuccess = state.didCheck == true ? finished : report.lastSuccess
                     try JSONEncoder().encode(state).write(to: summary, options: .atomic)
                     report = state
-                    issue = state.issue ?? ""
+                    issue = displayIssue(state) ?? ""
                     seconds = cadence.delay(for: source, report: state, now: finished.timeIntervalSince1970)
                     retryDelay = 30
                 } catch {
                     if Task.isCancelled { return }
-                    issue = (error as? LocalFailure)?.message ?? "无法运行同步组件，请检查本机安装。"
+                    issue = (error as? LocalFailure)?.message ?? String(localized: "无法运行同步组件，请检查本机安装。")
                     seconds = retryDelay
                     retryDelay = min(cadence.interval(source), retryDelay * 2)
                 }
@@ -237,13 +237,86 @@ extension WorkerSource {
         }
     }
 
+    // The saved report is a checkpoint. Localize known worker messages only when
+    // presenting them, including reports written before a language change.
+    private func displayIssue(_ report: Report) -> String? {
+        guard source == .wechat, let issue = report.issue else { return report.issue }
+        switch issue {
+        case "WeFlow 的消息编号或时间无效。": return String(localized: "WeFlow 的消息编号或时间无效。")
+        case "WeFlow 返回的单条消息超过接口限制。": return String(localized: "WeFlow 返回的单条消息超过接口限制。")
+        case "调整分页大小后重试。": return String(localized: "调整分页大小后重试。")
+        case "WeFlow 单页出现重复消息编号。": return String(localized: "WeFlow 单页出现重复消息编号。")
+        case "同步已停止。": return String(localized: "同步已停止。")
+        case "部分会话暂不可读，稍后重试。": return String(localized: "部分会话暂不可读，稍后重试。")
+        case "未知操作。": return String(localized: "未知操作。")
+        case "WeFlow 账号已切换，请断开并重新连接。": return String(localized: "WeFlow 账号已切换，请断开并重新连接。")
+        case "请输入 1024 到 65535 之间的端口。": return String(localized: "请输入 1024 到 65535 之间的端口。")
+        case "微信同步正在运行，稍后重试。": return String(localized: "微信同步正在运行，稍后重试。")
+        case "请断开旧连接，再连接 WeFlow。": return String(localized: "请断开旧连接，再连接 WeFlow。")
+        case "本机微信同步失败，已保留上次进度。": return String(localized: "本机微信同步失败，已保留上次进度。")
+        case "本机返回的内容无法解析。": return String(localized: "本机返回的内容无法解析。")
+        case "本机返回的格式无法识别。": return String(localized: "本机返回的格式无法识别。")
+        case "未获本机接口授权": return String(localized: "未获本机接口授权")
+        case "不支持的本机接口。": return String(localized: "不支持的本机接口。")
+        case "请输入本机服务的访问令牌。": return String(localized: "请输入本机服务的访问令牌。")
+        case "分页已失效，下次重新读取。": return String(localized: "分页已失效，下次重新读取。")
+        case "请求过于频繁，稍后重试。": return String(localized: "请求过于频繁，稍后重试。")
+        case "请确认本机服务已启动，接口和端口可用。": return String(localized: "请确认本机服务已启动，接口和端口可用。")
+        case "本机读取失败": return String(localized: "本机读取失败")
+        case "端口上的服务与 WeFlow Lite 不匹配，请核对端口。": return String(localized: "端口上的服务与 WeFlow Lite 不匹配，请核对端口。")
+        case "未检测到服务，请检查 WeFlow 是否已开启服务并核对端口。": return String(localized: "未检测到服务，请检查 WeFlow 是否已开启服务并核对端口。")
+        case "请先解锁 WeFlow，再重试。": return String(localized: "请先解锁 WeFlow，再重试。")
+        case "请在 WeFlow 切换到创建授权时的微信账号。": return String(localized: "请在 WeFlow 切换到创建授权时的微信账号。")
+        case "WeFlow 当前账号已变化，请切回授权账号再试。": return String(localized: "WeFlow 当前账号已变化，请切回授权账号再试。")
+        case "授权已过期或撤销，请在 WeFlow 重新创建授权并用新凭据连接。": return String(localized: "授权已过期或撤销，请在 WeFlow 重新创建授权并用新凭据连接。")
+        case "请重新授权账号信息、会话列表和消息分页，再用新凭据连接。": return String(localized: "请重新授权账号信息、会话列表和消息分页，再用新凭据连接。")
+        case "请在 WeFlow 检查授权的会话范围，再刷新会话目录。": return String(localized: "请在 WeFlow 检查授权的会话范围，再刷新会话目录。")
+        case "请核对授权的消息时间范围。同步全部历史时，创建授权时留空起止时间。": return String(localized: "请核对授权的消息时间范围。同步全部历史时，创建授权时留空起止时间。")
+        case "请确认 WeFlow 版本支持数据集成，并能在其中查看微信会话。": return String(localized: "请确认 WeFlow 版本支持数据集成，并能在其中查看微信会话。")
+        case "请在 WeFlow 的「数据集成中心」点「开启服务」。": return String(localized: "请在 WeFlow 的「数据集成中心」点「开启服务」。")
+        case "请确认 WeFlow 能显示微信会话，服务已开启，再重试。": return String(localized: "请确认 WeFlow 能显示微信会话，服务已开启，再重试。")
+        case "应用凭据无效或已过期，请在 WeFlow 重新创建授权并复制新凭据。": return String(localized: "应用凭据无效或已过期，请在 WeFlow 重新创建授权并复制新凭据。")
+        case "只支持读取微信。": return String(localized: "只支持读取微信。")
+        case "WeFlow 返回格式不匹配，请检查版本。": return String(localized: "WeFlow 返回格式不匹配，请检查版本。")
+        case "WeFlow 分页位置无效。": return String(localized: "WeFlow 分页位置无效。")
+        case "无法读取授权信息，请检查 WeFlow 版本。": return String(localized: "无法读取授权信息，请检查 WeFlow 版本。")
+        case "WeFlow 返回的授权信息不完整。": return String(localized: "WeFlow 返回的授权信息不完整。")
+        case "请确认 WeFlow 的授权账号已就绪。": return String(localized: "请确认 WeFlow 的授权账号已就绪。")
+        case "会话编号缺失或重复，请刷新。": return String(localized: "会话编号缺失或重复，请刷新。")
+        case "WeFlow 会话目录分页重复。": return String(localized: "WeFlow 会话目录分页重复。")
+        case "WeFlow 返回了其他会话的消息。": return String(localized: "WeFlow 返回了其他会话的消息。")
+        default: break
+        }
+        let http = "WeFlow 请求失败（HTTP ", guidance = "），请检查本机服务版本。"
+        if issue.hasPrefix(http), issue.hasSuffix(guidance) {
+            let code = String(issue.dropFirst(http.count).dropLast(guidance.count))
+            if code.count == 3, code.allSatisfy(\.isNumber) {
+                return String(localized: "WeFlow 请求失败（HTTP \(code)），请检查本机服务版本。")
+            }
+        }
+        let missing = "缺少「", grant = "」权限，请在 WeFlow 补齐授权后用新凭据连接。"
+        if issue.hasPrefix(missing), issue.hasSuffix(grant) {
+            let scopes = String(issue.dropFirst(missing.count).dropLast(grant.count)).components(separatedBy: "」「")
+            let names = ["授权账号信息": String(localized: "授权账号信息"),
+                         "会话列表": String(localized: "会话列表"),
+                         "消息分页": String(localized: "消息分页")]
+            if scopes.allSatisfy({ names[$0] != nil }) {
+                let list = scopes.compactMap { names[$0] }.joined(separator: String(localized: "」「"))
+                return String(localized: "缺少「\(list)」权限，请在 WeFlow 补齐授权后用新凭据连接。")
+            }
+        }
+        return issue
+    }
+
     func checkWeFlow(port: Int) async -> Report {
         guard source == .wechat, !connected, !running else { return Report() }
-        guard WeChatSettings.ports.contains(port) else { return Report(issue: "请输入 1024 到 65535 之间的端口。") }
+        guard WeChatSettings.ports.contains(port) else { return Report(issue: String(localized: "请输入 1024 到 65535 之间的端口。")) }
         do {
-            return try await invoke("probe", input: JSONEncoder().encode(["port": port]))
+            var result = try await invoke("probe", input: JSONEncoder().encode(["port": port]))
+            result.issue = displayIssue(result)
+            return result
         } catch {
-            return Report(issue: (error as? LocalFailure)?.message ?? "检测失败，请重试。")
+            return Report(issue: (error as? LocalFailure)?.message ?? String(localized: "检测失败，请重试。"))
         }
     }
 
@@ -255,12 +328,12 @@ extension WorkerSource {
         defer { if started == generation { running = false } }
         do {
             let data = try JSONEncoder().encode(config)
-            guard config.validCredential else { throw LocalFailure("请在 WeFlow 点「复制凭据」，粘贴完整的应用凭据。") }
+            guard config.validCredential else { throw LocalFailure(String(localized: "请在 WeFlow 点「复制凭据」，粘贴完整的应用凭据。")) }
             var state = try await invoke("identify", input: data)
             try Task.checkCancellation()
             guard started == generation else { return }
             guard let pin = state.pin, pin.count == 64, pin.allSatisfy(\.isHexDigit) else {
-                throw LocalFailure(state.issue ?? "未能读取会话目录。")
+                throw LocalFailure(displayIssue(state) ?? String(localized: "未能读取会话目录。"))
             }
             state.port = config.port
             if FileManager.default.fileExists(atPath: enabled.path) { try FileManager.default.removeItem(at: enabled) }
@@ -273,7 +346,7 @@ extension WorkerSource {
             connected = true
         } catch {
             if started == generation && !Task.isCancelled {
-                issue = (error as? LocalFailure)?.message ?? "连接失败，请检查本机服务和钥匙串权限。"
+                issue = (error as? LocalFailure)?.message ?? String(localized: "连接失败，请检查本机服务和钥匙串权限。")
             }
         }
     }
@@ -295,7 +368,7 @@ extension WorkerSource {
             issue = ""
             paused = pause
             if !pause { schedule(refresh: true) }
-        } catch { issue = "无法更改同步状态，请检查本机目录权限。" }
+        } catch { issue = String(localized: "无法更改同步状态，请检查本机目录权限。") }
     }
 
     func refreshDirectory() {
@@ -308,12 +381,12 @@ extension WorkerSource {
             do {
                 let state = try await invoke("directory")
                 guard !Task.isCancelled else { return }
-                issue = state.issue ?? ""
+                issue = displayIssue(state) ?? ""
                 if let updated = state.updated {
                     report.updated = updated
                     report.chats = state.chats
                 }
-            } catch { if !Task.isCancelled { issue = "会话目录刷新失败。" } }
+            } catch { if !Task.isCancelled { issue = String(localized: "会话目录刷新失败。") } }
         }
     }
 
@@ -322,7 +395,7 @@ extension WorkerSource {
         let identity = try await invoke("identify")
         try Task.checkCancellation()
         guard let pin = identity.pin, pin.count == 64, pin.allSatisfy(\.isHexDigit) else {
-            throw LocalFailure(identity.issue ?? "请先登录采集器使用的本机账号。")
+            throw LocalFailure(identity.issue ?? String(localized: "请先登录采集器使用的本机账号。"))
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -331,21 +404,21 @@ extension WorkerSource {
     }
 
     func findPeople(_ query: String, pin: String) async throws -> Report {
-        guard source == .redoc, connected, query.count <= 128 else { throw LocalFailure("请输入姓名、昵称或邮箱。") }
+        guard source == .redoc, connected, query.count <= 128 else { throw LocalFailure(String(localized: "请输入姓名、昵称或邮箱。")) }
         let result = try await invoke("people", input: Data(query.utf8))
         guard connected, result.pin == pin, result.people != nil else {
-            throw LocalFailure(result.issue ?? "账号已切换，请重新打开。")
+            throw LocalFailure(result.issue ?? String(localized: "账号已切换，请重新打开。"))
         }
         return result
     }
 
     func lookupSpace(_ link: String) async throws -> SourceDirectory.Entry {
         guard source == .redoc, connected, !link.isEmpty, link.utf8.count <= 4096 else {
-            throw LocalFailure("请粘贴空间链接。")
+            throw LocalFailure(String(localized: "请粘贴空间链接。"))
         }
         let result = try await invoke("lookup", input: Data(link.utf8))
         guard let pin = result.pin, let space = result.spaces?.first else {
-            throw LocalFailure(result.issue ?? "未找到这个空间。")
+            throw LocalFailure(result.issue ?? String(localized: "未找到这个空间。"))
         }
         return SourceDirectory.Entry(id: space.id, title: space.title, kind: "team", subtitle: "",
                                      listed: true, mode: .excluded, account: pin)
@@ -359,28 +432,28 @@ extension WorkerSource {
                 needsReconnect = true
                 paused = true
             }
-            throw LocalFailure("请在插件市场重新安装采集器。")
+            throw LocalFailure(String(localized: "请在插件市场重新安装采集器。"))
         }
         if action != "probe" && action != "identify" {
             guard connected, !needsReconnect, authorized(script) else {
                 needsReconnect = true
                 paused = true
-                throw LocalFailure("采集器或账号已变化，请断开后重新连接。")
+                throw LocalFailure(String(localized: "采集器或账号已变化，请断开后重新连接。"))
             }
         }
         var payload = input
         let p = Process(), output = Pipe()
         // Only the host may supply Python, never a Runtime/ alongside an installed package.
         guard let host = Bundle.main.url(forResource: "Kristal/archive", withExtension: "py") else {
-            throw LocalFailure("未找到本机运行环境，请重新安装 PersonOS。")
+            throw LocalFailure(String(localized: "未找到本机运行环境，请重新安装 PersonOS。"))
         }
         p.executableURL = WorkerRuntime.python(for: host)
         if source == .wechat {
             if payload == nil { payload = try vault.read() }
-            guard payload != nil else { throw LocalFailure("应用凭据不可用，请断开后重新连接。") }
+            guard payload != nil else { throw LocalFailure(String(localized: "应用凭据不可用，请断开后重新连接。")) }
             p.arguments = ["-IB", script.path, root.path, action]
         } else {
-            guard let cli = Self.executable() else { throw LocalFailure("请先安装采集器所需的命令行工具并登录。") }
+            guard let cli = Self.executable() else { throw LocalFailure(String(localized: "请先安装采集器所需的命令行工具并登录。")) }
             // A migrated worker can still import the exact host modules from its former bundle.
             let run = "import sys,runpy;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')"
             p.arguments = ["-IB", "-c", run, host.deletingLastPathComponent().path, script.path,
@@ -412,7 +485,7 @@ extension WorkerSource {
         let result = try await Task.detached(priority: .utility) {
             let data = output.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
-            guard p.terminationStatus == 0 else { throw LocalFailure("同步中断，会自动重试。") }
+            guard p.terminationStatus == 0 else { throw LocalFailure(String(localized: "同步中断，会自动重试。")) }
             return try JSONDecoder().decode(Report.self, from: data)
         }.value
         try Task.checkCancellation()
@@ -445,20 +518,20 @@ struct WorkerConnectionDetail: View {
     var body: some View {
         POSFormGroup {
             let available = hi.source.worker != nil
-            let title = !available ? "采集器不可用 · 同步已暂停"
-                : hi.needsReconnect ? "需要重新连接" : hi.connected ? "已连接" : "使用本机账号"
+            let title = !available ? String(localized: "采集器不可用 · 同步已暂停")
+                : hi.needsReconnect ? String(localized: "需要重新连接") : hi.connected ? String(localized: "已连接") : String(localized: "使用本机账号")
             POSFormRow(title: title, icon: "link") {
                 if hi.connected {
-                    Button("断开连接") { confirm = true }.buttonStyle(POSChoice())
-                        .alert("断开 \(hi.source.rawValue) 连接？", isPresented: $confirm) {
-                            Button("取消", role: .cancel) {}
-                            Button("断开连接", role: .destructive) {
+                    Button(String(localized: "断开连接")) { confirm = true }.buttonStyle(POSChoice())
+                        .alert(String(localized: "断开 \(hi.source.rawValue) 连接？"), isPresented: $confirm) {
+                            Button(String(localized: "取消"), role: .cancel) {}
+                            Button(String(localized: "断开连接"), role: .destructive) {
                                 hi.disconnect()
                                 if !available && !hi.connected { dismiss() }
                             }
-                        } message: { Text("本机资料、同步进度和偏好会保留。") }
+                        } message: { Text(String(localized: "本机资料、同步进度和偏好会保留。")) }
                 } else if available {
-                    Button(hi.running ? "连接中" : "连接并同步") { hi.schedule() }
+                    Button(hi.running ? String(localized: "连接中") : String(localized: "连接并同步")) { hi.schedule() }
                         .buttonStyle(POSChoice(primary: true)).disabled(hi.running)
                 }
             }
@@ -470,7 +543,7 @@ struct WorkerConnectionDetail: View {
                 }
                 if hi.source == .redoc {
                     POSNavigationRow(title: hi.source.manager, icon: "slider.horizontal.3") { managing = true }
-                    POSNavigationRow(title: "关注的人", icon: "person.2") { choosingPeople = true }
+                    POSNavigationRow(title: String(localized: "关注的人"), icon: "person.2") { choosingPeople = true }
                 }
             }
         }
@@ -482,7 +555,7 @@ struct WorkerConnectionDetail: View {
             FollowPeopleView(connector: hi).preferredColorScheme(.light)
         }
         if hi.needsReconnect {
-            Text(hi.source.worker == nil ? "请在插件市场重新安装采集器，或断开旧连接。" : "采集器或账号已变化。请先断开，再重新连接。")
+            Text(hi.source.worker == nil ? String(localized: "请在插件市场重新安装采集器，或断开旧连接。") : String(localized: "采集器或账号已变化。请先断开，再重新连接。"))
                 .font(.posControl).foregroundStyle(Color.hint)
         }
         if hi.source == .hi && hi.connected && !hi.needsReconnect && hi.source.worker != nil {
@@ -504,7 +577,7 @@ struct ChatScopeControls: View {
     var body: some View {
         POSFormGroup {
             ForEach(ChatScope.allCases, id: \.rawValue) { scope in
-                let label = connector.source == .wechat && scope == .service ? "公众号与系统" : scope.label
+                let label = connector.source == .wechat && scope == .service ? String(localized: "公众号与系统") : scope.label
                 POSFormRow(title: label, icon: scope.icon) {
                     Toggle(label, isOn: Binding(
                         get: { settings?.enabled.contains(scope) ?? (scope != .service) },
@@ -512,7 +585,7 @@ struct ChatScopeControls: View {
                     )).toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(saving || settings == nil)
                 }
             }
-            POSNavigationRow(title: "会话管理", icon: "slider.horizontal.3") { managing = true }
+            POSNavigationRow(title: String(localized: "会话管理"), icon: "slider.horizontal.3") { managing = true }
                 .disabled(saving || settings == nil || (connector.source == .hi && settings?.enabled.isEmpty == true))
         }
         .task(id: connector.report.updated) {
@@ -523,7 +596,7 @@ struct ChatScopeControls: View {
                 guard !Task.isCancelled && !saving else { return }
                 settings = current
                 issue = ""
-            } catch { issue = "无法读取同步范围，请重新打开连接器。" }
+            } catch { issue = String(localized: "无法读取同步范围，请重新打开连接器。") }
         }
         if !issue.isEmpty {
             Text(issue).font(.posControl).foregroundStyle(POS.posTextWarning)
@@ -545,7 +618,7 @@ struct ChatScopeControls: View {
                 issue = ""
                 if enabled { connector.schedule(refresh: true) }
             } catch {
-                issue = (error as? LocalFailure)?.message ?? "未能保存同步范围，请重试。"
+                issue = (error as? LocalFailure)?.message ?? String(localized: "未能保存同步范围，请重试。")
             }
         }
     }

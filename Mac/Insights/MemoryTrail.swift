@@ -25,14 +25,14 @@ struct MemoryScopePicker: View {
     @Binding var selection: MemoryScope
 
     var body: some View {
-        Picker("来源", selection: $selection) {
+        Picker(String(localized: "来源"), selection: $selection) {
             if facet.category == .goal {
-                Text("自动发现").tag(MemoryScope.discovered)
-                Text("我保存的").tag(MemoryScope.saved)
-                if facet.hasHistory { Text("历史整理").tag(MemoryScope.history) }
+                Text(String(localized: "自动发现")).tag(MemoryScope.discovered)
+                Text(String(localized: "我保存的")).tag(MemoryScope.saved)
+                if facet.hasHistory { Text(String(localized: "历史整理")).tag(MemoryScope.history) }
             } else {
-                Text("我保存的").tag(MemoryScope.saved)
-                Text("从原件发现").tag(MemoryScope.discovered)
+                Text(String(localized: "我保存的")).tag(MemoryScope.saved)
+                Text(String(localized: "从原件发现")).tag(MemoryScope.discovered)
             }
         }.labelsHidden().pickerStyle(.segmented)
     }
@@ -54,10 +54,10 @@ struct MemoryTrail: Codable, Equatable {
 
     var label: String {
         switch kind {
-        case "matter": "回看这件事"
-        case "goal": "回看目标原话"
-        case "person": "回看共同经历"
-        default: "回看关联主线"
+        case "matter": String(localized: "回看这件事")
+        case "goal": String(localized: "回看目标原话")
+        case "person": String(localized: "回看共同经历")
+        default: String(localized: "回看关联主线")
         }
     }
 }
@@ -98,10 +98,10 @@ struct MemoryTrailButton: View {
                     HStack {
                         Text(trail.label).font(.posControl).foregroundStyle(Color.muted)
                         Spacer()
-                        Button("完成") { presented = false }.keyboardShortcut(.cancelAction)
+                        Button(String(localized: "完成")) { presented = false }.keyboardShortcut(.cancelAction)
                     }
                     if failed || model.failed {
-                        ContentUnavailableView("关联内容已变化或暂不可用", systemImage: "clock.badge.exclamationmark")
+                        ContentUnavailableView(String(localized: "关联内容已变化或暂不可用"), systemImage: "clock.badge.exclamationmark")
                     } else if let stamp = model.stamp, loaded?.stamp == stamp, let entry = loaded?.items?.first {
                         StoryTimeline(entry: entry, mode: trail.mode, stamp: stamp,
                                       open: { presented = false; open($0) },

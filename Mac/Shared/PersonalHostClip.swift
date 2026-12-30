@@ -8,7 +8,7 @@ struct PersonalHostClipPacket: Codable, Sendable {
     // Native readers recognize video moments by ID, even when offline.
     private static let prefix = "clip-studio-"
     let video: Bool
-    private static let invalid = LocalFailure("浏览器剪藏格式无效或体积过大。")
+    private static let invalid = LocalFailure(String(localized: "浏览器剪藏格式无效或体积过大。"))
     private let clip: Capture
     fileprivate let bytes: Data?
     let version: Int
@@ -166,7 +166,7 @@ extension Archive {
     func acceptClip(_ packet: PersonalHostClipPacket, from device: UUID) throws -> Bool {
         try packet.validate()
         var value = packet.original(for: device)
-        guard try allowed("browser"), try allowed("restore:" + value.id) else { throw LocalFailure("剪藏导入已暂停。") }
+        guard try allowed("browser"), try allowed("restore:" + value.id) else { throw LocalFailure(String(localized: "剪藏导入已暂停。")) }
         let digest = packet.digest
         let existing = try get(value.id)
         let row = try db.run("SELECT digest FROM import_marks WHERE item=?", [value.id]).first
@@ -174,16 +174,16 @@ extension Archive {
             let parts = (row?["digest"] ?? "").split(separator: ":")
             guard parts.count == 3, let previous = Int(parts[0]), let version = Int(parts[1]),
                   old.itemVersion == version, old.url == value.url else {
-                throw LocalFailure("主机剪藏已经修改，保留主机版本。")
+                throw LocalFailure(String(localized: "主机剪藏已经修改，保留主机版本。"))
             }
             if previous == packet.version && parts[2] == digest {
                 try packet.checkReadback(old)
                 return false
             }
-            guard previous < packet.version else { throw LocalFailure("剪藏版本冲突，保留主机版本。") }
+            guard previous < packet.version else { throw LocalFailure(String(localized: "剪藏版本冲突，保留主机版本。")) }
             value.itemVersion = version
         } else if row != nil {
-            throw LocalFailure("主机剪藏已移除。")
+            throw LocalFailure(String(localized: "主机剪藏已移除。"))
         }
         let mark = ImportMark(digest: digest, batch: nil, clipVersion: packet.version)
         let saved = try save(value, channel: "browser", image: packet.bytes, imported: mark)
@@ -211,26 +211,26 @@ extension Archive {
 
     func withdrawClip(_ request: PersonalHostClipRemoval, from device: UUID) throws -> Bool {
         guard request.id.wholeMatch(of: #/[a-f0-9]{64}/#) != nil, request.through > 0,
-              try allowed("browser") else { throw LocalFailure("无法撤回剪藏。") }
+              try allowed("browser") else { throw LocalFailure(String(localized: "无法撤回剪藏。")) }
         let target = PersonalHostClipPacket.hostID(request.id, video: request.video, for: device)
         guard let old = try get(target, browserOnly: true) else {
             // The original upload may still be in flight after a lost reply.
             try db.write {
                 guard try allowed("browser"),
                       try db.run("SELECT 1 FROM import_marks WHERE item=?", [target]).isEmpty else {
-                    throw LocalFailure("主机剪藏已变化，请重试。")
+                    throw LocalFailure(String(localized: "主机剪藏已变化，请重试。"))
                 }
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + target])
             }
             return false
         }
         guard let mark = try db.run("SELECT digest FROM import_marks WHERE item=?", [target]).first?["digest"] else {
-            throw LocalFailure("主机剪藏已修改，保留主机版本。")
+            throw LocalFailure(String(localized: "主机剪藏已修改，保留主机版本。"))
         }
         let parts = mark.split(separator: ":")
         guard parts.count == 3, let previous = Int(parts[0]), previous <= request.through,
               let version = Int(parts[1]), old.itemVersion == version else {
-            throw LocalFailure("主机剪藏已修改，保留主机版本。")
+            throw LocalFailure(String(localized: "主机剪藏已修改，保留主机版本。"))
         }
         try remove(target, expectedClipMark: mark)
         try log("access", "Mac 撤回剪藏 · " + device.uuidString, target)

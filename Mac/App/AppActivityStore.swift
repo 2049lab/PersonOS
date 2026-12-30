@@ -48,7 +48,7 @@ struct AppActivityDay: Codable {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.dateFormat = "yyyy-MM-dd"
         guard let date = formatter.date(from: day), formatter.string(from: date) == day else {
-            throw LocalFailure("无法识别使用日期。")
+            throw LocalFailure(String(localized: "无法识别使用日期。"))
         }
         let lines = rows.map { "\($0.name)   \(Self.duration($0.seconds))" }
         let encoder = JSONEncoder()
@@ -165,7 +165,7 @@ extension LocalStore {
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.today = []
-                self?.issue = "已暂停，请检查「访问权限」中的「文件与录音」和原件库状态。"
+                self?.issue = String(localized: "已暂停，请检查「访问权限」中的「文件与录音」和原件库状态。")
             }
         }
     }
@@ -184,7 +184,7 @@ extension LocalStore {
                 self.issue = ""
             } catch {
                 guard let self, self.enabled, self.unlocked else { return }
-                self.issue = "未能保存本次统计，请检查原件库和文件访问权限。"
+                self.issue = String(localized: "未能保存本次统计，请检查原件库和文件访问权限。")
             }
         }
     }

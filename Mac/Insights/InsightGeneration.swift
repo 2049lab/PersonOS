@@ -37,7 +37,7 @@ struct InsightReading: Sendable {
               value.observation.count <= 480, value.question.count <= 150,
               Set(value.evidence).count >= 2,
               value.evidence.allSatisfy({ $0 > 0 && $0 <= samples.count }) else {
-            throw LocalFailure("没有生成带可靠出处的解读。可以更换摘录后重试。")
+            throw LocalFailure(String(localized: "没有生成带可靠出处的解读。可以更换摘录后重试。"))
         }
         let references = Set(value.evidence).sorted().map { samples[$0 - 1] }
         return Self(observation: value.observation, question: value.question, references: references, model: model)
@@ -63,7 +63,7 @@ struct InsightReading: Sendable {
         case .agent(let agent) where agent.kind == .codex:
             text = try await PicoHarness.insight(agent, instructions: instructions, prompt: prompt(samples))
         default:
-            throw LocalFailure("请选择已配置的模型或 Codex。")
+            throw LocalFailure(String(localized: "请选择已配置的模型或 Codex。"))
         }
         return try parse(text, samples: samples, model: route.name)
     }
@@ -73,7 +73,7 @@ extension LocalStore {
     func insightSources(in interval: DateInterval? = nil) async throws -> StoryReply {
         let excluded = try hiddenOriginals()
         var response = try await StoryWorker.call("insights", excluded: excluded, interval: interval)
-        guard try hiddenOriginals() == excluded else { throw LocalFailure("资料范围已变化，请重试。") }
+        guard try hiddenOriginals() == excluded else { throw LocalFailure(String(localized: "资料范围已变化，请重试。")) }
         // Old projections call both web clips and file imports “PersonOS”. Resolve in a single bounded lookup.
         let ids = response.steps?.filter { $0.name == "PersonOS" }.compactMap(\.original) ?? []
         if !ids.isEmpty {
@@ -100,11 +100,11 @@ extension LocalStore {
 
     func authorizeInsight(_ route: PicoRoute, samples: [InsightTopic.Sample]) throws {
         guard try Set(hiddenOriginals()).isDisjoint(with: samples.compactMap(\.original)) else {
-            throw LocalFailure("资料范围已变化，请重试。")
+            throw LocalFailure(String(localized: "资料范围已变化，请重试。"))
         }
         let store = try archive()
         guard try store.allowed("chat") else {
-            throw LocalFailure("外部资料分析已暂停。可在「授权 → 访问权限」中开启。")
+            throw LocalFailure(String(localized: "外部资料分析已暂停。可在「授权 → 访问权限」中开启。"))
         }
         try store.log("chat", "生成洞察 · \(route.name) · \(samples.count) 条摘录", "")
     }

@@ -36,6 +36,104 @@ struct StoryReply: Decodable, Sendable {
     var displayName: String? = nil
 }
 
+// The reader supplies source lists and media badges as structured, delimited metadata.
+// Keep their wire values and all original body text, titles and excerpts intact.
+private enum StoryMetadata {
+    static func sources(_ value: String) -> String {
+        value.components(separatedBy: " · ").map(DesktopLabels.source).joined(separator: " · ")
+    }
+
+    static func count(_ value: String, suffix: String) -> String? {
+        guard value.hasSuffix(suffix), let amount = Int(value.dropLast(suffix.count)), amount >= 0 else { return nil }
+        return amount.formatted()
+    }
+
+    static func media(_ component: String) -> String {
+        switch component {
+        case "本机识别": return String(localized: "本机识别")
+        case "无法读取画面": return String(localized: "无法读取画面")
+        case "图片描述": return String(localized: "图片描述")
+        case "画面文字": return String(localized: "画面文字")
+        case "暂无描述或画面文字": return String(localized: "暂无描述或画面文字")
+        case "文件创建时间": return String(localized: "文件创建时间")
+        case "文件时间": return String(localized: "文件时间")
+        default:
+            if let amount = count(component, suffix: " 帧") { return String(localized: "\(amount) 帧") }
+            if let amount = count(component, suffix: " 段语音") { return String(localized: "\(amount) 段语音") }
+            let frame = " 秒处单帧"
+            if component.hasSuffix(frame) {
+                let seconds = String(component.dropLast(frame.count))
+                if Double(seconds) != nil { return String(localized: "\(seconds) 秒处单帧") }
+            }
+            return component
+        }
+    }
+}
+
+private extension StoryReply.Entry {
+    var displayNames: String {
+        if id.hasPrefix("video:") {
+            return names.components(separatedBy: " · ").map(StoryMetadata.media).joined(separator: " · ")
+        }
+        return StoryMetadata.sources(names)
+    }
+
+    func displaySummary(for storyKind: String?) -> String? {
+        guard let summary else { return nil }
+        // These two atlas annotations surround, but are not part of, the generated narrative.
+        if storyKind == "goal" {
+            let notice = "本人明确表达过的目标，完成情况需结合后续证据核对。"
+            guard summary.hasPrefix(notice + "\n") else { return summary }
+            return String(localized: "本人明确表达过的目标，完成情况需结合后续证据核对。") + String(summary.dropFirst(notice.count))
+        }
+        if storyKind == "thread", let line = summary.lastIndex(of: "\n") {
+            let footer = summary[summary.index(after: line)...].components(separatedBy: " · ")
+            guard footer.count == 2, let events = StoryMetadata.count(footer[0], suffix: " 件事"),
+                  let sources = StoryMetadata.count(footer[1], suffix: " 种活动来源") else { return summary }
+            return String(summary[...line]) + String(localized: "\(events) 件事 · \(sources) 种活动来源")
+        }
+        guard id.hasPrefix("video:") else { return summary }
+        // An atlas video summary contains only the worker’s fixed accuracy and timing notices.
+        let prefix = "本机视觉模型解读 · 转写与画面文字可能有误。按原片时间核对。"
+        guard summary.hasPrefix(prefix) else { return summary }
+        let heading = String(localized: "本机视觉模型解读 · 转写与画面文字可能有误。按原片时间核对。")
+        let labels = summary.dropFirst(prefix.count).split(separator: " ").map { token -> String in
+            let part = String(token)
+            return switch part {
+            case "日期取自文件创建时间，拍摄日期未确认。": String(localized: "日期取自文件创建时间，拍摄日期未确认。")
+            case "原片没有音轨。": String(localized: "原片没有音轨。")
+            case "未识别出可转写的语音。": String(localized: "未识别出可转写的语音。")
+            default: part
+            }
+        }
+        return ([heading] + labels).joined(separator: " ")
+    }
+}
+
+private extension StoryReply.Step {
+    var displayNote: String {
+        if phase == "video" {
+            let prefix = "画面采样  "
+            guard note.hasPrefix(prefix) else { return note }
+            let times = String(note.dropFirst(prefix.count))
+            return String(localized: "画面采样  \(times)")
+        }
+        if child != nil {
+            return note.components(separatedBy: " · ").map { part in
+                if part == "本人原话" { return String(localized: "本人原话") }
+                if let amount = StoryMetadata.count(part, suffix: " 段证据") {
+                    return String(localized: "\(amount) 段证据")
+                }
+                return DesktopLabels.source(part)
+            }.joined(separator: " · ")
+        }
+        if phase.isEmpty, name == "照片" || name == "视频" {
+            return note.components(separatedBy: " · ").map(StoryMetadata.media).joined(separator: " · ")
+        }
+        return note
+    }
+}
+
 enum StoryWorker {
     struct Manual: Encodable, Sendable, Equatable {
         let id, title, summary: String
@@ -78,7 +176,7 @@ enum StoryWorker {
             } catch is LocalFailure {
                 try Task.checkCancellation()
                 // A missing optional reader must not prevent the ordinary scoped list from opening.
-                if action == "manual" { throw LocalFailure("本机记忆检索暂时不可用。") }
+                if action == "manual" { throw LocalFailure(String(localized: "本机记忆检索暂时不可用。")) }
             }
         }
         let job = Process()
@@ -138,7 +236,7 @@ enum StoryWorker {
         let result = try output.fileHandleForReading.readToEnd() ?? Data()
         job.waitUntilExit()
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-        guard job.terminationStatus == 0 else { throw LocalFailure("本机建模组件未能完成操作") }
+        guard job.terminationStatus == 0 else { throw LocalFailure(String(localized: "本机建模组件未能完成操作")) }
         return try JSONDecoder().decode(StoryReply.self, from: result)
     }
 }
@@ -183,7 +281,7 @@ final class TimeStories: ObservableObject {
                 try await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, self.stamp == stamp,
                       self.model?.canPresent == true, self.reflectionProgress == nil else { return }
-                self.reflectionProgress = "本机推演中"
+                self.reflectionProgress = String(localized: "本机推演中")
             }
             defer { notice.cancel() }
             var busy = 0
@@ -212,9 +310,9 @@ final class TimeStories: ObservableObject {
                             return
                         }
                         if let done = reply.stats?["completed"], let total = reply.stats?["total"], total > 0 {
-                            reflectionProgress = "本机推演中 · \(done)/\(total)"
+                            reflectionProgress = String(localized: "本机推演中 · \(done.formatted())/\(total.formatted())")
                         } else {
-                            reflectionProgress = "本机推演中"
+                            reflectionProgress = String(localized: "本机推演中")
                         }
                         try await Task.sleep(for: .seconds(1))
                     case "changed":
@@ -334,7 +432,7 @@ struct MemorySearchField: View {
                     if query.isEmpty { focused = false } else { query = "" }
                 }
             if !query.isEmpty {
-                POSIconButton(symbol: "xmark.circle.fill", label: "清除搜索") {
+                POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清除搜索")) {
                     query = ""
                     focused = true
                 }
@@ -384,9 +482,14 @@ struct TimeStoriesView: View {
     private var evolution: Bool { intentions || (facet == nil && choice == nil) }
     // Keep the order aligned with story_atlas.KINDS and the legacy index.
     private var sections: [(title: String, key: String)] {
-        formal ? [("主线", "thread"), ("事项", "matter"), ("全部原件", "total"), ("目标", "goal"),
-                  ("人物", "person"), ("视频", "video"), ("按天回顾", "day"), ("跨来源主线", "mixed"),
-                  ("AI 会话", "session")] : [("跨来源", "mixed"), ("全部主线", "stories"), ("全部原件", "total")]
+        if formal {
+            return [
+                (String(localized: "主线"), "thread"), (String(localized: "事项"), "matter"), (String(localized: "全部原件"), "total"),
+                (String(localized: "目标"), "goal"), (String(localized: "人物"), "person"), (String(localized: "视频"), "video"),
+                (String(localized: "按天回顾"), "day"), (String(localized: "跨来源主线"), "mixed"), (String(localized: "AI 会话"), "session")
+            ]
+        }
+        return [(String(localized: "跨来源"), "mixed"), (String(localized: "全部主线"), "stories"), (String(localized: "全部原件"), "total")]
     }
     private var mode: Int {
         if formal, let facet { return facet.mode }
@@ -427,15 +530,15 @@ struct TimeStoriesView: View {
         } detail: {
             if model.failed || (issue && rows.isEmpty && currentGroups.isEmpty && currentReflections.isEmpty) {
                 ContentUnavailableView {
-                    Label("暂时无法读取主线", systemImage: "exclamationmark.circle")
+                    Label(String(localized: "暂时无法读取主线"), systemImage: "exclamationmark.circle")
                 } actions: {
-                    Button("重新读取") { reset(); model.refresh(); retry += 1 }.buttonStyle(POSChoice())
+                    Button(String(localized: "重新读取")) { reset(); model.refresh(); retry += 1 }.buttonStyle(POSChoice())
                 }
             } else if model.stamp == nil {
                 VStack(spacing: POS.posSpace12) {
                     ProgressView().controlSize(.small)
-                    Text("正在本机整理时间线").font(.posSection)
-                    Text("整理期间可以继续使用其他页面").font(.posBody).foregroundStyle(Palette.muted)
+                    Text(String(localized: "正在本机整理时间线")).font(.posSection)
+                    Text(String(localized: "整理期间可以继续使用其他页面")).font(.posBody).foregroundStyle(Palette.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if showingReflection, let stamp = model.stamp {
                 ReflectionDetail(stages: currentReflections, stamp: stamp, lens: lens, open: open, refresh: model.refresh)
@@ -462,49 +565,50 @@ struct TimeStoriesView: View {
     @ViewBuilder private var emptyState: some View {
         if !term.isEmpty {
             ContentUnavailableView {
-                Label("没有匹配的记录", systemImage: "magnifyingglass")
+                Label(String(localized: "没有匹配的记录"), systemImage: "magnifyingglass")
             } description: {
-                Text("换个关键词，或切换左侧的查看范围。")
+                Text(String(localized: "换个关键词，或切换左侧的查看范围。"))
             } actions: {
-                Button("清除搜索") { query = "" }.buttonStyle(POSChoice())
+                Button(String(localized: "清除搜索")) { query = "" }.buttonStyle(POSChoice())
             }
         } else if intentions {
             ContentUnavailableView {
-                Label("还没有发现明确的意向", systemImage: "scope")
+                Label(String(localized: "还没有发现明确的意向"), systemImage: "scope")
             } description: {
-                Text("可以换个时间范围，或在手记中写下你打算做的事。")
+                Text(String(localized: "可以换个时间范围，或在手记中写下你打算做的事。"))
             } actions: {
-                Button("写手记", action: compose).buttonStyle(POSChoice())
-                Button("查看我保存的目标") { scopeSelection?.wrappedValue = .saved }.buttonStyle(POSChoice())
+                Button(String(localized: "写手记"), action: compose).buttonStyle(POSChoice())
+                Button(String(localized: "查看我保存的目标")) { scopeSelection?.wrappedValue = .saved }.buttonStyle(POSChoice())
             }
         } else if evolution && model.stats["total", default: 0] > 0 {
             ContentUnavailableView {
-                Label("暂时没有可梳理的方向", systemImage: "point.3.connected.trianglepath.dotted")
+                Label(String(localized: "暂时没有可梳理的方向"), systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
-                Text("这段时间的记录还不足以串起你的想法和行动。")
+                Text(String(localized: "这段时间的记录还不足以串起你的想法和行动。"))
             } actions: {
-                Button("查看主线") { choose(formal ? 0 : 1) }.buttonStyle(POSChoice())
-                Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
+                Button(String(localized: "查看主线")) { choose(formal ? 0 : 1) }.buttonStyle(POSChoice())
+                Button(String(localized: "查看全部原件")) { choose(2) }.buttonStyle(POSChoice())
             }
         } else if lens.interval != nil {
-            ContentUnavailableView("这段时间没有" + sections[mode].title,
-                                   systemImage: "calendar", description: Text("切换时间范围，或放大到更长的一段。"))
+            ContentUnavailableView(String(localized: "这段时间没有\(sections[mode].title)"),
+                                   systemImage: "calendar", description: Text(String(localized: "切换时间范围，或放大到更长的一段。")))
         } else if mode != 2, model.stats["total", default: 0] > 0 {
             ContentUnavailableView {
-                Label("暂时没有" + (formal ? sections[mode].title : "这类主线"), systemImage: "point.3.connected.trianglepath.dotted")
+                let scope = formal ? sections[mode].title : String(localized: "这类主线")
+                Label(String(localized: "暂时没有\(scope)"), systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
-                Text("可以先浏览时间线里的原件。")
+                Text(String(localized: "可以先浏览时间线里的原件。"))
             } actions: {
-                Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
+                Button(String(localized: "查看全部原件")) { choose(2) }.buttonStyle(POSChoice())
             }
         } else {
             ContentUnavailableView {
-                Label("还没有可整理的记录", systemImage: "clock")
+                Label(String(localized: "还没有可整理的记录"), systemImage: "clock")
             } description: {
-                Text("时间线上的手记、剪藏和对话可以在这里串成主线。")
+                Text(String(localized: "时间线上的手记、剪藏和对话可以在这里串成主线。"))
             } actions: {
-                Button("写手记", action: compose).buttonStyle(POSChoice(primary: true))
-                Button("连接来源", action: connect).buttonStyle(POSChoice())
+                Button(String(localized: "写手记"), action: compose).buttonStyle(POSChoice(primary: true))
+                Button(String(localized: "连接来源"), action: connect).buttonStyle(POSChoice())
             }
         }
     }
@@ -593,14 +697,14 @@ struct TimeStoriesView: View {
                 choice = nil
                 reset()
             } label: {
-                Text("自动梳理").fixedSize().frame(maxWidth: .infinity)
+                Text(String(localized: "自动梳理")).lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth: .infinity)
                     .frame(height: POS.posSizeButton)
                     .foregroundStyle(evolution ? Palette.violet : Palette.muted)
                     .posSelection(evolution)
             }.buttonStyle(.plain).accessibilityAddTraits(evolution ? .isSelected : [])
             ForEach(primary, id: \.self) { i in
                 Button { choose(i) } label: {
-                    Text(sections[i].title).fixedSize().frame(maxWidth: .infinity)
+                    Text(sections[i].title).lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth: .infinity)
                         .frame(height: POS.posSizeButton)
                         .foregroundStyle(!evolution && mode == i ? Palette.violet : Palette.muted)
                         .posSelection(!evolution && mode == i)
@@ -616,7 +720,10 @@ struct TimeStoriesView: View {
                     }
                 } label: {
                     HStack(spacing: POS.posSpace4) {
-                        if other { Text(sections[mode].title) }
+                        if other {
+                            Text(sections[mode].title).lineLimit(1).truncationMode(.tail)
+                                .frame(maxWidth: 92).help(sections[mode].title)
+                        }
                         Image(systemName: other ? "chevron.down" : "ellipsis.circle")
                     }
                     .foregroundStyle(other ? Palette.violet : Palette.muted)
@@ -625,8 +732,8 @@ struct TimeStoriesView: View {
                     .posSelection(other)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel(other ? sections[mode].title : "更多查看范围")
-                .help("全部原件、视频、跨来源主线和 AI 会话")
+                .accessibilityLabel(other ? sections[mode].title : String(localized: "更多查看范围"))
+                .help(String(localized: "全部原件、视频、跨来源主线和 AI 会话"))
             }
         }.font(.posMeta)
     }
@@ -639,11 +746,11 @@ struct TimeStoriesView: View {
             } else {
                 scopeBar
             }
-            MemorySearchField(title: intentions ? "查找意向或原话" : evolution ? "查找阶段、方向或原话" : "查找内容或来源",
+            MemorySearchField(title: intentions ? String(localized: "查找意向或原话") : evolution ? String(localized: "查找阶段、方向或原话") : String(localized: "查找内容或来源"),
                               query: $query, findFocus: findFocus ?? model.findFocus)
             let chosen = showingReflection ? nil : evolution ? activeGroup?.id : active?.id
             if reviewing, model.reflectionFailed {
-                Button("阶段推演未完成，重试") { model.retryReflection() }
+                Button(String(localized: "阶段推演未完成，重试")) { model.retryReflection() }
                     .buttonStyle(.plain).font(.posMeta).foregroundStyle(POS.posTextAccent)
             } else if reviewing, let progress = model.reflectionProgress {
                 HStack(spacing: POS.posSpace8) {
@@ -669,7 +776,7 @@ struct TimeStoriesView: View {
                             Text(verbatim: item.title).font(.posControl.weight(chosen == item.id ? .medium : .regular))
                                 .lineLimit(2).help(item.title)
                             HStack(spacing: POS.posSpace4) {
-                                Text(verbatim: item.names).lineLimit(1).help(item.names)
+                                Text(verbatim: item.displayNames).lineLimit(1).help(item.displayNames)
                                 Spacer(minLength: 0)
                                 Text(Date(timeIntervalSince1970: item.at), format: .dateTime.year(.twoDigits).month().day())
                                     .fixedSize()
@@ -683,9 +790,9 @@ struct TimeStoriesView: View {
                     if loading {
                         ProgressView().controlSize(.small)
                     } else if issue {
-                        Button("重试加载更多") { retry += 1 }.buttonStyle(POSChoice())
+                        Button(String(localized: "重试加载更多")) { retry += 1 }.buttonStyle(POSChoice())
                     } else {
-                        Button("显示更多") { loading = true; page += 1 }.buttonStyle(POSChoice())
+                        Button(String(localized: "显示更多")) { loading = true; page += 1 }.buttonStyle(POSChoice())
                     }
                 }
             }
@@ -696,17 +803,21 @@ struct TimeStoriesView: View {
                     if !term.isEmpty && loading {
                         ProgressView().controlSize(.small)
                     } else if evolution && (!issue || !currentGroups.isEmpty) {
-                        Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
+                        let amount = currentGroups.count.formatted() + (more ? "+" : "")
+                        Text(intentions ? String(localized: "\(amount) 个意向") : String(localized: "\(amount) 个方向"))
+                            .font(.posTime)
                     } else if !issue || !rows.isEmpty {
                         let count = term.isEmpty && lens.interval == nil ? model.stats[section.key, default: 0] : rows.count
-                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil) && more ? "+" : "") 条").font(.posTime)
+                        let amount = count.formatted() + ((!term.isEmpty || lens.interval != nil) && more ? "+" : "")
+                        Text(String(localized: "\(amount) 条")).font(.posTime)
                     }
                     Spacer(minLength: POS.posSpace4)
-                    Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")
+                    let segments = model.stats["segments", default: 0].formatted()
+                    Text(formal ? String(localized: "\(segments) 段记忆") : String(localized: "整理范围"))
                     Image(systemName: "info.circle")
                 }.font(.posMeta).foregroundStyle(Palette.muted).padding(.horizontal, POS.posSpace8)
                     .frame(minHeight: POS.posSizeBadge).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("查看原件来源与整理范围")
+            }.buttonStyle(.plain).help(String(localized: "查看原件来源与整理范围"))
                 .popover(isPresented: $inventory) { coverage }
         }
     }
@@ -718,30 +829,38 @@ struct TimeStoriesView: View {
     }
     private var coverage: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
-            Text("本机原件 · \(model.stats["total", default: 0].formatted()) 份").font(.posSection)
+            let total = model.stats["total", default: 0]
+            let matched = model.stats["native", default: 0]
+            let linked = model.stats["linkedSources", default: 0]
+            Text(String(localized: "本机原件 · \(total.formatted()) 份")).font(.posSection)
             ForEach(sources, id: \.self) { key in
                 let name = String(key.dropFirst("source.".count))
                 HStack {
-                    Text(name)
+                    Text(DesktopLabels.source(name))
                     Spacer()
                     Text((model.stats[key] ?? 0).formatted()).font(.posTime)
                 }.font(.posBody)
             }
             Rule()
             if formal {
-                let matched = model.stats["native", default: 0]
-                Text("完整整理匹配了 \(matched) 份当前原件，另有 \(max(0, model.stats["total", default: 0] - matched)) 份可在全部原件查看。")
+                let unmatched = max(0, total - matched).formatted()
+                Text(String(localized: "完整整理匹配了 \(matched.formatted()) 份当前原件，另有 \(unmatched) 份可在全部原件查看。"))
             } else {
-                Text("\((model.stats["native"] ?? 0).formatted()) 份有文字内容，可用于关联。")
+                Text(String(localized: "\(matched.formatted()) 份有文字内容，可用于关联。"))
             }
-            Text("\((model.stats["linkedSources"] ?? 0).formatted()) 份已出现在主线里。")
+            Text(String(localized: "\(linked.formatted()) 份已出现在主线里。"))
             if formal {
-                Text("已整理 \(model.stats["matter"] ?? 0) 件事，\(model.stats["thread"] ?? 0) 条主线。\(model.stats["mixed"] ?? 0) 条有多种活动来源。")
-                Text("视频在本机识别，已整理 \(model.stats["scenes"] ?? 0) 段画面和 \(model.stats["speech"] ?? 0) 段转写。")
-                Text("完整索引只反映生成时的记录。刷新会核对来源，新增原件可在洞察里查看，不会自动重写历史主线。")
+                let events = model.stats["matter", default: 0].formatted()
+                let threads = model.stats["thread", default: 0].formatted()
+                let mixed = model.stats["mixed", default: 0].formatted()
+                let scenes = model.stats["scenes", default: 0].formatted()
+                let speech = model.stats["speech", default: 0].formatted()
+                Text(String(localized: "已整理 \(events) 件事，\(threads) 条主线。\(mixed) 条有多种活动来源。"))
+                Text(String(localized: "视频在本机识别，已整理 \(scenes) 段画面和 \(speech) 段转写。"))
+                Text(String(localized: "完整索引只反映生成时的记录。刷新会核对来源，新增原件可在洞察里查看，不会自动重写历史主线。"))
                     .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("单帧预览和原始资料可在全部原件查看。").foregroundStyle(Palette.muted)
+                Text(String(localized: "单帧预览和原始资料可在全部原件查看。")).foregroundStyle(Palette.muted)
             }
         }.font(.posMeta).padding(POS.posSpace20).frame(width: 312)
     }
@@ -769,8 +888,10 @@ struct StoryTimeline: View {
     @State private var source: StoryReply.Entry?
     @State private var pendingDraft: MemoryEntry?
     @State private var expanded: Set<Int> = []
-    private let phases = ["started":"起点", "continued":"后续", "reference":"参考资料",
-                          "pending":"待定", "changed":"变化", "uncertain":"待核实"]
+    private let phases = [
+        "started": String(localized: "起点"), "continued": String(localized: "后续"), "reference": String(localized: "参考资料"),
+        "pending": String(localized: "待定"), "changed": String(localized: "变化"), "uncertain": String(localized: "待核实")
+    ]
 
     private var kind: String? {
         guard mode != 2 else { return nil }
@@ -793,15 +914,15 @@ struct StoryTimeline: View {
         Group {
             if failed {
                 ContentUnavailableView {
-                    Label("资料已变化或暂时不可用", systemImage: "clock.badge.exclamationmark")
+                    Label(String(localized: "资料已变化或暂时不可用"), systemImage: "clock.badge.exclamationmark")
                 } actions: {
-                    Button("重新读取") { restart() }.buttonStyle(POSChoice())
+                    Button(String(localized: "重新读取")) { restart() }.buttonStyle(POSChoice())
                 }
             } else if rows.isEmpty {
                 if loading {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("暂时没有可查看的片段").font(.posBody).foregroundStyle(Palette.muted)
+                    Text(String(localized: "暂时没有可查看的片段")).font(.posBody).foregroundStyle(Palette.muted)
                 }
             } else {
                 timeline
@@ -818,10 +939,10 @@ struct StoryTimeline: View {
         // A dated link counts only the shared matters. Its destination shows the
         // entire period, so wait for the last page before reporting that total.
         guard entry.amount > 0, !showsLinks, lens.interval != nil, kind == "goal" || kind == "thread" else {
-            return (entry.names, entry.amount)
+            return (entry.displayNames, entry.amount)
         }
         guard !more else { return ("", 0) }
-        let names = Set(rows.map(\.name)).sorted().joined(separator: " · ")
+        let names = Set(rows.map(\.name)).sorted().map(DesktopLabels.source).joined(separator: " · ")
         return (names, Set(rows.map(\.source)).count)
     }
 
@@ -833,29 +954,29 @@ struct StoryTimeline: View {
                     .help(entry.title).textSelection(.enabled)
                 Spacer(minLength: POS.posSpace4)
                 if let prepare, let kind {
-                    Menu("整理为记忆") {
+                    Menu(String(localized: "整理为记忆")) {
                         ForEach(Perspective.visible, id: \.self) { category in
                             Button(category.name, systemImage: category.icon) {
                                 prepare(entry.draft(category, kind: kind, steps: rows))
                             }
                         }
-                    }.fixedSize().help("选择分类，核对内容后再保存")
+                    }.fixedSize().help(String(localized: "选择分类，核对内容后再保存"))
                 }
             }
             HStack(spacing: POS.posSpace8) {
                 Text(verbatim: sources.names).lineLimit(1).help(sources.names)
-                if mode != 2 && sources.amount > 0 { Text("·  \(sources.amount) 份原件").fixedSize() }
+                if mode != 2 && sources.amount > 0 { Text(String(localized: "·  \(sources.amount.formatted()) 份原件")).fixedSize() }
                 Spacer(minLength: POS.posSpace4)
                 if mode == 2, let id = rows.first?.original {
-                    Button("打开原件") { open(id) }.buttonStyle(POSChoice())
+                    Button(String(localized: "打开原件")) { open(id) }.buttonStyle(POSChoice())
                 } else if mode != 2 && (rows.count > 1 || more) {
-                    Picker("阅读顺序", selection: Binding(get: { newest }, set: { value in
+                    Picker(String(localized: "阅读顺序"), selection: Binding(get: { newest }, set: { value in
                         guard value != newest else { return }
                         newest = value
                         restart()
                     })) {
-                        Text("从头看").tag(false)
-                        Text("看最近").tag(true)
+                        Text(String(localized: "从头看")).tag(false)
+                        Text(String(localized: "看最近")).tag(true)
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
             }.font(.posMeta).foregroundStyle(Palette.muted)
@@ -863,7 +984,7 @@ struct StoryTimeline: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let first = linked.first { relationships(first) }
-                    if let summary = entry.summary, !summary.isEmpty {
+                    if let summary = entry.displaySummary(for: kind), !summary.isEmpty {
                         Text(verbatim: summary).font(.posBody).lineSpacing(5).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -875,7 +996,7 @@ struct StoryTimeline: View {
                     if loading {
                         ProgressView().controlSize(.small)
                     } else if more {
-                        Button(mode == 2 ? "继续阅读" : newest ? "查看更早记录" : "查看后续记录") {
+                        Button(mode == 2 ? String(localized: "继续阅读") : newest ? String(localized: "查看更早记录") : String(localized: "查看后续记录")) {
                             loading = true
                             page += 1
                         }.buttonStyle(POSChoice())
@@ -887,13 +1008,14 @@ struct StoryTimeline: View {
 
     private func relationships(_ first: StoryReply.Entry) -> some View {
         HStack(spacing: POS.posSpace8) {
-            Text(first.kind == "goal" ? "关联目标" : "关联主线").font(.posMeta).foregroundStyle(Palette.muted)
+            Text(first.kind == "goal" ? String(localized: "关联目标") : String(localized: "关联主线")).font(.posMeta).foregroundStyle(Palette.muted)
                 .fixedSize()
             Button { source = first } label: {
                 Text(verbatim: first.title).lineLimit(1)
             }.buttonStyle(.plain).foregroundStyle(Palette.violet).help(first.title)
             if linked.count > 1 {
-                Menu("另 \(linked.count - 1) 条") {
+                let moreCount = (linked.count - 1).formatted()
+                Menu(String(localized: "另 \(moreCount) 条")) {
                     ForEach(linked.dropFirst()) { other in
                         Button(other.title) { source = other }
                     }
@@ -914,13 +1036,13 @@ struct StoryTimeline: View {
         return VStack(spacing: POS.posSpace12) {
             HStack {
                 if paired {
-                    Text(row.kind == "goal" ? "关联目标" : "关联主线")
+                    Text(row.kind == "goal" ? String(localized: "关联目标") : String(localized: "关联主线"))
                     Text(lens.title)
                 } else {
-                    Text(target == 1 ? "完整事项" : "原件")
+                    Text(target == 1 ? String(localized: "完整事项") : String(localized: "原件"))
                 }
                 Spacer()
-                Button("完成") { source = nil }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "完成")) { source = nil }.keyboardShortcut(.cancelAction)
             }.font(.posControl).foregroundStyle(Palette.muted)
             detail
         }.padding(POS.posSpace24).frame(width: 680, height: 520)
@@ -984,8 +1106,8 @@ struct StoryTimeline: View {
 
     private func endpoint(_ index: Int) -> String? {
         guard mode != 2, rows.count > 1 || more else { return nil }
-        if index == 0 { return newest ? "最近" : "起点" }
-        if index == rows.count - 1 && !more { return newest ? "起点" : "最近" }
+        if index == 0 { return newest ? String(localized: "最近") : String(localized: "起点") }
+        if index == rows.count - 1 && !more { return newest ? String(localized: "起点") : String(localized: "最近") }
         return nil
     }
 
@@ -1010,16 +1132,17 @@ struct StoryTimeline: View {
                             Text(Date(timeIntervalSince1970: row.at), format: .dateTime.year().month().day().hour().minute())
                                 .monospacedDigit().lineLimit(1).layoutPriority(1)
                         }
-                        Text(child != nil ? "事项" : row.name).lineLimit(1).help(row.name)
+                        let sourceName = DesktopLabels.source(row.name)
+                        Text(child != nil ? String(localized: "事项") : sourceName).lineLimit(1).help(sourceName)
                         if let label = phases[row.phase], label != edge { Text(label).lineLimit(1) }
                         Spacer(minLength: POS.posSpace4)
                         if let child, !child.isEmpty {
-                            Button("展开事项") {
-                                source = .init(id: child, title: row.head ?? row.title, names: row.note,
+                            Button(String(localized: "展开事项")) {
+                                source = .init(id: child, title: row.head ?? row.title, names: row.displayNote,
                                                at: row.at, amount: 0, summary: row.body, kind: "matter")
                             }.buttonStyle(.plain).foregroundStyle(Palette.violet).fixedSize()
                         } else if mode != 2 {
-                            Button("查看出处") {
+                            Button(String(localized: "查看出处")) {
                                 source = .init(id: row.source, title: row.title, names: row.name, at: row.at, amount: 1)
                             }.buttonStyle(.plain).foregroundStyle(Palette.violet).fixedSize()
                         }
@@ -1027,14 +1150,14 @@ struct StoryTimeline: View {
                     if let head = row.head, !head.isEmpty {
                         Text(verbatim: head).font(.posControl.weight(.medium)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
-                    if !row.note.isEmpty { Text(verbatim: row.note).font(.posMeta).foregroundStyle(Palette.muted) }
+                    if !row.note.isEmpty { Text(verbatim: row.displayNote).font(.posMeta).foregroundStyle(Palette.muted) }
                 }
-                Text(verbatim: row.body.isEmpty ? "仅有时间和原件记录" : row.body)
+                Text(verbatim: row.body.isEmpty ? String(localized: "仅有时间和原件记录") : row.body)
                     .font(.posBody).lineSpacing(5).textSelection(.enabled)
                     .lineLimit(collapsible && !expanded.contains(i) ? 6 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if collapsible {
-                    Button(expanded.contains(i) ? "收起" : "展开片段") {
+                    Button(expanded.contains(i) ? String(localized: "收起") : String(localized: "展开片段")) {
                         if !expanded.insert(i).inserted { expanded.remove(i) }
                     }.buttonStyle(.plain).font(.posMeta).foregroundStyle(Palette.violet)
                 }

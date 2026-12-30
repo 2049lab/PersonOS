@@ -32,11 +32,11 @@ func handle(_ req: Object, store: Archive) throws -> Object {
     func field(_ k: String) -> String { req[k] as? String ?? "" }
     let action = field("action")
     let id = field("id")
-    guard (req["v"] as? Int) == 1 else { throw LocalFailure("版本不匹配") }
+    guard (req["v"] as? Int) == 1 else { throw LocalFailure(String(localized: "版本不匹配")) }
     if action == "ping" { return ["ok": true, "version": "1", "enabled": try store.allowed("browser")] }
     guard try store.allowed("browser") else {
         try store.log("browser", "拒绝访问", "")
-        throw LocalFailure("浏览器连接已暂停")
+        throw LocalFailure(String(localized: "浏览器连接已暂停"))
     }
     switch action {
     case "save", "saveDialogue", "saveArticle":
@@ -46,7 +46,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
             field("note").utf8.count < 200000, field("source").utf8.count < 256,
             !id.isEmpty, let url = URL(string: field("url")), let scheme = url.scheme?.lowercased(),
             ["https", "http"].contains(scheme), url.host != nil, url.user == nil, url.password == nil
-        else { throw LocalFailure("仅支持保存标准网页") }
+        else { throw LocalFailure(String(localized: "仅支持保存标准网页")) }
         let tags = (req["tags"] as? [String] ?? []).prefix(20).map { String($0.prefix(60)) }
         let src = String(field("source").prefix(64))
         var capture = Capture(
@@ -59,11 +59,11 @@ func handle(_ req: Object, store: Archive) throws -> Object {
             guard kind == "conversation", scheme == "https", sites[url.host?.lowercased() ?? ""] == src,
                   let rows = req["turns"] as? [[String: String]], !rows.isEmpty,
                   field("image").isEmpty, field("html").isEmpty, field("text").isEmpty else {
-                throw LocalFailure("无法识别对话来源。")
+                throw LocalFailure(String(localized: "无法识别对话来源。"))
             }
             let input = try rows.map { row -> SessionTurn in
                 guard let role = row["role"], let text = row["text"], row.count == 2 else {
-                    throw LocalFailure("无法识别说话人或对话正文。")
+                    throw LocalFailure(String(localized: "无法识别说话人或对话正文。"))
                 }
                 return SessionTurn(role: role, text: text, at: nil)
             }
@@ -74,17 +74,17 @@ func handle(_ req: Object, store: Archive) throws -> Object {
             capture.occurred = capture.created
             if AgentsView.filtered(capture.title) == nil { capture.title = src }
         } else if kind == "conversation" {
-            throw LocalFailure("请在扩展管理页重新加载 PersonOS，再刷新对话页。")
+            throw LocalFailure(String(localized: "请在扩展管理页重新加载 PersonOS，再刷新对话页。"))
         }
         var image: Data?
         if action == "saveArticle" {
             guard let input = req["article"] as? Object, field("image").isEmpty else {
-                throw LocalFailure("请重新预览网页。")
+                throw LocalFailure(String(localized: "请重新预览网页。"))
             }
             if let original = try store.get(id, browserOnly: true) {
                 guard original.kind == "page", original.attachment.isEmpty, original.url == capture.url,
                       original.updated == req["previousUpdate"] as? Double else {
-                    throw LocalFailure("原件已经变化，请另存。")
+                    throw LocalFailure(String(localized: "原件已经变化，请另存。"))
                 }
                 capture.created = original.created
                 capture.itemVersion = original.itemVersion
@@ -100,7 +100,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
                     "data:image/webp;base64": "webp",
                 ][String(parts[0])], let bytes = Data(base64Encoded: String(parts[1])),
                 bytes.count <= 9 * 1024 * 1024, CGImageSourceCreateWithData(bytes as CFData, nil) != nil
-            else { throw LocalFailure("图片无效或体积过大") }
+            else { throw LocalFailure(String(localized: "图片无效或体积过大")) }
             let name = Library.hash(field("image")) + "." + ext
             image = bytes
             capture.attachment = name
@@ -132,7 +132,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
         try store.log("browser", "读取剪藏列表", "")
         return ["ok": true, "items": items]
     case "get":
-        guard let entry = try store.get(id, browserOnly: true) else { throw LocalFailure("没有找到这条剪藏") }
+        guard let entry = try store.get(id, browserOnly: true) else { throw LocalFailure(String(localized: "没有找到这条剪藏")) }
         try store.log("browser", "读取剪藏", id)
         var item = message(entry, limit: 780000)
         if WebArticle.read(entry) != nil {
@@ -147,21 +147,21 @@ func handle(_ req: Object, store: Archive) throws -> Object {
               let version = req["version"] as? Int, entry.itemVersion == version,
               let offset = req["offset"] as? Int, offset >= 0,
               let path = entry.blobPath, let url = Library.url(path, under: Library.kristal)
-        else { throw LocalFailure("请重新打开这篇剪藏。") }
+        else { throw LocalFailure(String(localized: "请重新打开这篇剪藏。")) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = try file.seekToEnd()
-        guard offset < size, size <= 16_000_000 else { throw LocalFailure("请在 Mac 上查看长文。") }
+        guard offset < size, size <= 16_000_000 else { throw LocalFailure(String(localized: "请在 Mac 上查看长文。")) }
         try file.seek(toOffset: UInt64(offset))
         guard let bytes = try file.read(upToCount: 600_000), !bytes.isEmpty else {
-            throw LocalFailure("图片读取不完整。")
+            throw LocalFailure(String(localized: "图片读取不完整。"))
         }
         return ["ok": true, "data": bytes.base64EncodedString(), "more": offset + bytes.count < size]
     case "open":
-        if !id.isEmpty, try store.get(id, browserOnly: true) == nil { throw LocalFailure("这条剪藏不存在") }
+        if !id.isEmpty, try store.get(id, browserOnly: true) == nil { throw LocalFailure(String(localized: "这条剪藏不存在")) }
         let url = URL(string: id.isEmpty ? "personos://timeline" : "personos://item?id=" + id)!
         return ["ok": NSWorkspace.shared.open(url)]
-    default: throw LocalFailure("未知指令")
+    default: throw LocalFailure(String(localized: "未知指令"))
     }
 }
 func readExactly(_ size: Int) throws -> Data? {
@@ -194,7 +194,7 @@ while let head = try readExactly(4) {
     guard len > 0, len <= 12 * 1024 * 1024, let data = try readExactly(len) else { exit(65) }
     var result: Object
     do {
-        guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure("格式错误") }
+        guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure(String(localized: "格式错误")) }
         result = try handle(req, store: browserArchive())
         if req["action"] as? String == "ping", result["enabled"] as? Bool == true {
             confirmBrowserConnection()
@@ -202,7 +202,7 @@ while let head = try readExactly(4) {
     } catch { result = ["ok": false, "error": error.localizedDescription] }
     var body = try JSONSerialization.data(withJSONObject: result)
     if body.count > 1_000_000 {
-        body = try JSONSerialization.data(withJSONObject: ["ok": false, "error": "内容过大，请在 PersonOS 中查看"])
+        body = try JSONSerialization.data(withJSONObject: ["ok": false, "error": String(localized: "内容过大，请在 PersonOS 中查看")])
     }
     var size = UInt32(body.count)
     try FileHandle.standardOutput.write(contentsOf: Data(bytes: &size, count: 4) + body)

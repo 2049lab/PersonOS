@@ -47,6 +47,7 @@ def install_settings(src, state):
     info = dict(
         CFBundleName="Sayver 同步设置",
         CFBundleExecutable=binary.name,
+        CFBundleDevelopmentRegion="en",
         CFBundleVersion="1",
         CFBundleIdentifier="com.personos.sayver.settings",
         CFBundlePackageType="APPL",
@@ -55,6 +56,11 @@ def install_settings(src, state):
         NSPrincipalClass="NSApplication",
     )
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    subprocess.run(
+        [sys.executable, "-IB", src.parents[1] / "Scripts/mac-localizations.py",
+         "--target", "sayver", "--output", contents / "Resources"],
+        check=True,
+    )
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", app], check=True)
 
 

@@ -8,7 +8,8 @@ enum Perspective: String, Codable, CaseIterable {
     // Preserve historical wire values and the meaning of their original form fields.
     static let visible: [Self] = [.project, .goal, .person, .cognition, .profile]
     var tab: Self { self == .idea || self == .change ? .cognition : self }
-    var name: String {
+    // The companion protocol includes these original field labels in signed content.
+    var storageName: String {
         switch self {
         case .project: return "项目"
         case .goal: return "目标"
@@ -19,7 +20,124 @@ enum Perspective: String, Codable, CaseIterable {
         case .change: return "我的变化"
         }
     }
-    var noun: String { self == .change ? "变化" : name }
+    var storageFocus: String {
+        switch self {
+        case .project: return "当前决定或进展"
+        case .goal: return "想做到什么"
+        case .person: return "共同经历"
+        case .cognition: return "当前判断与适用条件"
+        case .profile: return "当前角色或偏好"
+        case .idea: return "观点或想法"
+        case .change: return "现在的看法"
+        }
+    }
+    var storageContext: String {
+        switch self {
+        case .project: return "当时为什么这样定"
+        case .goal: return "已有的行动"
+        case .person: return "如何认识的"
+        case .cognition: return "依据和反例"
+        case .profile: return "适用范围与时间"
+        case .idea: return "判断依据"
+        case .change: return "之前的看法"
+        }
+    }
+    var storagePending: String {
+        switch self {
+        case .project, .idea: return "仍待确定"
+        case .goal: return "下一步"
+        case .person: return "下次交流"
+        case .cognition: return "什么会改变判断"
+        case .profile: return "例外"
+        case .change: return "改变的原因"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .project: return String(localized: "项目")
+        case .goal: return String(localized: "目标")
+        case .person: return String(localized: "人物")
+        case .cognition: return String(localized: "认知")
+        case .profile: return String(localized: "画像")
+        case .idea: return String(localized: "想法")
+        case .change: return String(localized: "我的变化")
+        }
+    }
+    var noun: String { self == .change ? String(localized: "变化") : name }
+
+    var addTitle: String {
+        switch self {
+        case .project: String(localized: "添加项目")
+        case .goal: String(localized: "添加目标")
+        case .person: String(localized: "添加人物")
+        case .cognition: String(localized: "添加认知")
+        case .profile: String(localized: "添加画像")
+        case .idea: String(localized: "添加想法")
+        case .change: String(localized: "添加变化")
+        }
+    }
+
+    var editTitle: String {
+        switch self {
+        case .project: String(localized: "编辑项目")
+        case .goal: String(localized: "编辑目标")
+        case .person: String(localized: "编辑人物")
+        case .cognition: String(localized: "编辑认知")
+        case .profile: String(localized: "编辑画像")
+        case .idea: String(localized: "编辑想法")
+        case .change: String(localized: "编辑变化")
+        }
+    }
+
+    var newTitle: String {
+        switch self {
+        case .project: String(localized: "新建项目")
+        case .goal: String(localized: "新建目标")
+        case .person: String(localized: "新建人物")
+        case .cognition: String(localized: "新建认知")
+        case .profile: String(localized: "新建画像")
+        case .idea: String(localized: "新建想法")
+        case .change: String(localized: "新建变化")
+        }
+    }
+
+    var searchTitle: String {
+        switch self {
+        case .project: String(localized: "查找项目")
+        case .goal: String(localized: "查找目标")
+        case .person: String(localized: "查找人物")
+        case .cognition: String(localized: "查找认知")
+        case .profile: String(localized: "查找画像")
+        case .idea: String(localized: "查找想法")
+        case .change: String(localized: "查找变化")
+        }
+    }
+
+    var emptyTitle: String {
+        switch self {
+        case .project: String(localized: "还没有项目")
+        case .goal: String(localized: "还没有目标")
+        case .person: String(localized: "还没有人物")
+        case .cognition: String(localized: "还没有认知")
+        case .profile: String(localized: "还没有画像")
+        case .idea: String(localized: "还没有想法")
+        case .change: String(localized: "还没有变化")
+        }
+    }
+
+    var noMatchesTitle: String {
+        switch self {
+        case .project: String(localized: "没有匹配的项目")
+        case .goal: String(localized: "没有匹配的目标")
+        case .person: String(localized: "没有匹配的人物")
+        case .cognition: String(localized: "没有匹配的认知")
+        case .profile: String(localized: "没有匹配的画像")
+        case .idea: String(localized: "没有匹配的想法")
+        case .change: String(localized: "没有匹配的变化")
+        }
+    }
+
     var icon: String {
         switch self {
         case .project: return "square.2.layers.3d"
@@ -42,6 +160,7 @@ enum Perspective: String, Codable, CaseIterable {
         case .change: return Palette.peach
         }
     }
+    // The original states are also stored in archives and used as picker tags.
     var states: [String] {
         switch self {
         case .project: return ["仍在讨论","已经定下","正在进行","已搁置","已完成"]
@@ -55,63 +174,63 @@ enum Perspective: String, Codable, CaseIterable {
     }
     var focus: String {
         switch self {
-        case .project: return "当前决定或进展"
-        case .goal: return "想做到什么"
-        case .person: return "共同经历"
-        case .cognition: return "当前判断与适用条件"
-        case .profile: return "当前角色或偏好"
-        case .idea: return "观点或想法"
-        case .change: return "现在的看法"
+        case .project: return String(localized: "当前决定或进展")
+        case .goal: return String(localized: "想做到什么")
+        case .person: return String(localized: "共同经历")
+        case .cognition: return String(localized: "当前判断与适用条件")
+        case .profile: return String(localized: "当前角色或偏好")
+        case .idea: return String(localized: "观点或想法")
+        case .change: return String(localized: "现在的看法")
         }
     }
     var context: String {
         switch self {
-        case .project: return "当时为什么这样定"
-        case .goal: return "已有的行动"
-        case .person: return "如何认识的"
-        case .cognition: return "依据和反例"
-        case .profile: return "适用范围与时间"
-        case .idea: return "判断依据"
-        case .change: return "之前的看法"
+        case .project: return String(localized: "当时为什么这样定")
+        case .goal: return String(localized: "已有的行动")
+        case .person: return String(localized: "如何认识的")
+        case .cognition: return String(localized: "依据和反例")
+        case .profile: return String(localized: "适用范围与时间")
+        case .idea: return String(localized: "判断依据")
+        case .change: return String(localized: "之前的看法")
         }
     }
     var pending: String {
         switch self {
-        case .project, .idea: return "仍待确定"
-        case .goal: return "下一步"
-        case .person: return "下次交流"
-        case .cognition: return "什么会改变判断"
-        case .profile: return "例外"
-        case .change: return "改变的原因"
+        case .project, .idea: return String(localized: "仍待确定")
+        case .goal: return String(localized: "下一步")
+        case .person: return String(localized: "下次交流")
+        case .cognition: return String(localized: "什么会改变判断")
+        case .profile: return String(localized: "例外")
+        case .change: return String(localized: "改变的原因")
         }
     }
     var prompt: String {
         switch self {
-        case .project: return "上一次做了什么决定？当时是怎么想的？"
-        case .goal: return "想做到什么？下一步打算从哪里开始？"
-        case .person: return "记下你们怎么认识的，还有下次想聊的事。"
-        case .cognition: return "最近有什么事，让你改变了看法？"
-        case .profile: return "哪些习惯和偏好，最能描述现在的你？"
-        case .idea: return "区分看到的观点和自己的判断。"
-        case .change: return "对照之前和现在的想法。"
+        case .project: return String(localized: "上一次做了什么决定？当时是怎么想的？")
+        case .goal: return String(localized: "想做到什么？下一步打算从哪里开始？")
+        case .person: return String(localized: "记下你们怎么认识的，还有下次想聊的事。")
+        case .cognition: return String(localized: "最近有什么事，让你改变了看法？")
+        case .profile: return String(localized: "哪些习惯和偏好，最能描述现在的你？")
+        case .idea: return String(localized: "区分看到的观点和自己的判断。")
+        case .change: return String(localized: "对照之前和现在的想法。")
         }
     }
     var titleLabel: String {
         switch self {
-        case .project: return "项目名称"
-        case .goal: return "目标名称"
-        case .person: return "姓名"
-        case .profile: return "画像主题"
-        case .cognition, .idea, .change: return "主题"
+        case .project: return String(localized: "项目名称")
+        case .goal: return String(localized: "目标名称")
+        case .person: return String(localized: "姓名")
+        case .profile: return String(localized: "画像主题")
+        case .cognition, .idea, .change: return String(localized: "主题")
         }
     }
     var titleExample: String {
         switch self {
-        case .project: return "例如，家庭相册"
-        case .goal: return "例如，跑完第一次半马"
-        case .person: return "姓名或昵称"
-        case .profile: return "例如，我习惯的工作节奏"
-        case .cognition, .idea, .change: return "例如，怎样才算休息好"
+        case .project: return String(localized: "例如，家庭相册")
+        case .goal: return String(localized: "例如，跑完第一次半马")
+        case .person: return String(localized: "姓名或昵称")
+        case .profile: return String(localized: "例如，我习惯的工作节奏")
+        case .cognition, .idea, .change: return String(localized: "例如，怎样才算休息好")
         }
     }
 }
@@ -122,6 +241,43 @@ struct InsightFact: Identifiable, Codable, Equatable {
     var name = ""
     var summary = ""
     var state: String
+    var displayState: String { Self.displayState(state) }
+
+    // Translate only published picker values. Keep imported or custom states intact.
+    static func displayState(_ value: String) -> String {
+        switch value {
+        case "仍在讨论": String(localized: "仍在讨论")
+        case "已经定下": String(localized: "已经定下")
+        case "正在进行": String(localized: "正在进行")
+        case "已搁置": String(localized: "已搁置")
+        case "已完成": String(localized: "已完成")
+        case "想尝试": String(localized: "想尝试")
+        case "计划中": String(localized: "计划中")
+        case "已开始": String(localized: "已开始")
+        case "已暂停": String(localized: "已暂停")
+        case "已达成": String(localized: "已达成")
+        case "有过交流": String(localized: "有过交流")
+        case "合作中": String(localized: "合作中")
+        case "保持联系": String(localized: "保持联系")
+        case "待确认": String(localized: "待确认")
+        case "我的想法": String(localized: "我的想法")
+        case "仍在推敲": String(localized: "仍在推敲")
+        case "目前认同": String(localized: "目前认同")
+        case "不再认同": String(localized: "不再认同")
+        case "本人自述": String(localized: "本人自述")
+        case "阶段偏好": String(localized: "阶段偏好")
+        case "已修正": String(localized: "已修正")
+        case "看到的观点": String(localized: "看到的观点")
+        case "仍在考虑": String(localized: "仍在考虑")
+        case "我认同": String(localized: "我认同")
+        case "我不认同": String(localized: "我不认同")
+        case "观察中": String(localized: "观察中")
+        case "已确认": String(localized: "已确认")
+        case "待核对": String(localized: "待核对")
+        default: value
+        }
+    }
+
     var focus = ""
     var context = ""
     var pending = ""
@@ -165,9 +321,9 @@ enum MemoryTab: Hashable {
 
     // Keep deep links to the individual views independent of their place in the header.
     static let sections: [(title: String, tabs: [Self])] = [
-        ("项目与目标", [.manual(.project), .manual(.goal)]),
-        ("画像", [.manual(.profile), .manual(.person)]),
-        ("知识", [.knowledge, .manual(.cognition)])
+        (String(localized: "项目与目标"), [.manual(.project), .manual(.goal)]),
+        (String(localized: "画像"), [.manual(.profile), .manual(.person)]),
+        (String(localized: "知识"), [.knowledge, .manual(.cognition)])
     ]
     static let tools: [Self] = [.summaries, .changes, .stories, .insights]
     var section: Int? {
@@ -175,15 +331,15 @@ enum MemoryTab: Hashable {
     }
     var title: String {
         switch self {
-        case .summaries: "会话摘要"
-        case .changes: "变化记录"
-        case .stories: "跨来源主线"
-        case .insights: "主题洞察"
-        case .manual(.profile): "本人"
-        case .manual(.person): "其他人"
-        case .manual(.cognition): "想法与变化"
+        case .summaries: String(localized: "会话摘要")
+        case .changes: String(localized: "变化记录")
+        case .stories: String(localized: "跨来源主线")
+        case .insights: String(localized: "主题洞察")
+        case .manual(.profile): String(localized: "本人")
+        case .manual(.person): String(localized: "其他人")
+        case .manual(.cognition): String(localized: "想法与变化")
         case .manual(let category): category.name
-        case .knowledge: "知识库"
+        case .knowledge: String(localized: "知识库")
         }
     }
 }
@@ -217,7 +373,12 @@ extension PersonModel {
 @MainActor
 struct InsightsMemoryView: View {
     static let tabs = MemoryTab.sections.map { $0.title }
-    static func tabWidth(compact: Bool) -> CGFloat { compact ? 78 : 84 }
+    private static let labelWidth = tabs.map { title in
+        ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: POS.posFontControl)]).width)
+    }.max() ?? 0
+    static func tabWidth(compact: Bool) -> CGFloat {
+        max(compact ? 78 : 84, labelWidth + (compact ? 12 : 18))
+    }
     @ObservedObject private var owner: PersonModel
     private var manualSearchFocus: Int { owner.memoryFindFocus }
     @ObservedObject private var timeStories: TimeStories
@@ -361,7 +522,7 @@ struct InsightsMemoryView: View {
     var body: some View {
         ZStack {
             if file.loaded { workspace }
-            else { ProgressView("正在读取记忆").controlSize(.small) }
+            else { ProgressView(String(localized: "正在读取记忆")).controlSize(.small) }
         }
         .onAppear { timeStories.opened(owner) }
         .task { await file.loadIfNeeded() }
@@ -376,7 +537,7 @@ struct InsightsMemoryView: View {
             } else if !overview, let interval = owner.readingLens.interval {
                 HStack(spacing: 14) {
                     MemoryDateButton(lens: $owner.readingLens, focus: interval, window: TimelineViewport.initial(owner.readingLens))
-                    Button("全部时间", action: showLatest).buttonStyle(.plain)
+                    Button(String(localized: "全部时间"), action: showLatest).buttonStyle(.plain)
                         .font(.posControl).foregroundStyle(POS.posTextSecond)
                     Spacer()
                 }.padding(.leading, POS.posSpace8)
@@ -444,15 +605,15 @@ struct InsightsMemoryView: View {
         }
         .foregroundStyle(Palette.ink).tint(Palette.violet)
         .sheet(item: $preview) { data in
-            MemorySnapshotView(snapshot: data, close: { preview = nil }) { card in
+            MemorySnapshotView(snapshot: data, close: { preview = nil }, displayChannel: DesktopLabels.source) { card in
                 preview = nil
                 owner.open("knowledge:" + card)
             }
             .frame(minWidth: 790, idealWidth: 950, minHeight: 520, idealHeight: 680)
         }
-        .alert("无法打开记忆预览", isPresented: Binding(get: { previewError != nil },
+        .alert(String(localized: "无法打开记忆预览"), isPresented: Binding(get: { previewError != nil },
             set: { if !$0 { previewError = nil } })) {
-            Button("好") { previewError = nil }
+            Button(String(localized: "好")) { previewError = nil }
         } message: { Text(previewError ?? "") }
         .sheet(isPresented: $reviewingFolder) { FolderReview() }
         .sheet(item: $editing, onDismiss: { importing = false }) { draft in
@@ -464,16 +625,16 @@ struct InsightsMemoryView: View {
                 return nil
             }
         }
-        .alert("删除这条记忆？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
+        .alert(String(localized: "删除这条记忆？"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { item in
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "删除"), role: .destructive) {
                 file.save(PersonalContext(file.value).removing(item.id))
             }
-        } message: { _ in Text("这条记忆及其修订记录会从本机移除。已关联的原件会保留。") }
+        } message: { _ in Text(String(localized: "这条记忆及其修订记录会从本机移除。已关联的原件会保留。")) }
     }
 
     @ViewBuilder private func header() -> some View {
-        POSPageHeader(tab.section == nil ? tab.title : SectionID.memory.rawValue) {
+        POSPageHeader(tab.section == nil ? tab.title : SectionID.memory.title) {
             if let section = tab.section {
                 POSSegments(labels: Self.tabs, selected: section,
                             width: Self.tabWidth(compact: compactActions)) { index in
@@ -487,7 +648,7 @@ struct InsightsMemoryView: View {
             HStack(spacing: POS.posSpace8) {
                 if tab.section == nil {
                     Button { owner.memoryTab = returnTab } label: {
-                        Label("返回记忆", systemImage: "chevron.left")
+                        Label(String(localized: "返回记忆"), systemImage: "chevron.left")
                     }.buttonStyle(.plain).font(.posControl)
                 } else if !overview && owner.readingLens.interval == nil {
                     MemoryDateButton(lens: $owner.readingLens, focus: nil,
@@ -497,9 +658,9 @@ struct InsightsMemoryView: View {
                 case .changes, .summaries:
                     EmptyView()
                 case .stories:
-                    POSIconButton(symbol: "arrow.clockwise", label: "核对主线来源") { timeStories.refresh() }
+                    POSIconButton(symbol: "arrow.clockwise", label: String(localized: "核对主线来源")) { timeStories.refresh() }
                 case .insights:
-                    POSIconButton(symbol: "arrow.clockwise", label: "重新核对原件") {
+                    POSIconButton(symbol: "arrow.clockwise", label: String(localized: "重新核对原件")) {
                         timeStories.refresh()
                         insightReload += 1
                     }
@@ -508,19 +669,19 @@ struct InsightsMemoryView: View {
                 case .manual(let kind):
                     if overview && !past {
                         Menu {
-                            Button("添加项目", systemImage: "folder") { add(.project) }
-                            Button("添加目标", systemImage: "scope") { add(.goal) }
+                            Button(String(localized: "添加项目"), systemImage: "folder") { add(.project) }
+                            Button(String(localized: "添加目标"), systemImage: "scope") { add(.goal) }
                         } label: {
                             Image(systemName: "plus").font(.posTitle)
                                 .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
                         }.menuStyle(.borderlessButton).menuIndicator(.hidden)
-                            .accessibilityLabel("添加项目或目标")
+                            .accessibilityLabel(String(localized: "添加项目或目标"))
                     } else if !past {
-                        POSIconButton(symbol: "plus", label: "添加" + kind.noun) { add(kind) }
+                        POSIconButton(symbol: "plus", label: kind.addTitle) { add(kind) }
                     }
                 }
                 Menu {
-                    Section("回看资料") {
+                    Section(String(localized: "回看资料")) {
                         ForEach(MemoryTab.tools, id: \.self) { tool in
                             Button(tool.title) { owner.memoryTab = tool }.disabled(tab == tool)
                         }
@@ -530,21 +691,21 @@ struct InsightsMemoryView: View {
                         }
                     }
                     Divider()
-                    if overview { Button("从原件发现目标", systemImage: "scope", action: discoverGoals) }
-                    Button("整理文件夹", systemImage: "folder.badge.plus") { reviewingFolder = true }
-                    Button("打开记忆预览…", systemImage: "doc.text.magnifyingglass", action: openPreview)
+                    if overview { Button(String(localized: "从原件发现目标"), systemImage: "scope", action: discoverGoals) }
+                    Button(String(localized: "整理文件夹"), systemImage: "folder.badge.plus") { reviewingFolder = true }
+                    Button(String(localized: "打开记忆预览…"), systemImage: "doc.text.magnifyingglass", action: openPreview)
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.posTitle)
                         .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("更多记忆操作")
+                .accessibilityLabel(String(localized: "更多记忆操作"))
             }
         }
         if case .manual(let kind) = tab, let section = tab.section, useLibrary.contains(kind) {
             HStack {
                 Button { backToOverview(kind) } label: {
-                    Label("返回" + Self.tabs[section], systemImage: "chevron.left")
+                    Label(String(localized: "返回\(Self.tabs[section])"), systemImage: "chevron.left")
                 }.buttonStyle(.plain).foregroundStyle(Color.iris)
                 Spacer()
             }.font(.posControl).padding(.leading, POS.posSpace8)
@@ -554,10 +715,10 @@ struct InsightsMemoryView: View {
     private func openPreview() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
-        panel.message = "只读查看记忆快照。不会写入本机记忆。"
+        panel.message = String(localized: "只读查看记忆快照。不会写入本机记忆。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { preview = try MemorySnapshot.read(url) }
-        catch { previewError = "请选择包含实体、陈述与来源的有效快照。" }
+        catch { previewError = String(localized: "请选择包含实体、陈述与来源的有效快照。") }
     }
 
     private func directory(entries: [MemoryEntry], active: MemoryEntry?) -> some View {
@@ -565,20 +726,20 @@ struct InsightsMemoryView: View {
             if let facet { MemoryScopePicker(facet: facet, selection: scopeSelection) }
             if past {
                 HStack {
-                    Text("已保存").foregroundStyle(Palette.muted)
+                    Text(String(localized: "已保存")).foregroundStyle(Palette.muted)
                     Spacer()
-                    Button("回到当前", action: showLatest).buttonStyle(.plain).foregroundStyle(Palette.violet)
-                        .help("返回全部时间，查看或编辑最新版本")
+                    Button(String(localized: "回到当前"), action: showLatest).buttonStyle(.plain).foregroundStyle(Palette.violet)
+                        .help(String(localized: "返回全部时间，查看或编辑最新版本"))
                 }.font(.posControl).padding(.horizontal, POS.posSpace8)
             }
-            MemorySearchField(title: "查找" + category.noun, query: $query, findFocus: manualSearchFocus)
+            MemorySearchField(title: category.searchTitle, query: $query, findFocus: manualSearchFocus)
             ScrollViewReader { proxy in
                 POSDirectoryRows {
                     if category == .goal {
                         let groups = Dictionary(grouping: entries) { $0.latest.horizon?.scale }
                         ForEach(MemoryScale.allCases.map(Optional.some) + [nil], id: \.self) { scale in
                             if let group = groups[scale] {
-                                Text(scale?.goalLabel ?? "未定周期").font(.posMeta).foregroundStyle(Color.muted)
+                                Text(scale?.goalLabel ?? String(localized: "未定周期")).font(.posMeta).foregroundStyle(Color.muted)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, POS.posSpace12)
                                     .padding(.top, POS.posSpace8)
                                 ForEach(group) { item in directoryRow(item, selected: item.id == active?.id) }
@@ -610,13 +771,13 @@ struct InsightsMemoryView: View {
                     Text(verbatim: fact.name).font(.posControl.weight(.medium))
                     Spacer(minLength: 0)
                     if linkedRecord == item.id {
-                        Text("关联项").font(.posMeta).foregroundStyle(Palette.muted)
+                        Text(String(localized: "关联项")).font(.posMeta).foregroundStyle(Palette.muted)
                     }
                     Text(matched, format: .dateTime.year(.twoDigits).month().day())
                         .font(.posTime).foregroundStyle(Palette.muted).fixedSize()
                 }
                 HStack(spacing: POS.posSpace8) {
-                    Text(verbatim: fact.state)
+                    Text(verbatim: fact.displayState)
                         .foregroundStyle(selected ? Palette.violet : POS.posTextSecond)
                         .layoutPriority(1)
                     if !excerpt.isEmpty {
@@ -633,8 +794,8 @@ struct InsightsMemoryView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             if !past {
-                Button("编辑") { editing = item }
-                Button("删除", role: .destructive) { removing = item }
+                Button(String(localized: "编辑")) { editing = item }
+                Button(String(localized: "删除"), role: .destructive) { removing = item }
             }
         }
     }
@@ -646,22 +807,22 @@ struct InsightsMemoryView: View {
     private var emptyState: some View {
         VStack(spacing: POS.posSpace16) {
             if past && query.isEmpty {
-                Text("截至所选日期还没有可核对的版本").font(.posSection)
-                Text("旧记录缺少保存时间时，仅能在最新状态中查看。").font(.posBody).foregroundStyle(Palette.muted)
+                Text(String(localized: "截至所选日期还没有可核对的版本")).font(.posSection)
+                Text(String(localized: "旧记录缺少保存时间时，仅能在最新状态中查看。")).font(.posBody).foregroundStyle(Palette.muted)
             } else if query.isEmpty {
                 POInsightSymbol(icon: category.icon, fill: category.color, side: POS.posSpace48)
                     .accessibilityHidden(true)
                 VStack(spacing: POS.posSpace8) {
-                    Text("还没有" + category.noun).font(.posSection)
+                    Text(category.emptyTitle).font(.posSection)
                     Text(category.prompt).font(.posBody).foregroundStyle(Palette.muted)
                 }
-                Button("添加" + category.noun) { add(category) }
+                Button(category.addTitle) { add(category) }
                     .buttonStyle(POSChoice(primary: true))
             } else {
                 Image(systemName: "magnifyingglass").font(.posPage).foregroundStyle(Palette.muted)
                     .accessibilityHidden(true)
-                Text("没有匹配的" + category.noun).font(.posSection)
-                Button("清除搜索") { query = "" }.buttonStyle(POSChoice())
+                Text(category.noMatchesTitle).font(.posSection)
+                Button(String(localized: "清除搜索")) { query = "" }.buttonStyle(POSChoice())
             }
         }.multilineTextAlignment(.center)
     }
@@ -674,9 +835,10 @@ struct InsightsMemoryView: View {
                         Text(verbatim: fact.name).font(.posPage).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: POS.posSpace12) {
-                            Label(fact.state, systemImage: entry.category.icon).foregroundStyle(Palette.violet)
+                            Label(fact.displayState, systemImage: entry.category.icon).foregroundStyle(Palette.violet)
                             if past, let saved = fact.savedAt {
-                                Text("保存于 \(saved, format: .dateTime.year().month().day().hour().minute())")
+                                let timestamp = saved.formatted(.dateTime.year().month().day().hour().minute())
+                                Text(String(localized: "保存于 \(timestamp)"))
                                     .foregroundStyle(Palette.muted)
                             } else {
                                 Text(fact.date, format: .dateTime.year().month().day()).foregroundStyle(Palette.muted)
@@ -685,15 +847,15 @@ struct InsightsMemoryView: View {
                     }
                     Spacer(minLength: 0)
                     if !past {
-                        Button { editing = entry } label: { Label("编辑", systemImage: "square.and.pencil") }
+                        Button { editing = entry } label: { Label(String(localized: "编辑"), systemImage: "square.and.pencil") }
                             .buttonStyle(POSChoice()).fixedSize()
                         Menu {
-                            Button("删除记忆", role: .destructive) { removing = entry }
+                            Button(String(localized: "删除记忆"), role: .destructive) { removing = entry }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: POS.posSizeBadge, height: POS.posSizeButton)
                         }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .accessibilityLabel("更多操作").help("更多操作")
+                        .accessibilityLabel(String(localized: "更多操作")).help(String(localized: "更多操作"))
                     }
                 }
                 if let comparison, MemoryPeriod(entry, during: comparison).revisionCount > 0 {
@@ -770,18 +932,18 @@ struct MemoryEditor: View {
             HStack(spacing: POS.posSpace12) {
                 POInsightSymbol(icon: category.icon, fill: category.color, side: POS.posSizeButton)
                     .accessibilityHidden(true)
-                Text((original.latest.isValid && !importing ? "编辑" : "添加") + category.noun).font(.posSection)
+                Text(original.latest.isValid && !importing ? category.editTitle : category.addTitle).font(.posSection)
                 Spacer()
                 if extending == nil {
-                    DatePicker("记录日期", selection: $draft.date, displayedComponents: .date)
+                    DatePicker(String(localized: "记录日期"), selection: $draft.date, displayedComponents: .date)
                         .font(.posControl)
                 }
             }
             if importing && !original.latest.links.isEmpty {
                 let targets = records.filter { $0.category.tab == category }
                 if !targets.isEmpty {
-                    Picker("保存到", selection: $extending) {
-                        Text("新建" + category.noun).tag(nil as UUID?)
+                    Picker(String(localized: "保存到"), selection: $extending) {
+                        Text(category.newTitle).tag(nil as UUID?)
                         ForEach(targets) { Text($0.latest.name).tag(Optional($0.id)) }
                     }
                 }
@@ -793,19 +955,21 @@ struct MemoryEditor: View {
                             VStack(alignment: .leading, spacing: POS.posSpace8) {
                                 HStack(spacing: POS.posSpace8) {
                                     Text(category.titleLabel)
-                                    Text("必填").font(.posMeta).foregroundStyle(Palette.muted)
+                                    Text(String(localized: "必填")).font(.posMeta).foregroundStyle(Palette.muted)
                                 }
                                 TextField(category.titleExample, text: $draft.name)
-                                    .accessibilityLabel(category.titleLabel + "，必填")
+                                    .accessibilityLabel(String(localized: "\(category.titleLabel)，必填"))
                                     .focused($editingName)
                             }
                             VStack(alignment: .leading, spacing: POS.posSpace8) {
-                                Text("状态")
-                                Picker("状态", selection: $draft.state) {
+                                Text(String(localized: "状态"))
+                                Picker(String(localized: "状态"), selection: $draft.state) {
                                     if !category.states.contains(original.latest.state) {
-                                        Text(original.latest.state).tag(original.latest.state)
+                                        Text(original.latest.displayState).tag(original.latest.state)
                                     }
-                                    ForEach(category.states, id: \.self) { Text($0).tag($0) }
+                                    ForEach(category.states, id: \.self) { state in
+                                        Text(InsightFact.displayState(state)).tag(state)
+                                    }
                                 }.labelsHidden().fixedSize()
                             }
                         }
@@ -815,9 +979,9 @@ struct MemoryEditor: View {
                                     Text(verbatim: interpretation).foregroundStyle(Palette.violet)
                                 }
                                 if let total = original.latest.citationCount {
-                                    Text("共 \(total) 条依据，可保留 \(original.latest.links.count) 个原件链接。")
+                                    Text(String(localized: "共 \(total.formatted()) 条依据，可保留 \(original.latest.links.count.formatted()) 个原件链接。"))
                                 }
-                                Text("请核对内容。保存后，这条记忆会独立保留，原件变化不会自动改写它。")
+                                Text(String(localized: "请核对内容。保存后，这条记忆会独立保留，原件变化不会自动改写它。"))
                             }.font(.posMeta).foregroundStyle(Palette.muted)
                         }
                         if category == .goal {
@@ -826,12 +990,12 @@ struct MemoryEditor: View {
                         if category == .goal || category == .project {
                             ContextLinkEditor(entry: original, records: records, links: $draft.relations)
                         }
-                        field("简述", $draft.summary)
+                        field(String(localized: "简述"), $draft.summary)
                         field(category.focus, $draft.focus)
                         field(category.context, $draft.context)
                         field(category.pending, $draft.pending)
                     } else {
-                        Text("只将下方原件关联到这条记忆。保留原有判断、目标状态和上级关系。")
+                        Text(String(localized: "只将下方原件关联到这条记忆。保留原有判断、目标状态和上级关系。"))
                             .font(.posBody).foregroundStyle(Color.hint)
                     }
                     references
@@ -843,18 +1007,18 @@ struct MemoryEditor: View {
             if let issue { Text(issue).font(.posBody).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: POS.posSpace8) {
                 Spacer()
-                Button("取消") {
+                Button(String(localized: "取消")) {
                     if hasChanges { confirmingDiscard = true }
                     else { dismiss() }
                 }.keyboardShortcut(.cancelAction).buttonStyle(POSChoice())
-                Button("保存") {
+                Button(String(localized: "保存")) {
                     if let id = extending {
                         guard let existing = records.first(where: { $0.id == id }) else {
-                            issue = "这条记忆已变化，请重新选择。"
+                            issue = String(localized: "这条记忆已变化，请重新选择。")
                             return
                         }
                         let revised = PersonalContext.appending(draft.links, to: existing, at: Date())
-                        guard revised.latest.id != existing.latest.id else { issue = "没有新增的原件。"; return }
+                        guard revised.latest.id != existing.latest.id else { issue = String(localized: "没有新增的原件。"); return }
                         if let failure = save(revised) { issue = failure }
                         else { dismiss() }
                         return
@@ -868,9 +1032,9 @@ struct MemoryEditor: View {
         .padding(POS.posSpace24).frame(width: 570, height: 604).tint(Palette.violet)
         .onAppear { editingName = true }
         .interactiveDismissDisabled(hasChanges)
-        .alert("放弃未保存的更改？", isPresented: $confirmingDiscard) {
-            Button("继续编辑", role: .cancel) {}
-            Button("放弃更改", role: .destructive) { dismiss() }
+        .alert(String(localized: "放弃未保存的更改？"), isPresented: $confirmingDiscard) {
+            Button(String(localized: "继续编辑"), role: .cancel) {}
+            Button(String(localized: "放弃更改"), role: .destructive) { dismiss() }
         }
         .sheet(isPresented: $showPicker) {
             POReferencePicker(search: search, alreadySelected: Set(draft.links.map(\.id))) {
@@ -882,7 +1046,7 @@ struct MemoryEditor: View {
     private func field(_ title: String, _ text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             Text(title)
-            TextField("可选", text: text, axis: .vertical)
+            TextField(String(localized: "可选"), text: text, axis: .vertical)
                 .lineLimit(1...6).accessibilityLabel(title)
         }
     }
@@ -890,16 +1054,16 @@ struct MemoryEditor: View {
     @ViewBuilder
     private var references: some View {
         HStack {
-            Text("关联原件")
+            Text(String(localized: "关联原件"))
             Spacer()
             Button { showPicker = true } label: {
-                Label("选择原件", systemImage: "plus")
+                Label(String(localized: "选择原件"), systemImage: "plus")
             }.buttonStyle(POSChoice())
         }
         ForEach(draft.links) { ref in
             HStack {
                 POReferenceLabel(reference: ref)
-                POSIconButton(symbol: "xmark.circle", label: "移除关联 · " + ref.title) {
+                POSIconButton(symbol: "xmark.circle", label: String(localized: "移除关联 · \(ref.displayTitle)")) {
                     draft.links.removeAll { $0.id == ref.id }
                 }
             }

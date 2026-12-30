@@ -6,6 +6,10 @@ struct MediaTile: View {
     var edge: CGFloat = 13
     let m: PersonModel
     var showsActions = true
+    private var accessibilityTitle: String {
+        let type = event.live.isEmpty ? event.kind.title : String(localized: "实况照片")
+        return type + " " + event.clock + " " + (event.searchExcerpt ?? "")
+    }
     @State private var hovering = false
 
     var body: some View {
@@ -54,8 +58,7 @@ struct MediaTile: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((event.live.isEmpty ? event.kind.rawValue : "实况照片") + " " + event.clock
-                            + " " + (event.searchExcerpt ?? ""))
+        .accessibilityLabel(accessibilityTitle)
         .overlay(alignment: .topTrailing) {
             if showsActions {
                 RecordActions(m: m, event: event, onImage: true)
@@ -74,6 +77,6 @@ struct RecordImage: View {
                 .frame(width: 116, height: 88).clipped()
                 .clipShape(RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous))
                 .contentShape(Rectangle())
-        }.buttonStyle(POSNavigationButton()).accessibilityLabel("查看图片")
+        }.buttonStyle(POSNavigationButton()).accessibilityLabel(String(localized: "查看图片"))
     }
 }

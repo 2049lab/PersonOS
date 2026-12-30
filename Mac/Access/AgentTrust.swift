@@ -40,7 +40,7 @@ struct AgentIdentity: Codable, Identifiable, Equatable, Sendable {
               let decoded = try? JSONDecoder().decode([Entry].self, from: data),
               decoded.allSatisfy({ $0.key.count == 32 && UUID(uuidString: $0.identity.id)?.uuidString == $0.identity.id }) else {
             entries = []
-            throw LinkFailure("无法读取 AI 凭据，请检查钥匙串。")
+            throw LinkFailure(String(localized: "无法读取 AI 凭据，请检查钥匙串。"))
         }
         entries = decoded
     }
@@ -52,7 +52,7 @@ struct AgentIdentity: Codable, Identifiable, Equatable, Sendable {
             if status == errSecItemNotFound {
                 status = SecItemAdd(query.merging(values) { _, new in new } as CFDictionary, nil)
             }
-            guard status == errSecSuccess else { throw LinkFailure("无法更新 AI 凭据，请检查钥匙串。") }
+            guard status == errSecSuccess else { throw LinkFailure(String(localized: "无法更新 AI 凭据，请检查钥匙串。")) }
         }
         entries = next
     }
@@ -61,11 +61,11 @@ struct AgentIdentity: Codable, Identifiable, Equatable, Sendable {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard name.unicodeScalars.count <= 40,
               AgentQuery(client: name, purpose: "登记", query: "", scope: "note", limit: 1).valid else {
-            throw LinkFailure("名称应为 1 至 40 个可见字符。")
+            throw LinkFailure(String(localized: "名称应为 1 至 40 个可见字符。"))
         }
         try load()
         guard !entries.contains(where: { $0.identity.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
-        else { throw LinkFailure("请使用不同的凭据名称。") }
+        else { throw LinkFailure(String(localized: "请使用不同的凭据名称。")) }
         let id = UUID().uuidString
         let key = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         try write(entries + [Entry(identity: AgentIdentity(id: id, name: name), key: key)])
@@ -102,7 +102,7 @@ extension AgentQuery {
 /// Minutes allowed for an explicit, verified Mac approval. One-time reads do not create a grant.
 enum RepeatDuration: Int, CaseIterable {
     case five = 5, fifteen = 15, thirty = 30, hour = 60
-    var title: String { self == .hour ? "1 小时" : "\(rawValue) 分钟" }
+    var title: String { self == .hour ? String(localized: "1 小时") : String(localized: "\(rawValue.formatted()) 分钟") }
 }
 
 /// Fixed excerpts only, including tag queries. Current visibility and content
@@ -118,7 +118,7 @@ struct AgentGrant {
     init(identity: AgentIdentity, query: AgentQuery, selected: [LinkedItem], duration: Int) throws {
         guard query.eligibleForGrant, RepeatDuration(rawValue: duration) != nil, !selected.isEmpty, selected.count <= query.limit,
               Set(selected.map(\.id)).count == selected.count else {
-            throw LinkFailure("请选择原件并指定搜索词或标签路径，再设置限时授权。")
+            throw LinkFailure(String(localized: "请选择原件并指定搜索词或标签路径，再设置限时授权。"))
         }
         owner = identity.id
         client = query.client

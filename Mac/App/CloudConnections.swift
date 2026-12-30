@@ -11,6 +11,11 @@ struct CloudApp: Hashable, Identifiable, Decodable {
     var direct: String?
     let hosted: Hosted?
     var id: String { slug }
+    // Only bundled preview labels use the catalog. Keep account names and returned titles verbatim.
+    var previewTitle: String? {
+        preview.map { Bundle.main.localizedString(forKey: $0, value: $0, table: "CloudPreview") }
+    }
+
     static let catalog: [CloudApp] = {
         guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "CloudApps"),
               let data = try? Data(contentsOf: url),
@@ -61,10 +66,10 @@ enum CloudWorker {
         if let data = try vault.read() {
             request["credentials"] = try JSONSerialization.jsonObject(with: data)
         } else {
-            throw LocalFailure("此账号的本机登录信息已失效。")
+            throw LocalFailure(String(localized: "此账号的本机登录信息已失效。"))
         }
         guard let script = Bundle.main.url(forResource: "cloud", withExtension: "mjs", subdirectory: "Pico"),
-              let resources = Bundle.main.resourceURL else { throw LocalFailure("未安装云端组件。") }
+              let resources = Bundle.main.resourceURL else { throw LocalFailure(String(localized: "未安装云端组件。")) }
         let worker = Process(), input = Pipe(), output = Pipe()
         worker.executableURL = resources.deletingLastPathComponent().appendingPathComponent("Helpers/pico-node")
         worker.arguments = ["--use-system-ca", script.path]
@@ -72,7 +77,7 @@ enum CloudWorker {
         worker.standardInput = input
         worker.standardOutput = output
         worker.standardError = FileHandle.nullDevice
-        let failure = LocalFailure("无法确认已有授权，请检查网络和账号状态。")
+        let failure = LocalFailure(String(localized: "无法确认已有授权，请检查网络和账号状态。"))
         let payload = try JSONSerialization.data(withJSONObject: request)
         try Task.checkCancellation()
         try worker.run()
@@ -101,10 +106,10 @@ enum CloudWorker {
                     return CloudReply(connected: active, lines: row["lines"] as? [String], options: options)
                 }
                 if row["failure"] as? String == "tool" {
-                    throw LocalFailure("当前账号没有开放所需的查询，请核对工作区权限或服务版本。")
+                    throw LocalFailure(String(localized: "当前账号没有开放所需的查询，请核对工作区权限或服务版本。"))
                 }
                 if row["failure"] as? String == "request" {
-                    throw LocalFailure("请检查该应用的账号授权、可用权限和服务额度。")
+                    throw LocalFailure(String(localized: "请检查该应用的账号授权、可用权限和服务额度。"))
                 }
                 throw failure
             }
@@ -211,11 +216,11 @@ final class CloudConnections: ObservableObject {
                 } else {
                     connected.remove(app.slug)
                     legacy.remove(app.slug)
-                    issue = pending.contains(app.slug) ? "尚未确认授权。" : "此账号授权已失效，已停止读取。"
+                    issue = pending.contains(app.slug) ? String(localized: "尚未确认授权。") : String(localized: "此账号授权已失效，已停止读取。")
                 }
                 persist()
             } catch {
-                if !Task.isCancelled { issue = (error as? LocalFailure)?.message ?? "连接失败，请重试。" }
+                if !Task.isCancelled { issue = (error as? LocalFailure)?.message ?? String(localized: "连接失败，请重试。") }
             }
         }
     }

@@ -30,12 +30,12 @@ struct ProjectMark {
     }
 
     private static func label(_ step: ProjectTimeline.Step, width: CGFloat) -> String {
-        guard let change = step.change else { return step.label }
-        if let stage = change.path?.stage {
+        guard let change = step.change else { return step.displayLabel }
+        if let stage = change.path?.displayStage {
             if width < 100 { return stage }
             return change.title.hasPrefix(stage) ? change.title : stage + " · " + change.title
         }
-        return width < 94 && change.reviewed ? change.kind : change.title
+        return width < 94 && change.reviewed ? change.displayKind : change.title
     }
 
     static func positions(_ steps: [ProjectTimeline.Step], in plot: TimelinePlot, selected: String? = nil) -> [Self] {
@@ -119,10 +119,10 @@ struct ProjectStrip: View {
             }
             if points.isEmpty {
                 if let prior, let day = prior.date {
-                    let text = "←  " + Dates.day(day) + "   " + (prior.change?.title ?? prior.label)
+                    let text = "←  " + Dates.day(day) + "   " + (prior.change?.title ?? prior.displayLabel)
                     drawText(text, x: 12, y: y, available: size.width - 26, in: &context, color: POS.posTextSecond)
                 } else if let step = lane.steps.last, step.date == nil {
-                    drawText(step.label + " · 未记录保存时间", x: 12, y: y, available: size.width - 26,
+                    drawText(String(localized: "\(step.displayLabel) · 未记录保存时间"), x: 12, y: y, available: size.width - 26,
                              in: &context, color: POS.posTextSecond)
                 }
                 return
@@ -173,7 +173,7 @@ struct ProjectStrip: View {
         })
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(lane.title)
-        .accessibilityValue("\(lane.steps.count) 条记录")
+        .accessibilityValue(String(localized: "\(lane.steps.count.formatted()) 条记录"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { choose(lane.steps.last) }
     }

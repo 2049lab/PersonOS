@@ -79,8 +79,8 @@ private final class ImportFlow: ObservableObject {
 
     func pickFiles() {
         let panel = NSOpenPanel()
-        panel.title = "导入" + choice.name
-        panel.prompt = "预览"
+        panel.title = String(localized: "导入\(choice.displayName)")
+        panel.prompt = String(localized: "预览")
         panel.message = choice.policy
         panel.resolvesAliases = false
         panel.allowsMultipleSelection = true
@@ -120,7 +120,7 @@ private final class ImportFlow: ObservableObject {
         let choice = choice
         let options = options
         page = .preparing
-        status = "正在核对资料…"
+        status = String(localized: "正在核对资料…")
         error = ""
         generation += 1
         let current = generation
@@ -131,9 +131,10 @@ private final class ImportFlow: ObservableObject {
                 var kept = [PickedOriginal]()
                 for (i, item) in picked.enumerated() {
                     try Task.checkCancellation()
-                    status = "正在读取照片与视频 \(i+1) / \(picked.count)"
+                    let currentItem = (i + 1).formatted()
+                    status = String(localized: "正在读取照片与视频 \(currentItem) / \(picked.count.formatted())")
                     guard let original = try await item.loadTransferable(type: PickedOriginal.self) else {
-                        throw LocalFailure("无法读取所选项目，可从「照片」导出原片后选择文件。")
+                        throw LocalFailure(String(localized: "无法读取所选项目，可从「照片」导出原片后选择文件。"))
                     }
                     kept.append(original)
                     inputs.append(original.file)
@@ -160,7 +161,7 @@ private final class ImportFlow: ObservableObject {
     }
     func save(_ model: PersonModel) {
         guard let batch = plan, page == .preview else { return }
-        status = "正在保存到本机…"
+        status = String(localized: "正在保存到本机…")
         error = ""
         page = .saving
         generation += 1
@@ -180,13 +181,13 @@ private final class ImportFlow: ObservableObject {
             } catch {
                 guard generation == current else { return }
                 showHistory()
-                self.error = error is CancellationError ? "已停止。成功导入的资料已保留。" : error.localizedDescription
+                self.error = error is CancellationError ? String(localized: "已停止。成功导入的资料已保留。") : error.localizedDescription
             }
         }
     }
     func stop() {
         if page == .saving {
-            status = "正在停止…"
+            status = String(localized: "正在停止…")
             work?.cancel()
         } else {
             clear()
@@ -215,6 +216,24 @@ private final class ImportFlow: ObservableObject {
     }
 }
 
+private extension ImportReceipt {
+    var displaySource: String {
+        let choices = ImportChoice.general + ImportChoice.conversations + ImportChoice.documents + [.format(.taskFeed)]
+        return choices.first { $0.name == source }?.displayName ?? source
+    }
+
+    var displayState: String {
+        switch state {
+        case "未完成": return String(localized: "未完成")
+        case "有失败": return String(localized: "有失败")
+        case "有跳过": return String(localized: "有跳过")
+        case "已完成": return String(localized: "已完成")
+        case "已停止": return String(localized: "已停止")
+        default: return state
+        }
+    }
+}
+
 struct ImportCenter: View {
     let m: PersonModel
     var initial: ImportChoice? = nil
@@ -228,13 +247,13 @@ struct ImportCenter: View {
 
     private var heading: String {
         switch flow.page {
-        case .directory: "导入资料"
-        case .guide: "导入" + flow.choice.name
-        case .preparing: "检查资料"
-        case .preview: "确认导入"
-        case .saving: "正在导入"
-        case .history: "导入记录"
-        case .receipt: flow.receipt?.state ?? "导入详情"
+        case .directory: String(localized: "导入资料")
+        case .guide: String(localized: "导入\(flow.choice.displayName)")
+        case .preparing: String(localized: "检查资料")
+        case .preview: String(localized: "确认导入")
+        case .saving: String(localized: "正在导入")
+        case .history: String(localized: "导入记录")
+        case .receipt: flow.receipt?.displayState ?? String(localized: "导入详情")
         }
     }
 
@@ -242,16 +261,16 @@ struct ImportCenter: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 if !flow.atRoot && !flow.busy {
-                    POSIconButton(symbol: "chevron.left", label: "上一步") { flow.back() }
+                    POSIconButton(symbol: "chevron.left", label: String(localized: "上一步")) { flow.back() }
                 }
                 Text(heading).font(.system(size: 22, weight: .semibold))
                 Spacer()
                 if !flow.busy {
-                    POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                    POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
                 }
             }
             if !flow.error.isEmpty {
-                Text(flow.error).foregroundStyle(POS.posTextDanger).textSelection(.enabled).lineLimit(3)
+                Text(ImportMessages.display(flow.error)).foregroundStyle(POS.posTextDanger).textSelection(.enabled).lineLimit(3)
             }
             switch flow.page {
             case .directory: directory
@@ -260,7 +279,7 @@ struct ImportCenter: View {
                 VStack(spacing: 16) {
                     ProgressView()
                     Text(flow.status).monospacedDigit().foregroundStyle(Color.hint)
-                    Button("停止") { flow.stop() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                    Button(String(localized: "停止")) { flow.stop() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 }.frame(maxWidth: .infinity, minHeight: 210)
             case .preview: if let plan = flow.plan { preview(plan) }
             case .history: history
@@ -291,7 +310,7 @@ struct ImportCenter: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Image(systemName: item.symbol).font(.system(size: 23)).frame(height: 28).padding(.bottom, 6)
-                            Text(item.name).font(.system(size: 15, weight: .medium))
+                            Text(item.displayName).font(.system(size: 15, weight: .medium))
                             Text(item.hint).font(.posControl).foregroundStyle(Color.hint).lineLimit(1)
                         }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color.soft, in: RoundedRectangle(cornerRadius: 12))
@@ -299,15 +318,15 @@ struct ImportCenter: View {
                 }
             }
             HStack(alignment: .top, spacing: 21) {
-                group("聊天与通信", ImportChoice.conversations)
+                group(String(localized: "聊天与通信"), ImportChoice.conversations)
                 Divider().frame(height: 187)
-                group("资料与记录", ImportChoice.documents)
+                group(String(localized: "资料与记录"), ImportChoice.documents)
             }
             HStack {
-                Text(targeted ? "松开以预览" : "可将文件或文件夹拖到这里，仅导入一次")
+                Text(targeted ? String(localized: "松开以预览") : String(localized: "可将文件或文件夹拖到这里，仅导入一次"))
                     .font(.posControl).foregroundStyle(Color.hint)
                 Spacer()
-                Button("导入记录") { flow.showHistory() }.buttonStyle(.plain).fontWeight(.medium)
+                Button(String(localized: "导入记录")) { flow.showHistory() }.buttonStyle(.plain).fontWeight(.medium)
             }
         }.contentShape(Rectangle())
             .overlay(
@@ -331,7 +350,7 @@ struct ImportCenter: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: c.symbol).font(.system(size: 16)).frame(width: 21)
-                            Text(c.name).lineLimit(1).minimumScaleFactor(0.82)
+                            Text(c.displayName).lineLimit(1).minimumScaleFactor(0.82)
                         }.frame(maxWidth: .infinity, minHeight: 39, alignment: .leading)
                             .padding(.horizontal, 5).contentShape(Rectangle())
                     }.buttonStyle(ImportButton())
@@ -351,7 +370,7 @@ struct ImportCenter: View {
                     selection: $photos, maxSelectionCount: 200, matching: .any(of: [.images, .videos]),
                     preferredItemEncoding: .current
                 ) {
-                    Label("从照片图库选取", systemImage: "photo.on.rectangle")
+                    Label(String(localized: "从照片图库选取"), systemImage: "photo.on.rectangle")
                 }.buttonStyle(POSChoice(primary: true))
                     .onChange(of: photos) { _, items in
                         if !items.isEmpty {
@@ -361,7 +380,7 @@ struct ImportCenter: View {
                     }
             }
             Spacer()
-            Button(flow.choice == .photos ? "从 Finder 选择…" : flow.choice == .audio ? "选择录音…" : "选择导出资料…") {
+            Button(flow.choice == .photos ? String(localized: "从 Finder 选择…") : flow.choice == .audio ? String(localized: "选择录音…") : String(localized: "选择导出资料…")) {
                 flow.pickFiles()
             }
             .disabled(flow.choice == .format(.health) && flow.options.metrics.isEmpty)
@@ -372,10 +391,10 @@ struct ImportCenter: View {
     private var health: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Stepper("最近 \(flow.options.healthDays) 天", value: $flow.options.healthDays, in: 1...31)
+                Stepper(String(localized: "最近 \(flow.options.healthDays.formatted()) 天"), value: $flow.options.healthDays, in: 1...31)
                 Spacer()
                 Toggle(
-                    "指定截止日",
+                    String(localized: "指定截止日"),
                     isOn: Binding(get: { flow.options.through != nil }, set: { flow.options.through = $0 ? Date() : nil }))
                 if flow.options.through != nil {
                     DatePicker(
@@ -389,7 +408,7 @@ struct ImportCenter: View {
             ) {
                 ForEach(ImportFormat.HealthMetric.allCases, id: \.self) { metric in
                     Toggle(
-                        metric.title,
+                        metric.displayTitle,
                         isOn: Binding(
                             get: { flow.options.metrics.contains(metric) },
                             set: { on in
@@ -397,51 +416,54 @@ struct ImportCenter: View {
                             }))
                 }
             }
-            Text("默认以所选指标的最新记录日结束。仅勾选的汇总会进入可搜索的资料库。").font(.posControl).foregroundStyle(Color.hint)
+            Text(String(localized: "默认以所选指标的最新记录日结束。仅勾选的汇总会进入可搜索的资料库。")).font(.posControl).foregroundStyle(Color.hint)
         }
     }
 
     private func counts(_ added: Int, _ changed: Int, _ duplicates: Int, _ skipped: Int) -> some View {
         HStack(spacing: 20) {
-            Text("新增 \(added.formatted())")
-            Text("更新 \(changed.formatted())")
-            Text("已存在 \(duplicates.formatted())")
-            Text("跳过 \(skipped.formatted())")
+            Text(String(localized: "新增 \(added.formatted())"))
+            Text(String(localized: "更新 \(changed.formatted())"))
+            Text(String(localized: "已存在 \(duplicates.formatted())"))
+            Text(String(localized: "跳过 \(skipped.formatted())"))
             Spacer(minLength: 0)
         }.monospacedDigit().padding(14).background(Color.soft, in: RoundedRectangle(cornerRadius: 10))
     }
 
     @ViewBuilder private func preview(_ plan: ImportPlan) -> some View {
         Text(plan.choice.policy).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-        if let (_, info) = plan.wechat { Text("微信 · \(info.chats) 个会话，按消息统计，聊天名称或类型变更另计 1 项。") }
+        if let (_, info) = plan.wechat { Text(String(localized: "微信 · \(info.chats.formatted()) 个会话，按消息统计，聊天名称或类型变更另计 1 项。")) }
         counts(plan.newCount, plan.changed, plan.duplicates, plan.skipped)
-        if !plan.issue.isEmpty { Text(plan.issue).font(.posControl).foregroundStyle(Color.hint).lineLimit(2) }
+        if !plan.issue.isEmpty { Text(ImportMessages.display(plan.issue)).font(.posControl).foregroundStyle(Color.hint).lineLimit(2) }
         if !plan.rows.isEmpty {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
                     ForEach(plan.rows.prefix(100), id: \.capture.id) { entry in
                         HStack {
-                            Text(entry.updating ? "更新" : "新增").foregroundStyle(Color.hint).font(.posControl)
+                            Text(entry.updating ? String(localized: "更新") : String(localized: "新增")).foregroundStyle(Color.hint).font(.posControl)
                             Text(entry.capture.title).lineLimit(1).truncationMode(.middle)
                             Spacer()
                         }
                     }
-                    if plan.total > 100 { Text("另有 \((plan.total - 100).formatted()) 条").foregroundStyle(Color.hint) }
+                    if plan.total > 100 {
+                        let remaining = (plan.total - 100).formatted()
+                        Text(String(localized: "另有 \(remaining) 条")).foregroundStyle(Color.hint)
+                    }
                 }
             }.frame(height: min(172, CGFloat(plan.rows.count) * 29))
         } else if plan.total == 0 {
-            Text("全部内容已存在，无需重复导入。")
+            Text(String(localized: "全部内容已存在，无需重复导入。"))
         }
         HStack {
             if flow.origin != nil {
-                Button("持续同步这个文件夹…") { connect = true }.buttonStyle(POSChoice())
+                Button(String(localized: "持续同步这个文件夹…")) { connect = true }.buttonStyle(POSChoice())
             }
             Spacer()
             if plan.total > 0 {
-                Button("导入 \(plan.total.formatted()) 项") { flow.save(m) }.buttonStyle(POSChoice(primary: true))
+                Button(String(localized: "导入 \(plan.total.formatted()) 项")) { flow.save(m) }.buttonStyle(POSChoice(primary: true))
                     .keyboardShortcut(.defaultAction)
             } else {
-                Button("完成") { dismiss() }.buttonStyle(POSChoice(primary: true))
+                Button(String(localized: "完成")) { dismiss() }.buttonStyle(POSChoice(primary: true))
             }
         }
     }
@@ -449,19 +471,19 @@ struct ImportCenter: View {
     private var history: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                if flow.history.isEmpty { Text("还没有导入记录").foregroundStyle(Color.hint).padding(32) }
+                if flow.history.isEmpty { Text(String(localized: "还没有导入记录")).foregroundStyle(Color.hint).padding(32) }
                 ForEach(flow.history) { r in
                     Button {
                         flow.show(r)
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(r.source + " · " + r.state).fontWeight(.medium)
+                                Text(r.displaySource + " · " + r.displayState).fontWeight(.medium)
                                 Text(r.started.formatted(date: .numeric, time: .shortened)).font(.posMeta).foregroundStyle(
                                     Color.hint)
                             }
                             Spacer()
-                            Text("新增 \(r.added.formatted()) · 更新 \(r.updated.formatted())").font(.posControl)
+                            Text(String(localized: "新增 \(r.added.formatted()) · 更新 \(r.updated.formatted())")).font(.posControl)
                             Image(systemName: "chevron.right").foregroundStyle(Color.hint)
                         }.contentShape(Rectangle()).padding(10)
                     }.buttonStyle(ImportButton())
@@ -472,10 +494,10 @@ struct ImportCenter: View {
     }
 
     @ViewBuilder private func receipt(_ r: ImportReceipt) -> some View {
-        Text(r.source + " · " + r.started.formatted(date: .numeric, time: .shortened)).foregroundStyle(Color.hint)
+        Text(r.displaySource + " · " + r.started.formatted(date: .numeric, time: .shortened)).foregroundStyle(Color.hint)
         counts(r.added, r.updated, r.duplicates, r.skipped)
-        if r.failed > 0 { Text("未能保存 \(r.failed) 项").foregroundStyle(POS.posTextDanger) }
-        if !r.issue.isEmpty { Text(r.issue).font(.posControl).foregroundStyle(Color.hint).lineLimit(3) }
+        if r.failed > 0 { Text(String(localized: "未能保存 \(r.failed.formatted()) 项")).foregroundStyle(POS.posTextDanger) }
+        if !r.issue.isEmpty { Text(ImportMessages.display(r.issue)).font(.posControl).foregroundStyle(Color.hint).lineLimit(3) }
         if !flow.titles.isEmpty {
             ScrollView {
                 LazyVStack(alignment: .leading) {
@@ -490,15 +512,15 @@ struct ImportCenter: View {
                     }
                 }
             }.frame(height: min(176, CGFloat(flow.titles.count) * 25))
-            if r.added + r.updated > 100 { Text("仅显示前 100 条可用原件").font(.posMeta).foregroundStyle(Color.hint) }
+            if r.added + r.updated > 100 { Text(String(localized: "仅显示前 100 条可用原件")).font(.posMeta).foregroundStyle(Color.hint) }
         }
         HStack {
-            if r.source == "微信" && WeChatImport.available {
-                Button("查看本机导入的微信消息") { readChat = true }.buttonStyle(POSChoice())
+            if r.source == ImportChoice.wechat.name && WeChatImport.available {
+                Button(String(localized: "查看本机导入的微信消息")) { readChat = true }.buttonStyle(POSChoice())
             }
-            Button("导入记录") { flow.showHistory() }.buttonStyle(POSChoice())
+            Button(String(localized: "导入记录")) { flow.showHistory() }.buttonStyle(POSChoice())
             Spacer()
-            Button("完成") { dismiss() }.buttonStyle(POSChoice(primary: true))
+            Button(String(localized: "完成")) { dismiss() }.buttonStyle(POSChoice(primary: true))
         }
     }
 }

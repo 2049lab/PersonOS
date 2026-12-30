@@ -12,11 +12,11 @@ struct KnowledgeCardActions: View {
             if shelf.cardsLoading {
                 ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
             } else {
-                POSIconButton(symbol: "arrow.clockwise", label: "重新读取知识卡片") {
+                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "重新读取知识卡片")) {
                     Task { await shelf.loadCards() }
                 }
             }
-            POSIconButton(symbol: "square.and.arrow.down", label: "导入知识卡片") {
+            POSIconButton(symbol: "square.and.arrow.down", label: String(localized: "导入知识卡片")) {
                 KnowledgeImport.choose(shelf) { pending = $0 }
             }.disabled(shelf.cardsLoading)
         }
@@ -32,7 +32,7 @@ private struct KnowledgeImport: Identifiable {
     @MainActor static func choose(_ shelf: KnowledgeShelf, present: @escaping (KnowledgeImport) -> Void) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "jsonl") ?? .data]
-        panel.message = "选择知识卡片 JSONL 文件。导入前会校验卡片和来源。"
+        panel.message = String(localized: "选择知识卡片 JSONL 文件。导入前会校验卡片和来源。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             if let plan = await shelf.preview(url) { present(KnowledgeImport(url: url, plan: plan)) }
@@ -49,19 +49,19 @@ private struct KnowledgeImportConfirmation: View {
         let changes = input.plan.updates
         let empty = changes.isEmpty && input.plan.added == 0
         VStack(alignment: .leading, spacing: POS.posSpace16) {
-            Text(empty ? "卡片已是最新" : "导入知识卡片").font(.posSection)
+            Text(empty ? String(localized: "卡片已是最新") : String(localized: "导入知识卡片")).font(.posSection)
             Text(verbatim: input.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                 .help(input.url.lastPathComponent).foregroundStyle(POS.posTextMuted)
-            Text("新增 \(input.plan.added) 张，更新 \(changes.count) 张。其他卡片保留。")
+            Text(String(localized: "新增 \(input.plan.added.formatted()) 张，更新 \(changes.count.formatted()) 张。其他卡片保留。"))
             if !changes.isEmpty {
-                Text("以下卡片的正文和原件会更新，引用它们的知识库将显示新版。").foregroundStyle(.secondary)
+                Text(String(localized: "以下卡片的正文和原件会更新，引用它们的知识库将显示新版。")).foregroundStyle(.secondary)
                 List(changes.indices, id: \.self) { Text(verbatim: changes[$0]) }.frame(height: 165)
             }
             HStack {
                 Spacer()
-                Button(empty ? "完成" : "取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(empty ? String(localized: "完成") : String(localized: "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
                 if !empty {
-                    Button("确认导入") {
+                    Button(String(localized: "确认导入")) {
                         dismiss()
                         Task { await shelf.add(input.url, plan: input.plan) }
                     }.buttonStyle(POSChoice(primary: true))
@@ -83,7 +83,7 @@ struct KnowledgeCardCollection: View {
         VStack(spacing: POS.posSpace8) {
             if let outline = shelf.outline {
                 if window != nil {
-                    Text("编辑完整知识库，包含所选时间以外的卡片。").font(.posMeta).foregroundStyle(POS.posTextMuted)
+                    Text(String(localized: "编辑完整知识库，包含所选时间以外的卡片。")).font(.posMeta).foregroundStyle(POS.posTextMuted)
                 }
                 KnowledgeLibraryEditor(shelf: shelf, original: outline.original, draft: outline)
                     .id(outline.id).posCanvas()
@@ -91,8 +91,8 @@ struct KnowledgeCardCollection: View {
                 if !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
                     KnowledgeLibraryBar(shelf: shelf, window: window) { browsing = $0 }
                     if let window, window.visible > 0 {
-                        Text("截至所选日期已收录 · 正文为当前版本" +
-                             (window.undated == 0 ? "" : "，另有 \(window.undated) 张收录时间未知，可在「全部」中查看。"))
+                        Text(window.undated == 0 ? String(localized: "截至所选日期已收录 · 正文为当前版本") :
+                             String(localized: "截至所选日期已收录 · 正文为当前版本，另有 \(window.undated.formatted()) 张收录时间未知，可在「全部」中查看。"))
                             .font(.posMeta).foregroundStyle(POS.posTextMuted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, POS.posSpace8)
                     }
@@ -116,17 +116,17 @@ struct KnowledgeCardCollection: View {
     }
 
     private var reload: some View {
-        Button("重新读取") { Task { await shelf.loadCards() } }.buttonStyle(POSChoice()).disabled(shelf.cardsLoading)
+        Button(String(localized: "重新读取")) { Task { await shelf.loadCards() } }.buttonStyle(POSChoice()).disabled(shelf.cardsLoading)
     }
 
     @ViewBuilder private func reader(_ window: KnowledgeCardWindow?) -> some View {
         if let data = shelf.cardsJSON {
             if let window, window.visible == 0 {
                 ContentUnavailableView {
-                    Label("这段时间没有收录的卡片", systemImage: "calendar")
+                    Label(String(localized: "这段时间没有收录的卡片"), systemImage: "calendar")
                 } description: {
-                    Text(window.undated > 0 ? "\(window.undated) 张卡片缺少收录时间，请切换到「全部」查看。" :
-                        "请选择其他日期或切换到「全部」。")
+                    Text(window.undated > 0 ? String(localized: "\(window.undated.formatted()) 张卡片缺少收录时间，请切换到「全部」查看。") :
+                        String(localized: "请选择其他日期或切换到「全部」。"))
                 }
             } else if let window, window.visible < (shelf.library?.cardIDs.count ?? shelf.catalog.count) {
                 FilteredCardReader(json: data, window: window, initialID: shelf.targetCard ?? "",
@@ -138,33 +138,33 @@ struct KnowledgeCardCollection: View {
                     .id(shelf.cardsRevision)
             }
         } else if shelf.cardsLoading {
-            ProgressView("正在读取知识卡片").controlSize(.small)
+            ProgressView(String(localized: "正在读取知识卡片")).controlSize(.small)
         } else if let error = shelf.cardsError {
             ContentUnavailableView {
-                Label("暂时无法读取知识卡片", systemImage: "exclamationmark.circle")
+                Label(String(localized: "暂时无法读取知识卡片"), systemImage: "exclamationmark.circle")
             } description: {
                 Text(error).textSelection(.enabled)
             } actions: { reload }
         } else if let book = shelf.library {
             ContentUnavailableView {
-                Label("当前知识库暂无可读卡片", systemImage: "books.vertical")
+                Label(String(localized: "当前知识库暂无可读卡片"), systemImage: "books.vertical")
             } description: {
-                Text("已保留原有引用。可以浏览其他卡片，或为这个知识库添加卡片。")
+                Text(String(localized: "已保留原有引用。可以浏览其他卡片，或为这个知识库添加卡片。"))
             } actions: {
-                Button("查看全部卡片") { Task { await shelf.select(nil) } }.buttonStyle(POSChoice())
+                Button(String(localized: "查看全部卡片")) { Task { await shelf.select(nil) } }.buttonStyle(POSChoice())
                 if !shelf.catalog.isEmpty {
-                    Button("编辑知识库") { shelf.outline = KnowledgeOutline(shelf: shelf, original: book) }
+                    Button(String(localized: "编辑知识库")) { shelf.outline = KnowledgeOutline(shelf: shelf, original: book) }
                         .buttonStyle(POSChoice(primary: true))
                 }
             }
         } else {
             VStack(spacing: POS.posSpace12) {
                 POInsightSymbol(icon: "rectangle.stack", fill: POS.posEventNote, side: 48)
-                Text("还没有知识卡片").font(.posSection)
-                Text("导入 JSONL 文件后，可以按主题阅读卡片，或将卡片整理成知识库。")
+                Text(String(localized: "还没有知识卡片")).font(.posSection)
+                Text(String(localized: "导入 JSONL 文件后，可以按主题阅读卡片，或将卡片整理成知识库。"))
                     .font(.posBody).foregroundStyle(POS.posTextMuted)
                     .multilineTextAlignment(.center).frame(maxWidth: 310)
-                Button("导入知识卡片") { KnowledgeImport.choose(shelf) { pending = $0 } }
+                Button(String(localized: "导入知识卡片")) { KnowledgeImport.choose(shelf) { pending = $0 } }
                     .buttonStyle(POSChoice(primary: true)).padding(.top, POS.posSpace4)
             }.padding(POS.posSpace24)
         }
@@ -185,9 +185,9 @@ private struct FilteredCardReader: View {
             CardWebReader(json: filtered, initialID: window.ids.contains(initialID) ? initialID : "",
                           cardRequest: cardRequest, findFocus: findFocus)
         } else if failed {
-            ContentUnavailableView("卡片筛选失败，请重新读取", systemImage: "exclamationmark.triangle")
+            ContentUnavailableView(String(localized: "卡片筛选失败，请重新读取"), systemImage: "exclamationmark.triangle")
         } else {
-            ProgressView("正在筛选知识卡片").controlSize(.small).task {
+            ProgressView(String(localized: "正在筛选知识卡片")).controlSize(.small).task {
                 do {
                     let filter = Task.detached(priority: .userInitiated) { [window, json] in
                         try window.filter(json)
@@ -220,7 +220,7 @@ struct CardWebReader: NSViewRepresentable {
         }
         guard let file = Bundle.main.url(forResource: "cards", withExtension: "html", subdirectory: "Kristal")
         else {
-            view.loadHTMLString("缺少卡片阅读组件，请重新安装应用。", baseURL: nil)
+            view.loadHTMLString(String(localized: "缺少卡片阅读组件，请重新安装应用。"), baseURL: nil)
             return view
         }
         view.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
@@ -236,6 +236,56 @@ struct CardWebReader: NSViewRepresentable {
         context.coordinator.findFocus = findFocus
         context.coordinator.find(in: view)
     }
+
+    // Only app controls cross this boundary. Card content and identifiers stay verbatim.
+    private static let interface: [String: String] = [
+        "title": String(localized: "知识"),
+        "canvas": String(localized: "三维知识星云。全景拖动旋转，近景拖动平移，滚轮缩放。按住 Option 拖动可旋转，按住 Shift 拖动可平移。点击主题靠近，点击星点阅读，也可以搜索卡片。"),
+        "overview": String(localized: "返回星云全景"),
+        "overviewHint": String(localized: "回到全景 · 按住 ⌥ 拖动旋转，按住 Shift 拖动平移"),
+        "search": String(localized: "搜索知识"),
+        "appearance": String(localized: "星云外观"),
+        "system": String(localized: "跟随系统"),
+        "light": String(localized: "浅色"),
+        "dark": String(localized: "深色"),
+        "pause": String(localized: "暂停旋转"),
+        "spin": String(localized: "开始旋转"),
+        "zoomOut": String(localized: "缩小"),
+        "zoomIn": String(localized: "放大"),
+        "fit": String(localized: "回到全景"),
+        "cards": String(localized: "知识卡片"),
+        "jump": String(localized: "跳转到卡片章节"),
+        "expand": String(localized: "展开阅读"),
+        "collapse": String(localized: "收起阅读"),
+        "close": String(localized: "关闭 · Esc"),
+        "closeCard": String(localized: "关闭卡片"),
+        "other": String(localized: "其他"),
+        "pan": String(localized: "平移"),
+        "rotate": String(localized: "旋转"),
+        "noMatch": String(localized: "没有匹配的知识"),
+        "galaxy": String(localized: "知识星云"),
+        "compare": String(localized: "对照"),
+        "sources": String(localized: "参考资料"),
+        "related": String(localized: "对照阅读"),
+        "original": String(localized: "原文"),
+        "requiresData": String(localized: "含数据要求"),
+        "start": String(localized: "从头阅读"),
+        "formula": String(localized: "计算公式"),
+        "chart": String(localized: "图表"),
+        "missing": String(localized: "这张卡片已不在当前集合中"),
+        "example": String(localized: "合成示例"),
+        "teaching": String(localized: "教学示例"),
+        "daily": String(localized: "合成日线"),
+        "day": String(localized: "日序"),
+        "yuan": String(localized: "元"),
+        "lotsAD": String(localized: "A–D · 手数"),
+        "lotsEH": String(localized: "E–H · 手数"),
+        "period": String(localized: "时段 · 每格 30 分钟"),
+        "volume": String(localized: "成交量 · 手"),
+        "topics": String(localized: "主题数"),
+        "items": String(localized: "卡片数"),
+        "links": String(localized: "关联数"),
+    ]
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let data: String
@@ -277,15 +327,17 @@ struct CardWebReader: NSViewRepresentable {
             guard webView.url?.lastPathComponent == "cards.html" else { return }
             ready = false
             let initialID = target
-            webView.callAsyncJavaScript("window.showKnowledge(json, target)",
-                arguments: ["json": data, "target": initialID], in: nil, in: .page) { result in
+            let language = Bundle.main.preferredLocalizations.first ?? "zh-Hans"
+            webView.callAsyncJavaScript("window.showKnowledge(json, target, labels, language)",
+                arguments: ["json": data, "target": initialID, "labels": CardWebReader.interface,
+                            "language": language], in: nil, in: .page) { result in
                 switch result {
                 case .success:
                     self.ready = true
                     if self.pendingFind { self.find(in: webView) }
                     else if self.target != initialID { self.open(self.target, in: webView) }
                 case .failure:
-                    webView.loadHTMLString("卡片未能显示，请重新读取或检查卡片格式。", baseURL: nil)
+                    webView.loadHTMLString(String(localized: "卡片未能显示，请重新读取或检查卡片格式。"), baseURL: nil)
                 }
             }
         }
@@ -307,14 +359,14 @@ struct CardWebReader: NSViewRepresentable {
                 panel.canChooseDirectories = true
                 panel.canChooseFiles = false
                 panel.resolvesAliases = false
-                panel.message = "请选择包含以下相对路径的文件夹。仅在访达中显示该文件。\n\(source.path)"
-                panel.prompt = "在访达中显示"
+                panel.message = String(localized: "请选择包含以下相对路径的文件夹。仅在访达中显示该文件。\n\(source.path)")
+                panel.prompt = String(localized: "在访达中显示")
                 panel.beginSheetModal(for: window) { response in
                     guard response == .OK, let root = panel.url else { return }
                     guard let file = source.resolve(in: root) else {
                         let alert = NSAlert()
-                        alert.messageText = "所选文件夹中找不到可显示的文件"
-                        alert.informativeText = "请核对相对路径。文件和沿途目录都不能是符号链接。"
+                        alert.messageText = String(localized: "所选文件夹中找不到可显示的文件")
+                        alert.informativeText = String(localized: "请核对相对路径。文件和沿途目录都不能是符号链接。")
                         alert.beginSheetModal(for: window)
                         return
                     }

@@ -7,14 +7,14 @@ struct PlannerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace12) {
-            section(.events, title: "日历", icon: "calendar")
-            section(.reminders, title: "提醒事项", icon: "checklist")
+            section(.events, title: String(localized: "日历"), icon: "calendar")
+            section(.reminders, title: String(localized: "提醒事项"), icon: "checklist")
             HStack(spacing: POS.posSpace12) {
                 if store.busy { ProgressView().controlSize(.small) }
                 Text(feedback).font(.posReading).foregroundStyle(Color.hint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: POS.posSpace4)
-                Button("立即同步") { store.syncNow() }
+                Button(String(localized: "立即同步")) { store.syncNow() }
                     .buttonStyle(POSChoice()).disabled(!filesAllowed || !store.enabled || store.busy)
             }
         }
@@ -25,9 +25,9 @@ struct PlannerView: View {
     }
 
     private var feedback: String {
-        if !filesAllowed { return "请先在「授权 → 访问权限」中打开「文件与录音」。" }
+        if !filesAllowed { return String(localized: "请先在「授权 → 访问权限」中打开「文件与录音」。") }
         if !store.status.isEmpty { return store.status }
-        return store.enabled ? "仅同步已勾选的项目" : "尚未选择同步范围"
+        return store.enabled ? String(localized: "仅同步已勾选的项目") : String(localized: "尚未选择同步范围")
     }
 
     private func refresh() {
@@ -42,18 +42,18 @@ struct PlannerView: View {
         return POSFormGroup {
             POSFormRow(title: title, icon: icon) {
                 if !selected.isEmpty {
-                    Button("停止同步") { store.select(kind, ids: []) }
-                        .foregroundStyle(Color.hint).accessibilityLabel("停止同步" + title)
+                    Button(String(localized: "停止同步")) { store.select(kind, ids: []) }
+                        .foregroundStyle(Color.hint).accessibilityLabel(String(localized: "停止同步\(title)"))
                 }
                 if !authorized {
-                    Button("授权…") { store.request(kind) }
+                    Button(String(localized: "授权…")) { store.request(kind) }
                         .buttonStyle(POSChoice()).disabled(!filesAllowed || store.busy)
-                        .accessibilityLabel("授权访问" + title)
+                        .accessibilityLabel(String(localized: "授权访问\(title)"))
                 }
             }
             if authorized && filesAllowed {
                 if lists.isEmpty {
-                    Text(kind == .events ? "没有可用的日历" : "没有可用的提醒事项清单")
+                    Text(kind == .events ? String(localized: "没有可用的日历") : String(localized: "没有可用的提醒事项清单"))
                         .font(.posReading).foregroundStyle(Color.hint).padding(.vertical, POS.posSpace12)
                 } else {
                     ScrollView {

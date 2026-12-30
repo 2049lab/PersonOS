@@ -80,7 +80,7 @@ extension LinkedItem {
 extension LocalStore {
     private func searchTerm(_ query: String, limit: Int, offset: Int) throws -> String {
         guard (1...50).contains(limit), (0...1_000_000).contains(offset), query.unicodeScalars.count <= 256,
-              !query.utf8.contains(0) else { throw LinkFailure("请缩短搜索词或缩小范围。") }
+              !query.utf8.contains(0) else { throw LinkFailure(String(localized: "请缩短搜索词或缩小范围。")) }
         return query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -91,7 +91,7 @@ extension LocalStore {
         if let mode = modes[scope] {
             let reply = try await StoryWorker.call(scope == .library ? "library" : "facet", mode: mode,
                                                    query: term, offset: offset, literalOnly: sharedOnly)
-            guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
+            guard reply.status == "ready" else { throw LinkFailure(String(localized: "本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。")) }
             return (reply.items ?? []).prefix(limit).map { entry in
                 LinkedItem(id: scope.rawValue + "-" + entry.id, kind: scope.rawValue,
                            title: String(entry.title.prefix(320)), text: LinkedItem.excerpt(entry.summary ?? "", matching: term),
@@ -125,7 +125,7 @@ extension LocalStore {
                   url.user == nil, url.password == nil else { return }
             sqlite3_result_value(context, value)
         }, nil, nil)
-        guard status == SQLITE_OK else { throw LinkFailure("无法核对剪藏链接。") }
+        guard status == SQLITE_OK else { throw LinkFailure(String(localized: "无法核对剪藏链接。")) }
     }
 
     static let visibleSource = "NOT EXISTS (SELECT 1 FROM policy WHERE key=originals.channel AND value='off')"
@@ -282,7 +282,7 @@ extension LocalStore {
         try Task.checkCancellation()
         let current = try memoryEntries()
         guard current.map(\.id) == all.map(\.id), current.map(\.latest) == all.map(\.latest),
-              current.map(\.category) == all.map(\.category) else { throw LinkFailure("记忆已变化，请重新查询。") }
+              current.map(\.category) == all.map(\.category) else { throw LinkFailure(String(localized: "记忆已变化，请重新查询。")) }
         var result = matches
         var used = seen
         for hit in reply?.items ?? [] where result.count < 50 {
@@ -304,7 +304,7 @@ extension LocalStore {
             let fact = entry.latest
             return LinkedItem(id: "memory-" + entry.id.uuidString, kind: "memory",
                               title: String(fact.name.prefix(320)), text: LinkedItem.excerpt(Self.manualBody(fact), matching: query),
-                              source: entry.category.name, created: fact.date.timeIntervalSince1970)
+                              source: entry.category.storageName, created: fact.date.timeIntervalSince1970)
         }
         let index = Library.support.appendingPathComponent("TiMem/engine")
         guard page.count < limit, ["atlas.sqlite3", "index.sqlite3"].contains(where: {
@@ -336,7 +336,7 @@ extension LocalStore {
                 if result.status != "waiting" { break }
             }
         }
-        guard result.status == "ready" else { throw LinkFailure("Mac 暂未完成索引更新，请稍后重试。") }
+        guard result.status == "ready" else { throw LinkFailure(String(localized: "Mac 暂未完成索引更新，请稍后重试。")) }
         return (result.items ?? []).prefix(limit).map { row in
             LinkedItem(id: "library-" + row.id, kind: "library", title: String(row.title.prefix(320)),
                        text: LinkedItem.excerpt(row.summary ?? "", matching: term), source: row.names,
@@ -375,17 +375,17 @@ extension LocalStore {
         if let category = Self.phoneCategories[scope] {
             let page = try await manualPage(term, category: category, literalOnly: literalOnly)
                 .dropFirst(offset).prefix(limit)
-            return (category.name, page.map { $0.phoneItem(scope: scope, term: term) })
+            return (category.storageName, page.map { $0.phoneItem(scope: scope, term: term) })
         }
         if scope == "knowledge" {
             return ("知识", try await phoneKnowledge(term, limit: limit, offset: offset))
         }
-        guard let section = Self.phoneStories[scope] else { throw LinkFailure("请检查记忆分类或更新 Mac 上的 PersonOS。") }
+        guard let section = Self.phoneStories[scope] else { throw LinkFailure(String(localized: "请检查记忆分类或更新 Mac 上的 PersonOS。")) }
         let excluded = scope == "storyOriginals" ? try hiddenOriginals() : nil
         let reply = try await StoryWorker.call(section.action, mode: section.mode, query: term,
                                                offset: offset, excluded: excluded, literalOnly: literalOnly)
-        guard reply.status == "ready" else { throw LinkFailure("本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。") }
-        if let excluded, excluded != (try hiddenOriginals()) { throw LinkFailure("可见资料已变化，请重新读取。") }
+        guard reply.status == "ready" else { throw LinkFailure(String(localized: "本机索引尚未就绪，请在 Mac 的「记忆」中检查进度。")) }
+        if let excluded, excluded != (try hiddenOriginals()) { throw LinkFailure(String(localized: "可见资料已变化，请重新读取。")) }
         return (section.title, (reply.items ?? []).prefix(limit).map { row in
             LinkedItem(id: scope + "-" + row.id, kind: scope, title: String(row.title.prefix(320)),
                        text: LinkedItem.excerpt(row.summary ?? row.names, matching: term),
@@ -414,7 +414,7 @@ extension LocalStore {
         guard FileManager.default.fileExists(atPath: manifest.path) else { return [] }
         let input = KristalLibrary.Input(action: "phone_cards", query: term, limit: limit, offset: offset)
         guard let rows = try await KristalLibrary.read(input).phoneCards else {
-            throw LinkFailure("无法读取知识卡片，请在 Mac 上重新载入。")
+            throw LinkFailure(String(localized: "无法读取知识卡片，请在 Mac 上重新载入。"))
         }
         return rows.map { row in
             LinkedItem(id: "knowledge-" + row.id, kind: "knowledge", title: String(row.title.prefix(320)),
@@ -426,13 +426,13 @@ extension LocalStore {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty, text.unicodeScalars.count <= 8000, !text.utf8.contains(0),
               created > 0, created <= Date().timeIntervalSince1970 + 86400 else {
-            throw LinkFailure("请检查手记时间和长度，最多保存 8000 字。")
+            throw LinkFailure(String(localized: "请检查手记时间和长度，最多保存 8000 字。"))
         }
         let a = try archive()
         let key = "iphone-" + id.uuidString
         if let existing = try a.get(key) {
             guard existing.kind == "journal", existing.text == text else {
-                throw LinkFailure("这条手记在 Mac 上有其他版本。")
+                throw LinkFailure(String(localized: "这条手记在 Mac 上有其他版本。"))
             }
             return
         }
@@ -449,13 +449,14 @@ extension LocalStore {
 
 private extension MemoryEntry {
     func phoneItem(scope: String, term: String) -> LinkedItem {
-        let fields = [(category.focus, latest.focus), (category.context, latest.context), (category.pending, latest.pending)]
-        let lines = [latest.state, latest.horizon?.title ?? "", latest.summary] + fields.compactMap { label, value in
+        let fields = [(category.storageFocus, latest.focus), (category.storageContext, latest.context),
+                      (category.storagePending, latest.pending)]
+        let lines = [latest.state, latest.horizon?.storageTitle ?? "", latest.summary] + fields.compactMap { label, value in
             value.isEmpty ? nil : label + "\n" + value
         }
         let text = lines.filter { !$0.isEmpty }.joined(separator: "\n\n")
         return LinkedItem(id: "memory-" + id.uuidString, kind: scope, title: String(latest.name.prefix(320)),
-                          text: LinkedItem.excerpt(text, matching: term), source: category.name,
+                          text: LinkedItem.excerpt(text, matching: term), source: category.storageName,
                           created: latest.date.timeIntervalSince1970)
     }
 }

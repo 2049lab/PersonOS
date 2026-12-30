@@ -101,11 +101,11 @@ struct AgentHandoff {
             try Task.checkCancellation()
             guard let writer = writers.first(where: { $0.name == row["source"] }) else { continue }
             let turns = try archive.dialogue(row["id"])
-            guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+            guard archive.revision == revision else { throw LinkFailure(String(localized: "会话已变化，请重新申请。")) }
             if let item = latest(turns, writer: writer, row: row) { items.append(item) }
         }
         try archive.refresh()
-        guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+        guard archive.revision == revision else { throw LinkFailure(String(localized: "会话已变化，请重新申请。")) }
         let ordered = items.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
         var seen = Set<String>(), result = [LinkedItem]()
         for item in ordered {

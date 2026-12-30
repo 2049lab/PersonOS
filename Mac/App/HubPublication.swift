@@ -32,13 +32,13 @@ struct HubPublisherLinks {
 extension HubEntry {
     /// Source identity comes from the host. A local copy cannot claim an upstream publisher.
     func publisher(useInstalled: Bool = false) -> (label: String, links: HubPublisherLinks?) {
-        if isLocal { return ("本地安装", nil) }
-        guard source.isDefault else { return ("外部市场 · " + source.marketTitle, nil) }
-        guard publisherUnknown != true else { return ("来源待确认", nil) }
+        if isLocal { return (String(localized: "本地安装"), nil) }
+        guard source.isDefault else { return (String(localized: "外部市场 · \(source.marketTitle)"), nil) }
+        guard publisherUnknown != true else { return (String(localized: "来源待确认"), nil) }
         if let release = useInstalled ? installedListing ?? listing : listing {
-            return ("社区 · @" + release.publisher, .community(release))
+            return (String(localized: "社区 · @\(release.publisher)"), .community(release))
         }
-        return ("PersonOS 官方维护", .official(package.id))
+        return (String(localized: "PersonOS 官方维护"), .official(package.id))
     }
 
     var addedPermissions: [String] {
@@ -63,9 +63,9 @@ struct HubPublisherView: View {
         Group {
             if let links = publisher.links {
                 let actions = HStack(spacing: 14) {
-                    Link("源码", destination: links.code).help(links.code.absoluteString)
-                    Link("版本历史", destination: links.history).help(links.history.absoluteString)
-                    Link("反馈", destination: links.feedback).help(links.feedback.absoluteString)
+                    Link(String(localized: "源码"), destination: links.code).help(links.code.absoluteString)
+                    Link(String(localized: "版本历史"), destination: links.history).help(links.history.absoluteString)
+                    Link(String(localized: "反馈"), destination: links.feedback).help(links.feedback.absoluteString)
                 }.foregroundStyle(Color.iris).fixedSize()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 18) { byline.fixedSize(); actions }

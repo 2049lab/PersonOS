@@ -45,6 +45,7 @@ enum SessionReadings {
 
     struct PathInfo: Sendable, Hashable {
         let stage, background, next: String
+        var displayStage: String { SessionReadings.displayKind(stage) }
     }
 
     struct Change: Identifiable, Sendable, Hashable {
@@ -53,6 +54,53 @@ enum SessionReadings {
         let reviewed: Bool
         let refs: [Reference]
         var path: PathInfo? = nil
+        var displayKind: String { SessionReadings.displayKind(kind) }
+    }
+
+    // These labels come from the offline projection. Keep its original codes for validation and search.
+    static func displayKind(_ value: String) -> String {
+        switch value {
+        case "profile": String(localized: "画像")
+        case "project": String(localized: "项目")
+        case "goal": String(localized: "目标")
+        case "起因": String(localized: "起因")
+        case "目标": String(localized: "目标")
+        case "决定": String(localized: "决定")
+        case "进展": String(localized: "进展")
+        case "调整": String(localized: "调整")
+        case "暂停": String(localized: "暂停")
+        case "完成": String(localized: "完成")
+        case "待办": String(localized: "待办")
+        case "约束": String(localized: "约束")
+        case "取舍": String(localized: "取舍")
+        case "反馈": String(localized: "反馈")
+        case "权衡": String(localized: "权衡")
+        case "要求": String(localized: "要求")
+        case "收窄": String(localized: "收窄")
+        case "方案": String(localized: "方案")
+        case "分工": String(localized: "分工")
+        case "委托": String(localized: "委托")
+        case "叫停": String(localized: "叫停")
+        case "构想": String(localized: "构想")
+        case "设想": String(localized: "设想")
+        case "意向": String(localized: "意向")
+        case "提问": String(localized: "提问")
+        case "用意": String(localized: "用意")
+        case "判断": String(localized: "判断")
+        case "提及": String(localized: "提及")
+        case "计划": String(localized: "计划")
+        case "尝试": String(localized: "尝试")
+        case "重启": String(localized: "重启")
+        case "较短周期": String(localized: "较短周期")
+        case "较长周期": String(localized: "较长周期")
+        case "本人发言": String(localized: "本人发言")
+        case "相关材料": String(localized: "相关材料")
+        case "提出": String(localized: "提出")
+        case "修正": String(localized: "修正")
+        case "反证": String(localized: "反证")
+        case "延续": String(localized: "延续")
+        default: value
+        }
     }
 
     struct Snapshot: Sendable {

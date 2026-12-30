@@ -4,8 +4,8 @@ import Foundation
 struct ContextRelation: Codable, Equatable, Hashable {
     enum Kind: String, Codable {
         case partOf, serves
-        var label: String { self == .partOf ? "属于" : "服务于" }
-        var inverse: String { self == .partOf ? "包含" : "由这些事情推进" }
+        var label: String { self == .partOf ? String(localized: "属于") : String(localized: "服务于") }
+        var inverse: String { self == .partOf ? String(localized: "包含") : String(localized: "由这些事情推进") }
     }
     let kind: Kind
     let target: UUID
@@ -109,10 +109,10 @@ struct PersonalContext {
         for edge in candidate.latest.relations ?? [] {
             guard let parent = nodes[edge.target], targets.insert(edge.target).inserted,
                   Self.accepts(edge.kind, from: candidate.category, to: parent.category) else {
-                return "关联对象已变化，请重新选择。"
+                return String(localized: "关联对象已变化，请重新选择。")
             }
             if parent.id == candidate.id || upstream(of: parent.id).contains(where: { $0.id == candidate.id }) {
-                return "这条关联会形成循环，请换一个目标或项目。"
+                return String(localized: "这条关联会形成循环，请换一个目标或项目。")
             }
         }
         return nil

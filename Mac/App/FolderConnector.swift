@@ -104,7 +104,7 @@ final class FolderConnector: ObservableObject {
     @Published private(set) var problems: [String: String] = [:]
     @Published private(set) var pending: URL?
     @Published private var folderIssue = ""
-    var issue: String { permitted == nil ? "暂时无法核对文件访问权限，将自动重试。" : folderIssue }
+    var issue: String { permitted == nil ? String(localized: "暂时无法核对文件访问权限，将自动重试。") : folderIssue }
     var onChanged: (() -> Void)?
 
     init(directory: URL, scope: FolderFiles, allowed: @escaping Permission, save: @escaping FolderFiles.Import) {
@@ -124,12 +124,12 @@ final class FolderConnector: ObservableObject {
 
     var status: String {
         if !issue.isEmpty { return issue }
-        if paused && !folders.isEmpty { return "文件访问已暂停" }
+        if paused && !folders.isEmpty { return String(localized: "文件访问已暂停") }
         if let work = folders.compactMap({ progress[$0.id] }).first { return work }
-        if !problems.isEmpty { return "有文件夹需要检查" }
+        if !problems.isEmpty { return String(localized: "有文件夹需要检查") }
         let active = folders.filter(\.enabled).count
-        if folders.isEmpty { return "选择文件夹，自动保存新增和修改的文件" }
-        return active == 0 ? "已暂停" : "\(active) 个文件夹自动同步"
+        if folders.isEmpty { return String(localized: "选择文件夹，自动保存新增和修改的文件") }
+        return active == 0 ? String(localized: "已暂停") : String(localized: "\(active.formatted()) 个文件夹自动同步")
     }
 
     func start() {
@@ -142,7 +142,7 @@ final class FolderConnector: ObservableObject {
             folders = stored
             loaded = true
             folderIssue = ""
-        } catch { folderIssue = "无法读取文件夹设置，未启动同步。"; return }
+        } catch { folderIssue = String(localized: "无法读取文件夹设置，未启动同步。"); return }
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(300)) } catch { return }
@@ -204,7 +204,7 @@ final class FolderConnector: ObservableObject {
     func connect(_ url: URL) {
         pending = nil
         guard permitted != nil else { return }
-        guard loaded, !paused else { folderIssue = "请先允许文件导入。"; return }
+        guard loaded, !paused else { folderIssue = String(localized: "请先允许文件导入。"); return }
         do {
             let root = FolderFiles.diskURL(url.standardizedFileURL)
             let access = root.startAccessingSecurityScopedResource()
@@ -226,7 +226,7 @@ final class FolderConnector: ObservableObject {
             try persist(next)
             cancel(id)
             enqueue(id)
-        } catch { folderIssue = (error as? FolderFiles.Failure)?.localizedDescription ?? "文件夹不可用，请重新选择。" }
+        } catch { folderIssue = (error as? FolderFiles.Failure)?.displayMessage ?? String(localized: "文件夹不可用，请重新选择。") }
     }
 
     private func persist(_ next: [Entry]) throws {
@@ -243,7 +243,7 @@ final class FolderConnector: ObservableObject {
             try persist(next)
             cancel(id)
             if enabled { enqueue(id) }
-        } catch { folderIssue = "未能更新同步开关，请检查本机存储。" }
+        } catch { folderIssue = String(localized: "未能更新同步开关，请检查本机存储。") }
     }
 
     func disconnect(_ id: String) {
@@ -253,13 +253,13 @@ final class FolderConnector: ObservableObject {
             cancel(id)
             let index = disk.directory.appendingPathComponent(id)
             if FileManager.default.fileExists(atPath: index.path) { try FileManager.default.removeItem(at: index) }
-        } catch { folderIssue = folders.contains(where: { $0.id == id }) ? "断开失败，请检查本机存储。" : "已断开，文件清单未能清除。" }
+        } catch { folderIssue = folders.contains(where: { $0.id == id }) ? String(localized: "断开失败，请检查本机存储。") : String(localized: "已断开，文件清单未能清除。") }
     }
 
     func enqueue(_ id: String) {
         guard loaded, !paused, folders.contains(where: { $0.id == id && $0.enabled }), !queued.contains(id) else { return }
         queued.insert(id)
-        if jobs[id] == nil { progress[id] = "已排队" }
+        if jobs[id] == nil { progress[id] = String(localized: "已排队") }
         startPending()
     }
 
@@ -276,7 +276,7 @@ final class FolderConnector: ObservableObject {
         let id = entry.id
         let generation = UUID()
         generations[id] = generation
-        progress[id] = "正在核对目录"
+        progress[id] = String(localized: "正在核对目录")
         jobs[id] = Task.detached(priority: .utility) { [weak self, scope, disk, save, allowed] in
             do {
                 try Task.checkCancellation()
@@ -297,7 +297,7 @@ final class FolderConnector: ObservableObject {
                 let result = try await scope.reconcile(root, id: id, records: records, save: save) { [weak self] done, total, saved in
                     Task { @MainActor in
                         guard let self, self.generations[id] == generation else { return }
-                        self.progress[id] = total == 0 ? "已发现 \(done) 个文件" : "已核对 \(done) / \(total)，写入 \(saved)"
+                        self.progress[id] = total == 0 ? String(localized: "已发现 \(done.formatted()) 个文件") : String(localized: "已核对 \(done.formatted()) / \(total.formatted())，写入 \(saved.formatted())")
                         if saved > 0 && Date().timeIntervalSince(self.lastNotice) > 4 { self.notify() }
                     }
                 }
@@ -311,7 +311,7 @@ final class FolderConnector: ObservableObject {
                 try await self?.finish(id, generation, root, mark, result, missing, index)
             } catch {
                 guard !Task.isCancelled else { return }
-                let message = (error as? FolderFiles.Failure)?.localizedDescription ?? "目录或文件清单不可用，请重新授权。"
+                let message = (error as? FolderFiles.Failure)?.displayMessage ?? String(localized: "目录或文件清单不可用，请重新授权。")
                 await self?.fail(id, generation, message)
             }
         }
@@ -356,8 +356,8 @@ final class FolderConnector: ObservableObject {
         next[slot].total = result.records.count - missing
         if result.failed == 0 { next[slot].lastSuccess = Date() }
         try persist(next)
-        problems[id] = result.failed > 0 ? "\(result.failed) 项未能处理，将自动重试。" :
-            watchers[id] == nil ? "目录监听不可用，仍会定期核对。" : nil
+        problems[id] = result.failed > 0 ? String(localized: "\(result.failed.formatted()) 项未能处理，将自动重试。") :
+            watchers[id] == nil ? String(localized: "目录监听不可用，仍会定期核对。") : nil
         if result.saved > 0 { notify() }
         complete(id)
     }
@@ -374,5 +374,18 @@ final class FolderConnector: ObservableObject {
         generations[id] = nil
         progress[id] = nil
         startPending()
+    }
+}
+
+private extension FolderFiles.Failure {
+    var displayMessage: String {
+        switch self {
+        case .scope: String(localized: "请选择个人目录或本机磁盘上的具体资料子目录，避开系统、应用及私密位置。")
+        case .moved: String(localized: "目录已移走或权限已失效。请重新选择原目录，已保存的文件会保留。")
+        case .limit: String(localized: "超过 10,000 个候选文件，请改选较小的子目录。")
+        case .changed: String(localized: "文件已变化，将在下次检查时重试。")
+        case .overlap: String(localized: "该目录或其上、下级目录已连接。")
+        case .unavailable: String(localized: "无法读取同步清单。请检查本机存储与权限。")
+        }
     }
 }

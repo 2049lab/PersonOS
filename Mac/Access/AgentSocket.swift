@@ -79,7 +79,7 @@ struct AgentAnswer: Codable, Sendable {
 
     func start(directory: URL) throws {
         guard listener == nil else { return }
-        let failure = LocalFailure("无法打开本机授权通道，请检查是否已运行另一个 PersonOS。")
+        let failure = LocalFailure(String(localized: "无法打开本机授权通道，请检查是否已运行另一个 PersonOS。"))
         let path = directory.appendingPathComponent("access.sock").path
         let lease = open(path + ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard lease >= 0 else { throw failure }

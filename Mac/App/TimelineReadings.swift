@@ -4,8 +4,8 @@ enum TimelineLayer: Int, CaseIterable, Sendable {
     case summaries, changes
     var title: String {
         switch self {
-        case .summaries: "摘要"
-        case .changes: "变化"
+        case .summaries: String(localized: "摘要")
+        case .changes: String(localized: "变化")
         }
     }
 }
@@ -163,7 +163,9 @@ private struct ReadingList: View {
         var kind = ""
 
         var subtitle: String {
-            kind.isEmpty || kind == source ? source : source + " · " + kind
+            if kind.isEmpty { return source }
+            let label = SessionReadings.displayKind(kind)
+            return kind == source ? label : source + " · " + label
         }
     }
 
@@ -242,15 +244,17 @@ private struct ReadingList: View {
     private func filters(_ current: ReadingIndex?, count: Int, busy: Bool) -> some View {
         VStack(spacing: POS.posSpace8) {
             HStack(spacing: POS.posSpace8) {
-                MemorySearchField(title: layer == .summaries ? "搜索摘要或来源" : "搜索变化或主题",
+                MemorySearchField(title: layer == .summaries ? String(localized: "搜索摘要或来源") : String(localized: "搜索变化或主题"),
                                   query: $query, findFocus: owner.memoryFindFocus)
                 if busy { ProgressView().controlSize(.small) }
-                else { Text("\(count.formatted()) 条").font(.posTime).foregroundStyle(Color.muted).fixedSize() }
+                else { Text(String(localized: "\(count.formatted()) 条")).font(.posTime).foregroundStyle(Color.muted).fixedSize() }
             }
             if layer == .changes {
-                Picker("复核状态", selection: $bookmark.candidates) {
-                    Text("已复核 \(current?.rows.count ?? 0)").tag(false)
-                    Text("待复核 \(current?.pending.count ?? 0)").tag(true)
+                Picker(String(localized: "复核状态"), selection: $bookmark.candidates) {
+                    let reviewed = (current?.rows.count ?? 0).formatted()
+                    let pending = (current?.pending.count ?? 0).formatted()
+                    Text(String(localized: "已复核 \(reviewed)")).tag(false)
+                    Text(String(localized: "待复核 \(pending)")).tag(true)
                 }.labelsHidden().pickerStyle(.segmented)
             }
         }.padding(POS.posSpace12)
@@ -312,7 +316,7 @@ private struct ReadingList: View {
         if lens.isPoint && date != Dates.cal.startOfDay(for: date) {
             return Text(date, format: .dateTime.hour().minute())
         }
-        return Text(verbatim: Dates.day(date))
+        return Text(date, format: .dateTime.year().month().day())
     }
 
     private func empty(searching: Bool) -> some View {
@@ -320,31 +324,30 @@ private struct ReadingList: View {
             if store.loading {
                 ProgressView().controlSize(.small)
             } else if searching {
-                Text("没有匹配的\(layer.title)").font(.posSection)
-                Button("清除搜索") { query = "" }.foregroundStyle(accent)
+                Text(layer == .summaries ? String(localized: "没有匹配的摘要") : String(localized: "没有匹配的变化")).font(.posSection)
+                Button(String(localized: "清除搜索")) { query = "" }.foregroundStyle(accent)
             } else {
-                Text(layer == .summaries ? "暂无会话摘要" :
-                     bookmark.candidates ? "暂无待复核的变化" : "暂无已复核的变化").font(.posSection)
+                Text(layer == .summaries ? String(localized: "暂无会话摘要") :
+                     bookmark.candidates ? String(localized: "暂无待复核的变化") : String(localized: "暂无已复核的变化")).font(.posSection)
                 if lens.interval != nil {
-                    Button("查看全部时间") { owner.readingLens = MemoryLens() }.foregroundStyle(accent)
+                    Button(String(localized: "查看全部时间")) { owner.readingLens = MemoryLens() }.foregroundStyle(accent)
                 }
             }
         }.buttonStyle(.plain).foregroundStyle(Color.muted)
     }
 
     private func span(_ first: Date, _ last: Date) -> String {
-        let day = Dates.day(first)
-        return Dates.cal.isDate(first, inSameDayAs: last) ? day : day + " 至 " + Dates.day(last)
+        MemoryLens.dateRange(from: first, through: last)
     }
 
     private func context(_ row: Row) -> String {
         if layer == .summaries, let session = store.sessions[row.id] {
-            var details = [span(session.first, session.end), "\(session.count.formatted()) 条输入"]
-            if row.date > session.first { details.append("跨日续聊") }
+            var details = [span(session.first, session.end), String(localized: "\(session.count.formatted()) 条输入")]
+            if row.date > session.first { details.append(String(localized: "跨日续聊")) }
             return details.joined(separator: " · ")
         }
         let first = row.refs.first?.date ?? row.date
-        return span(first, row.date) + " · " + (bookmark.candidates ? "待复核" : "已复核")
+        return span(first, row.date) + " · " + (bookmark.candidates ? String(localized: "待复核") : String(localized: "已复核"))
     }
 
     private func reader(_ row: Row) -> some View {
@@ -366,8 +369,8 @@ private struct ReadingList: View {
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Rule().padding(.vertical, POS.posSpace4)
                 HStack {
-                    Text("依据").font(.posTitle)
-                    Text("\(row.refs.count) 处").font(.posMeta).foregroundStyle(Color.muted)
+                    Text(String(localized: "依据")).font(.posTitle)
+                    Text(row.refs.count == 1 ? String(localized: "1 处") : String(localized: "\(row.refs.count.formatted()) 处")).font(.posMeta).foregroundStyle(Color.muted)
                 }
                 LazyVStack(alignment: .leading, spacing: POS.posSpace12) {
                     ForEach(row.refs.indices, id: \.self) { index in
@@ -392,14 +395,14 @@ private struct ReadingList: View {
 
     private func evidence(_ ref: SessionReadings.Reference, showSession: Bool) -> some View {
         let source = HStack(spacing: POS.posSpace8) {
-            Text(verbatim: ref.agent + (ref.role == "user" ? " · 我" : " · 助手"))
+            Text(verbatim: ref.role == "user" ? String(localized: "\(ref.agent) · 我") : String(localized: "\(ref.agent) · 助手"))
             Text(ref.date, format: .dateTime.year().month().day().hour().minute()).monospacedDigit()
         }
         let links = HStack(spacing: POS.posSpace12) {
             if layer == .changes || !lens.isPoint || !lens.includes(ref.date) {
-                Button("看当天摘要") { showSummary(ref) }
+                Button(String(localized: "看当天摘要")) { showSummary(ref) }
             }
-            Button("查看原件") {
+            Button(String(localized: "查看原件")) {
                 owner.open(ref.originalID, attachment: false, citation: ref)
             }
         }.foregroundStyle(accent).fixedSize()
@@ -420,7 +423,7 @@ private struct ReadingList: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, POS.posSpace8)
                 } label: {
-                    Text(verbatim: "会话摘要 · " + session.title).lineLimit(2)
+                    Text(verbatim: String(localized: "会话摘要 · \(session.title)")).lineLimit(2)
                 }.font(.posControl).foregroundStyle(accent)
             }
         }.padding(.bottom, POS.posSpace12)

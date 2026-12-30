@@ -52,7 +52,7 @@ struct HealthDelta: Codable, Sendable {
                   $0.start.isFinite && $0.end.isFinite && abs($0.start) < 6e10 &&
                   $0.end >= $0.start && $0.end < 6e10 && $0.number?.isFinite != false }),
               deleted.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 }) else {
-            throw LinkFailure("健康记录格式无效。")
+            throw LinkFailure(String(localized: "健康记录格式无效。"))
         }
     }
 }
@@ -72,7 +72,7 @@ struct HealthPiece: Codable, Sendable {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let data = try encoder.encode(change)
-        guard data.count <= maximum else { throw LinkFailure("单批健康记录过大，请缩小同步范围。") }
+        guard data.count <= maximum else { throw LinkFailure(String(localized: "单批健康记录过大，请缩小同步范围。")) }
         let batch = UUID()
         return stride(from: 0, to: data.count, by: size).map { offset in
             Self(generation: generation, batch: batch, offset: offset, total: data.count,

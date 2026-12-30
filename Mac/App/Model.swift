@@ -482,9 +482,9 @@ actor LocalStore {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let a = try archive()
         guard !body.isEmpty || file != nil || (!removeAttachment && prior?.attachment.isEmpty == false) else {
-            throw LocalFailure("请写点什么或添加附件")
+            throw LocalFailure(String(localized: "请写点什么或添加附件"))
         }
-        if let prior, try a.get(prior.id) == nil { throw LocalFailure("手记已删除") }
+        if let prior, try a.get(prior.id) == nil { throw LocalFailure(String(localized: "手记已删除")) }
         var c =
             prior ?? Capture(id: UUID().uuidString, kind: "journal", url: "", title: "", text: "", source: source)
         c.title =
@@ -512,8 +512,8 @@ actor LocalStore {
     }
     func annotate(_ id: String, title: String, note: String) throws -> Event {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw LocalFailure("请输入标题") }
-        guard let item = try one(id), item.kind != .journal else { throw LocalFailure("找不到这条记录") }
+        guard !title.isEmpty else { throw LocalFailure(String(localized: "请输入标题")) }
+        guard let item = try one(id), item.kind != .journal else { throw LocalFailure(String(localized: "找不到这条记录")) }
         let a = try archive()
         if item.media {
             try a.db.write {
@@ -526,7 +526,7 @@ actor LocalStore {
         } else {
             guard var record = item.capture,
                   let channel = try a.db.run("SELECT channel FROM originals WHERE id=?", [id]).first?["channel"]
-            else { throw LocalFailure("记录已移除") }
+            else { throw LocalFailure(String(localized: "记录已移除")) }
             record.title = title
             let priorTags = Set(ContextTags.paths(in: record.note).map { $0.lowercased() })
             record.tags.removeAll { priorTags.contains($0.lowercased()) }
@@ -534,7 +534,7 @@ actor LocalStore {
             record.updated = Date().timeIntervalSince1970
             try a.save(record, channel: channel, annotation: true)
         }
-        guard let saved = try one(id) else { throw LocalFailure("记录已移除") }
+        guard let saved = try one(id) else { throw LocalFailure(String(localized: "记录已移除")) }
         return saved
     }
 
@@ -1158,13 +1158,13 @@ final class PersonModel: ObservableObject {
                 let event = try await SQL.retryRead { try await local.original(id, fallback: preview, media: mediaOrigin) }
                 guard !Task.isCancelled, appLock == nil || canPresent else { return }
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
-                    notify("原件已移除或未接入")
+                    notify(String(localized: "原件已移除或未接入"))
                     return
                 }
                 if let citation {
                     guard citation.originalID == id, e.capture?.itemID == citation.item,
                           e.capture?.itemVersion == citation.version else {
-                        notify("原件已更新，请重新核对引用")
+                        notify(String(localized: "原件已更新，请重新核对引用"))
                         return
                     }
                     e.readingCitation = citation
@@ -1177,10 +1177,10 @@ final class PersonModel: ObservableObject {
         }
     }
     func openOriginals() {
-        if !NSWorkspace.shared.open(Library.kristal) { error = "无法打开 Kristal 本机原件库。" }
+        if !NSWorkspace.shared.open(Library.kristal) { error = String(localized: "无法打开 Kristal 本机原件库。") }
     }
     func openMedia() {
-        if !NSWorkspace.shared.open(Library.media) { error = "无法打开照片目录，请检查本机导入位置。" }
+        if !NSWorkspace.shared.open(Library.media) { error = String(localized: "无法打开照片目录，请检查本机导入位置。") }
     }
     func route(_ p: SectionID) {
         // Menu commands and deep links can navigate while the walkthrough is open.

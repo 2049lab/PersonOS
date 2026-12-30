@@ -100,7 +100,7 @@ struct CloudDevice: Codable, Equatable {
     static func enroll(_ account: CloudAccount, password: String) async throws -> Self {
         guard supported, let access = SecAccessControlCreateWithFlags(
             nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage], nil
-        ) else { throw CloudFailure.input("此设备无法登记安全密钥。") }
+        ) else { throw CloudFailure.input(String(localized: "此设备无法登记安全密钥。")) }
         #if os(macOS)
         let label = "PersonOS · Mac"
         #else
@@ -200,7 +200,7 @@ struct SealedLocalFile {
 extension SealedLocalFile {
     static func drafts(for account: CloudAccount) throws -> Self {
         guard let user = account.userID, !user.isEmpty else {
-            throw CloudFailure.input("请重新登录后使用离线草稿。")
+            throw CloudFailure.input(String(localized: "请重新登录后使用离线草稿。"))
         }
         let identity = account.server + "/" + user
         let owner = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()

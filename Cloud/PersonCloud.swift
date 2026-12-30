@@ -16,9 +16,9 @@ enum CloudRevocation: Identifiable {
     }
     var action: String {
         switch self {
-        case .session: "结束会话"
-        case .credential: "撤销连接"
-        case .grant: "撤销授权"
+        case .session: String(localized: "结束会话")
+        case .credential: String(localized: "撤销连接")
+        case .grant: String(localized: "撤销授权")
         }
     }
 
@@ -148,7 +148,7 @@ enum CloudRevocation: Identifiable {
             let pending = pushBinding != nil
             clearLogin()
             if pending {
-                message = "云端登录已失效。请重新登录同一账号，完成通知撤销。"
+                message = String(localized: "云端登录已失效。请重新登录同一账号，完成通知撤销。")
                 return
             }
         }
@@ -204,12 +204,15 @@ enum CloudRevocation: Identifiable {
             do {
                 try await CloudAPI(previous).unregisterPush(notice)
                 try notice.forgetIfCurrent()
-            } catch { problems.append("通知撤销未确认。请重新登录同一账号完成撤销。") }
+            } catch { problems.append(String(localized: "通知撤销未确认。请重新登录同一账号完成撤销。")) }
         }
         do { try await CloudAPI(previous).send("/api/auth/logout") }
         catch CloudFailure.server(401, _) {}
-        catch { problems.append("可在其他设备撤销此登录。") }
-        if current == generation, !problems.isEmpty { message = "已退出此设备。" + problems.joined() }
+        catch { problems.append(String(localized: "可在其他设备撤销此登录。")) }
+        if current == generation, !problems.isEmpty {
+            let detail = problems.joined(separator: "\n")
+            message = String(localized: "已退出此设备。\(detail)")
+        }
     }
 
     private func install(_ state: CloudState, removed: [String] = [], delta: Bool = false) throws {
@@ -317,22 +320,25 @@ enum CloudRevocation: Identifiable {
     }
 
     var syncStatus: String {
-        if connectionIssue != nil { return loaded ? "同步暂停 · 显示上次内容" : "尚未取得云端资料" }
-        if let lastSync { return "上次同步 " + lastSync.formatted(date: .omitted, time: .shortened) }
-        return "正在连接"
+        if connectionIssue != nil { return loaded ? String(localized: "同步暂停 · 显示上次内容") : String(localized: "尚未取得云端资料") }
+        if let lastSync {
+            let time = lastSync.formatted(date: .omitted, time: .shortened)
+            return String(localized: "上次同步 \(time)")
+        }
+        return String(localized: "正在连接")
     }
 
     private func restoreDrafts() {
         guard let account, account.userID != nil else { return }
         do { drafts = try SealedLocalFile.drafts(for: account).decode([CloudSubmission].self) ?? [] }
-        catch { message = "本机离线草稿无法读取。请检查钥匙串和存储空间。" }
+        catch { message = String(localized: "本机离线草稿无法读取。请检查钥匙串和存储空间。") }
     }
 
     /// Only explicit user action can publish a local draft. Network recovery never sends it.
     func keep(_ draft: CloudDraft, category: String, level: Int, replacing previous: CloudSubmission? = nil) throws {
         try checkDraft(draft, previous: previous)
         guard active, !busy, !draft.title.isEmpty, !draft.text.isEmpty, (0...3).contains(level) else {
-            throw CloudFailure.input("请核对标题、正文和密级。")
+            throw CloudFailure.input(String(localized: "请核对标题、正文和密级。"))
         }
         let row = CloudSubmission(draft: draft, category: category, level: level, saved: Date())
         try replaceDrafts([row] + drafts.filter { $0.id != draft.id })
@@ -340,7 +346,7 @@ enum CloudRevocation: Identifiable {
 
     private func checkDraft(_ draft: CloudDraft, previous: CloudSubmission?) throws {
         guard drafts.first(where: { $0.id == draft.id }) == previous else {
-            throw CloudFailure.input("此草稿已变更。请重新打开，或另存副本。")
+            throw CloudFailure.input(String(localized: "此草稿已变更。请重新打开，或另存副本。"))
         }
     }
 
@@ -349,7 +355,7 @@ enum CloudRevocation: Identifiable {
         let store = try SealedLocalFile.drafts(for: account)
         // Do not overwrite a damaged store or stale view after another workspace has saved.
         guard (try store.decode([CloudSubmission].self) ?? []) == drafts else {
-            throw CloudFailure.input("离线草稿已变更，请重新打开。")
+            throw CloudFailure.input(String(localized: "离线草稿已变更，请重新打开。"))
         }
         try store.save(updated)
         drafts = updated
@@ -358,7 +364,7 @@ enum CloudRevocation: Identifiable {
     func discard(_ draft: CloudSubmission) {
         guard !busy, drafts.contains(draft) else { return }
         do { try replaceDrafts(drafts.filter { $0.id != draft.id }); message = nil }
-        catch { message = "未能移除此草稿，请重新打开后再试。" }
+        catch { message = String(localized: "未能移除此草稿，请重新打开后再试。") }
     }
 
     func save(_ draft: CloudDraft, category: String, level: Int, replacing previous: CloudSubmission? = nil) async -> Bool {
@@ -376,7 +382,7 @@ enum CloudRevocation: Identifiable {
             conflictingDraft = nil
             if drafts.contains(where: { $0.id == draft.id }) {
                 do { try replaceDrafts(drafts.filter { $0.id != draft.id }) }
-                catch { message = "已上传，但未能清除本机草稿。请核对后手动移除。" }
+                catch { message = String(localized: "已上传，但未能清除本机草稿。请核对后手动移除。") }
             }
             await refresh()
         }
@@ -438,7 +444,7 @@ enum CloudRevocation: Identifiable {
         #else
         let policy = LAPolicy.deviceOwnerAuthentication
         #endif
-        let reason = "允许对方一次读取所选的 \(count) 条云端资料"
+        let reason = String(localized: "允许对方一次读取所选的 \(count.formatted()) 条云端资料")
         guard (try? await context.evaluatePolicy(policy, localizedReason: reason)) == true else {
             throw CloudFailure.cancelled
         }
@@ -449,24 +455,24 @@ enum CloudRevocation: Identifiable {
             @MainActor func ensureCurrent() throws {
                 guard generation == current, requests.contains(request),
                       selected.isSubset(of: request.recordIds), !Task.isCancelled else {
-                    throw CloudFailure.input("申请已失效，请刷新。")
+                    throw CloudFailure.input(String(localized: "申请已失效，请刷新。"))
                 }
             }
             try ensureCurrent()
             let ids = request.recordIds.filter(selected.contains)
             let chosen = ids.compactMap(record)
-            guard chosen.count == ids.count else { throw CloudFailure.input("资料已变更，请刷新。") }
+            guard chosen.count == ids.count else { throw CloudFailure.input(String(localized: "资料已变更，请刷新。")) }
             var proof: [String: String]?
             if !ids.isEmpty {
                 let sensitive = chosen.contains { $0.level >= 2 }
-                if sensitive && account.device == nil { throw CloudFailure.input("请先在「访问管理」登记此设备。") }
+                if sensitive && account.device == nil { throw CloudFailure.input(String(localized: "请先在「访问管理」登记此设备。")) }
                 try await authenticate(count: ids.count)
                 try ensureCurrent()
                 if sensitive, let device = account.device {
                     proof = try await device.approval(account, request: request, ids: ids)
                 }
                 try ensureCurrent()
-                guard ids.compactMap(record) == chosen else { throw CloudFailure.input("资料已变更，请刷新。") }
+                guard ids.compactMap(record) == chosen else { throw CloudFailure.input(String(localized: "资料已变更，请刷新。")) }
             }
             try await CloudAPI(account).decide(request, ids: ids, proof: proof)
             guard current == generation else { return }
@@ -489,12 +495,12 @@ extension PersonCloud {
         pushBinding = nil
         guard let scope = pushScope else { return }
         do { pushBinding = try CloudPushBinding.load(scope) }
-        catch { message = "未能读取本机通知设置，请检查可用存储空间。" }
+        catch { message = String(localized: "未能读取本机通知设置，请检查可用存储空间。") }
     }
 
     private func pushAccount(_ scope: String) throws -> CloudAccount {
         guard active, let account, scope == account.pushScope else {
-            throw CloudFailure.input("请解锁并核对当前云端账号。")
+            throw CloudFailure.input(String(localized: "请解锁并核对当前云端账号。"))
         }
         return account
     }
@@ -504,18 +510,18 @@ extension PersonCloud {
         let login = try pushAccount(scope)
         guard !pushEnabled else { return }
         guard !pushRemovalPending, try CloudPushBinding.load(scope) == nil else {
-            throw CloudFailure.input("请先完成此设备上次的通知撤销。")
+            throw CloudFailure.input(String(localized: "请先完成此设备上次的通知撤销。"))
         }
         let value = CloudPushBinding(scope: scope, principal: login.principal)
         do { try value.save() }
-        catch { throw CloudFailure.input("无法保存云端通知设置，请检查设备存储空间。") }
+        catch { throw CloudFailure.input(String(localized: "无法保存云端通知设置，请检查设备存储空间。")) }
         pushBinding = value
         pushStatus = nil
     }
 
     @discardableResult
     func registerPush(token: String, sandbox: Bool, scope: String) async throws -> CloudPushStatus {
-        guard pushEnabled, let binding = pushBinding else { throw CloudFailure.input("请先开启云端通知。") }
+        guard pushEnabled, let binding = pushBinding else { throw CloudFailure.input(String(localized: "请先开启云端通知。")) }
         return try await sendPush(scope: scope) { api in
             try await api.registerPush(binding, token: token, sandbox: sandbox)
         }
@@ -548,7 +554,7 @@ extension PersonCloud {
             }
             pushBinding = nil
         } catch {
-            if !saved { throw CloudFailure.input("无法保存本机设置，云端通知撤销未确认，请重试。") }
+            if !saved { throw CloudFailure.input(String(localized: "无法保存本机设置，云端通知撤销未确认，请重试。")) }
             throw error
         }
     }

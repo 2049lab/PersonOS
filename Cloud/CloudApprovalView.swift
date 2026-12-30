@@ -8,11 +8,11 @@ func cloudTime(_ stamp: String) -> String {
 
 func cloudLevel(_ level: Int) -> String {
     switch level {
-    case 0: "L0 日常"
-    case 1: "L1 个人"
-    case 2: "L2 敏感"
-    case 3: "L3 私密"
-    default: "未识别"
+    case 0: String(localized: "L0 日常")
+    case 1: String(localized: "L1 个人")
+    case 2: String(localized: "L2 敏感")
+    case 3: String(localized: "L3 私密")
+    default: String(localized: "未识别")
     }
 }
 
@@ -29,7 +29,7 @@ struct CloudRecordBody: View {
                 let field = row.fields[index]
                 Text(verbatim: field.label + "  " + field.value)
             }
-            if let owner = row.subject?.name { Text("相关人  \(owner)") }
+            if let owner = row.subject?.name { Text(String(localized: "相关人  \(owner)")) }
             if let capture = row.capture {
                 VStack(alignment: .leading, spacing: 4) {
                     if let url = capture.canonicalURL { Text(verbatim: url) }
@@ -100,32 +100,33 @@ struct CloudApprovalView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Label("云端读取申请", systemImage: "checkmark.icloud")
+                    Label(String(localized: "云端读取申请"), systemImage: "checkmark.icloud")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text(verbatim: request.caller).font(.title2.weight(.semibold))
                     if let principal = request.principalId {
-                        Text("连接标识  \(principal.suffix(8))").font(.caption).foregroundStyle(.secondary)
+                        let shortID = String(principal.suffix(8))
+                        Text(String(localized: "连接标识  \(shortID)")).font(.caption).foregroundStyle(.secondary)
                     }
                     Text(verbatim: request.purpose).lineSpacing(3)
-                    if let query = request.query { Text("关键词  \(query)") }
+                    if let query = request.query { Text(String(localized: "关键词  \(query)")) }
                     Text("\(cloud.username) · \(cloudTime(request.createdAt))")
                         .font(.caption).foregroundStyle(.secondary)
                     if let label = request.sessionId {
-                        Text("会话  \(label)").font(.caption).foregroundStyle(.secondary)
+                        Text(String(localized: "会话  \(label)")).font(.caption).foregroundStyle(.secondary)
                     }
                     if let label = request.hostSessionId {
-                        Text("对方提供的会话名  \(label)").font(.caption).foregroundStyle(.secondary)
+                        Text(String(localized: "对方提供的会话名  \(label)")).font(.caption).foregroundStyle(.secondary)
                     }
                     Divider()
                     if cloud.requests.contains(request) {
                         ForEach(request.recordIds, id: \.self) { id in
                             if let row = cloud.record(id) { choice(row) }
-                            else { Label("资料已不可用", systemImage: "doc.badge.ellipsis").foregroundStyle(.secondary) }
+                            else { Label(String(localized: "资料已不可用"), systemImage: "doc.badge.ellipsis").foregroundStyle(.secondary) }
                         }
-                        Text("获准的资料含正文、字段和来源信息，对方可在 5 分钟内领取一次。")
+                        Text(String(localized: "获准的资料含正文、字段和来源信息，对方可在 5 分钟内领取一次。"))
                             .font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        Text("这条申请已失效或已处理。").foregroundStyle(.secondary)
+                        Text(String(localized: "这条申请已失效或已处理。")).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
             }
@@ -135,14 +136,14 @@ struct CloudApprovalView: View {
             Divider()
             HStack {
                 if cloud.requests.contains(request) {
-                    Button("拒绝", role: .destructive) { decide([]) }
+                    Button(String(localized: "拒绝"), role: .destructive) { decide([]) }
                     Spacer()
                     if cloud.busy { ProgressView().controlSize(.small) }
-                    Button(selected.isEmpty ? "允许一次" : "允许一次（\(selected.count)）") { decide(selected) }
+                    Button(selected.isEmpty ? String(localized: "允许一次") : String(localized: "允许一次（\(selected.count.formatted())）")) { decide(selected) }
                         .buttonStyle(.borderedProminent).disabled(selected.isEmpty)
                 } else {
                     Spacer()
-                    Button("完成") { dismiss() }
+                    Button(String(localized: "完成")) { dismiss() }
                 }
             }.padding(18).disabled(cloud.busy)
         }
@@ -166,9 +167,9 @@ struct CloudApprovalView: View {
                 }.contentShape(Rectangle())
             }
             .buttonStyle(.plain).disabled(cloud.busy || locked)
-            .accessibilityValue(selected.contains(row.id) ? "已选择" : "未选择")
-            if locked { Text("请先在云端访问管理中登记此设备。").font(.footnote).foregroundStyle(.secondary) }
-            DisclosureGroup("查看内容", isExpanded: Binding(
+            .accessibilityValue(selected.contains(row.id) ? String(localized: "已选择") : String(localized: "未选择"))
+            if locked { Text(String(localized: "请先在云端访问管理中登记此设备。")).font(.footnote).foregroundStyle(.secondary) }
+            DisclosureGroup(String(localized: "查看内容"), isExpanded: Binding(
                 get: { expanded.contains(row.id) },
                 set: { if $0 { expanded.insert(row.id) } else { expanded.remove(row.id) } }
             )) { CloudRecordBody(row: row).padding(.vertical, 10) }

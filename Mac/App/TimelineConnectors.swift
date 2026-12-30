@@ -115,12 +115,12 @@ enum TimelineConnectors {
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
         var data = Data()
         while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-            guard data.count + chunk.count <= 64 * 1024 * 1024 else { throw LocalFailure("当日连接器资料过多。") }
+            guard data.count + chunk.count <= 64 * 1024 * 1024 else { throw LocalFailure(String(localized: "当日连接器资料过多。")) }
             data.append(chunk)
         }
         job.waitUntilExit()
         guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
-        guard job.terminationStatus == 0 else { throw LocalFailure("连接器资料发生变化，请重新读取。") }
+        guard job.terminationStatus == 0 else { throw LocalFailure(String(localized: "连接器资料发生变化，请重新读取。")) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return try decoder.decode(T.self, from: data)

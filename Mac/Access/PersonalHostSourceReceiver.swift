@@ -47,7 +47,7 @@ actor PersonalHostSourceReceiver {
                 if length + count == manifest.contentBytes {
                     try metadata.seek(toOffset: 0)
                     guard let body = try metadata.readToEnd(), body.count == manifest.contentBytes,
-                          PersonalHostSourceManifest.hash(body) == manifest.contentHash else { throw LinkFailure("正文校验失败。") }
+                          PersonalHostSourceManifest.hash(body) == manifest.contentHash else { throw LinkFailure(String(localized: "正文校验失败。")) }
                     let value = try JSONDecoder().decode(PersonalHostSourceContent.self, from: body)
                     try value.validate(for: manifest.source, hasFile: manifest.fileBytes > 0)
                     content = value
@@ -71,7 +71,7 @@ actor PersonalHostSourceReceiver {
             guard length == manifest.size, let content else { throw LinkFailure() }
             if let url {
                 try file?.close()
-                guard try ImportFile.digest(url) == manifest.fileHash else { throw LinkFailure("附件校验失败。") }
+                guard try ImportFile.digest(url) == manifest.fileHash else { throw LinkFailure(String(localized: "附件校验失败。")) }
             }
             return content
         }
@@ -86,7 +86,7 @@ actor PersonalHostSourceReceiver {
     func receive(_ packet: PersonalHostSourcePacket, from device: UUID, into store: LocalStore,
                  authorize: @MainActor @Sendable () throws -> Void) async throws -> PersonalHostSourceReceipt {
         try packet.validate()
-        guard busy.insert(device).inserted else { throw LinkFailure("上次上传尚未结束。") }
+        guard busy.insert(device).inserted else { throw LinkFailure(String(localized: "上次上传尚未结束。")) }
         defer { busy.remove(device) }
         let manifest = packet.manifest
         func receipt(_ next: Int, changed: Bool = false) -> PersonalHostSourceReceipt {
@@ -137,13 +137,13 @@ private extension LocalStore {
         let id = manifest.target(device)
         let a = try archive()
         guard try a.allowed(manifest.source.channel), try a.allowed("restore:" + id),
-              try !manifest.source.gallery || a.allowed("media") else { throw LinkFailure("主机已暂停接收或移除原件。") }
+              try !manifest.source.gallery || a.allowed("media") else { throw LinkFailure(String(localized: "主机已暂停接收或移除原件。")) }
         guard let row = try a.db.run("SELECT anchor,version FROM originals WHERE id=?", [id]).first else { return false }
         let mark = row["anchor"].split(separator: "/")
         guard mark.count == 3, let sequence = Int(mark[0]), row["version"] == mark[1],
-              sequence <= manifest.sequence else { throw LinkFailure("主机原件已编辑，保留现有版本。") }
+              sequence <= manifest.sequence else { throw LinkFailure(String(localized: "主机原件已编辑，保留现有版本。")) }
         guard sequence == manifest.sequence else { return false }
-        guard mark[2] == manifest.digest else { throw LinkFailure("同步版本冲突。") }
+        guard mark[2] == manifest.digest else { throw LinkFailure(String(localized: "同步版本冲突。")) }
         let snapshot = try LibrarySnapshot(id: id, archive: a)
         guard snapshot.item.attachment?.size ?? 0 == manifest.fileBytes else { throw LinkFailure() }
         if manifest.fileBytes > 0 {
@@ -153,7 +153,7 @@ private extension LocalStore {
                 hash.update(data: try snapshot.bytes(part: .attachment, offset: offset))
             }
             guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == manifest.fileHash
-            else { throw LinkFailure("主机附件读回校验失败。") }
+            else { throw LinkFailure(String(localized: "主机附件读回校验失败。")) }
         }
         return true
     }
@@ -167,13 +167,13 @@ private extension LocalStore {
         let previous = try a.get(id)
         let version = (previous?.itemVersion ?? 0) + 1
         let capture = Capture(id: id, kind: manifest.source.kind, url: "", title: content.title, text: content.text,
-            source: "Mac · " + manifest.source.title, note: content.note, tags: content.tags,
+            source: "Mac · " + manifest.source.storageTitle, note: content.note, tags: content.tags,
             anchor: "\(manifest.sequence)/\(version)/\(manifest.digest)",
             created: content.created, updated: content.updated, occurred: content.occurred,
             timeSource: content.timeSource, duration: content.duration, itemVersion: previous?.itemVersion)
         try a.save(capture, channel: manifest.source.channel, file: file)
-        guard try sourceReceived(manifest, from: device) else { throw LinkFailure("主机原件读回校验失败。") }
-        try a.log("access", "Mac 同步 · " + manifest.source.title + " · " + device.uuidString, id)
+        guard try sourceReceived(manifest, from: device) else { throw LinkFailure(String(localized: "主机原件读回校验失败。")) }
+        try a.log("access", "Mac 同步 · " + manifest.source.storageTitle + " · " + device.uuidString, id)
         return true
     }
 }
