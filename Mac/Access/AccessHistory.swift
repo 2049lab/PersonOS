@@ -116,11 +116,11 @@ extension LocalStore {
     /// Resolve one approved original using the same current visibility,
     /// version and quoted turns as a receipt review. Never rerank the library.
     func approvalOriginal(id: String, reference: AgentReference?, scope: ContextScope,
-                          query: String, client: String) throws -> LinkedItem {
+                          query: String, client: String, sharedOnly: Bool = false) throws -> LinkedItem {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let items: [LinkedItem]
         if let reference, let source = reference.source {
-            guard scope == .all, AgentQuery.hybridTopic(term, in: scope) != nil,
+            guard !sharedOnly, scope == .all, AgentQuery.hybridTopic(term, in: scope) != nil,
                   source.isLocator(for: reference.item) else { throw LinkFailure() }
             guard let current = try? sourceItem(source, term: term, item: reference.item) else {
                 try Task.checkCancellation()
@@ -136,7 +136,8 @@ extension LocalStore {
         } else if scope == .session, let request = AgentHandoff(term) {
             items = try agentHandoffs(request, client: client, limit: 1, originalID: id)
         } else {
-            items = try linkedOriginals(scope: scope, term: term, limit: 1, originalID: id)
+            items = try originalCandidates(scope: scope, term: term, limit: 1, offset: 0, originalID: id,
+                                           phone: false, sharedOnly: sharedOnly, context: AgentCandidates()).items
         }
         guard let item = items.first, item.id == id else {
             throw LinkFailure(String(localized: "原件已变化或不可用，无法还原当时的摘录。"))
@@ -145,13 +146,13 @@ extension LocalStore {
     }
 
     func validateApproval(_ selected: [LinkedItem], references: [String: AgentReference],
-                          scope: ContextScope, query: String, client: String) throws {
+                          scope: ContextScope, query: String, client: String, sharedOnly: Bool = false) throws {
         let library = try archive()
         let revision = library.revision
         for item in selected {
             try Task.checkCancellation()
             let current = try approvalOriginal(id: item.id, reference: references[item.id], scope: scope,
-                                              query: query, client: client)
+                                              query: query, client: client, sharedOnly: sharedOnly)
             guard current == item else { throw LinkFailure(String(localized: "资料已变化，请重新申请。")) }
         }
         try library.refresh()

@@ -44,6 +44,8 @@ extension AgentCandidates {
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
         var previewHost: UUID?
+        var peer: PersonalHostPeer?
+        var peerAnswer: CheckedContinuation<AgentAnswer, Never>?
         var handoffHost: UUID?
         var references = [String: AgentReference]()
         var phonePreview: LinkedRequest? {
@@ -103,6 +105,10 @@ extension AgentCandidates {
     lazy var personalHost: PersonalHostGateway = {
         let gateway = PersonalHostGateway(local: local)
         gateway.available = { [weak self] in self?.sessionActive() == true }
+        gateway.reviewSearch = { [weak self] query, peer in
+            guard let self else { throw LinkFailure() }
+            return try await self.reviewPairedSearch(query, peer)
+        }
         gateway.resetGrants = { [weak self] in self?.cancelAll() }
         gateway.changed = { [weak self] in self?.saved() }
         return gateway
@@ -124,7 +130,7 @@ extension AgentCandidates {
         guard let ticket = tickets.first, !ticket.automatic else { return nil }
         return (ticket.id, ticket.expires)
     }
-    var process: Int32? { tickets.first?.pid }
+    var process: Int32? { tickets.first.flatMap { $0.peerAnswer == nil ? $0.pid : nil } }
     var pending: [LinkedRequest] { tickets.compactMap(\.phonePreview) }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
@@ -315,10 +321,54 @@ extension AgentCandidates {
         // Revoked or changed grants may fall back to a manual decision on this same
         // literal page. Never add new sources to a previously approved lookup.
         ticket.literalOnly = ticket.automatic
+        enqueue(ticket)
+    }
+
+    private func reviewPairedSearch(_ query: AgentQuery, _ peer: PersonalHostPeer) async throws -> [LinkedItem] {
+        guard enabled, query.valid, tickets.count < 5, !Task.isCancelled,
+              personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
+        let id = UUID().uuidString
+        let answer: AgentAnswer = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                // The Node ends its request at 90 seconds. Leave room for the reply.
+                let ticket = Ticket(id: id, query: query, pid: 0, lifetime: min(85, lifetime), identity: nil)
+                ticket.peer = peer
+                ticket.peerAnswer = continuation
+                enqueue(ticket)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let ticket = self.tickets.first(where: { $0.id == id }) else { return }
+                self.finish(ticket, .denied)
+            }
+        }
+        try Task.checkCancellation()
+        guard answer.status == .approved else { throw LinkFailure("申请未获批准或已结束，请勿自动重试。") }
+        return answer.items
+    }
+
+    private func pairedCandidates(_ query: AgentQuery) async throws -> AgentCandidates {
+        guard let scope = ContextScope(rawValue: query.scope),
+              let topic = AgentQuery.hybridTopic(query.query, in: scope),
+              personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
+        // Only shared originals. Never follow an upstream or include local-only
+        // sources, phone metadata, speaker mappings, raw bodies or attachments.
+        let page = try await AgentCandidates.reviewPage(limit: query.limit, ranked: { [local] in
+            try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true)
+        }, literal: { [local] in
+            try await local.originalCandidates(scope: scope, term: topic, limit: query.limit, offset: 0,
+                                               phone: false, sharedOnly: true, context: AgentCandidates()).items
+        })
+        guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
+        return page
+    }
+
+    private func enqueue(_ ticket: Ticket) {
         tickets.append(ticket)
         waitingCount = tickets.count
-        ticket.timeout = Task { [weak self, weak ticket, lifetime] in
-            do { try await Task.sleep(for: .seconds(lifetime)) } catch { return }
+        let wait = max(0, ticket.expires.timeIntervalSinceNow)
+        ticket.timeout = Task { [weak self, weak ticket] in
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
             if let ticket { self?.finish(ticket, .expired) }
         }
         if !ticket.automatic { wake() }
@@ -340,9 +390,14 @@ extension AgentCandidates {
                     ticket.previewHost = host.id
                     if AgentHandoff.reserved(q.query) { ticket.handoffHost = host.id }
                 }
-                let result = try await candidates(q, literalOnly: ticket.literalOnly,
+                let result: AgentCandidates
+                if ticket.peerAnswer != nil {
+                    result = try await pairedCandidates(q)
+                } else {
+                    result = try await candidates(q, literalOnly: ticket.literalOnly,
                                                   sharedOnly: ticket.automaticPlugin != nil, handoffHost: ticket.handoffHost,
                                                   manualMac: !ticket.automatic && !ticket.literalOnly)
+                }
                 let items = result.items
                 ticket.references = result.references
                 ticket.oneTimeIDs = result.oneTimeIDs
@@ -445,7 +500,8 @@ extension AgentCandidates {
             finish(ticket, .expired)
             return false
         }
-        guard enabled, sessionActive(), ticket.identity.map(identities.contains) ?? true else {
+        guard enabled, sessionActive(), ticket.identity.map(identities.contains) ?? true,
+              ticket.peer.map(personalHost.permitsLibrary) ?? true else {
             finish(ticket, .denied)
             return false
         }
@@ -507,7 +563,13 @@ extension AgentCandidates {
                 result = .expired
             }
         }
-        socket.answer(ticket.id, AgentAnswer(status: result, items: result == .approved ? items : []))
+        let answer = AgentAnswer(status: result, items: result == .approved ? items : [])
+        if let peer = ticket.peerAnswer {
+            ticket.peerAnswer = nil
+            peer.resume(returning: answer)
+        } else {
+            socket.answer(ticket.id, answer)
+        }
         if ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
            result == .approved || result == .denied {
             decisionCompleted(ticket.id, result == .approved)
@@ -625,10 +687,13 @@ extension AgentCandidates {
             let upstream = personalHost.config.upstream
             guard ticket.previewHost == (upstream?.mcp == true ? upstream?.id : nil) else { throw ended }
             let once: Set<String>
-            if !selected.isEmpty, ticket.previewHost == nil, !AgentHandoff.reserved(q.query),
+            if ticket.peerAnswer != nil, selected.isEmpty {
+                guard reportEmpty, try await pairedCandidates(q).items.isEmpty else { throw LinkFailure() }
+                once = []
+            } else if !selected.isEmpty, ticket.previewHost == nil, !AgentHandoff.reserved(q.query),
                let scope = ContextScope(rawValue: q.scope), [.all, .note, .web, .file, .audio, .session].contains(scope) {
                 try await local.validateApproval(selected, references: ticket.references, scope: scope,
-                                                 query: q.query, client: q.client)
+                                                 query: q.query, client: q.client, sharedOnly: ticket.peerAnswer != nil)
                 guard personalHost.config.upstream?.mcp != true else { throw ended }
                 once = ticket.oneTimeIDs
             } else {
