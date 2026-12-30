@@ -47,11 +47,16 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
         writes = [dict(op='put', channel='manual', capture=capture(str(i))) for i in range(64)]
         commands = writes + [dict(op='page')]
-        child = subprocess.run(
-            [sys.executable, '-IB', '-c', launch, archive.__file__, str(self.root)],
-            input=''.join(json.dumps(cmd) + '\n' for cmd in commands),
-            capture_output=True, text=True, timeout=45, check=True,
-        )
+        # Darwin can block the parent and worker on opposing full pipes. Feed
+        # the same requests from a file so the timeout also covers busy hosts.
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as requests:
+            for command in commands:
+                requests.write(json.dumps(command) + "\n")
+            requests.seek(0)
+            child = subprocess.run(
+                [sys.executable, '-IB', '-c', launch, archive.__file__, str(self.root)],
+                stdin=requests, capture_output=True, text=True, timeout=45, check=True,
+            )
         replies = [json.loads(line) for line in child.stdout.splitlines()]
         self.assertEqual(len(replies), len(commands))
         for index, reply in enumerate(replies):
@@ -97,6 +102,34 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.call("page", page=cursor, revision=first["revision"])
             with patch.object(archive, "BATCH_CHARS", 1):
                 self.assertEqual(self.call("page", page=1)["nextPage"], 2)
+
+    def test_large_scan_keeps_first_reply_small_and_bounds_followups(self):
+        for i in range(8):
+            self.put(capture(str(i), text="字" * 200, created=1780201012 + i))
+        scan = archive.IndexScan()
+        with (patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_CHARS", 1),
+              patch.object(archive, "monotonic", return_value=10.0)):
+            first = archive.request(self.root, dict(op="page"), scan)
+            self.assertEqual(first["nextPage"], 2)
+
+            def advance(previous):
+                return archive.request(self.root, dict(op="page", page=previous["nextPage"],
+                                                       revision=first["revision"]), scan)
+
+            bulk = advance(first)
+            self.assertEqual(len(bulk["rows"]), 4)
+            # One 200-character note already exceeds this budget in UTF-8.
+            with patch.object(archive, "CONTINUATION_BYTES", 512):
+                large = advance(bulk)
+                self.assertEqual(len(large["rows"]), 1)
+            with patch.object(archive, "monotonic", side_effect=[10.0, 10.5]):
+                slow = advance(large)
+                self.assertEqual(len(slow["rows"]), 1)
+            last = advance(slow)
+            self.assertFalse(last["more"])
+            self.assertEqual([row["capture"]["id"] for part in (first, bulk, large, slow, last)
+                              for row in part["rows"]], list("76543210"))
+            self.assertIsNone(scan.ids)
 
     def test_index_scan_sorts_once_and_authorizes_each_continuation(self):
         for i in range(7):
@@ -165,6 +198,16 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.assertIsNone(scan.ids)
                 rest = archive.index_batch(k, dict(page=current["nextPage"], revision="two"), scan)
                 self.assertEqual([row["capture"]["id"] for row in rest["rows"]], ["1", "0"])
+
+            # Whole withheld items must still invalidate the scan, even if the
+            # first two results are complete and the SDK excludes them from total.
+            withheld = PermissionRecord("sample", k.account_domain, archive.USER, archive.APP, archive.APP,
+                                        "once", "user", archive.stamp(1780201111), item_ids=[items[2]["itemID"]])
+            with patch.object(k.services.ctx.permissions, "of_user", return_value=[withheld]):
+                first = archive.index_batch(k, dict(page=1, revision="three"), scan)
+                self.assertIsNone(scan.ids)
+                with self.assertRaises(archive.ArchiveError):
+                    archive.index_batch(k, dict(page=first["nextPage"], revision="three"), scan)
 
     def test_roundtrip_update_and_remove(self):
         record = capture('example')
