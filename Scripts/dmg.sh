@@ -59,6 +59,9 @@ case "$#:${1:-}" in
         if [[ $1 == --resume ]]; then
             [[ $2 =~ ^notary\.[[:alnum:]]{8}$ && -d "$out/$2" && ! -L "$out/$2" ]] || usage
         fi
+        if [[ $1 == --notarize ]]; then
+            revision=$(python3.11 -IB Scripts/public_build.py)
+        fi
         profile="${PERSONOS_NOTARY_PROFILE:?Set PERSONOS_NOTARY_PROFILE to a notarytool keychain profile}"
         identity=$(python3 -IB Scripts/sign-developer-id.py --resolve-identity \
             --identity "${PERSONOS_DEVELOPER_ID:?Set PERSONOS_DEVELOPER_ID to a Developer ID Application certificate}")
@@ -87,6 +90,7 @@ version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pli
 build=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
 name="PersonOS-$version-$build-macOS-$(uname -m)$suffix.dmg"
 if [[ -n "$suffix" ]]; then
+    python3.11 -IB Scripts/public_build.py "$revision"
     python3 -IB Scripts/sign-developer-id.py "$app" --identity "$identity"
 fi
 codesign --verify --strict --deep "$app"

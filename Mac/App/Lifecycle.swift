@@ -101,6 +101,7 @@ private final class QuickPanel: NSPanel {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        if !isTest { ReleaseNotices.shared.start() }
         let w = WorkspaceWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1336, height: 882),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered,
@@ -505,6 +506,10 @@ private final class QuickPanel: NSPanel {
         return true
     }
     func application(_ application: NSApplication, open urls: [URL]) {
+        if !isTest, let url = urls.last, ReleaseSignal.accepts(url) {
+            DispatchQueue.main.async { AppUpdates.shared.checkForUpdates() }
+            return
+        }
         guard let url = urls.last, url.scheme == "personos", let host = url.host,
               ["record", "search", "health", "item", "timeline"].contains(host) else { return }
         if url.host == "record" {
