@@ -1,0 +1,80 @@
+import SwiftUI
+
+/// Link the actual desktop sources, but never create a delegate, model or a service.
+@main enum MacLocalizationAppCheck {
+    @MainActor static func main() {
+        let language = LocalizationProbe.language()
+        guard let path = CommandLine.arguments.dropFirst(2).first else {
+            LocalizationProbe.fail("Expected a disposable output directory")
+        }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        let english = language == "en"
+        func verify(_ label: String) { LocalizationProbe.verify(label, english: english) }
+        for section in SectionID.allCases {
+            LocalizationProbe.require(SectionID(storedTitle: section.rawValue) == section, "Navigation raw value changed")
+            verify(section.title)
+        }
+        LocalizationProbe.require(SectionID(storedTitle: "知识库") == .memory, "Legacy section not recognized")
+        for source in PersonalHostSource.allCases {
+            verify(source.title)
+            LocalizationProbe.require(DesktopLabels.source(source.storageTitle) == source.title, "Personal host label mismatch")
+        }
+        LocalizationProbe.require(PersonalHostSource.events.storageTitle == "Apple 日历", "Stored calendar title changed")
+        for format in ImportFormat.allCases { verify(format.displayTitle) }
+        verify(DesktopLabels.source("知识卡片"))
+        verify(DesktopLabels.nodeError("请先配对接收端。"))
+        verify(HubCatalogLabels.message("插件未安装。"))
+        let custom = "自定义 Example / 保留"
+        LocalizationProbe.require(DesktopLabels.source(custom) == custom && ImportMessages.display(custom) == custom, "Custom source or import message changed")
+        LocalizationProbe.require(HubCatalogLabels.message(custom) == custom, "Third-party message changed")
+        for category in HubCategory.allCases { verify(category.title) }
+        for perspective in Perspective.allCases {
+            verify(perspective.name)
+            verify(perspective.searchTitle)
+            verify(perspective.emptyTitle)
+            LocalizationProbe.require(DesktopLabels.source(perspective.storageName) == perspective.name, "Perspective storage name mismatch")
+        }
+        verify(String(localized: "自建资料库"))
+        verify(String(localized: "等待 iCloud"))
+        verify(String(localized: "PersonOS · 分析模型"))
+        verify(String(localized: "同步状态"))
+        LocalizationProbe.require(!CloudApp.catalog.isEmpty, "Missing cloud catalog")
+        for app in CloudApp.catalog {
+            if let preview = app.previewTitle { verify(preview) }
+        }
+        let disclosure = HubDisclosure(reads: "定期读取所选智能体的本机会话，也可手动导入对话文件",
+                                       saves: "会话标题、双方发言正文、角色和时间", example: custom)
+        guard let display = HubCatalogLabels.scope(disclosure, for: "agent-sessions") else {
+            LocalizationProbe.fail("Missing disclosure")
+        }
+        verify(display.reads)
+        verify(display.saves)
+        LocalizationProbe.require(display.example == custom, "Sample text changed")
+        LocalizationProbe.require(HubCatalogLabels.scope(disclosure, for: "third-party") == disclosure, "Third-party disclosure changed")
+        let changed = HubDisclosure(reads: custom, saves: disclosure.saves, example: custom)
+        LocalizationProbe.require(HubCatalogLabels.scope(changed, for: "agent-sessions") == changed, "Updated disclosure changed")
+
+        // Rendering the pure walkthrough screen avoids WelcomeFilm's catalog startup task.
+        _ = NSApplication.shared
+        var story = WelcomeStory()
+        for page in WelcomeStory.Chapter.allCases {
+            verify(page.title)
+            verify(page.next)
+            verify(page.caption)
+            story.playback = WelcomePlayback(page: page, at: 0)
+            let screen = WelcomeScreen(story: .constant(story),
+                                       frame: story.playback.frame(at: 20, reduce: true), perform: { _ in })
+                .frame(width: 832, height: 564).background(.white).environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: screen)
+            guard let image = renderer.cgImage, image.width == 832, image.height == 564,
+                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            else { LocalizationProbe.fail("Cannot render \(page)") }
+            do {
+                try png.write(to: directory.appendingPathComponent("\(language)-\(page).png"))
+            } catch {
+                LocalizationProbe.fail("Could not save \(page): \(error)")
+            }
+        }
+        print("OK \(language): navigation, persisted names, grants, imports, errors, cloud and nine walkthrough screens")
+    }
+}
