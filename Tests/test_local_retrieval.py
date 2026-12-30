@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import runpy
 import sys
 import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import ModuleType
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Mac/Kristal"), str(ROOT / "Scripts/session_memory")]
 
-import local_passages
 import retrieval
 
 
@@ -28,28 +25,28 @@ def reading():
 
 
 class PublicRetrieval(unittest.TestCase):
-    def test_existing_passage_provider_is_used_automatically(self):
-        provider = ModuleType("kristal.starter.passages")
-        provider.PassageMemory = object()
-        provider.PassageSource = object()
-        with patch.dict(sys.modules, {provider.__name__: provider}):
-            runtime = runpy.run_path(local_passages.__file__)
-        self.assertTrue(runtime["HYBRID"])
-        self.assertIs(runtime["PassageMemory"], provider.PassageMemory)
-        self.assertIs(runtime["PassageSource"], provider.PassageSource)
+    def test_revised_reading_cannot_reuse_a_prior_grant_or_part(self):
+        with retrieval.ReadingIndex([reading()]) as reader:
+            self.assertEqual(reader.search("Lake")[0]["match"]["refs"], ["A"])
+            revised = dict(reading(), item_version=8, evidence={"C": "Lake", "A": "Forest"})
+            reader.sync({"source": revised}, {"source": "next"})
+            self.assertEqual(reader.memory.context("Lake", allowed={"source": "session"}, limit=1), [])
+            [hit] = reader.memory.context("Lake", allowed={"source": "next"}, limit=1)
+            self.assertEqual((hit.item, hit.version, hit.raw), ("source", 8, False))
+            self.assertEqual(reader.match(hit)["match"]["refs"], ["C"])
+            self.assertEqual(reader.search("Z17"), [])
 
     def test_authorized_parts_and_identifiers(self):
-        with patch.object(retrieval, "PassageMemory", local_passages.LiteralMemory):
-            with retrieval.ReadingIndex([reading()]) as reader:
-                self.assertEqual(reader.search("Cedar Lake"), [])
-                self.assertEqual(reader.search("Cedar", allowed=[]), [])
-                self.assertEqual(reader.search(" "), [])
-                self.assertEqual(reader.search("Z1"), [])
-                self.assertEqual(reader.search("z17")[0]["match"]["refs"], ["B"])
-                self.assertEqual(reader.search("日出 z17")[0]["match"]["refs"], ["B"])
-                self.assertEqual(reader.memory.context("Lake", allowed={"source": "old"}, limit=1), [])
-                reader.sync({}, {})
-                self.assertEqual(reader.search("Lake"), [])
+        with retrieval.ReadingIndex([reading()]) as reader:
+            self.assertEqual(reader.search("Cedar Lake"), [])
+            self.assertEqual(reader.search("Cedar", allowed=[]), [])
+            self.assertEqual(reader.search(" "), [])
+            self.assertEqual(reader.search("Z1"), [])
+            self.assertEqual(reader.search("z17")[0]["match"]["refs"], ["B"])
+            self.assertEqual(reader.search("日出 z17")[0]["match"]["refs"], ["B"])
+            self.assertEqual(reader.memory.context("Lake", allowed={"source": "old"}, limit=1), [])
+            reader.sync({}, {})
+            self.assertEqual(reader.search("Lake"), [])
 
     def test_desktop_rechecks_access_and_preserves_raw_offsets(self):
         import original_search
@@ -62,15 +59,14 @@ class PublicRetrieval(unittest.TestCase):
                 dict(text="  pine path", offset=8, role="user", message="m1", at="2025-01-01T00:00:00Z")
             ])
         ]
-        encoder = Mock(installed=True)
+        encoder = Mock(installed=False)
         with (TemporaryDirectory() as tmp,
-              patch.object(retrieval, "PassageMemory", local_passages.LiteralMemory),
               patch.object(search_sources, "snapshot", return_value=view),
               patch.object(search_sources, "stamp", return_value=view.stamp) as stamp,
               closing(original_search.DesktopSearch(Path(tmp), encoder)) as worker):
-            def query(term, version=7, excluded=(), readings=False):
+            def query(term, version=7, excluded=(), readings=False, **context):
                 return worker.call(dict(archive=tmp, term=term, allowed={"source": version}, excluded=excluded,
-                                        readings=readings, limit=2))["hits"]
+                                        readings=readings, limit=2, **context))["hits"]
 
             [hit] = query("pine")
             self.assertEqual((hit["version"], hit["raw"], hit["citations"][0]["offset"]), (7, True, 10))
@@ -79,12 +75,74 @@ class PublicRetrieval(unittest.TestCase):
             self.assertEqual(query("pine", excluded=["source"]), [])
             self.assertEqual(query("Z17"), [])
             self.assertEqual(query("Z17", readings=True)[0]["citations"][0]["id"], "B")
+            verify = dict(context_type="original", intent="verify", readings=True)
+            self.assertFalse(query("Z17", **verify))
+            original, = query("pine", **verify)
+            self.assertEqual(original["citations"][0]["id"], "m1")
             stamp.return_value = "withdrawn"
             self.assertEqual(query("pine"), [])
             self.assertEqual(list(Path(tmp).iterdir()), [])
             encoder.embed.assert_not_called()
             encoder.warm.assert_not_called()
 
+    def test_multiple_readings_share_one_excerpt_budget(self):
+        self.check_budget(raw=False)
+
+    def test_raw_vector_and_text_hits_share_one_citation_budget(self):
+        self.check_budget(raw=True)
+
+    def check_budget(self, *, raw):
+        import original_search
+        import search_sources
+
+        class Encoder:
+            dim = 3
+            model_id = "mock-reading"
+            installed = True
+
+            def embed(self, texts, *, query=False, instruct=""):
+                return [[1., 0., 0.] if "湖边" in t or "lakeside" in t else [0., 1., 0.] for t in texts]
+
+            def close(self):
+                pass
+
+        # The earlier reading spans multiple windows. Its successor's vector
+        # window number must never be used as the reading's part number.
+        rows = {str(i): dict(reading(), id=f"reading-{i}", item=str(i), title="Water",
+                             evidence={"B": "x" * 520, "A": "🌿" * 100 + f"湖边{i}" + "🌊" * 67})
+                for i in range(4)}
+        scope = dict.fromkeys(rows, "v7")
+        view = Mock(stamp="one", local={}, by_kind={}, metadata=dict.fromkeys(rows, dict(version=7)),
+                    items=scope, raw_items=scope if raw else {}, readings={} if raw else rows)
+        view.documents.return_value = [
+            dict(item=key, version=7, title=row["title"], note="", chunks=[
+                dict(text=row["evidence"]["A"], offset=0, role="user", message="m1", at="2025-01-01T00:00:00Z")
+            ]) for key, row in rows.items()
+        ] if raw else []
+        with (TemporaryDirectory() as tmp,
+              patch.object(search_sources, "snapshot", return_value=view),
+              patch.object(search_sources, "stamp", return_value=view.stamp),
+              closing(original_search.DesktopSearch(Path(tmp), Encoder())) as worker):
+            worker.maintain(view, wait=True)
+            for term, mode in [("湖边", "text"), ("lakeside", "auto")]:
+                with self.subTest(term=term):
+                    request = dict(archive=tmp, term=term, allowed=dict.fromkeys(rows, 7), excluded=[],
+                                   readings=True, limit=4, retrieval=dict(mode=mode))
+                    full = worker.call(request)["hits"]
+                    self.assertEqual(len(full), len(rows))
+                    short = worker.call(dict(request, max_chars=256))["hits"]
+                    self.assertTrue(short)
+                    self.assertLessEqual(sum(len(hit["excerpt"]) for hit in short), 256)
+                    if raw:
+                        self.assertLessEqual(sum(c["length"] for hit in short for c in hit["citations"]), 256)
+                    for hit in short:
+                        self.assertTrue(hit["excerpt"])
+                        if mode == "text":
+                            self.assertIn(term, hit["excerpt"])
+                        self.assertIn(hit["excerpt"], rows[hit["item"]]["evidence"]["A"])
+                        self.assertEqual(hit["citations"][0]["id"], "m1" if raw else "A")
+                    if not raw:
+                        self.assertFalse(worker.call(dict(request, context_type="original"))["hits"])
 
     def test_scheduled_refresh_defers_churn_and_resumes_on_next_tick(self):
         import original_search

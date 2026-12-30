@@ -206,7 +206,6 @@ class WeChatSource(unittest.TestCase):
 
     def test_desktop_recall_requires_source_scope_and_current_grants(self):
         from original_search import DesktopSearch
-        from local_passages import HYBRID
 
         class Encoder:
             dim = 3
@@ -223,10 +222,7 @@ class WeChatSource(unittest.TestCase):
         request = dict(archive=str(self.support / "archive"), limit=10, readings=False, allowed={}, excluded=[])
         env = dict(PERSONOS_HOME=str(self.support), PERSONOS_MEDIA=str(self.support / "Media"))
         with patch.dict(os.environ, env):
-            cases = [(None, "周四")]
-            if HYBRID:
-                cases.append((Encoder(), "蓝图"))
-            for encoder, term in cases:
+            for encoder, term in [(None, "周四"), (Encoder(), "蓝图")]:
                 with self.subTest(term=term), closing(DesktopSearch(self.support, embedder=encoder)) as worker:
                     db.execute("UPDATE preferences SET mode='normal'")
                     query = dict(request, term=term, sources=["wechat"])
@@ -237,6 +233,10 @@ class WeChatSource(unittest.TestCase):
                     self.assertNotIn(TITLE, hit["source"]["text"])
                     spoofed = dict(request, term=term, allowed={hit["item"]: hit["version"]})
                     self.assertFalse(worker.call(spoofed)["hits"])
+                    verify = dict(term="周四", context_type="original", intent="verify")
+                    self.assertFalse(worker.call(dict(spoofed, **verify))["hits"])
+                    [original] = worker.call(dict(query, **verify))["hits"]
+                    self.assertEqual(original["item"], hit["item"])
                     db.execute("UPDATE preferences SET mode='excluded'")
                     self.assertFalse(worker.call(query)["hits"])
 

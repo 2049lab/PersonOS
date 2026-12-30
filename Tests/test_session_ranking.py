@@ -16,18 +16,19 @@ import archive
 import search_sources
 
 
-def conversation(i, key, title, *lines):
+def conversation(i, key, title, *lines, source="Codex"):
     at = 1710000000 + i * 60
     turns = [dict(role="assistant" if j % 2 else "user", text=line, at=at+j)
              for j, line in enumerate(lines)]
-    text = "\n\n".join(("我" if turn["role"] == "user" else "Codex") + "\n" + turn["text"] for turn in turns)
-    return dict(channel="agents", capture=dict(id=key, kind="conversation", title=title, source="Codex",
+    text = "\n\n".join(("我" if turn["role"] == "user" else source) + "\n" + turn["text"] for turn in turns)
+    return dict(channel="agents", capture=dict(id=key, kind="conversation", title=title, source=source,
                 created=at, updated=at, turns=turns, text=text, note="", url="", html="", anchor="",
                 tags=[], attachment=""))
 
 
 @contextmanager
-def sessions(rows):
+def sessions(rows, *, agents=None):
+    agents = agents or {}
     with TemporaryDirectory() as tmp, patch.object(original_search, "LOCAL_SOURCES", ()):
         support, root = Path(tmp), Path(tmp) / "archive"
         with closing(sqlite3.connect(support / "PersonOS.sqlite3")) as db:
@@ -35,16 +36,21 @@ def sessions(rows):
         archive.request(root, dict(op="page"))
         with archive.Kristal(app=archive.APP, data_dir=root, storage="sqlite",
                              pipeline="off", llm_provider="mock", log_level="ERROR") as sdk:
-            batch = [archive.build(sdk, conversation(i, *row), None) for i, row in enumerate(rows)]
+            batch = [archive.build(sdk, conversation(i, *row, source=agents.get(row[0], "Codex")), None)
+                     for i, row in enumerate(rows)]
             sdk.add(user_id=archive.USER, items=batch)
         meta = search_sources.snapshot(support, root).metadata
         ids = {v["id"]: k for k, v in meta.items()}
         assert len(ids) == len(rows)
         with closing(original_search.DesktopSearch(support)) as worker:
-            def search(term, *, exclude=(), stale=(), limit=4, **options):
+            def search(term, *, exclude=(), stale=(), limit=4, context_type=None, intent=None,
+                       max_chars=None, **options):
                 allowed = {k: m["version"] - int(m["id"] in stale) for k, m in meta.items()}
-                hits = worker.call(dict(archive=str(root), term=term, allowed=allowed, readings=False,
-                                        limit=limit, retrieval=options, excluded=[ids[k] for k in exclude]))["hits"]
+                context = dict(context_type=context_type, intent=intent, max_chars=max_chars)
+                request = dict(archive=str(root), term=term, allowed=allowed, readings=False,
+                               limit=limit, retrieval=options, excluded=[ids[k] for k in exclude])
+                request.update({k: v for k, v in context.items() if v is not None})
+                hits = worker.call(request)["hits"]
                 return {meta[h["item"]]["id"]: h for h in hits}
 
             yield search, ids
