@@ -34,6 +34,7 @@ extension PersonalHostGateway {
             try authorize()
             return PersonalHostReply(library: result)
         case .status:
+            if device == config.owner && peer.key.isEmpty { return PersonalHostReply(name: name) }
             var acceptsFiles = false
             if allowsUpload(peer, \.acceptsFiles) {
                 acceptsFiles = (try? await local.folderImportAllowed()) == true
@@ -42,7 +43,13 @@ extension PersonalHostGateway {
             if allowsUpload(peer, \.acceptsClips) {
                 clips = (try? await local.clipImportAllowed()) == true && allowsUpload(peer, \.acceptsClips)
             }
+            let sessions = peer.rights.contains(.collect) ? try? await local.sessionPolicyForStatus() : false
+            guard serving, let grant = config.peers.first(where: { $0.id == device && $0.key == peer.key })
+            else { throw LinkFailure() }
             return PersonalHostReply(name: name,
+                               acceptsSessions: grant.rights.contains(.collect) ? sessions : false,
+                               allowsBrowsing: grant.rights.contains(.browse),
+                               readsLibrary: grant.readsLibrary == true,
                                acceptsFiles: acceptsFiles,
                                acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil,
                                acceptsClips: clips ? true : nil,

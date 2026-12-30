@@ -3,6 +3,11 @@ import Foundation
 /// Aggregate counters only. Do not write paths, prompts or pairing material to logs.
 struct NodeReport: Codable {
     typealias Source = NodeAgents.Source
+    var hostHash: String?
+    var permissions: SyncHostPermissions?
+    var transfers: [String: SyncTransfer]?
+    var sessionQueueUnavailable: Bool?
+    var incompatible: Bool?
     var folders: [String: NodeFolders.Stats]?
     var sentBytes: Int?
     var clips: PersonalHostClipSync.Result?
@@ -16,13 +21,16 @@ struct NodeReport: Codable {
     static func read() -> Self {
         guard let bytes = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(Self.self, from: bytes)
         else { return Self() }
+        if let hash = value.hostHash {
+            guard let settings = try? NodeSettings.read(), Library.hash(settings.host) == hash else { return Self() }
+        }
         return value
     }
 
     static func sync(_ peer: PersonalHostPeer, settings: NodeSettings) async throws {
         guard peer.rights == [.collect], settings.agents.isSubset(of: peer.sources)
         else { throw LinkFailure("This pairing does not allow collection.") }
-        var report = Self()
+        var report = Self(hostHash: Library.hash(settings.host), transfers: [:])
         report.sentBytes = 0
         if !settings.agents.isEmpty {
             do {
@@ -35,18 +43,19 @@ struct NodeReport: Codable {
                     catch { result = Source(rejected: 1) }
                     report.sources[agent.id] = result
                     report.failures += result.rejected
+                    report.transfers?[agent.id] = SyncTransfer()
                 }
-                try await report.send(box, to: peer, sources: settings.agents)
+                try await report.send(box, sources: settings.agents, call: peer.call)
             } catch is CancellationError { throw CancellationError() }
             catch {
-                // A failed session queue must not stop independent sources or
-                // discard their status, including pending offline withdrawals.
+                report.sessionQueueUnavailable = true
                 report.failures += 1
             }
         }
         if let scope = settings.clips {
             let result = try await NodeClips.sync(scope, peer: peer, call: peer.call)
             report.clips = result
+            report.transfers?["clips"] = SyncTransfer(sent: result.sent, pending: result.pending, confirmed: result.confirmed)
             report.sources["clips"] = Source(eligible: result.eligible, staged: result.sent,
                                              skipped: max(0, (result.confirmed ?? 0) - result.sent), rejected: result.errors)
             report.delivered += result.confirmed ?? 0
@@ -59,6 +68,8 @@ struct NodeReport: Codable {
             do {
                 let result = try await NodeFolders.sync(enabled, peer: peer)
                 report.folders = Dictionary(uniqueKeysWithValues: result.folders.map { ($0.key.uuidString, $0.value) })
+                if let permissions = result.permissions { report.permissions = permissions }
+                if result.incompatible { report.incompatible = true }
                 report.pending += result.pending
                 report.delivered += result.delivered
                 report.failures += result.rejected
@@ -76,35 +87,63 @@ struct NodeReport: Codable {
         if report.failures > 0 || report.connected == false { throw LinkFailure("Delivery incomplete. Check status.") }
     }
 
-    private mutating func send(_ box: PersonalHostOutbox, to peer: PersonalHostPeer, sources: Set<LocalAgent>) async throws {
+    mutating func send(_ box: PersonalHostOutbox, sources: Set<LocalAgent>,
+                       call: (PersonalHostCall) async throws -> PersonalHostReply) async throws {
         // Do not contact a peer for a paused source, even if it has queued sessions.
         if try await box.count(sources: sources) != 0 {
-            do {
-                _ = try await peer.call(.status)
+            upload: do {
+                let status = try await call(.status)
+                permissions = SyncHostPermissions(status)
                 connected = true
+                if status.acceptsSessions == false {
+                    failures += 1
+                    break upload
+                }
                 var cursor = 0
                 var budget = NodeAgents.UploadBudget()
                 for _ in 0..<256 {
                     try Task.checkCancellation()
-                    guard let item = try await box.next(sources: sources, after: cursor) else { break }
+                    let item: PersonalHostOutbox.Delivery
+                    do {
+                        guard let next = try await box.next(sources: sources, after: cursor) else { break }
+                        item = next
+                    } catch is CancellationError { throw CancellationError() }
+                    catch {
+                        sessionQueueUnavailable = true
+                        failures += 1
+                        break
+                    }
                     let request = PersonalHostCall.upload(item.packet)
                     guard try budget.admit(request) else { break }
                     sentBytes = budget.bytes
                     cursor = Int(item.seq) ?? cursor
                     do {
-                        guard let receipt = try await peer.call(request).receipt else { throw LinkFailure() }
+                        guard let receipt = try await call(request).receipt else { throw LinkFailure() }
                         try await box.confirm(item, receipt: receipt)
+                        transfers?[item.packet.agent.id]?.sent += 1
                     } catch is CancellationError { throw CancellationError() }
                     catch {
                         failures += 1
-                        _ = try await peer.call(.status)
+                        self.sources[item.packet.agent.id]?.rejected += 1
+                        let updated = try await call(.status)
+                        permissions = SyncHostPermissions(updated)
+                        if updated.acceptsSessions == false { break }
                     }
                 }
             } catch is CancellationError { throw CancellationError() }
-            catch { connected = false }
+            catch {
+                if (error as? LinkFailure)?.reason == PersonalHostWire.incompatible { incompatible = true }
+                connected = false
+            }
         }
-        pending = try await box.count(sources: sources)
-        delivered = try await box.confirmed()
+        let totals = try await box.totals()
+        for agent in sources {
+            let count = totals.pending[agent, default: 0]
+            transfers?[agent.id]?.pending = count
+            transfers?[agent.id]?.confirmed = totals.receipts(for: agent)
+            pending += count
+        }
+        delivered = totals.confirmed
     }
 
     // A health check (including over SSH) must never need to open the login Keychain.

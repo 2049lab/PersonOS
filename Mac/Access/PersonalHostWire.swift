@@ -81,6 +81,11 @@ struct PersonalHostReply: Codable, Sendable {
     var oneTimeIDs: Set<String>?
     var library: LibraryResult?
     var receipt: PersonalHostReceipt?
+    // A missing field is unknown. Only the authenticated host can attest
+    // these grants. Delivery and browsing are independent.
+    var acceptsSessions: Bool?
+    var allowsBrowsing: Bool?
+    var readsLibrary: Bool?
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
     var fileReceipt: PersonalHostFolderReceipt?
@@ -93,6 +98,7 @@ struct PersonalHostReply: Codable, Sendable {
 }
 
 enum PersonalHostWire {
+    static let incompatible = "请更新两端的 PersonOS。"
     static func secret() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 
     static func accepts(_ address: String) -> Bool {
@@ -131,7 +137,7 @@ enum PersonalHostWire {
             throw LinkFailure("未连上主机，请检查地址、网络和主机上的授权。")
         }
         try Task.checkCancellation()
-        guard reply.wire == 1 else { throw LinkFailure("请更新两端的 PersonOS。") }
+        guard reply.wire == 1 else { throw LinkFailure(incompatible) }
         if let error = reply.error { throw LinkFailure(error) }
         return reply
     }

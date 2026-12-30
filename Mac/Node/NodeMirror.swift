@@ -5,9 +5,12 @@ import Foundation
 extension NodeReport {
     mutating func mirror(_ source: String, peer: PersonalHostPeer) async throws {
         var totals = Source()
+        var transfer = SyncTransfer()
         defer {
             sources[source] = totals
             failures += totals.rejected
+            transfer.sent = totals.staged
+            transfers?[source] = transfer
         }
         guard let grant = peer.connectionApprovals?[source], peer.rights == [.collect] else {
             totals.rejected = 1
@@ -39,7 +42,9 @@ extension NodeReport {
                     guard bytes <= remaining else { pending += 1; return }
                     remaining -= bytes
                     if !ready {
-                        guard try await peer.call(.status).acceptsConnections == true else {
+                        let status = try await peer.call(.status)
+                        permissions = SyncHostPermissions(status)
+                        guard status.acceptsConnections == true else {
                             totals.rejected += 1
                             return
                         }
@@ -64,8 +69,12 @@ extension NodeReport {
                 try db.run("INSERT OR REPLACE INTO cursors VALUES(?,?)", [scope, next])
                 after = next
             }
-            delivered += Int(try db.run("SELECT COUNT(*) AS n FROM confirms WHERE source=?", [source]).first?["n"] ?? "") ?? 0
+            transfer.confirmed = Int(try db.run("SELECT COUNT(*) AS n FROM confirms WHERE source=?", [source]).first?["n"] ?? "")
+            delivered += transfer.confirmed ?? 0
         } catch is CancellationError { throw CancellationError() }
-        catch { totals.rejected += 1 }
+        catch {
+            if (error as? LinkFailure)?.reason == PersonalHostWire.incompatible { incompatible = true }
+            totals.rejected += 1
+        }
     }
 }

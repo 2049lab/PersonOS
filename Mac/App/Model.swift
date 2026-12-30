@@ -268,6 +268,19 @@ extension SQL {
 actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
+    // A status refresh only consults the projection already open in this session.
+    func syncInventory() throws -> SyncInventory? {
+        guard let local, local.revision != nil else { return nil }
+        return try SyncInventory(local.db)
+    }
+
+    // A lightweight inbox should not have to initialize an archive just to
+    // answer a heartbeat. A missing or unreadable policy remains unknown.
+    func sessionPolicyForStatus() throws -> Bool {
+        if let local { return try local.allowed("agents") }
+        let db = try SQL(Library.database, readOnly: true)
+        return try db.run("SELECT value FROM policy WHERE key='agents'").first?["value"] != "off"
+    }
     let vectors = OriginalVectors()
 
     /// A speculative warm-up must never open or rebuild an archive for itself.

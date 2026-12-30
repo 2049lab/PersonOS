@@ -11,6 +11,8 @@ enum NodeFolders {
     struct Result: Sendable {
         var folders = [UUID: Stats]()
         var connected: Bool?
+        var permissions: SyncHostPermissions?
+        var incompatible = false
         private func sum(_ field: KeyPath<Stats, Int>) -> Int {
             folders.values.reduce(0) { $0 + $1[keyPath: field] }
         }
@@ -147,6 +149,8 @@ enum NodeFolders {
             result.folders[folder.id] = stats
         }
         result.connected = await sender.connected
+        result.permissions = await sender.permissions
+        result.incompatible = await sender.incompatible
         return result
     }
 
@@ -194,6 +198,8 @@ enum NodeFolders {
     private actor Sender {
         let peer: PersonalHostPeer
         var connected: Bool?
+        var permissions: SyncHostPermissions?
+        var incompatible = false
         private var bytes: Int64 = 128 * 1024 * 1024
         private var files = 256
         private var failures = 0
@@ -221,7 +227,9 @@ enum NodeFolders {
             let file = PersonalHostFolderPacket.File(id: id, name: name, digest: digest, size: size, modified: max(0, modified))
             do {
                 if connected == nil {
-                    connected = try await peer.call(.status).acceptsFiles == true
+                    let status = try await peer.call(.status)
+                    permissions = SyncHostPermissions(status)
+                    connected = status.acceptsFiles == true
                     guard connected == true else { throw LinkFailure() }
                 }
                 files -= 1
@@ -243,6 +251,7 @@ enum NodeFolders {
             } catch is CancellationError { throw CancellationError() }
             catch {
                 failures += 1
+                if (error as? LinkFailure)?.reason == PersonalHostWire.incompatible { incompatible = true }
                 // A rejected or removed file shouldn't starve the rest of a
                 // working connection. Stop the pass promptly if the inbox is down.
                 if connected == true { connected = (try? await peer.call(.status).acceptsFiles) == true }
