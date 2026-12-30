@@ -1285,6 +1285,29 @@ import SwiftUI
         print("PASS project handoff, exact MCP subset, source review, recent changes, no echoes and revocation")
     }
 
+    /// Ask the kernel for currently unused loopback ports. Random numbers in
+    /// the ephemeral range can already belong to unrelated outbound connections.
+    private static func fixturePorts(_ count: Int) throws -> [UInt16] {
+        var sockets = [Int32]()
+        defer { for fd in sockets { Darwin.close(fd) } }
+        return try (0..<count).map { _ in
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+            guard fd >= 0 else { throw LinkFailure() }
+            sockets.append(fd)
+            var address = sockaddr_in()
+            var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+            address.sin_len = UInt8(size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            try withUnsafeMutablePointer(to: &address) { value in
+                try value.withMemoryRebound(to: sockaddr.self, capacity: 1) { ptr in
+                    guard Darwin.bind(fd, ptr, size) == 0, getsockname(fd, ptr, &size) == 0 else { throw LinkFailure() }
+                }
+            }
+            return UInt16(bigEndian: address.sin_port)
+        }
+    }
+
     /// A second process has its own registry and Kristal worker. The pairing is
     /// synthetic and passed over a pipe. All listeners bind only to loopback.
     private static func handoffInbox() async throws {
@@ -1328,11 +1351,9 @@ import SwiftUI
         let inboxRuntime = home.appendingPathComponent(runtime)
         try FileManager.default.createDirectory(at: inboxRuntime.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: inboxRuntime, withDestinationURL: interpreter)
-        var ports = Set<UInt16>()
+        var ports = try fixturePorts(3)
         func peer(_ right: PersonalHostRight, read: Bool = false) -> PersonalHostPeer {
-            var port = UInt16.random(in: 49152...65535)
-            while !ports.insert(port).inserted { port = UInt16.random(in: 49152...65535) }
-            return PersonalHostPeer(id: UUID(), name: "Fixture", port: port, key: PersonalHostWire.secret(),
+            PersonalHostPeer(id: UUID(), name: "Fixture", port: ports.removeLast(), key: PersonalHostWire.secret(),
                                     rights: [right], address: "127.0.0.1", mcp: right == .browse, readsLibrary: read)
         }
         let sender = peer(.collect), node = peer(.collect, read: true), mac = peer(.browse)
@@ -1502,6 +1523,39 @@ import SwiftUI
         return (excerpt, reference)
     }
 
+    /// Route a compound query through a separate Node and the desktop's real
+    /// approval socket. The selection is narrower than the four-row preview.
+    private static func discussionReview(_ store: LocalStore, _ access: LocalAccess,
+                                         _ peer: PersonalHostPeer) async throws {
+        let now = Date.now.timeIntervalSince1970
+        let term = "岛屿测绘 LX"
+        func save(_ key: String, _ question: String, _ answer: String, age: Double) async throws -> String {
+            let stamp = now - age
+            let turns = [SessionTurn(role: "user", text: question, at: stamp),
+                         SessionTurn(role: "assistant", text: answer, at: stamp + 1)]
+            let row = AgentsView.Conversation(id: "atlas-" + key, title: "航测记录", started: stamp, turns: turns)
+            guard let item = SessionText.normalized(row, from: .codex) else { throw LinkFailure() }
+            try await store.saveSession(item)
+            return item.id
+        }
+        let design = try await save("design", "岛屿测绘使用哪个模组？", "采用 lx 模组。", age: 410000)
+        let plan = try await save("plan", "岛屿测绘 LX 计划如何安排？", "先测量北岸，再测量南岸。", age: 409000)
+        for i in 0..<6 {
+            _ = try await save("retry-\(i)", "再找一下岛屿测绘 LX 的原讨论。", "尝试了第 \(i + 1) 次。", age: 300 * Double(i + 1))
+        }
+        let call = PersonalHostCall.library(.search(scope: "review-v1.hermes.all", term: term, limit: 4, offset: 0))
+        let response = Task { try await peer.call(call) }
+        try await wait { access.first != nil }
+        guard let review = access.first else { throw LinkFailure() }
+        let selected = Set([design, plan])
+        try verify(review.items.count == 4 && Set(review.items.map(\.id)).isSuperset(of: selected))
+        try verify(access.pendingReviews.first?.preview?.id == review.id)
+        try await access.respond(id: review.id, allowed: selected)
+        guard case let .page(items)? = try await response.value.library else { throw LinkFailure() }
+        try verify(items == review.items.filter { selected.contains($0.id) } && access.pendingReviews.isEmpty)
+        print("PASS paired all-sources query → discussion coverage → two of four selected across TLS")
+    }
+
     private static func approvalPhaseCheck(_ preferences: UserDefaults) async throws {
         let store = LocalStore.shared
         try await store.access("agents", enable: true)
@@ -1597,7 +1651,7 @@ import SwiftUI
         try verify(access.waitingCount == 0 && access.first == nil)
         unlocked = true
         let vault = Rules()
-        let peer = PersonalHostPeer(id: UUID(), name: "Paired", port: UInt16.random(in: 49152...65499),
+        let peer = PersonalHostPeer(id: UUID(), name: "Paired", port: try fixturePorts(1)[0],
                                     key: PersonalHostWire.secret(), rights: [.collect],
                                     address: "127.0.0.1", readsLibrary: true)
         vault.data = try JSONEncoder().encode(PersonalHostConfiguration(hosting: true, bindAddress: "127.0.0.1",
@@ -1667,6 +1721,7 @@ import SwiftUI
         cancelled.cancel()
         _ = try? await cancelled.value
         try await wait { access.waitingCount == 0 }
+        try await discussionReview(store, access, peer)
         try input.fileHandleForWriting.write(contentsOf: Data("stop\n".utf8))
         print("PASS separate inbox process → desktop approval socket, selected rows, denial and cancellation")
         print("PASS paired search manual review, rejection and revocation during review")
