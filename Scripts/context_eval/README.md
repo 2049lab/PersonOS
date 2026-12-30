@@ -63,3 +63,22 @@ out=$(mktemp -d)
 - 回答约定为 `{"status":"answer","claims":[{"id":"…","quote":"…","answer":"…"}]}`。每个回答短语必须逐字出现在引句中，引句要能从交付文字复查，所引原件及回答短语还须支持该题的目标事实。无关材料、旧提议、同名者或错项目均记错。重复材料不补齐另一项事实。
 - 只要本次交付不足以回答全题，预期 `{"status":"insufficient","claims":[]}`。缺证强答和有据不答分别统计。只批准首条的题另算，不能从全部候选中补取材料。
 - `output.all` 和 `output.first_only` 分列可支持题正确数、应说明不足题正确数、原始缺证题正确数、坏引文数及逐项原因。格式非法计错误，模型不可用、调用失败或未回放不计正确也不计错误。该严格评分只核对标注事实和逐字证据，可能漏计正确意译，不能替代开放式语义审查。
+
+## DeepSeek MaaS 实测
+
+`deepseek_eval.py` 仅用于已有 DeepSeek 私有路由的环境。使用项目现有的模型配置校验和 httpx，不写入用户归档。以下第一组命令只做本机取证、测试和发送前检查。
+
+```sh
+out=$(mktemp -d)
+"$PY" -IB Scripts/context_eval/test_deepseek_eval.py -v
+"$PY" -IB Scripts/context_eval/consumer.py --suite both --json > "$out/consumer.json"
+"$PY" -IB Scripts/context_eval/deepseek_eval.py "$out/consumer.json"
+```
+
+明确授权调用云端后才使用 `--send`。它对原 40 题和独立 18 题的全部获准候选各发一次，共 58 个请求。每次只发送固定问答指令、问题和最多 5 条合成 MCP 摘录，无历史会话、标签答案和额外的首条对照。发送前检查整套语料指纹，逐项核对原件、时间、来源和正文。禁用重定向和代理，核对返回模型，失败不换模型。用新的输出目录，防止把旧回答混入本次结果。
+
+```sh
+"$PY" -IB Scripts/context_eval/deepseek_eval.py "$out/consumer.json" --send "$out/live"
+```
+
+`requests.ndjson` 保存成功响应、输入摘要和用量，`replies.json` 可供 `consumer.py --replay` 离线评分。`scores.json` 保留原评分器严格分数及独立的 `citation_audit`。严格评分要求回答本身逐字包含标注短语，`bad_citations` 也计入回答过短的情况。审查实际误引时应分开看引句无法核验、引用错源、回答脱离引句、事实只在引句出现和遗漏所需来源。多条错误可重叠。
