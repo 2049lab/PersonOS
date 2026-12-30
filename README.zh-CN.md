@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <code>brew install --cask 2049lab/tap/personos</code>
+  <code>brew install 2049lab/tap/personos</code>
 </p>
 
 <p align="center">
@@ -65,10 +65,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 [2049lab 的 Homebrew 仓库](https://github.com/2049lab/homebrew-tap)使用同一份已公证的预览版 DMG。已手动安装的用户可继续使用现有副本。请选择一种方式更新，避免在两个应用程序目录中保留不同版本。
 
-```sh
-brew install --cask 2049lab/tap/personos
-brew upgrade --cask 2049lab/tap/personos
-```
+首次安装用 `brew install 2049lab/tap/personos`。以后用 `brew upgrade personos` 更新。
 
 </details>
 

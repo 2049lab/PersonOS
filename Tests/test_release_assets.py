@@ -39,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("*-signed.dmg.sha256", (ROOT / "docs/install-mac-signed.txt").read_text())
 
     def test_homebrew_and_multi_mac_entry_points(self):
-        command = "brew install --cask 2049lab/tap/personos"
+        command = "brew install 2049lab/tap/personos"
         for name in ("README.md", "README.zh-CN.md"):
             text = (ROOT / name).read_text()
             self.assertIn(command, text)

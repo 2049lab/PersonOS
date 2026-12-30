@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <code>brew install --cask 2049lab/tap/personos</code>
+  <code>brew install 2049lab/tap/personos</code>
 </p>
 
 <p align="center">
@@ -65,10 +65,7 @@ The preview includes widget shortcuts. iCloud and shared widget data require a s
 
 [2049lab’s Homebrew tap](https://github.com/2049lab/homebrew-tap) installs the same notarized preview DMG. If you installed manually, you can keep that copy. Use one update method to avoid duplicate installations in different Applications folders.
 
-```sh
-brew install --cask 2049lab/tap/personos
-brew upgrade --cask 2049lab/tap/personos
-```
+Install with `brew install 2049lab/tap/personos`. For later updates, run `brew upgrade personos`.
 
 </details>
 
