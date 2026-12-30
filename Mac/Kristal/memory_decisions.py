@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from memory_conclusions import LABELS, caption, replay
+from memory_decision_history import binding, resolve
 
 PERSONAL = ("action", "decision", "intent")
 
@@ -36,6 +37,24 @@ def supported(answer):
     ):
         raise ValueError("Invalid personal support")
     return [users[n] for n in refs]
+
+
+def owner_note(meta):
+    return (
+        meta.get("library") == "PersonOS"
+        and meta.get("channel") == "manual"
+        and meta.get("kind") == "journal"
+    )
+
+
+def check_note(text, meta, answer):
+    if (
+        not owner_note(meta)
+        or not exact(text, answer)
+        or answer.get("evidence")
+        != [dict(role="user", quote=answer["quote"], span=answer["span"])]
+    ):
+        raise ValueError("Unverified authored note")
 
 
 def check_dialogue(text, entries, answer):
@@ -80,24 +99,41 @@ def witnesses(ordered):
             yield f"{sid}#{e['span'][0]}", sid, i, e
 
 
-def project(ordered, changes):
+def project(ordered, changes, bindings=None):
     """Resolve one observation. Only the independent attribution can authorize a fact."""
+    bindings = bindings or {}
     readings = dict(ordered)
     refs = {key: (sid, i, e) for key, sid, i, e in witnesses(ordered)}
     if not changes.keys() <= refs.keys():
         raise ValueError("Unknown decision evidence")
-    events = replay(
-        (key, *changes[key], e["role"])
-        for key, (_, _, e) in refs.items()
-        if key in changes
-    )
+
+    def local():
+        for key, (_, _, e) in refs.items():
+            if key not in changes:
+                continue
+            state, previous = changes[key]
+            if key in bindings:
+                binding(state, bindings[key], e)
+                if state in ("corrected", "withdrawn") and previous is None:
+                    state = (
+                        "insufficient"  # Await the named source in another observation.
+                    )
+            yield key, state, previous, e["role"]
+
+    events = replay(local())
     grouped = defaultdict(list)
     for key, event in events.items():
         sid, i, e = refs[key]
         answer = readings[sid]
-        if event["current"] and (
-            answer["kind"] != "decision" or i not in supported(answer)
-        ):
+        if key in bindings:
+            event.update(
+                binding=bindings[key],
+                state=changes[key][0],
+                local_previous=event["previous"],
+            )
+        if (
+            event["current"] or (key in bindings and event["state"] == "corrected")
+        ) and (answer["kind"] != "decision" or i not in supported(answer)):
             raise ValueError("Unattributed decision")
         grouped[sid].append(dict(event, id=key, ref=i))
     output = {}
@@ -107,45 +143,51 @@ def project(ordered, changes):
             if a["kind"] == "decision" or a.get("rejected_claim"):
                 raise ValueError("Unreviewed decision")
             continue
-        active = [x for x in items if x["current"]]
-        heads = [x for x in items if x["next"] is None]
-        focus = (active or heads or items)[-1]
-        e = a["evidence"][focus["ref"]]
-        status = focus["status"]
-        kind = (
-            "decision"
-            if active
-            else "unknown"
-            if status == "insufficient"
-            else "discussion"
-        )
-        texts = [caption(x, a["evidence"][x["ref"]]["quote"]) for x in heads]
-        summary = {
-            "decided": "用户明确采纳了这一选择。",
-            "proposed": "对话中提出了方案，尚无采纳证据。",
-            "corrected": "用户更改了先前的决定，以这次表述为准。",
-            "withdrawn": "用户已撤回先前的选择。",
-            "insufficient": "现有原句无法确认用户已作决定。",
-            "superseded": "这段记录仅供回顾，后续已有更新。",
-        }[status]
-        output[sid] = dict(
-            a,
-            kind=kind,
-            quote=e["quote"],
-            span=e["span"],
-            title=LABELS[status],
-            summary=summary,
-            memory="；".join(texts) if texts else LABELS["superseded"],
-            open="",
-            resolution=dict(attribution=a["kind"], events=items),
-        )
+        output[sid] = render(a, items, a["kind"])
     return output
 
 
-def verify_session(ordered):
+def render(a, items, attribution):
+    active = [x for x in items if x["current"]]
+    heads = [x for x in items if x["next"] is None and x["status"] != "superseded"]
+    focus = (active or heads or items)[-1]
+    e = a["evidence"][focus["ref"]]
+    status = focus["status"]
+    kind = (
+        "decision"
+        if active
+        else "unknown"
+        if status in ("insufficient", "conflict")
+        else "discussion"
+    )
+    texts = [caption(x, a["evidence"][x["ref"]]["quote"]) for x in heads]
+    summary = {
+        "decided": "用户明确采纳了这一选择。",
+        "proposed": "对话中提出了方案，尚无采纳证据。",
+        "corrected": "用户更改了先前的决定，以这次表述为准。",
+        "withdrawn": "用户已撤回先前的选择。",
+        "insufficient": "现有原句无法确认用户已作决定。",
+        "conflict": "同一选择存在多种说法，尚无充分证据消除分歧。",
+        "superseded": "这段记录仅供回顾，后续已有更新。",
+    }[status]
+    return dict(
+        a,
+        kind=kind,
+        quote=e["quote"],
+        span=e["span"],
+        title=LABELS[status],
+        summary=summary,
+        memory="；".join(texts) if texts else LABELS["superseded"],
+        open="",
+        resolution=dict(attribution=attribution, events=items),
+    )
+
+
+def local_projection(ordered):
     """Replay persisted edges, never trust a stored 'current' flag or old prose."""
     originals = []
     changes = {}
+    bindings = {}
     for sid, answer in ordered:
         resolution = answer.get("resolution")
         if resolution is None:
@@ -161,11 +203,44 @@ def verify_session(ordered):
                 or type(event["ref"]) is not int
             ):
                 raise ValueError("Bad decision event")
-            changes[event["id"]] = (event["state"], event["previous"])
-    expected = project(originals, changes)
+            if "binding" in event:
+                bindings[event["id"]] = event["binding"]
+            changes[event["id"]] = (
+                event["state"],
+                event.get("local_previous", event["previous"]),
+            )
+    return project(originals, changes, bindings)
+
+
+def verify_session(ordered):
+    expected = local_projection(ordered)
     for sid, answer in ordered:
         if answer.get("resolution") is not None and answer != expected.get(sid):
             raise ValueError("Stale decision projection")
+
+
+def reconcile(rows, answers, retired, *, verify=False):
+    """Recompute from the original local readings, never previously projected heads."""
+    sessions = defaultdict(list)
+    for row in rows:
+        if row.subtype == "agent.session" or "resolution" in answers[row.segment_id]:
+            sessions[row.observation_id].append(row)
+    fresh = dict(answers)
+    for group in sessions.values():
+        ordered = [
+            (s.segment_id, answers[s.segment_id])
+            for s in sorted(group, key=lambda s: s.seq)
+        ]
+        fresh.update(local_projection(ordered))
+    resolve(rows, fresh, retired)
+    for sid, a in fresh.items():
+        r = a.get("resolution")
+        if r is None:
+            continue
+        value = render(a, r["events"], r["attribution"])
+        if verify and value != answers[sid]:
+            raise ValueError("Stale decision projection")
+        answers[sid] = value
 
 
 def overview(ids, answers, model):

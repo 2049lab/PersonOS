@@ -17,8 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kristal.application.container import sql_repos
 from kristal.infrastructure.clients.sqlite import SQLite
 from memory_build import Build
+from memory_decision_history import previous
+from memory_decisions import owner_note, reconcile
 from memory_publish import publish
-from memory_refine import audit_dialogues, finish
+from memory_refine import audit_dialogues, finish, review_conclusions, verify_claims
 from memory_report import report
 from memory_segments import Cutting
 from memory_views import group_sources, summaries
@@ -61,7 +63,7 @@ def prepare(build, kinds, workers):
     return rows, parents
 
 
-def sessions(build, workers):
+def sessions(build, workers, *, full=False):
     rows, parents = prepare(build, {"agent.session"}, workers)
     originals = [s for s in build.ss if s.subtype == "agent.session"]
     if {p for refs in parents.values() for p in refs} != {
@@ -83,10 +85,13 @@ def sessions(build, workers):
 
     if messages(originals) != messages(rows):
         raise ValueError("Missing or repeated turns")
+    if not rows:
+        if not full:
+            preview(build, [], {}, {}, workers, previous(build.folder / "kristal.db"))
+        return {}
     a = finish(build, rows, "session_parts", workers)
     if len(a) != len(rows):
         raise ValueError("Missing session parts")
-    from memory_refine import review_conclusions, verify_claims
 
     reviewed = audit_dialogues(build, rows, a, workers)
     verify_claims(build, reviewed, workers)
@@ -98,10 +103,36 @@ def sessions(build, workers):
     if set(groups) != {s.observation_id for s in originals}:
         raise ValueError("Missing conversations")
     review_conclusions(build, groups, reviewed, workers)
-    rollups = summaries(build, groups, reviewed, "session", workers)
-    publish(build, rows, parents, reviewed, {"session": rollups}, preview=True)
+    if not full:
+        preview(
+            build,
+            rows,
+            parents,
+            reviewed,
+            workers,
+            previous(build.folder / "kristal.db"),
+        )
+    return reviewed
+
+
+def preview(build, rows, parents, answers, workers, retired):
+    projected = {s.segment_id: answers[s.segment_id] for s in rows}
+    retired = dict(retired)
+    for token, at in previous(build.folder / "preview.db").items():
+        retired[token] = max(at, retired.get(token, at))
+    reconcile(rows, projected, retired)
+    groups = group_sources(build, rows, "session")
+    rollups = summaries(build, groups, projected, "session", workers)
+    publish(
+        build,
+        rows,
+        {s.segment_id: parents[s.segment_id] for s in rows},
+        projected,
+        {"session": rollups},
+        preview=True,
+        retired=retired,
+    )
     report(build.folder / "preview.db")
-    return reviewed, rollups
 
 
 def run(folder, mode, workers, *, local_model=None):
@@ -129,17 +160,37 @@ def produce(build, mode, workers):
         return
     if mode != "all":
         raise ValueError("Unknown job")
-    reviewed, rollups = sessions(build, workers)
+    reviewed = sessions(build, workers, full=True)
     rows, parents = prepare(build, None, workers)
     rest = [r for r in rows if r.subtype != "agent.session"]
     answers = finish(build, rest, "enriched", workers)
     answers.update(reviewed)
     if len(answers) != len(rows):
         raise ValueError("Unresolved source evidence")
+    notes = {
+        r.segment_id: [r]
+        for r in rest
+        if r.subtype == "note" and owner_note(build.info(r))
+    }
+    if notes:
+        review_conclusions(build, notes, answers, workers)
+    retired = previous(build.folder / "kristal.db")
+    reconcile(rows, answers, retired)
+    rollups = summaries(
+        build, group_sources(build, rows, "session"), answers, "session", workers
+    )
     days = summaries(build, group_sources(build, rows, "day"), answers, "day", workers)
     views = {"session": rollups, "day": days}
-    publish(build, rows, parents, answers, views)
+    publish(build, rows, parents, answers, views, retired=retired)
     report(build.folder / "kristal.db")
+    preview(
+        build,
+        [s for s in rows if s.subtype == "agent.session"],
+        parents,
+        answers,
+        workers,
+        retired,
+    )
 
 
 def main():
