@@ -254,7 +254,7 @@ class PassageQuery:
         return 2, min(m.start() for m in matches), max(m.end() for m in matches)
 
 
-def question_hits(query, entries, limit):
+def passage_hits(query, entries, limit, rank=None):
     """Stream already scoped sources. Allocate handles only for the retained page."""
     def matches():
         for item, version, reading, original in entries:
@@ -266,22 +266,23 @@ def question_hits(query, entries, limit):
                          if (loc := query.locate(text, title))}
                 if found:
                     strength = max(loc[0] for loc in found.values())
-                    yield -strength, -source.at.timestamp(), source.order, item, version, raw, found
+                    priority = rank(item, found if raw else None, strength) if rank else 0
+                    yield -strength, -priority, -source.at.timestamp(), source.order, item, version, raw, found
                     break
 
     hits = []
-    for _, _, _, item, version, raw, found in nsmallest(limit, matches()):
+    for _, _, _, _, item, version, raw, found in nsmallest(limit, matches()):
         head, *rest = sorted(found, key=lambda i: -found[i][0])
         hits.append(_Hit(item, version, raw, head, tuple(rest), token_hex(16), locations=found))
     return hits
 
 
-def raw_questions(query, documents, limit):
+def raw_matches(query, documents, limit, rank=None):
     """Borrow current window references without rebuilding a second catalog."""
     entries = ((doc["item"], doc["version"], None,
                 _Source(doc["at"], tuple(doc["chunks"]), doc["order"], doc.get("title", "")))
                for doc in documents)
-    return question_hits(query, entries, limit)
+    return passage_hits(query, entries, limit, rank)
 
 
 class LiteralMemory:
@@ -311,12 +312,12 @@ class LiteralMemory:
                 entries[item] = (revision, version, source, original)
         self._entries = entries
 
-    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None, query=None):
-        if query and query.question:
+    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None, query=None, rank=None):
+        if query and (query.question or rank):
             entries = ((k, version, reading if readings else None, original)
                        for k, (rev, version, reading, original) in self._entries.items()
                        if k in allowed and allowed[k] == rev)
-            return question_hits(query, entries, limit)
+            return passage_hits(query, entries, limit, rank)
         cues = [_cue(word) for word in dict.fromkeys(term.split())]
         if not cues or limit < 1:
             return []

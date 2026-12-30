@@ -12,6 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 from contextlib import closing
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -144,6 +145,7 @@ class _Candidate(NamedTuple):
     at: float
     state: int
     forward: bool
+    support: int = 0
 
     def repeats(self, other):
         if not self.evidence or not other.evidence or len(self.evidence) != 1 or len(other.evidence) != 1:
@@ -269,7 +271,7 @@ def _with_copies(winner, group):
     return winner.detail
 
 
-def _ranked(groups):
+def _ranked(groups, rerank):
     """Within a relevance tier retain the provider's fused (or dated) order."""
     result = []
     for group in groups.values():
@@ -278,7 +280,10 @@ def _ranked(groups):
         winner = max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
         _with_copies(winner, group)
         result.append(winner)
-    result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
+    if rerank and any(c.support for c in result):
+        result.sort(key=lambda c: (c.strength, c.state, c.support, c.priority), reverse=True)
+    else:
+        result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
     return [c.detail for c in result]
 
 
@@ -521,21 +526,22 @@ class DesktopSearch:
             return []
         memory = self.shared.memory
         literal = isinstance(memory, LiteralMemory)
+        rank = partial(self.shared.keyword_priority, query) if policy.rerank and not q else None
         groups = {}
         seen = set()
 
-        def collect(probe, *, vectors=False, supplement=False, question=False):
-            options = {"query": query} if literal else {}
+        def collect(probe, *, vectors=False, supplement=False, originals=False):
+            options = {"query": query, "rank": rank} if literal else {}
             remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
             if not remaining:
                 return 0
             started = time.perf_counter()
-            if question:
-                hits = self.shared.question_matches(query, remaining, PAGE)
+            if originals:
+                hits = self.shared.raw_matches(query, remaining, PAGE, rank)
             else:
                 hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
                                       readings=readings, vectors=vectors, **options)
-            origin = "question" if question else "supplement" if supplement else "hybrid" if vectors else "text"
+            origin = "question" if originals and q else "supplement" if supplement else "hybrid" if vectors else "text"
             if trace is not None:
                 trace["probes"].append(dict(origin=origin, count=len(hits),
                                             ms=round((time.perf_counter() - started) * 1000, 2)))
@@ -544,7 +550,7 @@ class DesktopSearch:
                 if (item not in remaining or item in seen or not hit.segment
                         or hit.version != view.metadata[item]["version"] or not (hit.raw or readings)):
                     continue
-                candidate = self._candidate(view, query, hit)
+                candidate = self._candidate(view, query, hit, rerank=policy.rerank)
                 if not candidate:
                     continue
                 if trace is not None:
@@ -567,6 +573,10 @@ class DesktopSearch:
             return len(hits)
 
         count = collect(term, vectors=use_vectors)
+        if not literal and rank and count == PAGE:
+            # A hybrid provider can also truncate before seeing an older discussion.
+            # Probe the already prepared session windows, without another embedding.
+            collect(term, originals=True, supplement=True)
         # Backfill from the same scoped text ledger when copies consume a page.
         # Bound the work even on archives dominated by syndicated documents.
         for _ in range(2):
@@ -574,7 +584,7 @@ class DesktopSearch:
                 break
             count = collect(term)
         if not literal and query.question:
-            collect(term, question=True, supplement=True)
+            collect(term, originals=True, supplement=True)
         elif not literal and query.near and len(groups) < limit:
             # TiMem stops at exact matches. Ask its authorized text ledger for
             # adjacent words too, without encoding a second query.
@@ -582,7 +592,7 @@ class DesktopSearch:
         if query.question and groups:
             selected = _question_results(query, groups, limit, policy, trace)
         else:
-            ranked = _ranked(groups)
+            ranked = _ranked(groups, policy.rerank)
             selected = ranked[:limit]
             if trace is not None:
                 for hit in ranked:
@@ -598,7 +608,7 @@ class DesktopSearch:
                 hit.pop("excerpt", None)
         return selected
 
-    def _candidate(self, view, query, hit):
+    def _candidate(self, view, query, hit, *, rerank=True):
         item = hit.item
         original = self.shared.original(hit)
         title = original.title if original else ""
@@ -619,7 +629,7 @@ class DesktopSearch:
         elif original:
             # An item can match its heading, summary and multiple turns. Return
             # the strongest actual passage, keeping the same authorized handle.
-            best = (span[0] if span else 0, 0, 0, 0, 0)
+            best = (span[0] if span else 0, 0, 0, 0, 0, 0)
             prior = getattr(hit, "locations", None) if hit.raw else None
             chunks = original.lexical()["chunks"]
             for i in prior if prior else range(len(chunks)):
@@ -642,11 +652,18 @@ class DesktopSearch:
                     tie = -i
                 else:
                     tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
-                rank = (found[0], int(i >= original.title_count), revision, int(located), tie)
+                context = 0
+                if not query.question and isinstance(original.locators[i], dict):
+                    supporting.append((found[0], i))
+                    if rerank and not revision:
+                        # Prefer a match with surrounding evidence over a bare echo.
+                        context = min(120, len(text) - (found[2] - found[1]))
+                rank = (found[0], int(i >= original.title_count), revision, int(located), context, tie)
                 if rank > best:
                     index, span, best = i, found, rank
             if index is None and hit.raw:
                 index = hit.part
+        support = 0
         if index is not None and item in getattr(view, "local", {}):
             doc = view.local[item]
             source = self.shared.source_match(doc, hit, index)
@@ -661,6 +678,9 @@ class DesktopSearch:
             turns = None
             if query.question:
                 turns = [i for score, i in supporting if span and score >= span[0] * 0.6]
+            elif supporting and span:
+                turns = [i for score, i in supporting if score == span[0]]
+                support = original.support(turns)
             text, citations = self.shared.raw_match(hit, index, query=query, turns=turns)
             if not span:
                 span = query.locate(text)
@@ -684,11 +704,11 @@ class DesktopSearch:
             title_weight = 1 + int(title.casefold() == query.term.casefold())
         channel = view.metadata[item].get("channel", "")
         at = original.row["at"].timestamp() if original else 0
-        state = _state(title, info["excerpt"]) if query.question else 0
+        revision = _revision(query, title, text, span)
+        state = _state(title, info["excerpt"]) if query.question else revision
         forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])
                                              or _ARCHIVE.search(title) or _ARCHIVE.search(text[:12])))
-        revision = _revision(query, title, text, span)
-        return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded)
+        return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded, support)
 
 
 def sync(support, archive) -> bool | None:
