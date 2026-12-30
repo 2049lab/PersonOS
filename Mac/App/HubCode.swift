@@ -105,9 +105,9 @@ extension ConnectorGallery {
                                 .font(.system(size: 16, weight: .medium)).fixedSize()
                             actions(entry).disabled(hub.busy)
                         }
-                        Text(entry.snapshotSummary).foregroundStyle(Color.hint)
+                        HubCollectionPreview(item: entry)
                         if entry.snapshotUsesRepositories && family != .local {
-                            Text("各平台共用同一份仓库选择。无需登录，停止后对所有平台生效。")
+                            Text("各平台共用本机选择的仓库。")
                                 .foregroundStyle(Color.hint)
                         }
                         if !entry.status.isEmpty { Text(entry.status).foregroundStyle(Color.hint) }
@@ -116,7 +116,6 @@ extension ConnectorGallery {
                         }
                         DisclosureGroup("权限与来源") {
                             VStack(alignment: .leading, spacing: 10) {
-                                fact("采集方式", entry.method)
                                 fact("可读取", HubLabels.text(entry.package.permissions, HubLabels.permissions))
                                 packageFacts(entry)
                             }.padding(.top, 10)

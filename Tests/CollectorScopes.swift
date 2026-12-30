@@ -30,6 +30,22 @@ enum CollectorScopes {
                              "Self-managed GitLab must not change the GitHub connection form")
         try LocalSmoke.check(github.scope == .standard && !github.snapshotUsesDirectory,
                              "A standard service must not request folder access")
+        try LocalSmoke.check(official.allSatisfy { $0.disclosure != nil && !$0.collectionCadence.isEmpty },
+                             "Every official collector needs a preview")
+        for entry in official where ["gmail", "zoho-office", "microsoft-365"].contains(entry.package.id) {
+            let concise = entry.selectedDisclosure(["mail"], includeSender: false)
+            try LocalSmoke.check(concise?.saves.contains("发件人") == false && concise?.example.contains("林晓") == false
+                                 && entry.mailOptions(selected: true, includeSender: false)["mailFields"] == "subject"
+                                 && entry.mailOptions(selected: false, includeSender: false).isEmpty,
+                                 "Subject-only and non-mail selections must stay separate")
+        }
+        for entry in official where ["zoho-office", "microsoft-365"].contains(entry.package.id) {
+            let mail = entry.selectedDisclosure(["mail"])
+            let notes = entry.selectedDisclosure(["notes"])
+            try LocalSmoke.check(mail?.reads.contains("7 天") == true && mail?.saves.contains("发件人") == true
+                                 && mail?.saves.contains("正文") == false && notes?.saves.contains("邮件") == false,
+                                 "Preview must follow the selected feeds")
+        }
         try checkServers()
         try checkDirectory()
     }

@@ -17,7 +17,7 @@ import zipfile
 
 RESOURCES = Path(__file__).resolve().parent
 sys.path.insert(0, str(RESOURCES))
-from hub_catalog import unique_object, validate, payload
+from hub_catalog import unique_object, validate, payload, validate_disclosure
 
 PUBLIC = "https://github.com/2049lab/personos-hub"
 LOCAL = dict(id="local", isDefault=False, name="本地安装", address="", issue="")
@@ -74,12 +74,20 @@ def check(row):
     return row
 
 
+class Catalog(dict):
+    """Only the manifest participates in package identity."""
+
+    def __init__(self):
+        super().__init__()
+        self.disclosures = {}
+
+
 def catalog(data):
     obj = decode(data)
     if (type(obj.get("format")) is not int or obj["format"] != 1 or not isinstance(obj.get("connectors"), list)
             or len(obj["connectors"]) > 512):
         raise ValueError("Invalid index")
-    result = {}
+    result = Catalog()
     scoped = obj.get("scoped", [])
     if not isinstance(scoped, list) or not 1 <= len(obj["connectors"]) + len(scoped) <= 512:
         raise ValueError("Invalid scoped catalog")
@@ -90,6 +98,10 @@ def catalog(data):
         if path != f"connectors/{slug}/connector.json" or slug in result or row["kind"] != "collector":
             raise ValueError("Invalid index entry")
         result[slug] = row
+    descriptions = obj.get("disclosures", {})
+    if not isinstance(descriptions, dict) or not descriptions.keys() <= result.keys():
+        raise ValueError("Unexpected preview")
+    result.disclosures = {key: validate_disclosure(value) for key, value in descriptions.items()}
     return result
 
 
@@ -211,6 +223,11 @@ def version(row):
     return tuple(map(int, row["version"].split(".")))
 
 
+def fetch_catalog(src):
+    rows = remote(src)
+    return dict(packages=rows, disclosures=rows.disclosures)
+
+
 class Market:
     def __init__(self, root):
         self.root = root
@@ -234,7 +251,8 @@ class Market:
                     (key not in self.seed or (self.seed[key].get("runtime") and version(val) > version(self.seed[key])))
                 }
             for slug, row in rows.items():
-                entry = self.entry(src, row)
+                preview = feed.get("disclosures", {}).get(slug) if feed["packages"].get(slug) == row else None
+                entry = self.entry(src, row, preview)
                 if entry["installed"]:
                     shown.add(slug)
                 yield entry
@@ -242,7 +260,7 @@ class Market:
             if slug not in shown:
                 yield self.entry(receipt["source"], receipt["package"])
 
-    def entry(self, src, row):
+    def entry(self, src, row, preview=None):
         slug = row["id"]
         spec = row.get("runtime", {})
         digest = sha(encoded(row))
@@ -275,14 +293,18 @@ class Market:
             reason = "客户端包含较新的版本。"
         if same and (reason or version(row) <= version(current["package"])):
             reason = "已安装当前或较新版本。"
+            if row != current["package"] or preview is None:
+                preview = current.get("disclosure")
             row, digest = current["package"], current["digest"]
+        if row == seed:
+            preview = self.seed.disclosures.get(slug, preview)
         return dict(id=src["id"] + "/" + slug, package=row, source=src, installed=same,
                     bundled=bundled and (src["isDefault"] or same), canInstall=not reason,
                     updateAvailable=same and not reason, reason=reason, digest=digest,
                     installedDigest=current["digest"] if same else None,
                     installedVersion=current["package"]["version"] if same else None,
                     installedExtensions=current["package"]["runtime"].get("extensions") if same else None,
-                    isLocal=src == LOCAL, active=False, status="")
+                    isLocal=src == LOCAL, active=False, status="", disclosure=preview)
 
     def run(self, req):
         op = req["op"]
@@ -301,14 +323,14 @@ class Market:
                     raise Issue("已添加此源。")
                 if len(self.feeds) >= 16:
                     raise Issue("源数量已达上限。")
-                self.feeds.append(dict(source=src, packages=remote(src)))
+                self.feeds.append(dict(source=src, **fetch_catalog(src)))
             elif op == "forget":
                 self.feeds = [f for f in self.feeds if f["source"]["isDefault"] or f["source"]["id"] != req["source"]]
             else:
                 for feed in self.feeds:
                     src = feed["source"]
                     try:
-                        feed["packages"] = remote(src)
+                        feed.update(fetch_catalog(src))
                         src["issue"] = ""
                     except Issue as exc:
                         src["issue"] = str(exc)
@@ -353,7 +375,7 @@ class Market:
                 atomic(stage / Path(path).name, data)
             if slug in ("hi", "redoc"):
                 atomic(stage / "sync_defaults.json", (RESOURCES / "sync_defaults.json").read_bytes())
-        receipt = dict(source=entry["source"], package=row, digest=digest)
+        receipt = dict(source=entry["source"], package=row, digest=digest, disclosure=entry["disclosure"])
         atomic(dest, encoded(receipt))
         grant.unlink(missing_ok=True)
         self.installed[slug] = receipt

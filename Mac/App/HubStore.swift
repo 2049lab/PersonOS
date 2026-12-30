@@ -32,6 +32,7 @@ struct HubEntry: Decodable, Hashable, Sendable, Identifiable {
     var active: Bool
     var folder: String?
     var status: String
+    var disclosure: HubDisclosure? = nil
 }
 
 private struct HubReceipt: Decodable {
@@ -381,6 +382,7 @@ private struct HubReply: Decodable, Sendable {
                 if let snapshot = HubSnapshot.grant(item) {
                     var lastStamp: String?
                     while !Task.isCancelled {
+                        var interval = item.checkInterval
                         do {
                             let stamp = item.snapshotUsesFile ? snapshot.inputStamp : nil
                             let wait = try snapshot.nextCheck(item)
@@ -392,6 +394,7 @@ private struct HubReply: Decodable, Sendable {
                             if stamp == nil || stamp != lastStamp {
                                 let report = try await snapshot.scan(item)
                                 try Task.checkCancellation()
+                                if report.moreMail { interval = 30 }
                                 lastStamp = stamp
                                 let time = Date().formatted(date: .omitted, time: .shortened)
                                 await self?.report(item.id, status: "\(time) \(report.summary)", writes: report.writes)
@@ -401,7 +404,7 @@ private struct HubReply: Decodable, Sendable {
                             let message = (error as? LocalFailure)?.message ?? "同步未完成，稍后重试。"
                             await self?.report(item.id, status: message)
                         }
-                        do { try await Task.sleep(for: .seconds(item.checkInterval)) } catch { return }
+                        do { try await Task.sleep(for: .seconds(interval)) } catch { return }
                     }
                     return
                 }

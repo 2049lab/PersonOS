@@ -75,6 +75,25 @@ class MarketTest(unittest.TestCase):
         result = self.call("remove", newer)
         self.assertEqual(result, public)
 
+    def test_previews_follow_the_selected_manifest_and_installed_receipt(self):
+        public = self.call("list")
+        self.assertTrue(all(item["disclosure"] for item in public["entries"]))
+        index = self.repo / "index.json"
+        doc = json.loads(index.read_bytes())
+        preview = dict(reads="Reading list", saves="Title and time", example="Garden design")
+        doc["disclosures"] = {"sample": preview}
+        index.write_text(json.dumps(doc))
+        result = self.call("add", address=str(self.repo))
+        item = self.find(result, "sample")
+        self.assertEqual(item["disclosure"], preview)
+        self.assertNotIn("disclosure", item["package"])
+        self.call("install", item)
+        result = self.call("forget", source=item["source"]["id"])
+        self.assertEqual(self.find(result, "sample")["disclosure"], preview)
+        for invalid in ({"gmail": preview}, {"sample": {"reads": "bad"}}, []):
+            index.write_text(json.dumps(doc | {"disclosures": invalid}))
+            self.call("add", address=str(self.repo), ok=False)
+
     def test_malformed_sources_and_packages_do_not_install(self):
         for address in ("http://example.org/repo", "https://a:b@example.org/repo",
                         "https://example.org/repo?token=sample", "-x", "file:///tmp"):

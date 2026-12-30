@@ -10,6 +10,7 @@ enum HubChecks {
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
         try CollectorScopes.check(hub.entries)
+        try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(tour.cloud?.package.id == "gmail", "Early welcome screen missed the Hub directory")
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")

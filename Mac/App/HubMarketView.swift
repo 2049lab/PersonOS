@@ -365,7 +365,7 @@ extension ConnectorGallery {
         let caption = rowCaption(item, canOpen: canOpen)
         return HStack(spacing: 12) {
             Button {
-                if canOpen, let target { open(target) } else { market.selectedID = item.id }
+                market.selectedID = item.id
             } label: {
                 HStack(spacing: 12) {
                     HubBadge(item: item, size: 36)
@@ -427,13 +427,11 @@ extension ConnectorGallery {
                         HubBadge(item: item, size: 46)
                         VStack(alignment: .leading, spacing: 7) {
                             Text(item.displayName).font(.system(size: 20, weight: .semibold))
-                            Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint)
+                            if item.disclosure == nil { Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint) }
                         }
                     }
                     Rule()
-                    fact("采集方式", item.method)
-                    fact("可读取", HubLabels.text(item.package.permissions, HubLabels.permissions))
-                    if !item.folderProfile || item.package.id != "task-feed" { fact("支持来源", item.dataSources) }
+                    HubCollectionPreview(item: item)
                     if let formats = item.installedExtensions ?? item.package.runtime?.extensions {
                         fact("文件格式", formats.map { $0.uppercased() }.joined(separator: "、"))
                     }
@@ -445,6 +443,7 @@ extension ConnectorGallery {
                     if !item.source.issue.isEmpty { Text(item.source.issue).foregroundStyle(POS.posTextWarning) }
                     DisclosureGroup("版本与来源") {
                         VStack(alignment: .leading, spacing: 14) {
+                            fact("声明权限", HubLabels.text(item.package.permissions, HubLabels.permissions))
                             packageFacts(item)
                         }.padding(.top, 10)
                     }.font(.system(size: 16, weight: .medium))

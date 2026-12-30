@@ -75,3 +75,13 @@ For Memos, Audiobookshelf, linkding and Home Assistant the Mac asks for an HTTPS
 The default connection form accepts a service token. GitLab 0.3.0 supports one HTTPS instance per connection. Changing the instance clears the token, and each instance has a separate record namespace. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.
 
 Dropbox, Box, Zoom and Webex workers use a private pipe for OAuth rotation. A provider may replace its refresh token before returning any data. The Mac saves one bounded replacement to the matching Keychain item independently of the later collection result. Stopping mid-refresh or losing Keychain access can require reconnecting. A rotated credential is never imported as a record.
+
+### Connection preview and local policies
+
+Build 24 reads optional [collection previews](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#connection-preview) from the selected catalog. The client displays the inputs, stored fields, cadence and a fictional record at connection time. The cache and installation receipt keep the preview with its package. When the manifest matches a bundled package, the client uses the reviewed preview. Previews grant no permissions.
+
+A custom [record policy](https://github.com/2049lab/personos-hub/blob/main/docs/customize.md) runs as part of the installed worker before import. Local variants are installed as ordinary single-collector ZIPs. The manifest pins all original and custom code. Connection permissions, validation, stable IDs and the grant lifecycle also apply to customized packages.
+
+New official mailbox connections keep the subject and reception time by default. Selecting the sender adds the From value to the saved record. The selected fields are part of the grant. Local policy packages receive the original metadata feed and choose their own output.
+
+For mail workers that implement the [progress protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#mail-progress-for-mac-build-24-and-later), the host commits progress to the current grant after all accepted records have been written. A failed run replays from the prior checkpoint. Empty batches can advance, including batches where a user policy dropped every record. Disconnecting or replacing the grant discards its checkpoint.

@@ -29,7 +29,7 @@ enum HubPicker {
 }
 
 /// Keep short sheets at their content height and long addresses within the window.
-private struct HubSheetContent<Content: View>: View {
+struct HubSheetContent<Content: View>: View {
     let limit: CGFloat
     @ViewBuilder let content: () -> Content
 
@@ -252,28 +252,23 @@ struct HubReviewView: View {
                 Text(item.reason.isEmpty ? "此插件无法安装。" : item.reason).foregroundStyle(POS.posTextWarning)
             } else {
                 if item.package.runtime?.type == "python-worker-v1" {
-                    VStack(alignment: .leading, spacing: POS.posSpace8) {
-                        Label("仅安装完全信任的插件", systemImage: "exclamationmark.triangle")
-                            .font(.posSection).foregroundStyle(POS.posTextDanger)
-                        Text("Python 脚本拥有你的用户权限，可读写文件、访问网络，实际访问范围可能超出声明。")
+                    if item.isLocal || !item.source.isDefault {
+                        Label("此插件会以你的用户权限运行 Python 脚本。", systemImage: "terminal")
                     }
-                    Text("插件声明需要访问" + HubLabels.text(item.package.permissions, HubLabels.permissions) + "。")
-                    Text(item.isUpdate ? "更新会断开连接，需要重新授权。已采集的数据会保留。" :
-                         "安装后仍需单独连接。确认授权后才会开始采集。").foregroundStyle(Color.hint)
+                    if item.isUpdate { Text("更新后请重新连接。") }
+                    HubCollectionPreview(item: item)
                 } else if item.isUpdate {
                     Text("更新将停止当前采集，已采集的数据会保留。重新授权文件夹后才会恢复。")
                     fileScope
                 } else {
-                    Text("请确认来源可信。安装后还需选择文件夹并授权。")
-                    fileScope
+                    HubCollectionPreview(item: item)
                 }
             }
         case .remove:
             Text("卸载后会断开连接并停止采集。已采集的数据会保留。")
         case .connect(_, let folder):
-            Text("每分钟检查一次此文件夹，跳过隐藏文件和子文件夹。")
+            HubCollectionPreview(item: item)
             Text(folder.path).textSelection(.enabled)
-            fileScope
         case .disconnect:
             Text("将停止检查文件夹，已采集的数据会保留。")
             if let path = item.folder { Text(path).textSelection(.enabled) }

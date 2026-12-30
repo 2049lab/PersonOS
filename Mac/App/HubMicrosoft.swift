@@ -8,7 +8,7 @@ enum GraphFeed: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .mail: "收件箱邮件摘要"
+        case .mail: "收件箱邮件"
         case .calendar: "未来两周日程"
         case .contacts: "联系人姓名"
         case .drive: "OneDrive 根目录文件"
@@ -154,6 +154,7 @@ struct MicrosoftSetup: View {
     @State private var client = ""
     @State private var tenant = ""
     @State private var chat = ""
+    @State private var includeSender = false
     @State private var feeds: Set<GraphFeed> = []
     @State private var login: Task<Void, Never>?
     @State private var code = ""
@@ -167,7 +168,8 @@ struct MicrosoftSetup: View {
                 let grant = try await GraphLogin().authorize(client: client, tenant: tenant, feeds: feeds, chat: chat) { code = $0 }
                 try Task.checkCancellation()
                 guard !hub.busy else { throw LocalFailure("市场正在更新，请重试。") }
-                hub.connectSnapshot(item, options: [:], credentials: grant)
+                let options = item.mailOptions(selected: feeds.contains(.mail), includeSender: includeSender)
+                hub.connectSnapshot(item, options: options, credentials: grant)
                 if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
             } catch is CancellationError { return }
             catch { issue = (error as? LocalFailure)?.message ?? "无法登录 Microsoft，请检查网络和授权。" }
@@ -178,27 +180,20 @@ struct MicrosoftSetup: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("连接 Microsoft 365").font(.system(size: 21, weight: .semibold))
             if code.isEmpty {
-                Text("每 15 分钟同步你勾选的项目。使用自己的 Microsoft Entra 公共客户端，首次连接需要登录。")
-                    .fixedSize(horizontal: false, vertical: true).foregroundStyle(Color.hint)
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("应用程序（客户端）ID", text: $client)
-                    TextField("目录（租户）ID，多租户应用可留空", text: $tenant)
-                    LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 10) {
-                        ForEach(GraphFeed.allCases, id: \.self) { feed in
-                            Toggle(feed.title, isOn: Binding(get: { feeds.contains(feed) }, set: { enabled in
-                                if enabled { feeds.insert(feed) } else { feeds.remove(feed) }
-                            })).toggleStyle(.checkbox)
+                HubSheetContent(limit: 485) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        options
+                        if !feeds.isEmpty {
+                            Rule()
+                            HubCollectionPreview(item: item, feeds: Set(feeds.map(\.rawValue)), includeSender: includeSender)
+                            if feeds.contains(.mail) && item.offersMailFields {
+                                Toggle("同时保存发件人", isOn: $includeSender).toggleStyle(.checkbox).disabled(login != nil)
+                            }
                         }
                     }
-                    if feeds.contains(.teams) {
-                        TextField("工作或学校账号的 Teams 聊天 ID", text: $chat)
-                        Text("Chat.Read 允许读取本人聊天。此插件只请求指定会话，请确认有权归档。")
-                            .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-                    }
-                }.disabled(login != nil)
-                Link("查看应用注册和只读权限", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/microsoft-365")!)
+                }
             } else {
-                Text("在微软页面输入下方代码，确认账号、应用名和读取权限。请勿分享代码。")
+                Text("在 Microsoft 登录页面输入下方代码，确认账号和读取权限。")
                     .fixedSize(horizontal: false, vertical: true)
                 Text(code).font(.title.monospaced()).textSelection(.enabled)
                 Link("前往 Microsoft 登录", destination: URL(string: "https://microsoft.com/devicelogin")!)
@@ -217,5 +212,23 @@ struct MicrosoftSetup: View {
         }.padding(24).frame(width: 500).font(.system(size: 15)).foregroundStyle(Color.ink)
             .textFieldStyle(.roundedBorder).controlSize(.large).background(Color.white)
             .onDisappear { login?.cancel() }
+    }
+
+    @ViewBuilder private var options: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TextField("应用程序（客户端）ID", text: $client)
+            TextField("目录（租户）ID，多租户应用可留空", text: $tenant)
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 10) {
+                ForEach(GraphFeed.allCases, id: \.self) { feed in
+                    Toggle(feed.title, isOn: Binding(get: { feeds.contains(feed) }, set: { enabled in
+                        if enabled { feeds.insert(feed) } else { feeds.remove(feed) }
+                    })).toggleStyle(.checkbox)
+                }
+            }
+            if feeds.contains(.teams) {
+                TextField("工作或学校账号的 Teams 聊天 ID", text: $chat)
+            }
+        }.disabled(login != nil)
+        Link("查看应用注册和只读权限", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/microsoft-365")!)
     }
 }

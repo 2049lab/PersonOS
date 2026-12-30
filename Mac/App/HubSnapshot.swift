@@ -77,6 +77,11 @@ struct HubSnapshot: Codable, Sendable {
     let files: [String: String]
     let options: [String: String]
     let secret: Bool
+    // Optional so pre-cursor installations can still open their existing grants.
+    let grantID: UUID?
+    var mailProgress: Data?
+
+    private static let grantLock = NSLock()
 
     var inputStamp: String? {
         guard let path = options["input"],
@@ -106,7 +111,9 @@ struct HubSnapshot: Codable, Sendable {
     static func allow(_ item: HubEntry, options: [String: String], credentials: [String: String]) throws {
         guard item.installed, item.snapshotProfile, item.installedDigest == item.digest,
               let files = item.package.runtime?.files else { throw LocalFailure("请先更新插件。") }
-        let grant = Self(digest: item.digest, files: files, options: options, secret: !credentials.isEmpty)
+        let grant = Self(digest: item.digest, files: files, options: options, secret: !credentials.isEmpty, grantID: UUID())
+        grantLock.lock()
+        defer { grantLock.unlock() }
         let url = marker(item)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -122,9 +129,36 @@ struct HubSnapshot: Codable, Sendable {
     }
 
     static func revoke(_ item: HubEntry, hadSecret: Bool) throws {
+        grantLock.lock()
+        defer { grantLock.unlock() }
         do { try FileManager.default.removeItem(at: marker(item)) }
         catch CocoaError.fileNoSuchFile { }
         if hadSecret { try vault(item).remove() }
+    }
+
+    private func current(_ item: HubEntry) throws -> Self {
+        guard let saved = Self.grant(item), saved.digest == digest, saved.grantID == grantID else {
+            throw CancellationError()
+        }
+        return saved
+    }
+
+    private func commit(_ progress: HubMailProgress, for item: HubEntry) throws {
+        // hub.py also holds this lock when it removes a grant on uninstall or upgrade.
+        let fd = open(HubStore.root.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw LocalFailure("邮件同步进度未保存，请检查文件权限。") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw LocalFailure("插件正在更新，稍后重试邮件同步。") }
+        try Self.grantLock.withLock {
+            try Task.checkCancellation()
+            var saved = try current(item)
+            guard saved.mailProgress == mailProgress else {
+                throw LocalFailure("邮件同步进度已更新，稍后继续。")
+            }
+            saved.mailProgress = progress.data
+            do { try JSONEncoder().encode(saved).write(to: Self.marker(item), options: .atomic) }
+            catch { throw LocalFailure("邮件同步进度未保存，稍后重试。") }
+        }
     }
 
     /// Execute only an immutable copy of the files just verified against the reviewed grant.
@@ -150,19 +184,27 @@ struct HubSnapshot: Codable, Sendable {
         return directory.appendingPathComponent("collect.py")
     }
 
-    private func run(_ item: HubEntry, script: URL, output: URL) async throws {
+    private func run(_ item: HubEntry, script: URL, output: URL) async throws -> HubMailProgress? {
         var payload = options
+        let subjectOnly = payload.removeValue(forKey: "mailFields") == "subject"
         let vault = Self.vault(item)
         var credentials = [String: String]()
         func replace(_ next: [String: String]) throws {
-            guard secret, Self.grant(item)?.digest == digest, let saved = try vault.read(),
+            Self.grantLock.lock()
+            defer { Self.grantLock.unlock() }
+            _ = try current(item)
+            guard secret, let saved = try vault.read(),
                   try JSONDecoder().decode([String: String].self, from: saved) == credentials else {
                 throw CancellationError()
             }
             try vault.replace(JSONEncoder().encode(next))
         }
         if secret {
-            guard let data = try vault.read() else { throw LocalFailure("请重新连接并填写凭证。") }
+            let data = try Self.grantLock.withLock {
+                _ = try current(item)
+                guard let data = try vault.read() else { throw LocalFailure("请重新连接并填写凭证。") }
+                return data
+            }
             credentials = try JSONDecoder().decode([String: String].self, from: data)
             if item.snapshotUsesGraph {
                 let renewed = try await GraphLogin().renew(credentials)
@@ -215,7 +257,14 @@ struct HubSnapshot: Codable, Sendable {
                     home + "/.npm-global/bin", home + "/.volta/bin", home + "/Library/pnpm"]
         let path = cli ? bins.joined(separator: ":") : "/usr/bin:/bin"
         process.environment = ["HOME": home, "PATH": path, "LANG": "en_US.UTF-8"]
+        let cursor = HubMailProgress.supported(item.package.id, files: files)
+        let mail = item.package.id == "gmail" || payload["feeds"]?.split(separator: ",").contains("mail") == true
+        let previous = cursor && mail ? try mailProgress.map(HubMailProgress.init) : nil
+        if cursor { process.environment?["PERSONOS_MAIL_CURSOR"] = "1" }
+        if cursor && mail && subjectOnly { process.environment?["PERSONOS_MAIL_SUBJECT_ONLY"] = "1" }
+        try previous?.restore(in: output)
         try Task.checkCancellation()
+        _ = try current(item)
         try process.run()
         defer {
             try? pipe.fileHandleForWriting.close()
@@ -244,13 +293,16 @@ struct HubSnapshot: Codable, Sendable {
             if item.snapshotUsesGoogle { throw LocalFailure("请检查 gws 安装、登录账号和读取权限。") }
             throw LocalFailure("请检查凭证、读取权限和网络连接。")
         }
+        return cursor && mail ? try HubMailProgress.proposed(in: output, previous: previous) : nil
     }
 
     struct Report: Sendable {
         var checked = 0
         var writes = 0
+        var moreMail = false
 
         var summary: String {
+            if moreMail { return "正在同步邮件 · 本批检查 \(checked) 条" }
             if checked == 0 { return "已检查 · 本次没有符合条件的记录" }
             if writes == 0 { return "已检查 \(checked) 条 · 已是最新" }
             return "已检查 \(checked) 条 · 新增或更新 \(writes) 条"
@@ -259,7 +311,7 @@ struct HubSnapshot: Codable, Sendable {
 
     func scan(_ item: HubEntry, store: LocalStore = .shared) async throws -> Report {
         let fm = FileManager.default
-        guard Self.grant(item)?.digest == digest else { throw CancellationError() }
+        let grant = try current(item)
         try await store.checkImport("files")
         if item.snapshotUsesFile {
             guard let file = options["input"], ImportChoice.files.allowsSelection(URL(fileURLWithPath: file)),
@@ -271,7 +323,7 @@ struct HubSnapshot: Codable, Sendable {
         defer { try? fm.removeItem(at: work) }
         try fm.createDirectory(at: output, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let script = try stage(item, in: work)
-        try await run(item, script: script, output: output)
+        let proposal = try await grant.run(item, script: script, output: output)
         try Task.checkCancellation()
         let parts = try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             .filter { $0.pathExtension == "posfeed" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -279,7 +331,7 @@ struct HubSnapshot: Codable, Sendable {
         var report = Report()
         for file in parts {
             try Task.checkCancellation()
-            guard Self.grant(item)?.digest == digest else { throw CancellationError() }
+            _ = try current(item)
             let info = try fm.attributesOfItem(atPath: file.path)
             guard ImportChoice.files.allowsSelection(file), info[.type] as? FileAttributeType == .typeRegular,
                   (info[.referenceCount] as? NSNumber)?.intValue == 1 else { throw LocalFailure("插件输出无效。") }
@@ -288,10 +340,15 @@ struct HubSnapshot: Codable, Sendable {
             report.checked += plan.total + plan.duplicates
             if plan.total > 0 {
                 try Task.checkCancellation()
+                _ = try current(item)
                 let receipt = try await plan.commit(store: store)
                 report.writes += receipt.added + receipt.updated
                 if receipt.failed > 0 || receipt.skipped > 0 { throw LocalFailure("部分记录未保存，稍后重试。") }
             }
+        }
+        if let proposal {
+            try grant.commit(proposal, for: item)
+            report.moreMail = proposal.more
         }
         return report
     }

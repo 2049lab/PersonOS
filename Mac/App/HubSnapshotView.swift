@@ -12,7 +12,7 @@ extension HubEntry {
         "linkding": "个人收藏、待读与归档状态", "memos": "自己写下的随手记",
         "home-assistant": "选定设备的状态变化和环境记录",
         "simpread": "简悦最近七天的稍后读与标签", "v2ex": "收到的回复和提及",
-        "apple-notes": "指定文件夹内的个人备忘录，跳过锁定和共享内容",
+        "apple-notes": "指定文件夹中的个人备忘录",
         "things": "指定项目里的任务和完成状态", "bear": "指定标签下的未锁定笔记",
         "obsidian": "本地库近期笔记、任务、属性与双链", "anki": "指定牌组近七天的复习和评分",
         "siyuan": "打开的笔记本中近期修改的文档", "joplin": "个人笔记本里近期修改的笔记",
@@ -20,7 +20,7 @@ extension HubEntry {
         "tencent-meeting": "近期会议和录制中指派给我的待办", "feishu": "主日历日程和我负责的任务",
         "dingtalk": "主日历和我负责的待办", "wecom": "我参与的日程和待办",
         "yuque": "指定知识库中我最近编辑的已发布文档",
-        "zhihu": "本人发布的公开创作", "flomo": "近期个人笔记（实验性）",
+        "zhihu": "本人发布的公开创作", "flomo": "近期个人笔记",
         "cursor": "新回合的提问与可见回复", "trae": "中国版 IDE 的新会话回合",
         "copilot": "Copilot CLI 或 VS Code 的本地会话",
         "instapaper": "稍后读文章和阅读进度", "zotero": "个人文献、作者、摘要和标签",
@@ -51,7 +51,7 @@ extension HubEntry {
         "eventbrite": "我的活动订单与时间", "huggingface": "本人创建的收藏集",
         "jira": "分配给我的工作项", "confluence": "我创建的页面", "figma": "指定文件的评论",
         "airtable": "指定数据表的记录",
-        "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与或被提及的最近 50 条通知，不更改已读状态",
+        "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与或被提及的最近 50 条通知",
         "clockify": "近七天已完成的个人工时", "toggl": "最近七天的工时记录", "harvest": "最近七天的个人工时",
         "github": "分配给我的 Issue 和 PR", "gitlab": "分配给我的 Issue",
         "linear": "分配给我的工单", "notion": "共享给集成的页面摘要",
@@ -180,52 +180,33 @@ private struct SnapshotSetup: View {
     @State private var issue = ""
     @State private var resource = ""
     @State private var range = ""
+    @State private var includeSender = false
     @State private var zohoUser = ""
     @State private var zohoFeeds: Set<String> = []
     private let zohoChoices = [("mail", "邮件"), ("calendar", "日程"), ("tasks", "任务"), ("notes", "笔记")]
 
     // Keep credential destinations independent of catalog-provided metadata.
-    private static let grantHelp: [String: (title: String, address: String, hint: String)] = [
-        "wanikani": ("创建 WaniKani 令牌", "https://www.wanikani.com/settings/personal_access_tokens",
-                      "使用只读个人令牌。同步近七天更新的复习统计，最多保存 100 项。"),
-        "github": ("创建 GitHub 令牌", "https://github.com/settings/personal-access-tokens/new",
-                   "选择需要同步的仓库，使用细粒度令牌，无需授予写入权限。"),
-        "githubnotifications": ("创建通知令牌", "https://github.com/settings/tokens/new",
-                                "通知接口需要经典令牌的 notifications 权限，包含通知写权限。采集器只读取，不会标为已读。"),
-        "gitlab": ("创建 GitLab 令牌", "https://gitlab.com/-/user_settings/personal_access_tokens",
-                   "仅支持 GitLab.com。请使用 read_api 权限，不需要写入或读取仓库源码的专用权限。"),
-        "instapaper": ("注册 Instapaper 应用", "https://www.instapaper.com/developers/applications/create",
-                       "用本人账号注册应用，再打开应用选择 Generate access token。"),
-        "zotero": ("创建 Zotero 私钥", "https://www.zotero.org/settings/keys/new",
-                   "只勾选个人文库读取权限，无需笔记、文件、群组或写入权限。"),
-        "karakeep": ("创建 Karakeep 密钥", "https://cloud.karakeep.com/settings/api-keys",
-                     "仅支持 Karakeep Cloud。密钥需允许读取本人账号和收藏。"),
-        "miniflux": ("创建 Miniflux 密钥", "https://reader.miniflux.app/keys/create",
-                     "仅支持官方托管版。密钥创建后只显示一次，请及时复制。"),
-        "devto": ("打开 DEV 扩展设置", "https://dev.to/settings/extensions",
-                  "在 API Keys 下创建个人密钥。只采集本人已发布的文章。"),
-        "wordpress": ("注册 WordPress.com 应用", "https://developer.wordpress.com/apps/new/",
-                      "需先在 WordPress.com 完成 OAuth 授权，申请 users 和 posts 权限。请粘贴 access_token，勿填应用密码。"),
-        "mastodon": ("打开 Mastodon 开发设置", "https://mastodon.social/settings/applications",
-                     "仅支持 mastodon.social。令牌只用于核验身份，选择 profile 或 read:accounts 即可。"),
-        "listenbrainz": ("获取 ListenBrainz 令牌", "https://listenbrainz.org/settings/",
-                         "播放器需已向 ListenBrainz 提交收听记录。请复制本人账号的 User Token。"),
-        "bangumi": ("生成 Bangumi 令牌", "https://next.bgm.tv/demo/access-token",
-                    "请使用本人账号的访问令牌。私密收藏会跳过，进度变化可能未反映在更新时间中。"),
-        "lichess": ("创建 Lichess 令牌", "https://lichess.org/account/oauth/token",
-                    "选择 puzzle:read 即可。只采集本人的战术题练习记录。"),
-        "amazingmarvin": ("打开 Marvin API 设置", "https://app.amazingmarvin.com/pre?api",
-                          "需开启云同步。只复制普通 API Token，无需完整访问令牌或数据库密码。"),
-        "beeminder": ("打开 Beeminder 授权设置", "https://www.beeminder.com/settings/account#account-permissions",
-                      "在 Apps & API 中复制个人 Auth Token。自动记录的测量值也可能包含在内。"),
-        "habitify": ("打开 Habitify 网页版", "https://app.habitify.me/",
-                     "需付费方案。在「设置 → API」生成密钥。不同账号请用不同代号，换密钥时保留原代号。"),
-        "hevy": ("获取 Hevy 密钥", "https://developers.hevy.com/api-key",
-                 "需 Hevy Pro。请使用本人账号的个人密钥，仅在自己的 Mac 上使用。"),
-        "habitica": ("打开 Habitica API 设置", "https://habitica.com/user/settings/api",
-                     "从同一账号复制 User ID 和 API Token。跳过小组和挑战任务。"),
-        "rescuetime": ("管理 RescueTime 密钥", "https://www.rescuetime.com/rtx/settings/api/key_management",
-                       "请为本机单独生成密钥。不同账号请用不同代号，换密钥时保留原代号。")
+    private static let grantHelp: [String: (title: String, address: String)] = [
+        "wanikani": ("创建 WaniKani 令牌", "https://www.wanikani.com/settings/personal_access_tokens"),
+        "github": ("创建 GitHub 令牌", "https://github.com/settings/personal-access-tokens/new"),
+        "githubnotifications": ("创建通知令牌", "https://github.com/settings/tokens/new"),
+        "gitlab": ("创建 GitLab 令牌", "https://gitlab.com/-/user_settings/personal_access_tokens"),
+        "instapaper": ("注册 Instapaper 应用", "https://www.instapaper.com/developers/applications/create"),
+        "zotero": ("创建 Zotero 私钥", "https://www.zotero.org/settings/keys/new"),
+        "karakeep": ("创建 Karakeep 密钥", "https://cloud.karakeep.com/settings/api-keys"),
+        "miniflux": ("创建 Miniflux 密钥", "https://reader.miniflux.app/keys/create"),
+        "devto": ("打开 DEV 扩展设置", "https://dev.to/settings/extensions"),
+        "wordpress": ("注册 WordPress.com 应用", "https://developer.wordpress.com/apps/new/"),
+        "mastodon": ("打开 Mastodon 开发设置", "https://mastodon.social/settings/applications"),
+        "listenbrainz": ("获取 ListenBrainz 令牌", "https://listenbrainz.org/settings/"),
+        "bangumi": ("生成 Bangumi 令牌", "https://next.bgm.tv/demo/access-token"),
+        "lichess": ("创建 Lichess 令牌", "https://lichess.org/account/oauth/token"),
+        "amazingmarvin": ("打开 Marvin API 设置", "https://app.amazingmarvin.com/pre?api"),
+        "beeminder": ("打开 Beeminder 授权设置", "https://www.beeminder.com/settings/account#account-permissions"),
+        "habitify": ("打开 Habitify 网页版", "https://app.habitify.me/"),
+        "hevy": ("获取 Hevy 密钥", "https://developers.hevy.com/api-key"),
+        "habitica": ("打开 Habitica API 设置", "https://habitica.com/user/settings/api"),
+        "rescuetime": ("管理 RescueTime 密钥", "https://www.rescuetime.com/rtx/settings/api/key_management")
     ]
 
     private var accountHint: String? {
@@ -409,6 +390,8 @@ private struct SnapshotSetup: View {
             if channelAPI { credentials["channel"] = clean(channel) }
             if slug == "trello" { credentials["key"] = clean(key) }
         }
+        options.merge(item.mailOptions(selected: slug == "gmail" || zohoFeeds.contains("mail"),
+                                       includeSender: includeSender)) { _, value in value }
         hub.connectSnapshot(item, options: options, credentials: credentials)
         if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
     }
@@ -419,112 +402,17 @@ private struct SnapshotSetup: View {
                 item.snapshotIcon(size: 38)
                 Text("连接 " + item.displayName).font(.system(size: 21, weight: .semibold))
             }
-            Text(item.snapshotSummary + "。" + item.snapshotMethod)
-                .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-            if item.snapshotUsesDirectory {
-                if item.supportsAgentHook {
-                    Label("仅保存新提问和可见回复，不保存工具调用。", systemImage: "lock")
-                        .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    HStack {
-                        Button("选择目录…", action: chooseFile).buttonStyle(POSChoice())
-                        if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
-                    }
-                }
-            } else if item.scope == .local || item.scope == .session {
-                TextField(item.scopedHint ?? "已授权范围", text: $account)
-            } else if item.snapshotUsesRepositories {
-                RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
-            } else if item.snapshotUsesCLIAccount {
-                TextField("本机命令行工具已登录的主邮箱", text: $account)
-                Text("邮箱保存在本机钥匙串。无需填写密码或访问令牌。")
-                    .foregroundStyle(Color.hint)
-            } else if item.snapshotUsesFile {
-                HStack {
-                    Button("选择导出文件…", action: chooseFile).buttonStyle(POSChoice())
-                    if let input { Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle).help(input.path) }
-                }
-                TextField("账号代号（区分多个账号，可选）", text: $account)
-                if needsChat { TextField(slug == "slack" ? "频道名称" : "会话名称", text: $channel) }
-                if slug == "whatsapp" {
-                    Picker("日期顺序", selection: $order) {
-                        Text("日 / 月 / 年").tag("dmy")
-                        Text("月 / 日 / 年").tag("mdy")
-                        Text("年 / 月 / 日").tag("ymd")
-                    }
-                    Text("采用本机时区 " + TimeZone.current.identifier).foregroundStyle(Color.hint)
-                }
-            } else {
-                if item.supportsGitLabInstance {
-                    Picker("服务器", selection: $selfManaged) {
-                        Text("GitLab.com").tag(false)
-                        Text("自建 GitLab").tag(true)
-                    }.pickerStyle(.segmented)
-                        .onChange(of: selfManaged) { _, custom in
-                            instance = custom ? "" : "https://gitlab.com"
-                            token = ""
+            HubSheetContent(limit: 480) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if slug != "zoho-office" || !zohoFeeds.isEmpty {
+                        HubCollectionPreview(item: item, feeds: slug == "zoho-office" ? zohoFeeds : ["mail"],
+                                             includeSender: includeSender)
+                        if item.offersMailFields && (slug == "gmail" || zohoFeeds.contains("mail")) {
+                            Toggle("同时保存发件人", isOn: $includeSender).toggleStyle(.checkbox)
                         }
-                    if selfManaged {
-                        TextField("实例根地址，例如 https://git.example.org", text: $instance)
-                            .onChange(of: instance) { _, _ in token = "" }
-                        if !clean(instance).isEmpty, (try? GitLabServer.normalized(clean(instance))) == nil {
-                            Text("填写 HTTPS 根地址，可含端口和子路径。").foregroundStyle(POS.posTextDanger)
-                        }
+                        Rule()
                     }
-                }
-                if slug == "zhihu" {
-                    Toggle("已了解超额计费，允许每天请求一次", isOn: $permitBilling).toggleStyle(.checkbox)
-                }
-                if appKeys {
-                    if slug == "zoho-office" {
-                        TextField("美国数据中心 · 固定账号代号", text: $zohoUser)
-                        HStack(spacing: 14) {
-                            ForEach(zohoChoices, id: \.0) { value, title in
-                                Toggle(title, isOn: Binding(get: { zohoFeeds.contains(value) }, set: { enabled in
-                                    if enabled { zohoFeeds.insert(value) } else { zohoFeeds.remove(value) }
-                                })).toggleStyle(.checkbox)
-                            }
-                        }
-                    }
-                    TextField("应用 ID（Client ID）", text: $account)
-                    SecureField("应用密钥（Client Secret）", text: $key)
-                    SecureField("可续期令牌（Refresh Token）", text: $token)
-                } else {
-                    if usesServer {
-                        TextField("HTTPS 实例根地址，可含端口和子路径", text: $server)
-                            .onChange(of: server) { _, _ in token = "" }
-                        if !clean(server).isEmpty, (try? GitLabServer.normalized(clean(server))) == nil {
-                            Text("请核对 HTTPS 地址，不要填写账号或查询参数。").foregroundStyle(POS.posTextDanger)
-                        }
-                    }
-                    if let accountHint { TextField(accountHint, text: $account) }
-                    if let resourceHint { TextField(resourceHint, text: $resource) }
-                    if let rangeHint { TextField(rangeHint, text: $range) }
-                    if channelAPI { TextField("已获授权的频道 ID", text: $channel) }
-                    if item.snapshotUsesGoogle {
-                        TextField("已登录 gws 的 Google 主邮箱", text: $account)
-                        Link("Google Workspace CLI 安装与登录指南", destination: URL(string: "https://github.com/googleworkspace/cli")!)
-                    } else {
-                        if slug == "trello" { SecureField("Trello API Key", text: $key) }
-                        SecureField(tokenHint, text: $token)
-                    }
-                }
-                if !item.snapshotUsesGoogle {
-                    Text("凭证保存在本机钥匙串，运行时交给插件。请核对授权范围，只提供必要的权限。")
-                        .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if item.source.isDefault {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let help = Self.grantHelp[slug], !item.supportsGitLabInstance {
-                        Text(help.hint).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 18) {
-                        if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
-                            Link(help.title, destination: destination)
-                        }
-                        Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
-                    }
+                    form
                 }
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
@@ -535,5 +423,102 @@ private struct SnapshotSetup: View {
             }
         }.interactiveDismissDisabled(hub.busy).padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
             .textFieldStyle(.roundedBorder).controlSize(.large).background(Color.white)
+    }
+
+    @ViewBuilder private var form: some View {
+        if item.snapshotUsesDirectory {
+            if !item.supportsAgentHook {
+                HStack {
+                    Button("选择目录…", action: chooseFile).buttonStyle(POSChoice())
+                    if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
+                }
+            }
+        } else if item.scope == .local || item.scope == .session {
+            TextField(item.scopedHint ?? "已授权范围", text: $account)
+        } else if item.snapshotUsesRepositories {
+            RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
+        } else if item.snapshotUsesCLIAccount {
+            TextField("本机命令行工具已登录的主邮箱", text: $account)
+        } else if item.snapshotUsesFile {
+            HStack {
+                Button("选择导出文件…", action: chooseFile).buttonStyle(POSChoice())
+                if let input { Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle).help(input.path) }
+            }
+            TextField("账号代号（区分多个账号，可选）", text: $account)
+            if needsChat { TextField(slug == "slack" ? "频道名称" : "会话名称", text: $channel) }
+            if slug == "whatsapp" {
+                Picker("日期顺序", selection: $order) {
+                    Text("日 / 月 / 年").tag("dmy")
+                    Text("月 / 日 / 年").tag("mdy")
+                    Text("年 / 月 / 日").tag("ymd")
+                }
+                Text("采用本机时区 " + TimeZone.current.identifier).foregroundStyle(Color.hint)
+            }
+        } else {
+            if item.supportsGitLabInstance {
+                Picker("服务器", selection: $selfManaged) {
+                    Text("GitLab.com").tag(false)
+                    Text("自建 GitLab").tag(true)
+                }.pickerStyle(.segmented)
+                    .onChange(of: selfManaged) { _, custom in
+                        instance = custom ? "" : "https://gitlab.com"
+                        token = ""
+                    }
+                if selfManaged {
+                    TextField("实例根地址，例如 https://git.example.org", text: $instance)
+                        .onChange(of: instance) { _, _ in token = "" }
+                    if !clean(instance).isEmpty, (try? GitLabServer.normalized(clean(instance))) == nil {
+                        Text("填写 HTTPS 根地址，可含端口和子路径。").foregroundStyle(POS.posTextDanger)
+                    }
+                }
+            }
+            if slug == "zhihu" {
+                Toggle("已了解超额计费，允许每天请求一次", isOn: $permitBilling).toggleStyle(.checkbox)
+            }
+            if appKeys {
+                if slug == "zoho-office" {
+                    TextField("美国数据中心 · 固定账号代号", text: $zohoUser)
+                    HStack(spacing: 14) {
+                        ForEach(zohoChoices, id: \.0) { value, title in
+                            Toggle(title, isOn: Binding(get: { zohoFeeds.contains(value) }, set: { enabled in
+                                if enabled { zohoFeeds.insert(value) } else { zohoFeeds.remove(value) }
+                            })).toggleStyle(.checkbox)
+                        }
+                    }
+                }
+                TextField("应用 ID（Client ID）", text: $account)
+                SecureField("应用密钥（Client Secret）", text: $key)
+                SecureField("可续期令牌（Refresh Token）", text: $token)
+            } else {
+                if usesServer {
+                    TextField("HTTPS 实例根地址，可含端口和子路径", text: $server)
+                        .onChange(of: server) { _, _ in token = "" }
+                    if !clean(server).isEmpty, (try? GitLabServer.normalized(clean(server))) == nil {
+                        Text("填写 HTTPS 实例根地址。").foregroundStyle(POS.posTextDanger)
+                    }
+                }
+                if let accountHint { TextField(accountHint, text: $account) }
+                if let resourceHint { TextField(resourceHint, text: $resource) }
+                if let rangeHint { TextField(rangeHint, text: $range) }
+                if channelAPI { TextField("已获授权的频道 ID", text: $channel) }
+                if item.snapshotUsesGoogle {
+                    TextField("Google 账号主邮箱", text: $account)
+                    Link("Google Workspace CLI 登录指南 ↗", destination: URL(string: "https://github.com/googleworkspace/cli")!)
+                } else {
+                    if slug == "trello" { SecureField("Trello API Key", text: $key) }
+                    SecureField(tokenHint, text: $token)
+                }
+            }
+        }
+        if item.source.isDefault && !item.snapshotUsesGoogle {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 18) {
+                    if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
+                        Link(help.title, destination: destination)
+                    }
+                    Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
+                }
+            }
+        }
     }
 }
