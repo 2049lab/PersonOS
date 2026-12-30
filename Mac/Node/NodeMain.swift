@@ -208,6 +208,7 @@ import Foundation
         // Validate before resume. An offline address stays pinned while the gateway retries.
         let saved = try inboxBinding(paired())
         let gateway = try PersonalHostGateway(vault: vault)
+        gateway.reviewSearch = { query, _ in try await NodeReview.request(query) }
         gateway.resume()
         defer { gateway.lock(stopping: true) }
         guard gateway.issue.isEmpty, try inboxBinding(gateway.config) == saved else {

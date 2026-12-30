@@ -564,6 +564,10 @@ import SwiftUI
         }
         try verify(root.lastPathComponent.hasPrefix("smoke.") &&
                     Library.support.path == root.appendingPathComponent("library").path)
+        if CommandLine.arguments.contains("--review-inbox") {
+            try await handoffInbox()
+            return
+        }
         if CommandLine.arguments.contains("--personos-background") {
             NSApplication.shared.setActivationPolicy(.accessory)
             try await backgroundCheck()
@@ -1136,10 +1140,12 @@ import SwiftUI
         let vault = Rules()
         vault.data = bytes
         let gateway = PersonalHostGateway(vault: vault, name: "Fixture")
+        gateway.reviewSearch = { query, _ in try await NodeReview.request(query) }
+        let expected = try JSONDecoder().decode(PersonalHostConfiguration.self, from: bytes).peers.count
         defer { gateway.lock(stopping: true) }
         func ready() async throws {
             gateway.resume()
-            try await wait { gateway.active.count == 3 }
+            try await wait { gateway.active.count == expected }
         }
         func signal() { FileHandle.standardOutput.write(Data("OK\n".utf8)) }
         try await ready()
@@ -1473,6 +1479,44 @@ import SwiftUI
         do { _ = try await revoked.value; throw LocalFailure("Revoked peer received an excerpt") }
         catch is LinkFailure {}
         try verify(access.waitingCount == 0)
+        // A standalone inbox shares the library directory, but uses a different
+        // pairing store and process. Route the real TLS call through access.sock.
+        gateway.lock(stopping: true)
+        let inbox = Process(), input = Pipe(), output = Pipe()
+        inbox.executableURL = Bundle.main.executableURL
+        inbox.arguments = ["--review-inbox"]
+        inbox.standardInput = input
+        inbox.standardOutput = output
+        try inbox.run()
+        defer { if inbox.isRunning { inbox.terminate() } }
+        let config = PersonalHostConfiguration(hosting: true, bindAddress: "127.0.0.1", peers: [peer])
+        let line = try JSONEncoder().encode(config).base64EncodedString()
+        try input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+        let ready = await Task.detached { output.fileHandleForReading.availableData }.value
+        try verify(ready == Data("OK\n".utf8))
+        let bridged = Task { try await peer.call(request) }
+        try await wait { access.first != nil }
+        guard let review = access.first else { throw LinkFailure() }
+        try verify(review.items.map(\.id) == [id] && review.identity == nil && access.process == nil)
+        try await access.respond(id: review.id, allowed: [id])
+        guard case let .page(result)? = try await bridged.value.library else { throw LinkFailure() }
+        try verify(result == review.items && access.grants.isEmpty)
+        let rejected = Task { try await peer.call(request) }
+        try await wait { access.first != nil }
+        guard let decline = access.first else { throw LinkFailure() }
+        try await access.respond(id: decline.id, allowed: [])
+        do { _ = try await rejected.value; throw LocalFailure("Inbox ignored rejection") }
+        catch is LinkFailure {}
+        let cancelled = Task {
+            try await NodeReview.request(AgentQuery(client: "Test", purpose: "Cancellation", query: "西岸已核对",
+                                                    scope: "session", limit: 1))
+        }
+        try await wait { access.first != nil }
+        cancelled.cancel()
+        _ = try? await cancelled.value
+        try await wait { access.waitingCount == 0 }
+        try input.fileHandleForWriting.write(contentsOf: Data("stop\n".utf8))
+        print("PASS separate inbox process → desktop approval socket, selected rows, denial and cancellation")
         print("PASS paired search manual review, rejection and revocation during review")
         print("PASS unlock → lookup → review, delayed Touch ID, exact selection, stale edit, expiry, lookup cancellation")
     }

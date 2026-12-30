@@ -44,6 +44,7 @@ extension AgentCandidates {
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
         var previewHost: UUID?
+        var pairedReview: Bool { peer != nil || query.operation == NodeReview.operation }
         var peer: PersonalHostPeer?
         var peerAnswer: CheckedContinuation<AgentAnswer, Never>?
         var handoffHost: UUID?
@@ -130,7 +131,7 @@ extension AgentCandidates {
         guard let ticket = tickets.first, !ticket.automatic else { return nil }
         return (ticket.id, ticket.expires)
     }
-    var process: Int32? { tickets.first.flatMap { $0.peerAnswer == nil ? $0.pid : nil } }
+    var process: Int32? { tickets.first.flatMap { $0.pairedReview ? nil : $0.pid } }
     var pending: [LinkedRequest] { tickets.compactMap(\.phonePreview) }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
@@ -299,6 +300,16 @@ extension AgentCandidates {
     private func receive(_ id: String, _ query: AgentQuery, _ pid: Int32, _ challenge: String?) {
         guard accepts(query.plugin) else { socket.answer(id, AgentAnswer(status: .denied)); return }
         guard tickets.count < 5 else { socket.answer(id, AgentAnswer(status: .busy)); return }
+        if query.operation == NodeReview.operation {
+            // The local bridge only ever requests shared excerpts with a fresh
+            // owner decision. Its label carries no app identity or grant.
+            guard personalHost.config.upstream?.mcp != true else {
+                socket.answer(id, AgentAnswer(status: .denied))
+                return
+            }
+            enqueue(Ticket(id: id, query: query, pid: pid, lifetime: min(85, lifetime), identity: nil))
+            return
+        }
         var identity: AgentIdentity?
         if let challenge {
             guard let verified = vault.verify(query, challenge: challenge, pid: pid) else {
@@ -391,7 +402,7 @@ extension AgentCandidates {
                     if AgentHandoff.reserved(q.query) { ticket.handoffHost = host.id }
                 }
                 let result: AgentCandidates
-                if ticket.peerAnswer != nil {
+                if ticket.pairedReview {
                     result = try await pairedCandidates(q)
                 } else {
                     result = try await candidates(q, literalOnly: ticket.literalOnly,
@@ -687,13 +698,13 @@ extension AgentCandidates {
             let upstream = personalHost.config.upstream
             guard ticket.previewHost == (upstream?.mcp == true ? upstream?.id : nil) else { throw ended }
             let once: Set<String>
-            if ticket.peerAnswer != nil, selected.isEmpty {
+            if ticket.pairedReview, selected.isEmpty {
                 guard reportEmpty, try await pairedCandidates(q).items.isEmpty else { throw LinkFailure() }
                 once = []
             } else if !selected.isEmpty, ticket.previewHost == nil, !AgentHandoff.reserved(q.query),
                let scope = ContextScope(rawValue: q.scope), [.all, .note, .web, .file, .audio, .session].contains(scope) {
                 try await local.validateApproval(selected, references: ticket.references, scope: scope,
-                                                 query: q.query, client: q.client, sharedOnly: ticket.peerAnswer != nil)
+                                                 query: q.query, client: q.client, sharedOnly: ticket.pairedReview)
                 guard personalHost.config.upstream?.mcp != true else { throw ended }
                 once = ticket.oneTimeIDs
             } else {

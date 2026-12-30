@@ -6,6 +6,7 @@ struct AgentQuery: Codable, Sendable {
     let limit: Int
     var authentication: AgentProof?
     var plugin: LocalAgent?
+    var operation: String?
 
     var valid: Bool {
         func line(_ value: String, maximum: Int) -> Bool {
@@ -17,6 +18,11 @@ struct AgentQuery: Codable, Sendable {
                 default: true
                 }
             }
+        }
+        if let operation {
+            guard operation == NodeReview.operation, authentication == nil, plugin == nil,
+                  let scope = ContextScope(rawValue: scope), AgentQuery.hybridTopic(query, in: scope) != nil,
+                  !AgentHandoff.reserved(query) else { return false }
         }
         if let plugin, !plugin.hasPlugin || client != plugin.name { return false }
         if AgentHandoff.reserved(query), scope != "session" || AgentHandoff(query) == nil { return false }
@@ -53,20 +59,21 @@ struct AgentAnswer: Codable, Sendable {
 
     // Darwin limits sun_path to 104 bytes. Only the bind argument needs an alias.
     // The socket, its lease and all permission checks stay in the original directory.
-    private func bindListener(_ fd: Int32, directory: URL, path: String) -> Int32 {
+    nonisolated fileprivate static func withAddress(directory: URL, path: String,
+        _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
         var address = sockaddr_un()
-        func bindPath(_ name: String) -> Int32 {
+        func usePath(_ name: String) -> Int32 {
             guard name.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return -1 }
             address.sun_family = sa_family_t(AF_UNIX)
             address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
             withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: name.utf8) }
             return withUnsafePointer(to: &address) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                    body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
                 }
             }
         }
-        if path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) { return bindPath(path) }
+        if path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) { return usePath(path) }
         var template = Array("/private/tmp/personos.XXXXXXXX".utf8CString)
         guard mkdtemp(&template) != nil else { return -1 }
         let temporary = String(cString: template)
@@ -74,7 +81,7 @@ struct AgentAnswer: Codable, Sendable {
         let alias = temporary + "/library"
         guard symlink(directory.path, alias) == 0 else { return -1 }
         defer { unlink(alias) }
-        return bindPath(alias + "/access.sock")
+        return usePath(alias + "/access.sock")
     }
 
     func start(directory: URL) throws {
@@ -93,7 +100,7 @@ struct AgentAnswer: Codable, Sendable {
         if lstat(path, &info) == 0 {
             guard info.st_uid == getuid(), (info.st_mode & S_IFMT) == S_IFSOCK, unlink(path) == 0 else { throw failure }
         }
-        let bound = bindListener(fd, directory: directory, path: path)
+        let bound = Self.withAddress(directory: directory, path: path) { Darwin.bind(fd, $0, $1) }
         guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else { throw failure }
         lockFD = lease
         socketPath = path
@@ -150,7 +157,8 @@ struct AgentAnswer: Codable, Sendable {
         }
         guard end + 1 == peer.bytes.count,
               let fields = try? JSONSerialization.jsonObject(with: peer.bytes) as? [String: Any],
-              fields["operation"] == nil, fields["text"] == nil, fields["requestID"] == nil,
+              fields["operation"] == nil || fields["operation"] as? String == NodeReview.operation,
+              fields["text"] == nil, fields["requestID"] == nil,
               let query = try? JSONDecoder().decode(AgentQuery.self, from: peer.bytes),
               query.valid, (query.authentication == nil) == (peer.challenge == nil) else {
             answer(id, AgentAnswer(status: .invalid))
@@ -199,5 +207,78 @@ struct AgentAnswer: Codable, Sendable {
         unlink(socketPath)
         close(lockFD)
         lockFD = -1
+    }
+}
+
+/// The standalone receiver and the app have separate pairing stores. Only
+/// relay an explicitly requested review over the owner's local socket. Never
+/// copy the peer key to the app or substitute a direct library read.
+enum NodeReview {
+    static let operation = "review-shared-v1"
+
+    private final class Cancellation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        func cancel() { lock.withLock { stopped = true } }
+        var cancelled: Bool { lock.withLock { stopped } }
+    }
+
+    static func request(_ query: AgentQuery, directory: URL = Library.support) async throws -> [LinkedItem] {
+        let token = Cancellation()
+        let rows: [LinkedItem] = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result { try exchange(query, directory: directory, token: token) })
+                }
+            }
+        } onCancel: { token.cancel() }
+        try Task.checkCancellation()
+        return rows
+    }
+
+    private static func exchange(_ query: AgentQuery, directory: URL, token: Cancellation) throws -> [LinkedItem] {
+        let unavailable = LinkFailure(String(localized: "请在接收端打开支持逐次审批的 PersonOS。"))
+        var request = query
+        request.operation = operation
+        guard request.valid, !token.cancelled else { throw unavailable }
+        let path = directory.appendingPathComponent("access.sock").path
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFSOCK,
+              info.st_mode & 0o077 == 0 else { throw unavailable }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw unavailable }
+        defer { close(fd) }
+        var flag: Int32 = 1
+        var uid = uid_t(), gid = gid_t()
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0,
+              setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &flag, socklen_t(MemoryLayout.size(ofValue: flag))) == 0,
+              AgentSocket.withAddress(directory: directory, path: path, { Darwin.connect(fd, $0, $1) }) == 0,
+              getpeereid(fd, &uid, &gid) == 0, uid == getuid(),
+              fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw unavailable }
+        var payload = try JSONEncoder().encode(request)
+        payload.append(10)
+        guard payload.count <= 8192, !token.cancelled,
+              payload.withUnsafeBytes({ Darwin.write(fd, $0.baseAddress!, $0.count) }) == payload.count
+        else { throw unavailable }
+        var response = Data(), chunk = [UInt8](repeating: 0, count: 32_768)
+        var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let deadline = ProcessInfo.processInfo.systemUptime + 87
+        while !token.cancelled, ProcessInfo.processInfo.systemUptime < deadline {
+            let ready = poll(&descriptor, 1, 200)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0 else { throw unavailable }
+            let count = Darwin.read(fd, &chunk, chunk.count)
+            if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            guard count > 0, response.count + count <= LinkWire.maxReply else { throw unavailable }
+            response.append(contentsOf: chunk.prefix(count))
+            if response.last == 10 {
+                let answer = try JSONDecoder().decode(AgentAnswer.self, from: response)
+                guard answer.status == .approved, answer.items.count <= query.limit else {
+                    throw LinkFailure(String(localized: "申请未获批准或已结束，请勿自动重试。"))
+                }
+                return answer.items
+            }
+        }
+        throw unavailable
     }
 }
