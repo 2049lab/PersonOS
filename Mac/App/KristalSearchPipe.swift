@@ -1,8 +1,8 @@
 import Foundation
 import os
 
-/// Only the serial queue touches the worker. A cancelled caller can leave immediately
-/// while the queue drains its reply and keeps the in-memory index warm.
+/// Only the serial queue touches the pipes. Drain short cancelled searches to
+/// keep the index warm, but never wait a full worker timeout for a stale reply.
 final class KristalSearchPipe: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.personos.local.original-search", qos: .userInitiated)
     private let pipe = KristalJSONPipe(script: "original_search", timeout: 40)
@@ -10,14 +10,14 @@ final class KristalSearchPipe: @unchecked Sendable {
         var enabled = true
         var generation = 0
         var requests = 0
-        var process: Process?
+        var worker: KristalJSONPipe.Worker?
         var lastUse: ContinuousClock.Instant?
 
         func shouldWarm() -> Bool {
             guard enabled, requests == 0 else { return false }
             // The worker exits after five idle minutes. Only a focus or unlock
             // near that boundary should ask a running worker to stay available.
-            guard let lastUse, process?.isRunning == true else { return true }
+            guard let lastUse, worker?.isRunning == true else { return true }
             return lastUse.duration(to: .now) >= .seconds(270)
         }
     }
@@ -28,12 +28,16 @@ final class KristalSearchPipe: @unchecked Sendable {
     }
     private struct Acknowledgement: Decodable { let ready: Bool }
 
-    private func connected(_ process: Process, generation: Int) {
+    private func connected(_ worker: KristalJSONPipe.Worker, generation: Int) {
         session.withLock {
             guard $0.generation == generation else { return }
-            if $0.process !== process { $0.lastUse = nil }
-            $0.process = process
+            if $0.worker !== worker { $0.lastUse = nil }
+            $0.worker = worker
         }
+    }
+
+    private func checkSession(_ generation: Int) throws {
+        guard session.withLock({ $0.generation == generation }) else { throw CancellationError() }
     }
 
     func warm() {
@@ -41,7 +45,7 @@ final class KristalSearchPipe: @unchecked Sendable {
         queue.async(qos: .utility, flags: .enforceQoS) {
             let reply = try? self.pipe.send(Warm(), as: Acknowledgement.self, connected: {
                 self.connected($0, generation: generation)
-            }) {
+            }, checkCancellation: { try self.checkSession(generation) }) {
                 self.session.withLock { $0.generation == generation && $0.shouldWarm() }
             }
             // A false acknowledgement means preparation continues in Python.
@@ -74,9 +78,18 @@ final class KristalSearchPipe: @unchecked Sendable {
                     return state.generation
                 }) else { return finish(.failure(CancellationError())) }
                 queue.async {
+                    var drainUntil: ContinuousClock.Instant?
                     let reply = Result {
                         try self.pipe.send(request, as: Reply.self, connected: {
                             self.connected($0, generation: generation)
+                        }, checkCancellation: {
+                            try self.checkSession(generation)
+                            guard pending.withLock({ $0 == nil }) else { return }
+                            if let drainUntil {
+                                if ContinuousClock.now >= drainUntil { throw CancellationError() }
+                            } else {
+                                drainUntil = .now + .milliseconds(500)
+                            }
                         }) {
                             pending.withLock { $0 != nil } && self.session.withLock { $0.generation == generation }
                         }
@@ -112,14 +125,15 @@ final class KristalSearchPipe: @unchecked Sendable {
     func resume() { session.withLock { $0.enabled = true } }
 
     func close() {
-        // Invalidate queued reads and signal the worker even when its queue is
-        // blocked in read(). Python owns graceful shutdown of the local encoder.
-        let process = session.withLock {
-            let process = $0.process
+        // Invalidate the active I/O and queued reads together. Enqueue shutdown
+        // before resume can admit new work. Python owns encoder cleanup.
+        let worker = session.withLock {
+            let worker = $0.worker
             $0 = Session(enabled: false, generation: $0.generation + 1)
-            return process
+            queue.async { self.pipe.disconnect() }
+            return worker
         }
-        if let process, process.isRunning { process.terminate() }
-        queue.async { self.pipe.disconnect(alreadySignalled: process) }
+        // applicationWillTerminate may exit before the queue runs.
+        worker?.terminate()
     }
 }

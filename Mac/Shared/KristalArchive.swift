@@ -123,10 +123,29 @@ final class KristalJSONPipe {
         }
     }
 
+    /// App shutdown can race the queue abandoning a search. Send SIGTERM once
+    /// per process so a second signal cannot interrupt Python's encoder cleanup.
+    final class Worker: @unchecked Sendable {
+        fileprivate let process: Process
+        private let lock = NSLock()
+        private var signalled = false
+
+        fileprivate init(_ process: Process) { self.process = process }
+        var isRunning: Bool { lock.withLock { !signalled && process.isRunning } }
+
+        func terminate() {
+            lock.withLock {
+                guard !signalled, process.isRunning else { return }
+                signalled = true
+                process.terminate()
+            }
+        }
+    }
+
     private let name: String
     private let arguments: [String]
     private let timeout: TimeInterval
-    private var worker: Process?
+    private var worker: Worker?
     private var input: FileHandle?
     private var output: FileHandle?
 
@@ -138,7 +157,7 @@ final class KristalJSONPipe {
 
     deinit { disconnect() }
 
-    private func connect() throws -> Process {
+    private func connect() throws -> Worker {
         if let worker, worker.isRunning { return worker }
         disconnect()
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
@@ -162,44 +181,94 @@ final class KristalJSONPipe {
         p.standardOutput = reply
         p.standardError = FileHandle.nullDevice
         try p.run()
-        worker = p
+        let connection = Worker(p)
+        worker = connection
         input = request.fileHandleForWriting
         _ = fcntl(request.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         output = reply.fileHandleForReading
-        return p
+        return connection
     }
 
-    func disconnect(alreadySignalled: Process? = nil) {
+    func disconnect() {
         try? input?.close()
         try? output?.close()
-        if let worker, worker !== alreadySignalled, worker.isRunning { worker.terminate() }
+        worker?.terminate()
         input = nil
         output = nil
         worker = nil
     }
 
+    /// Only interactive reads opt into interruptible I/O. The same queue owns
+    /// the descriptors from write through disconnect, even during cancellation.
+    private struct InterruptibleIO {
+        let deadline: ContinuousClock.Instant
+        let checkCancellation: () throws -> Void
+
+        func wait(_ fd: Int32, for event: Int32) throws {
+            var descriptor = pollfd(fd: fd, events: Int16(event), revents: 0)
+            while true {
+                try checkCancellation()
+                guard ContinuousClock.now < deadline else { throw ArchiveHealth.Fault.timeout }
+                let result = poll(&descriptor, 1, 100)
+                if result > 0 {
+                    guard ContinuousClock.now < deadline else { throw ArchiveHealth.Fault.timeout }
+                    return // Let read/write report EOF or a broken pipe.
+                }
+                if result < 0 && errno != EINTR { throw ArchiveHealth.Fault.closed }
+            }
+        }
+
+        // A large allowed-ID list can fill the pipe before Python starts reading.
+        func write(_ body: Data, to fd: Int32) throws {
+            let flags = fcntl(fd, F_GETFL)
+            guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+                throw ArchiveHealth.Fault.writePipe
+            }
+            defer { _ = fcntl(fd, F_SETFL, flags) }
+            try body.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return }
+                var offset = 0
+                while offset < bytes.count {
+                    try wait(fd, for: POLLOUT)
+                    let count = Darwin.write(fd, base.advanced(by: offset), bytes.count - offset)
+                    if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                    guard count > 0 else { throw ArchiveHealth.Fault.writePipe }
+                    offset += count
+                }
+            }
+        }
+    }
+
     func send<Request: Encodable, Reply: Decodable>(
-        _ request: Request, as: Reply.Type, connected: (Process) -> Void = { _ in },
-        shouldSend: () -> Bool = { true }
+        _ request: Request, as: Reply.Type, connected: (Worker) -> Void = { _ in },
+        checkCancellation: (() throws -> Void)? = nil, shouldSend: () -> Bool = { true }
     ) throws -> Response<Reply> {
         guard shouldSend() else { throw CancellationError() }
         var body = try JSONEncoder().encode(request)
         body.append(10)
-        let p: Process
-        do { p = try connect() }
+        let connection: Worker
+        do { connection = try connect() }
         catch { throw ArchiveHealth.Fault.launch }
-        connected(p)
+        connected(connection)
         guard shouldSend() else { throw CancellationError() }
-        let deadline = WorkerDeadline(process: p, seconds: timeout)
-        defer { deadline.finish() }
+        let io = checkCancellation.map {
+            InterruptibleIO(deadline: .now + .seconds(timeout), checkCancellation: $0)
+        }
+        let deadline = io == nil ? WorkerDeadline(process: connection.process, seconds: timeout) : nil
+        defer { deadline?.finish() }
         var reply = Data()
         do {
             guard let input, let output else { throw LocalFailure(String(localized: "原件库未就绪")) }
-            do { try input.write(contentsOf: body) }
-            catch { throw ArchiveHealth.Fault.writePipe }
+            if let io {
+                try io.write(body, to: input.fileDescriptor)
+            } else {
+                do { try input.write(contentsOf: body) }
+                catch { throw ArchiveHealth.Fault.writePipe }
+            }
             // FileHandle.read(upToCount:) can wait for a full buffer on Darwin pipes.
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             while reply.last != 10 {
+                try io?.wait(output.fileDescriptor, for: POLLIN)
                 let count = bytes.withUnsafeMutableBytes { Darwin.read(output.fileDescriptor, $0.baseAddress, $0.count) }
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else {
@@ -207,11 +276,11 @@ final class KristalJSONPipe {
                 }
                 reply.append(contentsOf: bytes.prefix(count))
             }
-            deadline.finish()
+            deadline?.finish()
             do { return try JSONDecoder().decode(Response<Reply>.self, from: reply) }
             catch { throw ArchiveHealth.Fault.invalidReply }
         } catch {
-            let timedOut = deadline.finish()
+            let timedOut = deadline?.finish() == true
             disconnect()
             if timedOut { throw ArchiveHealth.Fault.timeout }
             throw error
