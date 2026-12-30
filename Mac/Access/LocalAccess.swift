@@ -17,6 +17,7 @@ import LocalAuthentication
         var automaticPlugin: LocalAgent?
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
+        var handoffHost: UUID?
         var references = [String: AgentReference]()
         var oneTimeIDs = Set<String>()
         var loading = false
@@ -286,7 +287,11 @@ import LocalAuthentication
                 if let plugin = ticket.automaticPlugin {
                     guard permitsAutomaticRead(ticket, by: plugin) else { finish(ticket, .denied); return }
                 }
-                let result = try await candidates(q, literalOnly: ticket.literalOnly, sharedOnly: ticket.automaticPlugin != nil)
+                if AgentHandoff.reserved(q.query), let host = personalHost.config.upstream, host.mcp {
+                    ticket.handoffHost = host.id
+                }
+                let result = try await candidates(q, literalOnly: ticket.literalOnly,
+                                                  sharedOnly: ticket.automaticPlugin != nil, handoffHost: ticket.handoffHost)
                 let items = result.items
                 ticket.references = result.references
                 ticket.oneTimeIDs = result.oneTimeIDs
@@ -327,11 +332,13 @@ import LocalAuthentication
         return preview.permitsRepeat(selected, oneTimeIDs: ticket.oneTimeIDs)
     }
 
-    private func candidates(_ query: AgentQuery, literalOnly: Bool, sharedOnly: Bool = false) async throws -> AgentCandidates {
+    private func candidates(_ query: AgentQuery, literalOnly: Bool, sharedOnly: Bool = false,
+                            handoffHost: UUID? = nil) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
         if AgentHandoff.reserved(query.query) {
-            // Never pass the selector through as a broad search, or silently
-            // substitute this Mac when the owner selected an upstream reader.
+            if let handoffHost {
+                return AgentCandidates(items: try await personalHost.remoteHandoffs(query, host: handoffHost))
+            }
             guard scope == .session, let request = AgentHandoff(query.query),
                   personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
             let items = try await local.agentHandoffs(request, client: query.client, limit: query.limit)
@@ -394,7 +401,7 @@ import LocalAuthentication
                 canReview: original && !items.isEmpty, identity: ticket.identity?.label,
                 grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
             do {
-                try AccessHistory.record(event, items: items, references: ticket.references)
+                try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost)
                 revision += 1
                 issue = ""
             } catch {
@@ -407,15 +414,19 @@ import LocalAuthentication
         if result == .approved {
             if ticket.expires <= Date() { result = .expired }
             else if !accepts(ticket.query.plugin) || !sessionActive() { result = .denied }
+            else if let host = ticket.handoffHost {
+                if !personalHost.current || !personalHost.browsing || personalHost.config.upstream?.mcp != true
+                    || personalHost.config.upstream?.id != host { result = .denied }
+            }
             else if AgentHandoff.reserved(ticket.query.query),
                     personalHost.config.upstream?.mcp == true || !AgentHandoff.stillShared(items) {
                 result = .denied
             }
-            else if let plugin = ticket.automaticPlugin,
+            if result == .approved, let plugin = ticket.automaticPlugin,
                     !permitsAutomaticRead(ticket, by: plugin) || verifiedApplication(for: ticket) != plugin {
                 result = .denied
             }
-            else if let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
+            else if result == .approved, let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
                 result = .expired
             }
         }
@@ -516,7 +527,8 @@ import LocalAuthentication
         ticket.deciding = true
         do {
             let generation = phone.generation
-            let latest = try await candidates(ticket.query, literalOnly: ticket.literalOnly || duration != 0)
+            let latest = try await candidates(ticket.query, literalOnly: ticket.literalOnly || duration != 0,
+                                              handoffHost: ticket.handoffHost)
             guard valid(ticket) else { throw ended }
             guard device == "Mac" || phone.generation == generation else { throw ended }
             guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
@@ -545,6 +557,17 @@ import LocalAuthentication
             }
             throw error
         }
+    }
+
+    func reviewExcerpt(receipt: String, position: Int) async throws -> LinkedItem {
+        guard sessionActive() else { throw LinkFailure() }
+        if let proof = try AccessHistory.remoteHandoff(receipt: receipt, position: position) {
+            let rows = try await personalHost.remoteHandoffs(proof.query, host: proof.host)
+            guard sessionActive(), let item = rows.first(where: { $0.id == proof.id }),
+                  try AccessHistory.digest(item) == proof.digest else { throw LinkFailure("交接已变化或已撤回。") }
+            return item
+        }
+        return try await local.reviewExcerpt(receipt: receipt, position: position)
     }
 
     private func handle(_ call: LinkCall) async throws -> LinkReply {
@@ -577,7 +600,7 @@ import LocalAuthentication
         case .requestIDs: return LinkReply(requestIDs: pending.filter { $0.expires > Date().timeIntervalSince1970 }.map(\.id))
         case .review:
             guard let id = call.id, let position = call.position else { throw LinkFailure() }
-            let item = try await local.reviewExcerpt(receipt: id, position: position)
+            let item = try await reviewExcerpt(receipt: id, position: position)
             try await local.logDeviceAccess("iPhone · 核对授权摘录")
             revision += 1
             return LinkReply(items: [item])

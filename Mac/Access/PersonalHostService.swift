@@ -22,6 +22,8 @@ extension PersonalHostGateway {
         let device = peer.id
         let source = String(device.uuidString.prefix(8))
         switch call {
+        case let .handoff(read):
+            return try await handoff(read, from: peer)
         case let .library(request):
             // Validate the listener's authenticated device before and after the actor hop.
             func authorize() throws {

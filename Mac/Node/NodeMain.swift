@@ -42,7 +42,7 @@ import Foundation
       Clips     personos-node clips enable [--include-history]  New manual browser clips by default
                 personos-node clips disable | status [--json]
       Devices   personos-node devices [read|files|connections|clips <id> on|off]
-      Read      personos-node library [search|get|open|save|verify]
+      Read      personos-node library [search|handoff|get|open|save|verify]
       Settings  personos-node host <host> | name <display-name>
       Send      personos-node sync         Run one incremental pass
       Receive   personos-node serve        Run a private IPv4 inbox

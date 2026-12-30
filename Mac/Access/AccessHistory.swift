@@ -21,11 +21,13 @@ enum AccessHistory {
     private struct StoredReceipt: Codable {
         let event: LinkedAudit
         let proofs: [Proof]
+        let handoffHost: UUID?
 
-        enum Keys: String, CodingKey { case proofs }
+        enum Keys: String, CodingKey { case proofs, handoffHost }
 
-        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference]) throws {
+        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference], handoffHost: UUID?) throws {
             self.event = event
+            self.handoffHost = handoffHost
             proofs = event.canReview == true ? try items.map { try Proof($0, reference: references[$0.id]) } : []
         }
 
@@ -33,12 +35,14 @@ enum AccessHistory {
             event = try LinkedAudit(from: decoder)
             let container = try decoder.container(keyedBy: Keys.self)
             proofs = try container.decodeIfPresent([Proof].self, forKey: .proofs) ?? []
+            handoffHost = try container.decodeIfPresent(UUID.self, forKey: .handoffHost)
         }
 
         func encode(to encoder: Encoder) throws {
             try event.encode(to: encoder)
             var container = encoder.container(keyedBy: Keys.self)
             if !proofs.isEmpty { try container.encode(proofs, forKey: .proofs) }
+            try container.encodeIfPresent(handoffHost, forKey: .handoffHost)
         }
     }
 
@@ -50,20 +54,37 @@ enum AccessHistory {
 
     static func digest(_ item: LinkedItem) throws -> String { try Proof(item).digest }
 
-    static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:]) throws {
+    static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:],
+                       handoffHost: UUID? = nil) throws {
         let db = try open()
-        let receipt = try StoredReceipt(event, items: items, references: references)
+        let receipt = try StoredReceipt(event, items: items, references: references, handoffHost: handoffHost)
         let encoded = String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
         try db.run("INSERT INTO access_history VALUES(?,?,?)", [event.id, String(event.created), encoded])
     }
 
-    static func verify(receipt: String, position: Int, in store: isolated LocalStore) throws -> LinkedItem {
+    private static func load(receipt: String, position: Int) throws -> StoredReceipt {
         let rows = try open().run("SELECT receipt FROM access_history WHERE id=?", [receipt])
         guard let row = rows.first else { throw LinkFailure("找不到这条授权记录。") }
         let saved = try JSONDecoder().decode(StoredReceipt.self, from: Data(row["receipt"].utf8))
         guard saved.event.canReview == true, ["已允许", "自动允许"].contains(saved.event.outcome),
-              let scope = ContextScope(rawValue: saved.event.scope),
               saved.proofs.indices.contains(position) else { throw LinkFailure("这条记录无法核对。") }
+        return saved
+    }
+
+    static func remoteHandoff(receipt: String, position: Int) throws
+        -> (host: UUID, query: AgentQuery, id: String, digest: String)? {
+        let saved = try load(receipt: receipt, position: position)
+        guard let host = saved.handoffHost else { return nil }
+        let event = saved.event, proof = saved.proofs[position]
+        let query = AgentQuery(client: event.client, purpose: event.purpose, query: event.query,
+                               scope: event.scope, limit: event.candidates ?? 0)
+        guard query.valid, AgentHandoff(event.query) != nil else { throw LinkFailure() }
+        return (host, query, proof.id, proof.digest)
+    }
+
+    static func verify(receipt: String, position: Int, in store: isolated LocalStore) throws -> LinkedItem {
+        let saved = try load(receipt: receipt, position: position)
+        guard saved.handoffHost == nil, let scope = ContextScope(rawValue: saved.event.scope) else { throw LinkFailure() }
         let proof = saved.proofs[position]
         let term = saved.event.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let items: [LinkedItem]
@@ -317,7 +338,7 @@ struct AccessHistoryView: View {
                         }.padding(.vertical, 14).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if entry.id == selected {
-                        AuditReceiptDetail(entry: entry)
+                        AuditReceiptDetail(entry: entry, access: access)
                         if let grantID = entry.grantID {
                             grantActions(grantID)
                         }
@@ -373,6 +394,7 @@ struct AccessHistoryView: View {
 
 struct AuditReceiptDetail: View {
     let entry: LinkedAudit
+    var access: LocalAccess?
     @State private var reviewing: Int?
 
     var body: some View {
@@ -409,7 +431,10 @@ struct AuditReceiptDetail: View {
                         }
                     }
                     if reviewing == i {
-                        VerifiedExcerpt { try await LocalStore.shared.reviewExcerpt(receipt: entry.id, position: i) }
+                        VerifiedExcerpt {
+                            if let access { return try await access.reviewExcerpt(receipt: entry.id, position: i) }
+                            return try await LocalStore.shared.reviewExcerpt(receipt: entry.id, position: i)
+                        }
                             .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
