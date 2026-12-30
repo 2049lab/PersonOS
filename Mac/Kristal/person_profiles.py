@@ -19,11 +19,15 @@ OBSERVATIONS = {
     "consult": r"你觉得|你怎么看|有何建议|听听你的意见|大家怎么看|what do you think",
 }
 PATTERNS = {k: re.compile(v, re.I) for k, v in OBSERVATIONS.items()}
+SCENES = {
+    "work": re.compile(r"版本|里程碑|排期|交付|上线|部署|提测|验收|需求|项目|会议|评审|工作|方案|release|deadline|client", re.I),
+    "daily": re.compile(r"早饭|晚饭|吃饭|休息|午餐|喝水|带伞|加衣|到家|保暖|周末|接你|散步|dinner|weekend|rest", re.I),
+}
 UNRELIABLE = re.compile(r"^\s*(?:转发|摘录|引用|>|\[|据说|听说|他说|她说|对方说| forwarded)|"
                         r"不要说|不是我|我没有|我没说|并非|我不是|验证码|密码|口令|https?://|@|\d{7,}", re.I)
 NAMED = re.compile(r"[「《【“]([^」》】”\n]{3,18})[」》】”]|(?<!\w)#([\w-]{3,18})|"
                    r"(?<![A-Za-z])([A-Z][A-Za-z0-9_-]{4,18})(?![A-Za-z])")
-INTRO = re.compile(r"我(?:就是|是|在)\s*(微信|WeChat|Hi|飞书|Feishu)\s*(?:上)?(?:的|叫|昵称是|名字是)\s*"
+INTRO = re.compile(r"我(?:就是|是|在)\s*(微信|WeChat|Hi|飞书|Feishu)\s*(?:上|里)?(?:的|叫|昵称是|名字是)\s*"
                    r"[「“]?([\w·-]{2,24})", re.I)
 GENERIC = re.compile(r"你好|谢谢|收到|辛苦|早上好|晚安|周末愉快|没问题|麻烦|好的|记得吃饭|早点休息|"
                      r"大家|今天|明天|昨天|请确认|安排一下|见面|有时间|准备好了|到时候|我来拍板|必须交付|"
@@ -53,40 +57,53 @@ def _topics(text):
 
 def _profile(name, events):
     events = sorted(events, key=lambda e: -e["at"])[:HISTORY]
-    facts, topics = defaultdict(list), Counter()
+    facts, topics, scenes = defaultdict(list), Counter(), defaultdict(dict)
     for event in events:
         quote = event["quote"]
         if UNRELIABLE.search(quote):
             continue
-        topics.update(set(_topics(quote)))
+        topics.update(sorted(set(_topics(quote))))
+        # A channel is not a scene. A single account can show both patterns.
+        matched = [scene for scene, pattern in SCENES.items() if pattern.search(quote)]
         for key, pattern in PATTERNS.items():
             if pattern.search(quote):
                 facts[key].append(event)
+                if len(matched) == 1:
+                    scenes[matched[0]].setdefault(key, event)
     return dict(name=name, count=len(events), start=events[-1]["at"], end=events[0]["at"],
                 topics=[k for k, _ in topics.most_common(6)],
                 facets=[dict(kind=k, count=len(examples), evidence=examples[:2]) for k, examples in facts.items()],
-                recent=events[:2])
+                scenes=scenes, recent=events[:2])
 
 
 def _combined(profiles):
     # Recompute from currently visible source observations only. An imported
     # history and the live copy of the same service are not independent votes.
     kinds, topics = defaultdict(list), defaultdict(set)
+    scenes = defaultdict(dict)
     for profile in profiles:
         name = profile["name"]
+        for scene, facts in profile.pop("scenes").items():
+            for kind, evidence in facts.items():
+                if kind not in scenes[scene] or evidence["at"] > scenes[scene][kind]["at"]:
+                    scenes[scene][kind] = evidence
         for t in profile["topics"]:
             topics[t].add(platform(name))
         for facet in profile["facets"]:
             if name not in kinds[facet["kind"]]:
                 kinds[facet["kind"]].append(name)
     return dict(common=sorted(t for t, services in topics.items() if len(services) >= 2),
-                contexts=[dict(kind=k, sources=sorted(v)) for k, v in kinds.items()])
+                scenes=[dict(id=name, observations=[dict(kind=k, evidence=e) for k, e in scenes[name].items()])
+                        for name in SCENES if name in scenes],
+                contexts=[dict(kind=k, sources=sorted(v), shared=len(set(map(platform, v))) > 1)
+                          for k, v in kinds.items()])
 
 
 def _anchors(events):
     # Compare named topics and uncommon pieces of longer phrases separately.
     # Overlapping fragments count once, never as independent corroboration.
     entries = {}
+    fragments = 0
     for e in events[:HISTORY]:
         text = e["quote"]
         if UNRELIABLE.search(text):
@@ -96,14 +113,17 @@ def _anchors(events):
         for run in re.findall(r"[\u3400-\u9fff]{6,}", NAMED.sub(" ", text)):
             for i in range(min(len(run) - 5, 32)):
                 fragment = run[i:i + 6]
-                if not GENERIC.search(fragment):
-                    entries.setdefault(("phrase", fragment), (fragment, e))
+                if fragments >= 256:
+                    break
+                if ("phrase", fragment) not in entries and not GENERIC.search(fragment):
+                    entries["phrase", fragment] = (fragment, e)
+                    fragments += 1
     return entries
 
 
 def _signals(a, b, common, entries, names, accounts):
     same = bool(names[a] & names[b])
-    intro = None
+    intros = {}
     for left, right in ((a, b), (b, a)):
         for e in accounts[left][:HISTORY]:
             if UNRELIABLE.search(e["quote"]):
@@ -111,7 +131,7 @@ def _signals(a, b, common, entries, names, accounts):
             for channel, alias in INTRO.findall(e["quote"]):
                 if (platform(channel.casefold()) == platform(accounts[right][0]["name"])
                         and norm(alias) in names[right]):
-                    intro = e
+                    intros.setdefault(left, e)
                     break
     accepted, proof, phrases = [], {}, set()
     for key in sorted(common, key=lambda k: (k[0] != "topic", k[1])):
@@ -135,16 +155,18 @@ def _signals(a, b, common, entries, names, accounts):
                    and left[i + len(topic)] == right[j + len(topic)] and left[i + len(topic)].isalnum()):
                 topic += left[i + len(topic)]
         accepted.append(topic)
-        proof.setdefault(a, ea)
-        proof.setdefault(b, eb)
+        proof[ea["id"]] = ea
+        proof[eb["id"]] = eb
         if len(accepted) == 3:
             break
-    if not accepted or (not same and not intro and len(accepted) < 2):
+    if not accepted and len(intros) == 2:
+        accepted = [accounts[a][0]["alias"], accounts[b][0]["alias"]]
+    if not accepted or (not same and not intros and len(accepted) < 2):
         return None
-    if intro:
-        proof[a if intro in accounts[a] else b] = intro
-    return dict(shared=accepted, evidence=[proof[a], proof[b]],
-                reason="intro" if intro else ("alias" if same else "context"))
+    for e in intros.values():
+        proof[e["id"]] = e
+    return dict(shared=accepted, evidence=list(proof.values()),
+                reason="intro" if intros else ("alias" if same else "context"))
 
 
 def _suggest(people, accounts, blocked):
@@ -156,6 +178,28 @@ def _suggest(people, accounts, blocked):
         for anchor in entries[key]:
             postings[anchor].append(key)
     candidates = defaultdict(list)
+    # Reciprocal, explicit introductions can support a proposal even when the
+    # conversations have no topic in common. A single matching name cannot.
+    by_name = defaultdict(set)
+    for key, aliases in names.items():
+        for alias in aliases:
+            by_name[platform(accounts[key][0]["name"]), alias].add(key)
+    referred = set()
+    for key in roots:
+        for event in accounts[key][:HISTORY]:
+            if UNRELIABLE.search(event["quote"]):
+                continue
+            for channel, alias in INTRO.findall(event["quote"]):
+                options = by_name[platform(channel.casefold()), norm(alias)]
+                if len(options) > 6:
+                    continue
+                for other in options:
+                    if (roots[key] == roots[other] or
+                            platform(accounts[key][0]["name"]) == platform(accounts[other][0]["name"])):
+                        continue
+                    if (other, key) in referred:
+                        candidates[key, other] = []
+                    referred.add((key, other))
     for anchor, keys in postings.items():
         if not 2 <= len(keys) <= 6:
             continue
@@ -177,9 +221,8 @@ def _suggest(people, accounts, blocked):
             matches[k] = dict(id=k, left=roots[a], right=roots[b], **signals)
     for row in matches.values():
         left, right = row["left"], row["right"]
-        a, b = row["evidence"]
-        row["ambiguous"] = (len(conflicts[left, platform(b["name"])]) > 1 or
-                            len(conflicts[right, platform(a["name"])]) > 1)
+        row["ambiguous"] = any(len(conflicts[root, platform(event["name"])]) > 1
+                               for root in (left, right) for event in row["evidence"])
     return sorted(matches.values(), key=lambda p: (p["ambiguous"], p["reason"] != "intro", p["id"]))
 
 

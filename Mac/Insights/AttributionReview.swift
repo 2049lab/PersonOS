@@ -123,6 +123,7 @@ struct AttributionReview<Original: View>: View {
     @State private var project = ""
     @State private var citation: Evidence?
     @State private var merge: Account?
+    @State private var keepCurrent = false
     @State private var submitting = false
     @State private var issue = ""
     @State private var saved = false
@@ -200,7 +201,7 @@ struct AttributionReview<Original: View>: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    CombinedPortrait(summary: page.ownerCombined)
+                    CombinedPortrait(summary: page.ownerCombined) { citation = $0 }
                     Divider()
                     Text(labelText("来源画像")).font(.headline)
                     Text(labelText("仅使用你本人在双向私聊里的发言。")).foregroundStyle(.secondary)
@@ -263,7 +264,7 @@ struct AttributionReview<Original: View>: View {
                 }
                 Menu(labelText("归并到…")) {
                     ForEach(partners) { partner in
-                        Button(partner.display) { merge = partner }
+                        Button(partner.display) { keepCurrent = false; merge = partner }
                     }
                 }.fixedSize().disabled(partners.isEmpty)
             }
@@ -272,8 +273,8 @@ struct AttributionReview<Original: View>: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     CandidateReview(current: current, page: page, show: { citation = $0 },
-                                    choose: { merge = $0 }, separate: { apply("different", [current.id], $0) })
-                    if let combined = current.combined { CombinedPortrait(summary: combined) }
+                                    choose: { keepCurrent = true; merge = $0 }, separate: { apply("different", [current.id], $0) })
+                    if let combined = current.combined { CombinedPortrait(summary: combined) { citation = $0 } }
                     Text(labelText("来源画像")).font(.headline)
                     ForEach(page.people.filter { $0.parent == current.id }) { member in
                         Divider()
@@ -301,11 +302,14 @@ struct AttributionReview<Original: View>: View {
             get: { merge != nil }, set: { if !$0 { merge = nil } }), presenting: merge) { target in
                 Button(labelText("取消"), role: .cancel) {}
                 Button(labelText("归并账号")) {
-                    account = target.id
-                    apply("merge", [current.id], target.id)
+                    let destination = keepCurrent ? current.id : target.id
+                    account = destination
+                    apply("merge", [keepCurrent ? target.id : current.id], destination)
                 }
             } message: { target in
-                Text(verbatim: current.display + "\n→ " + target.display + "\n\n" + labelText("一并移入已关联的账号。可撤销本次修改。"))
+                let from = keepCurrent ? target.display : current.display
+                let to = keepCurrent ? current.display : target.display
+                Text(verbatim: from + "\n→ " + to + "\n\n" + labelText("一并移入已关联的账号。可撤销本次修改。"))
             }
     }
 

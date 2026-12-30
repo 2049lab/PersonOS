@@ -22,10 +22,22 @@ extension AttributionPage {
         struct Context: Decodable, Sendable, Identifiable {
             let kind: String
             let sources: [String]
+            let shared: Bool
             var id: String { kind }
         }
+        struct Scene: Decodable, Sendable, Identifiable {
+            struct Observation: Decodable, Sendable, Identifiable {
+                let kind: String
+                let evidence: Evidence
+                var id: String { kind }
+            }
+            let id: String
+            let observations: [Observation]
+        }
+
         let common: [String]
         let contexts: [Context]
+        let scenes: [Scene]
     }
 
     struct Suggestion: Decodable, Identifiable, Sendable {
@@ -64,18 +76,47 @@ extension AttributionText {
 
 struct CombinedPortrait: View {
     let summary: AttributionPage.Combined
+    let show: (AttributionPage.Evidence) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(AttributionText.value("综合画像")).font(.headline)
             if !summary.common.isEmpty {
                 Text(AttributionText.value("共同话题") + "  " + summary.common.joined(separator: " · "))
             }
-            ForEach(summary.contexts) { context in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(AttributionText.observation(context.kind))
-                    Spacer()
-                    Text(context.sources.map(AttributionText.sourceName).joined(separator: " · "))
-                        .foregroundStyle(.secondary)
+            ForEach(summary.scenes) { scene in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(scene.id == "work" ? AttributionText.value("谈到工作时") : AttributionText.value("谈到日常生活时"))
+                        .fontWeight(.medium)
+                    ForEach(scene.observations) { observation in
+                        let event = observation.evidence
+                        Button { show(event) } label: {
+                            HStack {
+                                Text(AttributionText.observation(observation.kind))
+                                Spacer()
+                                Text(AttributionText.sourceName(event.name)).foregroundStyle(.secondary)
+                                Image(systemName: "arrow.up.right").font(.caption)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain).help(event.quote)
+                    }
+                }.padding(.vertical, 3)
+            }
+            if !summary.contexts.isEmpty {
+                DisclosureGroup(AttributionText.value("比较各来源的表达")) {
+                    ForEach([true, false], id: \.self) { shared in
+                        let list = summary.contexts.filter { $0.shared == shared }
+                        if !list.isEmpty {
+                            Text(shared ? AttributionText.value("多个平台都出现") : AttributionText.value("目前只在一个平台看到"))
+                                .font(.caption).foregroundStyle(.secondary).padding(.top, 5)
+                            ForEach(list) { context in
+                                HStack {
+                                    Text(AttributionText.observation(context.kind))
+                                    Spacer()
+                                    Text(context.sources.map(AttributionText.sourceName).joined(separator: " · "))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Text(AttributionText.value("只概括可核对的发言，不能据此判断一个人的固定性格。"))

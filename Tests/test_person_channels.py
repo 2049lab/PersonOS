@@ -150,6 +150,14 @@ class CrossPlatform(unittest.TestCase):
         self.assertEqual(kinds["decide"], ["Hi"])
         self.assertEqual(kinds["care"], ["WeChat"])
         self.assertEqual(kinds["deliver"], ["FeishuImport", "Hi"])
+        contexts = {r["kind"]: r["shared"] for r in root["combined"]["contexts"]}
+        self.assertTrue(contexts["deliver"])
+        self.assertFalse(contexts["care"])
+        scenes = {s["id"]: {o["kind"]: o["evidence"] for o in s["observations"]}
+                  for s in root["combined"]["scenes"]}
+        self.assertIn("拍板", scenes["work"]["decide"]["quote"])
+        self.assertIn("吃饭", scenes["daily"]["care"]["quote"])
+        self.assertFalse(any(e.get("me") for facts in scenes.values() for e in facts.values()))
         self.assertEqual(len(grouped["ownerProfiles"]), 3)
         self.assertTrue(any(x["kind"] == "care" for x in grouped["ownerCombined"]["contexts"]))
         for profile in grouped["ownerProfiles"]:
@@ -182,6 +190,27 @@ class CrossPlatform(unittest.TestCase):
         result = describe(people, accounts, defaultdict(list), [])
         self.assertEqual(len(result["suggestions"]), 2)
         self.assertTrue(all(p["ambiguous"] for p in result["suggestions"]))
+
+    def test_reciprocal_introductions_and_different_scenes_within_one_source(self):
+        from person_profiles import describe
+        from copy import deepcopy
+        from collections import defaultdict
+        p = self.page()
+        people = p["people"]
+        accounts = {r["id"]: deepcopy(r["evidence"]) for r in people}
+        wx = next(r["id"] for r in people if r["name"] == "WeChat")
+        work = next(r["id"] for r in people if "小香" in r["aliases"])
+        accounts[wx][0].update(quote="我在 Hi 里叫小香", alias="暖阳")
+        self.assertFalse(describe(people, accounts, defaultdict(list), [])["suggestions"])
+        accounts[work][0]["quote"] = "我是微信上的暖阳"
+        result = describe(people, accounts, defaultdict(list), [])
+        self.assertEqual([r["reason"] for r in result["suggestions"]], ["intro"])
+        accounts[work][0]["quote"] = "我来拍板，版本按时交付。"
+        accounts[work][1]["quote"] = "我给你带晚饭，记得吃饭。"
+        profile = next(r for r in describe(people, accounts, defaultdict(list), [])["people"] if r["id"] == work)
+        self.assertEqual({s["id"] for s in profile["combined"]["scenes"]}, {"work", "daily"})
+        self.assertTrue(all(o["evidence"]["name"] == "Hi"
+                            for s in profile["combined"]["scenes"] for o in s["observations"]))
 
     def test_local_directory_search_saved_redirect_and_source_withdrawal(self):
         page = self.edit(self.page(), "importFeishu", value=export())

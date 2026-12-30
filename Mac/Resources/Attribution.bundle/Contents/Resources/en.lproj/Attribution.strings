@@ -81,3 +81,8 @@
 "请选择不超过 8 MB 的有效 JSON 文件。" = "Choose a valid JSON file up to 8 MB.";
 "移除导入的飞书私聊片段？" = "Remove imported Feishu chat excerpts?";
 "移除" = "Remove";
+"谈到工作时" = "When discussing work";
+"谈到日常生活时" = "When discussing everyday life";
+"比较各来源的表达" = "Compare conversations across apps";
+"多个平台都出现" = "Seen in multiple apps";
+"目前只在一个平台看到" = "So far seen in one app";

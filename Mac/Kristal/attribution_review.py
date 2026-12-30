@@ -37,7 +37,14 @@ def direct_contacts(turns, owner):
             continue
         at = when.timestamp()
         result.append((account, alias, at, start, turn["text"][:240]))
-    return sorted(result, key=lambda x: -x[2])[:96]
+    latest = sorted(result, key=lambda x: -x[2])
+    selected = latest[:96]
+    names = {e[1] for e in selected}
+    for entry in latest[96:]:
+        if entry[1] not in names:
+            selected.append(entry)
+            names.add(entry[1])
+    return selected
 
 
 def index_contacts(db, rows):
