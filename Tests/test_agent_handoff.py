@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,6 +88,41 @@ class HandoffHelper(unittest.TestCase):
                 self.assertIn("error", json.loads(plugin.reviewed_search({**args, **invalid})))
             run.assert_called_once()
 
+    def test_typed_review_preserves_source_options_and_shared_budget(self):
+        spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
+        plugin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(plugin)
+        ctx = Mock()
+        plugin.register(ctx)
+        properties = ctx.register_tool.call_args.kwargs["schema"]["parameters"]["properties"]
+        self.assertIn("decision", properties["context_type"]["enum"])
+        self.assertIn("continue", properties["intent"]["enum"])
+        self.assertEqual(properties["max_chars"]["minimum"], 256)
+        args = dict(query="海堤灯会", scope="session", context_type="decision", intent="review", max_chars=256)
+        with patch.object(plugin, "_in_login_session") as run:
+            items = [{"text": "🪷" * 130, "source": "River"}, {"text": "潮" * 126}]
+            run.return_value = json.dumps([dict(items[0], ownerTags=["private"]), items[1]])
+            self.assertEqual(json.loads(plugin.reviewed_search(args))["items"], items)
+            run.assert_called_once_with(["library", "search", "--scope", "review-v1.hermes.session",
+                                         "--context-type", "decision", "--intent", "review",
+                                         "--max-chars", "256", "--limit", "4", "海堤灯会", "--json"])
+            run.reset_mock()
+            run.return_value = json.dumps([{"text": "🪷" * 130}, {"text": "潮" * 127}])
+            self.assertIn("error", json.loads(plugin.reviewed_search(args)))
+            run.assert_called_once()
+            run.reset_mock()
+            run.return_value = b'[]'
+            self.assertEqual(json.loads(plugin.reviewed_search({"intent": "continue", "query": "海堤灯会"}))["count"], 0)
+            run.assert_called_once_with(["library", "search", "--scope", "review-v1.hermes.all", "--intent",
+                                         "continue", "--limit", "4", "海堤灯会", "--json"])
+            run.reset_mock()
+            for bad in ({"context_type": "wrong"}, {"intent": "--json"}, {"intent": None},
+                        {"max_chars": 255}, {"max_chars": 16001}, {"max_chars": "256"},
+                        {"max_chars": True}, {"query": "@PersonOS/handoff:test"},
+                        {"query": "~/test"}, {"query": "one\ntwo"}, {"extra": "ignored"}):
+                self.assertIn("error", json.loads(plugin.reviewed_search({**args, **bad})))
+            run.assert_not_called()
+
     def test_review_job_uses_only_a_scoped_signed_node_command_once(self):
         spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
         plugin = importlib.util.module_from_spec(spec)
@@ -112,7 +147,11 @@ class HandoffHelper(unittest.TestCase):
                                                        stat=lambda _: SimpleNamespace(st_uid=501))), \
                 patch.object(plugin.subprocess, "run", side_effect=run), \
                 patch.object(plugin.tempfile, "TemporaryDirectory", side_effect=lambda **_: temporary(dir=self.home)):
-            for invalid in (["library", "get", "test"], ["library", "search", "--scope", "all"] + review[4:]):
+            for invalid in (["library", "get", "test"], ["library", "search", "--scope", "all"] + review[4:],
+                            review[:4] + ["--intent", "all"] + review[4:],
+                            review[:4] + ["--max-chars", "255"] + review[4:],
+                            review[:4] + ["--intent", "verify", "--intent", "review"] + review[4:],
+                            review[:4] + ["--scope", "all"] + review[4:]):
                 with self.assertRaises(ValueError):
                     plugin._in_login_session(invalid)
             self.assertFalse(calls)
