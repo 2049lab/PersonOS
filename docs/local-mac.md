@@ -156,7 +156,7 @@ PersonOS 在本机检查所选时段最近最多 400 份当前可见且有正文
 - Agent 同步支持 Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI 和 Kimi CLI。Gemini CLI 从 `~/.gemini/tmp` 各项目的 `chats` 目录读取会话，Kimi CLI 从 `~/.kimi/sessions` 和 `~/.kimi-code/sessions` 读取主会话的 `wire.jsonl`。两者都按来源连接，无需 SDK 或单独导出。Hermes 和 OpenCode 分别读取本机默认数据库 `~/.hermes/state.db` 和 `~/.local/share/opencode/opencode.db`。重新查找只检查来源是否可用。只读预览依赖源文件，按标题和来源查找。开启正文同步后，已保存的文字在源文件移除后仍可查看。Codex 和 Claude Code 可选择安装 [PersonOS 插件](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md)。每轮结束时只发本机通知，不携带正文。插件仅提供授权读取，沿用 Mac 或 iPhone 审批。AI 不能通过插件写入手记。旧版同步插件可在连接器中升级，宿主可能要求重新打开会话或信任插件。
 - 应用运行期间默认每 5 分钟复查已连接的本机 Agent，间隔可在连接器中调整，插件不可用时也可补扫。退出后暂停，重开后补齐。断开后停止新增同步，尝试移除对应插件并保留已入库的原件。本机导入不上传聊天记录。明确选择[同步到个人主机](personal-host.md)的来源将传送会话文字。
 - 在「文件 → 导入资料 → ChatGPT」选取解压后的导出目录。手动导入个人对话当前分支的可见正文和已有语音转写，保留角色、原始时间和对话链接。群聊、旧分支、推理、工具记录和二进制附件留在原目录。仅在这台 Mac 上处理，不连接账号或监视文件夹。再次导入按会话 ID 更新，保留本机批注。暂停本机 AI 会话访问时不能导入。
-- 在「文件 → 导入资料」里选择 Codex、Claude Code、DeepSeek Harness 或 OpenClaw，可单次导入 JSONL 文件或目录，无需开启同步。再次导入同一会话会更新已有记录。应用会过滤已知的工具输出和系统包装，文件中的敏感信息仍需本人核对。文件与录音手动选择后由 Kristal 保管。
+- 在「文件 → 导入资料」里选择 Codex、Claude Code、DeepSeek Harness 或 OpenClaw，可单次导入 JSONL 文件或目录，无需开启同步。Codex 也支持选择 `.jsonl.zst` 压缩会话，需本机已安装 `zstd`。再次导入同一会话会更新已有记录。应用会过滤已知的工具输出和系统包装，文件中的敏感信息仍需本人核对。文件与录音手动选择后由 Kristal 保管。
 
 ### 浏览器与小组件
 

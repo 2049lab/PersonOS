@@ -34,13 +34,15 @@
 2. **选择摘录。** 只有一条时可直接点「允许这 1 条」。多条默认全不选，可按来源和类型整组选中，再点「逐条选」排除个别摘录。点「发送预览」核对每条的完整内容。字数只统计正文，标题、来源、标识、类型与时间也会发送。每条最多 8,000 个 Unicode 标量。
 3. **确认或拒绝。** 批准时在 Mac 上验证触控 ID，或在已配对的 iPhone 上通过生物识别验证。没有匹配资料时，两端都可在验证后选择「告知无结果」。拒绝无需验证，也不会透露是否有匹配。
 
-申请最长等待 90 秒，以最先完成的决定为准，默认只允许一次。关掉申请开关、取消调用或再次锁定都会结束等待。PersonOS 在批准前重新查询并比对所选内容。进入预览的申请都会留下审计记录。审计写入失败时，PersonOS 会停止发送并向审批端报错。
+本机申请最长等待 90 秒，配对设备转交的申请最长等待 85 秒。候选就绪后有最多 60 秒开始审批，以界面倒计时为准。默认只允许一次，最先完成的决定生效。关掉申请开关、取消调用或再次锁定都会结束等待。PersonOS 在批准前重新查询并比对所选内容。申请在预览前结束也会记下申请方和结果，不保存未预览的搜索词和用途。审计写入失败时，PersonOS 会停止发送并向审批端报错。
+
+在「所有原件」或「AI 会话」申请人工审批时，关键词搜索会合并近期结果、不同时间的讨论和可核验的相关摘录。重复提问会往后排，仍可翻页查看。每条字面匹配都须在同一份可见原件中包含全部关键词。检索不会扩大对方能读取的来源、条数或已选范围。
 
 ## 查看审计
 
 在 Mac 侧栏打开「审计」，按 ⌘ F 搜索当前列表。点右上角「管理授权」进入「设置 → AI 与设备」。
 
-有读取申请时，侧栏盾牌会显示标记。打开「审计 → 审批记录」即可在列表顶部查看待审批申请。点开一条，核对来源和内容后选择允许或拒绝。提醒收起不会结束申请。超时后不能再发送原件。
+有读取申请时，侧栏盾牌会显示标记。打开「审计 → 审批记录」即可在列表顶部查看待审批申请。点开一条，核对来源和内容后选择允许或拒绝。多条申请按队列顺序处理。点「稍后处理」可以收起预览，倒计时继续。超时后不能再发送原件。
 
 | 入口 | 可以核对什么 | 怎么查 |
 | --- | --- | --- |
@@ -84,4 +86,5 @@
 - [Mac 构建与安装](local-mac.md)和 [iPhone 工程](../iPhone/README.md)。已有 Mac 仅更新应用可用 `Scripts/install.sh --app-only`，保留浏览器配置。
 - 已经有 iOS 开发证书、推送描述文件和小组件描述文件的 Mac，可用 `iPhone/package-development.sh` 生成开发版 IPA。脚本只使用本机签名配置，验签并检查解压后的主应用和小组件，不会安装到手机。开发版仅供对应描述文件包含的设备测试。应用标识沿用旧版，当前没有旧应用数据迁移，请勿在存有旧数据的设备上覆盖安装。
 - 签名构建 CloudKit 时，把同一团队的 macOS 描述文件路径放在 `PERSONOS_ICLOUD_PROFILE`，签名身份放在 `PERSONOS_SIGN_IDENTITY`。环境默认 Development，发布包用 `PERSONOS_ICLOUD_ENVIRONMENT=Production`。脚本核对应用、团队、容器、环境和过期时间。没有专用描述文件时仍可手选 iCloud 云盘文件夹。
+- `Tests/run.sh --audit-navigation` 用隔离的本机申请检查审计、设置和取消流程。`--review-shortlist` 检查多词检索、重复提问和分页，`--review-filters` 检查待审批筛选。
 - `Tests/run.sh --access` 用虚构原件跑 CLI、Mac 审批队列、配对、TLS、审计、取消、过期和标签输入。用空白 iOS 模拟器运行 `iPhone/test-link.sh "$SIMULATOR_UDID" --full` 检查跨端流程。通过[中继测试](../Relay/README.md)强制走中继，检查真实申请和模拟推送。用 `PERSONOS_TEST_PRIVATE_HOST="$(/usr/sbin/ipconfig getifaddr en0)" Tests/phone-link.sh` 验证本机专网路由回退，前提是 en0 使用支持的私网 IPv4 地址。其他检查有 `Tests/run.sh --trust`、`Tests/run.sh --tags`、`Tests/phone-link.sh`、`Tests/run.sh --lock`、`Tests/run.sh --tabs`、`Cloud/Tests/run.sh`、`AppleSync/Tests/run.sh` 与 `python3 -IB Hub/connectors/agent-access/tests/test_connectors.py`。

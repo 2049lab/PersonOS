@@ -512,8 +512,9 @@ struct AccessHistoryView: View {
                     if !query.pendingOnly {
                         if !issue.isEmpty { Text(issue).foregroundStyle(scheme == .dark ? Color.orange : POS.posTextWarning) }
                         ForEach(list) { entry in receipt(entry) }
-                        if !list.isEmpty {
-                            Text(String(localized: "最近 250 条本机决定和 30 条云端领取记录。"))
+                        if !list.isEmpty && (events.count >= 250 || !cloud.deliveries.isEmpty) {
+                            Text(cloud.deliveries.isEmpty ? String(localized: "仅显示最近 250 条审批记录。")
+                                 : String(localized: "最近 250 条本机决定和 30 条云端领取记录。"))
                                 .font(.posMeta).foregroundStyle(scheme.auditMuted).padding(.top, POS.posSpace12)
                                 .help(String(localized: "最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。"))
                         }

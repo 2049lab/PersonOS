@@ -79,14 +79,15 @@ Mac/Access/LocalAccess.swift	audit-log	self.finish(ticket, .denied, outcome: "�
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .approved, items: items, device: "Mac", outcome: "自动允许")
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .approved, items: selected, device: "Mac", outcome: "自动允许", grant: grant.summary)
 Mac/Access/LocalAccess.swift	audit-log	device: String = "系统", outcome: String? = nil, grant: LinkedGrant? = nil) -> Bool {
-Mac/Access/LocalAccess.swift	audit-log	case .denied: "已拒绝"
-Mac/Access/LocalAccess.swift	audit-log	case .approved: "已允许"
-Mac/Access/LocalAccess.swift	audit-log	case .expired: "已超时"
-Mac/Access/LocalAccess.swift	audit-log	default: "未交付"
-Mac/Access/LocalAccess.swift	audit-log	if ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
+Mac/Access/LocalAccess.swift	audit-log	case .denied: receipt(outcome ?? "已拒绝")
+Mac/Access/LocalAccess.swift	audit-log	case .approved: receipt(outcome ?? "已允许", approved: items, permission: grant)
+Mac/Access/LocalAccess.swift	audit-log	case .expired: receipt("已超时")
+Mac/Access/LocalAccess.swift	audit-log	default: receipt("未交付")
+Mac/Access/LocalAccess.swift	audit-log	return receipt(result == .expired ? "已超时" : "未交付")
+Mac/Access/LocalAccess.swift	audit-log	if result == status, ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
+Mac/Access/LocalAccess.swift	audit-log	outcome: reportEmpty ? "已告知无结果" : nil, grant: grant?.summary) else {
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .denied, device: "Mac", outcome: "已取消")
 Mac/Access/LocalAccess.swift	audit-log	query: grant.query, scope: grant.scope, device: device, outcome: "已撤销",
-Mac/Access/LocalAccess.swift	audit-log	outcome: reportEmpty ? "已告知无结果" : nil, grant: grant?.summary) else { throw LinkFailure(issue) }
 Mac/Access/LocalAccess.swift	audit-log	try await local.logDeviceAccess("iPhone · 核对授权摘录")
 Mac/Access/LocalAccess.swift	audit-log	try await local.logDeviceAccess("iPhone · 知识 · \(count) 张")
 Mac/Access/LocalAccess.swift	audit-log	try await local.logDeviceAccess("iPhone · \(page.title) · \(page.items.count) 条")

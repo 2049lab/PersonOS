@@ -43,7 +43,7 @@ import SwiftUI
         window.orderBack(nil)
         defer { window.orderOut(nil) }
         func snapshot(_ name: String) async throws {
-            try await Task.sleep(for: .milliseconds(350))
+            try await Task.sleep(for: .milliseconds(650))
             guard let path = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
                   let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
             host.cacheDisplay(in: host.bounds, to: bitmap)
