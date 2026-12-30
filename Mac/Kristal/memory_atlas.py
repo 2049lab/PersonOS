@@ -145,11 +145,17 @@ def output(rows, *, read=None):
                                             at=at, sid=sid)
             links[sid] = entry
         if aliases:
-            labels = sorted({name for _, name in aliases if name != p["title"]})
-            if labels:
-                detail += " · 来源称呼 " + "、".join(labels)
-            if len({account for account, _ in aliases}) > 1:
-                detail += " · " + str(len({account for account, _ in aliases})) + " 个账号"
+            accounts = {account for account, _ in aliases}
+            if len(accounts) > 1:
+                detail += " · " + str(len(accounts)) + " 个账号"
+                for account in sorted(accounts):
+                    labels = sorted(name for key, name in aliases if key == account)
+                    source = aliases[account, labels[0]]["source"]
+                    detail += "\n" + source + " · " + account[:8] + " · " + "、".join(labels)
+            else:
+                labels = sorted(name for _, name in aliases if name != p["title"])
+                if labels:
+                    detail += " · 来源称呼 " + "、".join(labels)
         yield summary(
             "person",
             k,

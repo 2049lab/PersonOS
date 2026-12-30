@@ -50,8 +50,10 @@ def _parse(raw):
         target = value.get("sameAs")
         # No cycles, indirect joins or joins onto hidden accounts.
         if (not isinstance(target, str) or not re.fullmatch("[a-f0-9]{64}", target)
-                or target == key or (target in people and "title" not in (people[target] or {}))):
+                or target == key):
             raise ValueError("Invalid account link")
+        if target in people and (not isinstance(people[target], dict) or "title" not in people[target]):
+            raise ValueError("Only direct account links are supported")
     for key, value in projects.items():
         if not re.fullmatch("[a-f0-9]{24}", key) or (value is not None and not _label(value)):
             raise ValueError("Invalid passage correction")

@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import datetime
 
 from memory_scope import folder, readonly, support
-from story_sources import _account_id, _conversation, connected, digest
+from story_sources import _account_id, _conversation, connected, digest, original_items
 
 _GENERIC = set("对方 同事 用户 他人 自己 朋友 老师 老板 领导 小朋友 主持人 负责人 面试官 候选人 发言人".split())
 
@@ -51,10 +51,15 @@ def _chat(data, base):
             positions[key] = ("me", authored[pos + len(header)])
         elif direct and turn["role"] == "participant" and turn.get("sender"):
             name = _name(turn.get("speaker"))
-            when = datetime.fromisoformat(turn["at"].replace("Z", "+00:00"))
-            if name and when.tzinfo is not None:
+            try:
+                when = datetime.fromisoformat(turn["at"].replace("Z", "+00:00"))
+            except ValueError:
+                when = None
+            if name and when and when.tzinfo is not None:
                 account = digest("Hi/" + base.name + "/" + turn["sender"]["id"])
                 positions[key] = (account, name, when.timestamp())
+        if key in positions:
+            positions[key] = (turn["role"], digest(turn["text"].rstrip("\n")), positions[key])
         lines.append(line)
         pos = end
     return digest("\n".join(lines)), positions
@@ -75,34 +80,39 @@ def participants(rows):
     with closing(readonly(base / "progress.sqlite3")) as db:
         allowed = {digest(c + "/" + t) for c, t in db.execute("select chat,topic from eligible")}
     chats = {}
-    with closing(readonly(base / "Kristal/kristal.db")) as db:
-        for item, v, payload, thread in db.execute("""
-            select item_id,version,payload,thread_id from kristal_items
-            where user_id='local' and account_domain='default' and owner_app_id='personos'
-              and visibility in ('app','domain') and kind='conversation' and subtype='chat.im'
-        """):
-            if (item, v) in needed and thread in allowed:
-                data = json.loads(payload)
-                if not data.get("withheld"):
-                    chats[item, v] = (digest(base.name + "/" + thread), *_chat(data, base))
+    # Use the same permission-filtered snapshot as the original export. Reading
+    # raw payloads here could expose a subsequently withheld speaker.
+    for item in original_items(base / "Kristal"):
+        key = item["item_id"], item["version"]
+        thread = item.get("thread_id")
+        if (key in needed and thread in allowed and item["kind"] == "conversation"
+                and item["subtype"] == "chat.im" and not item["payload"].get("withheld")):
+            chats[key] = (digest(base.name + "/" + thread), *_chat(item["payload"], base))
 
     known = collections.defaultdict(set)
     with closing(readonly(folder / "kristal.db")) as db:
-        for sid, entries, raw, meta in db.execute("""
-            select segment_id,entries,json_extract(i.payload,'$.content[0].text'),i.metadata
-            from kristal_segments s join kristal_segment_sources using(segment_id)
-            join kristal_items i using(item_id) where json_extract(i.metadata,'$.library')='Hi'
+        # Check each exported body once, even when the chat spans many segments.
+        verified = {}
+        for iid, raw, meta in db.execute("""
+            select item_id,json_extract(payload,'$.content[0].text'),metadata
+            from kristal_items where json_extract(metadata,'$.library')='Hi'
         """):
-            r = rows.get(sid)
-            if not r or r["lib"] != "Hi":
-                continue
             m = json.loads(meta)
             key = m["item"], m["version"]
-            if key not in chats or key != (r["meta"]["item"], r["meta"]["version"]):
+            if key in chats and raw and digest(raw) == chats[key][1]:
+                verified[iid] = key
+        for sid, entries, iid in db.execute("""
+            select segment_id,entries,item_id from kristal_segments
+            join kristal_segment_sources using(segment_id)
+            where item_id in (select value from json_each(?))
+        """, (json.dumps(list(verified)),)):
+            r = rows.get(sid)
+            if not r or r["lib"] != "Hi" or r["item_id"] != iid:
                 continue
-            thread, checksum, positions = chats[key]
-            if digest(raw) != checksum:
+            key = verified[iid]
+            if key != (r["meta"]["item"], r["meta"]["version"]):
                 continue
+            thread, _, positions = chats[key]
             r["conversation"] = thread
             for entry in json.loads(entries):
                 a, b = entry["source"]["locator"]["chars"]
@@ -110,9 +120,8 @@ def participants(rows):
                 who = positions.get((a, b))
                 if not who or not body.strip() or body not in r["text"]:
                     continue
-                parts = raw[a:b].split(" ", 2)
-                if (len(parts) != 3 or parts[1] != entry.get("role")
-                        or parts[2].rstrip("\n") != body):
+                role, expected, who = who
+                if role != entry.get("role") or digest(body) != expected:
                     continue
                 if who[0] == "me":
                     if who[1] in body:
