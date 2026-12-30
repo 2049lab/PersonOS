@@ -155,10 +155,10 @@ def agent(exe, home, settings):
             send(dict(method="notifications/initialized"))
             serial = 1
 
-            def read(question, decision="all"):
+            def read(question, decision="all", **context):
                 nonlocal serial
                 serial += 1
-                args = dict(purpose="eval-" + decision, query=question, scope="all", limit=5)
+                args = dict(purpose="eval-" + decision, query=question, scope="all", limit=5, **context)
                 data = call(serial, "tools/call", name="context_read", arguments=args)
                 result = data["structuredContent"]
                 if result != json.loads(data["content"][0]["text"]):

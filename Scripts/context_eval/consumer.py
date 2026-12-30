@@ -101,6 +101,17 @@ def measure(exe, docs, cases, options=None):
             with (closing(sqlite3.connect(support / "PersonOS.sqlite3")) as db,
                   closing(original_search.DesktopSearch(support)) as reader):
                 report = compare(Session(reader, root, db, originals), read, docs, cases, settings)
+            # Test the actual connector fields independently of answer quality.
+            # A valid negative control must not retry against the whole archive.
+            key, doc = next((key, doc) for key, doc in docs.items() if doc["source"] == "聊天")
+            topic = doc["text"][:20]
+            task = dict(context_type="session", intent="continue", max_chars=256)
+            page = read(topic, source="chatgpt", **task)
+            if not page or page[0]["id"] != key or sum(len(item["text"]) for item in page) > 256:
+                raise ValueError("Wrong typed MCP delivery")
+            if read(topic, source="codex", **task):
+                raise ValueError("Source filter widened an empty scope")
+            report["typed_source_checked"] = True
             report["local_model"] = state
             return report
 
