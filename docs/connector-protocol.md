@@ -1,10 +1,10 @@
 # Connector contract v1
 
-PersonOS builds its reviewed source connectors from [PersonOS Hub](https://github.com/2049lab/personos-hub). The `Hub` Git submodule fixes the exact revision. A catalog describes available source packages. Listing a package or building one never grants access to data.
+PersonOS builds connectors from the [PersonOS Hub](https://github.com/2049lab/personos-hub) revision pinned in the `Hub` submodule. Listing a package in the catalog or building it grants no access to data.
 
 ## Contributing and shipping
 
-[PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) accepts direct pull requests for official packages. Independent authors [publish from their own repositories](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md). Its [version rules](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#compatibility-and-versioning) apply to both standalone distributions and bundled packages submitted there. A compatible package can reach the market on refresh. A native integration needs host support and a reviewed submodule update. Include the minimum client version and test the transition from the previous grant and record identity. Catalog updates alone confer no new permissions.
+[PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) accepts direct pull requests for official packages. Independent authors [publish from their own repositories](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md). Its [version rules](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#compatibility-and-versioning) apply to both standalone distributions and bundled packages submitted there. Compatible packages can appear on the next market refresh. Native integrations need host support and a reviewed submodule update. Specify the minimum client version and test how the upgrade handles existing permissions and record IDs. Refreshing the catalog grants no new permissions.
 
 ## Community publishers
 
@@ -47,7 +47,12 @@ Combine `index.json.connectors` with the optional `index.json.scoped` array for 
 
 See [Hub format v1](https://github.com/2049lab/personos-hub/blob/main/docs/format.md) for package fields, capabilities and indexing. Every bundled connector must be present in the reviewed index. Host builds select known modules explicitly. A new catalog entry cannot add executable code, dispatch an arbitrary command or change existing permissions. Public releases use a clean, pinned checkout and exclude local overlays.
 
-A source must describe its capabilities accurately. Check availability without reading bodies until authorized. For recurring sync, apply the current account and scope at each batch, keep stable upstream identities, persist a cursor only after its batch is durably accepted, and make replay safe. A missing page or temporary error cannot establish deletion. On permission changes stop further reads for the withdrawn scope. Retention follows the source's documented policy. Keep read-only retrieval and writes to personal notes outside the collection interface.
+Each source must describe its capabilities accurately.
+
+- Check availability without reading content until the user authorizes access. Stop reading any scope as soon as the user withdraws it.
+- For each sync batch, check the current account and permissions. Keep source IDs stable so retries are safe. Save the cursor only after committing the batch.
+- Never infer deletion from a missing page or temporary error. Follow the source’s documented retention policy.
+- Keep read-only queries and writes to personal notes outside the collection interface.
 
 ## Develop and update
 
@@ -59,7 +64,7 @@ Both development and release builds remove private workers, including leftovers 
 
 ## Mac plugin market
 
-Connectors opens directly to the public market. Choose the market name to switch sources or manage them. Installed packages are visible across sources. The app ships the public [index](https://github.com/2049lab/personos-hub/blob/main/index.json) and validator from the same reviewed commit. Launch uses the local index and saved sources. A user can refresh, add an HTTPS Git repository using system Git credentials, add a local checkout, or preview a local ZIP, directory or manifest. The public source cannot be removed. Removing a source stops updates and retains installed packages.
+Open **Connectors** to browse the public market. Click the market name to manage or switch sources. Installed packages stay visible across sources. The app bundles the public [index](https://github.com/2049lab/personos-hub/blob/main/index.json) and validator from the same reviewed commit. Launch uses the local index and saved sources. A user can refresh, add an HTTPS Git repository using system Git credentials, add a local checkout, or preview a local ZIP, directory or manifest. The public source cannot be removed. Removing a source stops updates and retains installed packages.
 
 ### Update reminders
 
@@ -75,10 +80,9 @@ The host stores source metadata, versioned payloads, install receipts and folder
 
 Agent sessions use the local reader and a per-agent switch. The [task feed](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed) provides an alternative for scheduled producers. A job retains its own authorization, writes complete batches to a dedicated local folder and can be stopped separately. The Mac checks a folder once per minute while running. It ignores hidden files, subdirectories and links. The host replays files on restart using stable record identities. Manually removing an output file never implies a deletion request.
 
-The market separates exported files from services that poll an account without another manual export. The default Mac gallery leaves file imports and three limited activity feeds (Google Meet, Dropbox and Box) out of recommendations. Search or choose a category to find them. Installed packages and available updates remain accessible. A file-only grant cannot count as a connected account. See [the review of the previous catalog](https://github.com/2049lab/personos-hub/blob/main/docs/coverage.zh-CN.md).
+The market lists manual file imports separately from services that poll an account. The default Mac gallery leaves file imports and three limited activity feeds (Google Meet, Dropbox and Box) out of recommendations. Search or choose a category to find them. Installed packages and available updates remain accessible. Granting access to a file does not connect an account. See [the review of the previous catalog](https://github.com/2049lab/personos-hub/blob/main/docs/coverage.zh-CN.md).
 
 Scheduled Python workers use the fixed `collect.py` [snapshot protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user's permissions, and write records into a temporary directory. The Mac checks file and directory jobs every minute. Directory jobs re-read nested changes even when the parent timestamp is unchanged. Most account jobs run every 15 minutes. Zhihu requires billing acknowledgement and persists the last attempt across launches to limit calls to one per 24 hours. Secrets are held in the Mac Keychain and supplied only to the selected worker during an authorized run. An install never starts a job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
-
 
 ### Selecting a scope
 
@@ -98,10 +102,10 @@ Dropbox, Box, Zoom and Webex workers use a private pipe for OAuth rotation. A pr
 
 ### Connection preview and local policies
 
-Build 24 reads optional [collection previews](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#connection-preview) from the selected catalog. The client displays the inputs, stored fields, cadence and a fictional record at connection time. The cache and installation receipt keep the preview with its package. When the manifest matches a bundled package, the client uses the reviewed preview. Previews grant no permissions.
+Build 24 reads optional [collection previews](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#connection-preview) from the selected catalog. Before you connect, the app shows the required inputs, fields it will save, sync frequency and a sample record. The cache and installation receipt keep the preview with its package. When the manifest matches a bundled package, the client uses the reviewed preview. Previews grant no permissions.
 
 A custom [record policy](https://github.com/2049lab/personos-hub/blob/main/docs/customize.md) runs as part of the installed worker before import. Local variants are installed as ordinary single-collector ZIPs. The manifest pins all original and custom code. Connection permissions, validation, stable IDs and the grant lifecycle also apply to customized packages.
 
-New official mailbox connections keep the subject and reception time by default. Selecting the sender adds the From value to the saved record. The selected fields are part of the grant. Local policy packages receive the original metadata feed and choose their own output.
+New connections to official mail services save the subject and arrival time by default. Selecting the sender also saves the From field. The selected fields are part of the grant. Local policy packages receive the original metadata feed and choose their own output.
 
 For mail workers that implement the [progress protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#mail-progress-for-mac-build-24-and-later), the host commits progress to the current grant after all accepted records have been written. A failed run replays from the prior checkpoint. Empty batches can advance, including batches where a user policy dropped every record. Disconnecting or replacing the grant discards its checkpoint.
