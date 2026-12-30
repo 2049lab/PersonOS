@@ -47,7 +47,7 @@ HAN = re.compile(r"[\u3400-\u9fff]")
 
 def source_keys(audit=False):
     keys = set()
-    for folder in ("App", "Access", "Insights"):
+    for folder in ("App", "Access", "Insights", "Shared"):
         for path in (ROOT / folder).glob("*.swift"):
             source = path.read_text(encoding="utf-8")
             covered = []

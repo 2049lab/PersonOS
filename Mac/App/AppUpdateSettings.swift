@@ -3,8 +3,15 @@ import SwiftUI
 struct AppUpdateSettings: View {
     @ObservedObject private var updates = AppUpdates.shared
 
+    @State private var showDiagnostics = false
+
     var body: some View {
         POSFormGroup {
+            POSFormRow(title: String(localized: "本机诊断"), icon: "waveform.path.ecg") {
+                Button(String(localized: "查看报告…")) { showDiagnostics = true }
+                    .buttonStyle(POSChoice())
+                    .sheet(isPresented: $showDiagnostics) { ArchiveDiagnostics() }
+            }
             POSFormRow(title: "PersonOS", icon: "app") {
                 Text("\(updates.version) (\(updates.build))").foregroundStyle(Color.muted)
                 if case .direct(let channel) = updates.source {

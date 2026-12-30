@@ -126,6 +126,7 @@ struct RecordSurface: View {
     @State private var detaching = false
     @StateObject private var draft: DraftStore
     @StateObject private var tagInput = TagInput()
+    @State private var tagLoadFailed = false
     @State private var picking = false
     @State private var discard = false
     @State private var editing = false
@@ -189,6 +190,11 @@ struct RecordSurface: View {
             }
             if !draft.issue.isEmpty {
                 Text(draft.issue).font(.posBody).foregroundStyle(POS.posTextDanger).lineLimit(2)
+            } else if tagLoadFailed && (quick || m.archiveIssue == nil) {
+                HStack {
+                    Text(String(localized: "暂时无法读取标签。")).font(.posBody).foregroundStyle(.secondary)
+                    Button(String(localized: "重新载入")) { m.reload() }.buttonStyle(.link)
+                }
             }
             if !quick {
                 HStack(spacing: POS.posSpace4) {
@@ -229,8 +235,17 @@ struct RecordSurface: View {
         .animation(reduce ? nil : .smooth(duration: 0.2), value: editing)
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
         .task(id: m.revision) {
-            do { tagInput.paths = try await m.local.tagDirectory().map(\.path) }
-            catch { if !Task.isCancelled { draft.issue = String(localized: "暂时无法读取标签。") } }
+            do {
+                let paths = try await SQL.retryRead { try await m.local.tagDirectory().map(\.path) }
+                try Task.checkCancellation()
+                tagInput.paths = paths
+                tagLoadFailed = false
+            } catch {
+                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                tagInput.paths = []
+                tagLoadFailed = true
+                if !quick, let offline = error as? ArchiveUnavailable { m.archiveIssue = offline.localizedDescription }
+            }
         }
         .onExitCommand(perform: leave)
         .fileImporter(isPresented: $picking, allowedContentTypes: [fileType]) { result in
