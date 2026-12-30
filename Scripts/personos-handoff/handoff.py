@@ -66,6 +66,24 @@ def project_key(directory: Path, local: bool = False) -> str:
     return f"{label or 'project'}-{suffix}"
 
 
+def serve_hermes(connector: Path) -> None:
+    """Use the existing local MCP adapter, including its approval and cancellation logic."""
+    if connector.name != "personos.py" or not connector.is_file() or not connector.with_name("access.py").is_file():
+        raise SystemExit("Expected the PersonOS local MCP connector (personos.py and access.py)")
+    sys.path.insert(0, str(connector.absolute().parent))
+    from personos import MCP, MODERN
+
+    class HermesMCP(MCP):
+        def complete(self, rid, data, version):
+            # Hermes validates cache metadata on modern tools/list. Never
+            # advertise caching for a tool result or an approval decision.
+            if version == MODERN and "tools" in data:
+                data = {"cacheScope": "private", "ttlMs": 60000, **data}
+            super().complete(rid, data, version)
+
+    HermesMCP("Hermes").serve()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="Current project directory")
@@ -73,6 +91,8 @@ def main() -> None:
     keys.add_argument("--project", help="Explicit shared project key when clones have no common origin")
     keys.add_argument("--local", action="store_true", help="Use the original path-based key only")
     commands = parser.add_subparsers(dest="action", required=True)
+    mcp = commands.add_parser("hermes-mcp", help="Serve the existing local context_read tool for Hermes over stdio")
+    mcp.add_argument("--connector", type=Path, help="Path to a trusted PersonOS local personos.py")
     publish = commands.add_parser("prepare", help="Format the agent's next standalone assistant reply from stdin")
     publish.add_argument("writer", choices=["codex", "claude", "hermes"])
     withdraw = commands.add_parser("withdraw", help="Withdraw this session's previous project handoff")
@@ -85,6 +105,10 @@ def main() -> None:
         read.add_argument("--since", type=float, help="Exclusive Unix timestamp of a previous approved handoff")
         read.add_argument("--limit", type=int, choices=range(1, 21), default=5)
     args = parser.parse_args()
+    if args.action == "hermes-mcp":
+        repo = Path(__file__).resolve().parent.parent.parent
+        serve_hermes(args.connector or repo / "Hub/connectors/agent-access/plugins/personos-local/personos.py")
+        return
     try:
         project = args.project if args.project is not None else project_key(args.root, args.local)
         if not re.fullmatch(r"\w[\w-]*(/\w[\w-]*){0,15}", project) or len(project.encode("utf-16-le")) > 320:
