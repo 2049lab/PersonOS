@@ -63,6 +63,7 @@ struct DBRow {
 
 final class SQL {
     let db: OpaquePointer
+    private var lease: FileHandle?
     init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false,
          noFollow: Bool = false) throws {
         var ptr: OpaquePointer?
@@ -76,6 +77,12 @@ final class SQL {
         }
         db = ptr
         sqlite3_busy_timeout(db, 4000)
+    }
+    func enableWriter(holding handle: FileHandle) throws {
+        guard sqlite3_create_function_v2(db, "personos_writer_version", 0, SQLITE_UTF8 | SQLITE_INNOCUOUS,
+            nil, { ctx, _, _ in sqlite3_result_int(ctx, Int32(StoreUpgrade.version)) }, nil, nil, nil) == SQLITE_OK
+        else { throw LocalFailure("无法检查资料库写入版本。") }
+        lease = handle
     }
     deinit { sqlite3_close(db) }
     @discardableResult func run(_ sql: String, _ args: [String] = []) throws -> [DBRow] {
@@ -105,6 +112,7 @@ final class SQL {
     }
     private func failure() -> LocalFailure {
         let code = sqlite3_errcode(db)
+        if code == SQLITE_FULL { return LocalFailure("磁盘空间不足，请释放空间后重试。") }
         if code == SQLITE_BUSY { return LocalFailure("本机资料库正忙，请稍后重试。", databaseBusy: true) }
         return LocalFailure("本地数据库错误（\(code)）")
     }
@@ -122,7 +130,14 @@ final class SQL {
     }
 
     func write<T>(_ block: () throws -> T) throws -> T {
-        try transaction("BEGIN IMMEDIATE", block)
+        try transaction("BEGIN IMMEDIATE") {
+            // Recheck before the block can call the SDK or advance a queue.
+            if lease != nil {
+                guard try run("PRAGMA user_version").first?["user_version"] == String(StoreUpgrade.version)
+                else { throw StoreUpgrade.Failure.newer }
+            }
+            return try block()
+        }
     }
 
     /// A TEMP-only write must not reserve the writer on every attached database.
@@ -204,10 +219,7 @@ final class Archive {
     private let browserOnly: Bool
     init(browserOnly: Bool = false) throws {
         self.browserOnly = browserOnly
-        try Library.prepare()
-        db = try SQL(Library.database)
-        try db.run("PRAGMA journal_mode=WAL")
-        try db.run("PRAGMA synchronous=FULL")
+        db = try Self.openRegistry()
         // Reuse existing search and calendar queries without retaining a second archive.
         try db.run("PRAGMA temp_store=MEMORY")
         try db.run("""
@@ -221,35 +233,6 @@ final class Archive {
         try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
         try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ",id)")
         try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
-        try db.run("""
-            CREATE TABLE IF NOT EXISTS media_edits (
-            media_id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0)
-            """)
-        try db.run("CREATE TABLE IF NOT EXISTS agent_files(source TEXT, path_hash TEXT, stamp TEXT NOT NULL, PRIMARY KEY(source,path_hash))")
-        try db.run("CREATE TABLE IF NOT EXISTS policy(key TEXT PRIMARY KEY,value TEXT NOT NULL)")
-        try db.run("CREATE TABLE IF NOT EXISTS import_marks(item TEXT PRIMARY KEY,digest TEXT NOT NULL)")
-        try db.run("CREATE INDEX IF NOT EXISTS import_digest ON import_marks(digest)")
-        try db.run("""
-            CREATE TABLE IF NOT EXISTS import_batches(
-                id TEXT PRIMARY KEY, source TEXT NOT NULL, started REAL NOT NULL, state TEXT NOT NULL,
-                added INTEGER DEFAULT 0, updated INTEGER DEFAULT 0, duplicates INTEGER DEFAULT 0,
-                skipped INTEGER DEFAULT 0, failed INTEGER DEFAULT 0, issue TEXT DEFAULT '')
-            """)
-        try db.run("""
-            CREATE TABLE IF NOT EXISTS import_items(
-                batch TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(batch,item))
-            """)
-        try db.run(
-            "CREATE TABLE IF NOT EXISTS audit(stamp REAL NOT NULL, channel TEXT NOT NULL, action TEXT NOT NULL, item TEXT NOT NULL)"
-        )
-        try db.run("CREATE INDEX IF NOT EXISTS audit_time ON audit(stamp DESC)")
-        // Coalesced change log for paired hand notes. Text and attachments stay in Kristal.
-        try db.run("""
-            CREATE TABLE IF NOT EXISTS paired_journals(
-                seq INTEGER PRIMARY KEY AUTOINCREMENT, item TEXT UNIQUE NOT NULL, removed INTEGER NOT NULL)
-            """)
-        try db.run("CREATE TABLE IF NOT EXISTS journal_bin(item TEXT PRIMARY KEY, deleted TEXT NOT NULL, folder TEXT NOT NULL)")
-        try migrate()
         try refresh()
     }
     func allowed(_ key: String) throws -> Bool {
@@ -265,39 +248,6 @@ final class Archive {
         try db.run(
             "INSERT INTO audit VALUES(?,?,?,?)", [String(Date().timeIntervalSince1970), channel, action, id])
     }
-    // Only the original release had a durable captures table. Keep it untouched for rollback.
-    // The marker commits after verified SDK readbacks. Interrupted attempts reuse each external ID.
-    private func migrate() throws {
-        // Most opens are readers. Only the first migration needs to serialize with writers.
-        let marker = "SELECT value FROM policy WHERE key='archive-v1'"
-        guard try db.run(marker).isEmpty else { return }
-        try db.write {
-            guard try db.run(marker).isEmpty else { return }
-            if try !db.run("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captures'").isEmpty {
-                var cursor = ""
-                while true {
-                    let batch = try db.run("SELECT * FROM main.captures WHERE id>? ORDER BY id LIMIT 32", [cursor])
-                    guard !batch.isEmpty else { break }
-                    for row in batch {
-                        let original = Self.decode(row)
-                        var source: URL?
-                        if !original.attachment.isEmpty {
-                            guard let file = Library.url(original.attachment, under: Library.attachments) else {
-                                throw LocalFailure("旧附件位置无效，原资料保留，迁移已暂停。")
-                            }
-                            source = file
-                        }
-                        let reply = try originals.call(.init(op: "migrate", channel: row["channel"],
-                                                              capture: original, path: source?.path))
-                        guard reply.rows.first?.capture.id == original.id else { throw LocalFailure("旧资料迁移校验失败") }
-                        cursor = original.id
-                    }
-                }
-            }
-            try db.run("INSERT INTO policy VALUES('archive-v1','ready')")
-        }
-    }
-
     func refresh() throws {
         guard try originals.currentRevision() != revision else { return }
         do { revision = try rebuildIndex() }

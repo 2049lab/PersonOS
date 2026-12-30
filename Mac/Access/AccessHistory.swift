@@ -43,13 +43,8 @@ enum AccessHistory {
     }
 
     private static func open() throws -> SQL {
-        let db = try SQL(Library.database)
+        let db = try Archive.openRegistry()
         try db.run("PRAGMA busy_timeout=250")
-        try db.run("""
-            CREATE TABLE IF NOT EXISTS access_history(
-                id TEXT PRIMARY KEY, stamp REAL NOT NULL, receipt TEXT NOT NULL)
-            """)
-        try db.run("CREATE INDEX IF NOT EXISTS access_by_time ON access_history(stamp DESC)")
         return db
     }
 

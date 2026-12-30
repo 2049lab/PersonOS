@@ -77,6 +77,8 @@ private final class QuickPanel: NSPanel {
     private var bus: NSObjectProtocol?
     private var pending: ((PersonModel) -> Void)?
     private var refreshWork: DispatchWorkItem?
+    private var registryReady = false
+    private var libraryOpening: Task<Void, Never>?
     private var journalCleanup: Task<Void, Never>?
     private let network = NWPathMonitor()
     private var offline = false
@@ -190,6 +192,12 @@ private final class QuickPanel: NSPanel {
         }
         access.saved = { [weak self] in self?.markChanged() }
         access.reportFailure = { [weak self] message in self?.model?.notify(message) }
+        if (try? StoreUpgrade.registry.isReady()) == true { startAccess() }
+        if pending != nil || !CommandLine.arguments.contains("--personos-background") { showWindow() }
+    }
+
+    private func startAccess() {
+        registryReady = true
         access.start()
         journalCleanup = Task {
             while !Task.isCancelled {
@@ -200,7 +208,6 @@ private final class QuickPanel: NSPanel {
                 do { try await Task.sleep(for: .seconds(3600)) } catch { return }
             }
         }
-        if pending != nil || !CommandLine.arguments.contains("--personos-background") { showWindow() }
     }
 
     private func updateApprovals() {
@@ -294,8 +301,39 @@ private final class QuickPanel: NSPanel {
         }
     }
 
+    private func prepareRegistry(restore: Bool = false) {
+        guard lock.unlocked, libraryOpening == nil else { return }
+        func display(_ error: Error?) {
+            window.contentView = NSHostingView(rootView: LibraryRecovery(error: error, retry: { [weak self] restore in
+                self?.prepareRegistry(restore: restore)
+            }, lock: { [weak self] in self?.lockNow() }))
+        }
+        display(nil)
+        libraryOpening = Task {
+            let opening = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                if restore { try StoreUpgrade.registry.restoreMissing() }
+                _ = try Archive.openRegistry()
+            }
+            let result = await withTaskCancellationHandler {
+                await opening.result
+            } onCancel: { opening.cancel() }
+            guard !Task.isCancelled else { return }
+            libraryOpening = nil
+            guard lock.unlocked else { return }
+            switch result {
+            case .success:
+                startAccess()
+                revealWorkspace()
+            case .failure(let error):
+                display(error)
+            }
+        }
+    }
+
     private func revealWorkspace() {
         guard lock.unlocked else { return }
+        guard registryReady else { prepareRegistry(); return }
         let firstOpen = model == nil
         if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
@@ -401,6 +439,8 @@ private final class QuickPanel: NSPanel {
         hideQuickPanel()
         model?.appActivity.suspend()
         model?.planner.suspend()
+        libraryOpening?.cancel()
+        libraryOpening = nil
         lock.lock(forDevice: forDevice)
         updateSetup()
         approvals.reset()
@@ -455,6 +495,7 @@ private final class QuickPanel: NSPanel {
         model?.suspendReads()
         updateSetup()
         approvals.reset()
+        libraryOpening?.cancel()
         journalCleanup?.cancel()
         access.stop()
         reminder.dismiss()
