@@ -174,28 +174,52 @@ private struct AuditSearch: View {
     @Binding var filter: String
     var display: (String) -> String = { $0 }
     @FocusState private var focused: Bool
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: POS.posSpace12) {
             HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).accessibilityHidden(true)
+                Image(systemName: "magnifyingglass").foregroundStyle(scheme.auditMuted).accessibilityHidden(true)
                 TextField(prompt, text: $query).textFieldStyle(.plain).focused($focused)
                 if !query.isEmpty {
-                    POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清空搜索")) { query = "" }
+                    if scheme == .dark {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
+                        }.buttonStyle(.plain).accessibilityLabel(String(localized: "清空搜索"))
+                    } else {
+                        POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清空搜索")) { query = "" }
+                    }
                 }
             }
             .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeTile)
-            .background(Color.soft, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
+            .background(scheme.auditSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
             .onChange(of: findFocus) { _, _ in focused = true }
-            let labels = [all] + choices.map(display)
-            POSValueMenu(label: String(localized: "筛选"), choices: labels, current: filter.isEmpty ? all : display(filter)) { index in
-                filter = index == 0 ? "" : choices[index - 1]
-            }.disabled(choices.isEmpty)
+            if scheme == .dark {
+                Picker(String(localized: "筛选"), selection: $filter) {
+                    Text(all).tag("")
+                    ForEach(choices, id: \.self) { Text(display($0)).tag($0) }
+                }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(choices.isEmpty)
+            } else {
+                let labels = [all] + choices.map(display)
+                POSValueMenu(label: String(localized: "筛选"), choices: labels, current: filter.isEmpty ? all : display(filter)) { index in
+                    filter = index == 0 ? "" : choices[index - 1]
+                }.disabled(choices.isEmpty)
+            }
         }
         .onChange(of: choices) { _, values in
             if !values.contains(filter) { filter = "" }
         }
     }
+}
+
+private extension ColorScheme {
+    var auditPrimary: Color { self == .dark ? .primary : .ink }
+    var auditSubtle: Color { self == .dark ? Color.primary.opacity(0.07) : POS.posSurfaceSubtle }
+    var auditSecondary: Color { self == .dark ? .secondary : .hint }
+    var auditMuted: Color { self == .dark ? .secondary : .muted }
+    var auditAccent: Color { self == .dark ? .accentColor : .iris }
+    var auditPaper: Color { self == .dark ? Color(nsColor: .windowBackgroundColor) : POS.posSurfacePaper }
 }
 
 private struct AuditEmptyState: View {
@@ -416,6 +440,21 @@ struct AccessHistoryView: View {
         return [ReviewInboxQuery.pending] + standard.filter(available.contains) + available.subtracting(standard).sorted()
     }
 
+    // The notification style already presents the current preview in a floating
+    // panel. Keep its in-progress selection instead of opening a second form.
+    private var panelRequestID: String? {
+        access.reminderStyle == .notification ? access.first?.id : nil
+    }
+
+    private func openReview(_ id: String) {
+        guard access.pendingReviews.contains(where: { $0.id == id }) else { return }
+        if id == panelRequestID {
+            access.wake()
+        } else {
+            review = .init(id: id)
+        }
+    }
+
     private func receipts(matching query: ReviewInboxQuery) -> [LinkedAudit] {
         guard !query.pendingOnly else { return [] }
         let term = query.term
@@ -430,6 +469,7 @@ struct AccessHistoryView: View {
         return (events + hosted).filter { entry in
             guard outcome.isEmpty || entry.outcome == outcome else { return false }
             return entry.matches(term: term, outcome: "") || entry.id.localizedStandardContains(term) ||
+                entry.signedApplication?.localizedStandardContains(term) == true ||
                 entry.resultLabel.localizedStandardContains(term) || entry.deviceLabel.localizedStandardContains(term) ||
                 entry.scopeLabel.localizedStandardContains(term)
         }.sorted { $0.created > $1.created }
@@ -442,8 +482,9 @@ struct AccessHistoryView: View {
             query.matches(id: $0.id, client: $0.client, purpose: $0.purpose, preview: $0.preview)
         }
         VStack(alignment: .leading, spacing: POS.posSpace12) {
-            AuditSearch(prompt: String(localized: "搜索申请方、用途、标题或授权编号"), all: String(localized: "全部结果"), choices: outcomes,
+            AuditSearch(prompt: String(localized: "搜索审批记录"), all: String(localized: "全部结果"), choices: outcomes,
                         findFocus: findFocus, query: $search, filter: $filter, display: outcomeLabel)
+                .help(String(localized: "搜索申请方、用途、标题或授权编号"))
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 Section {
                     if query.pendingOnly && pending.isEmpty && query.term.isEmpty {
@@ -456,11 +497,11 @@ struct AccessHistoryView: View {
                                         search: $search, filter: $filter)
                     }
                     if !query.pendingOnly {
-                        if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
+                        if !issue.isEmpty { Text(issue).foregroundStyle(scheme == .dark ? Color.orange : POS.posTextWarning) }
                         ForEach(list) { entry in receipt(entry) }
                         if !list.isEmpty {
                             Text(String(localized: "最近 250 条本机决定和 30 条云端领取记录。"))
-                                .font(.posMeta).foregroundStyle(Color.muted).padding(.top, POS.posSpace12)
+                                .font(.posMeta).foregroundStyle(scheme.auditMuted).padding(.top, POS.posSpace12)
                                 .help(String(localized: "最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。"))
                         }
                     }
@@ -475,21 +516,24 @@ struct AccessHistoryView: View {
                                 ForEach(pending) { request in
                                     ReviewInboxRow(client: request.client, purpose: request.purpose,
                                                    expires: request.expires, preview: request.preview) {
-                                        review = .init(id: request.id)
+                                        openReview(request.id)
                                     }
                                 }
                             }
-                            .background(scheme == .dark ? Color.primary.opacity(0.06) : POS.posSurfaceSubtle,
+                            .background(scheme.auditSubtle,
                                         in: RoundedRectangle(cornerRadius: POS.posRadiusCard, style: .continuous))
                         }
                         .padding(.vertical, POS.posSpace8)
-                        .background(scheme == .dark ? Color(nsColor: .windowBackgroundColor) : POS.posSurfacePaper)
+                        .background(scheme.auditPaper)
                     }
                 }
             }
         }
         .sheet(item: $review) { target in
             ReviewRequestSheet(access: access, target: target).id(target.id)
+        }
+        .onChange(of: panelRequestID) { _, id in
+            if let id, id == review?.id { review = nil }
         }
         .task(id: access.revision) {
             do {
@@ -511,39 +555,45 @@ struct AccessHistoryView: View {
             selected = selected == entry.id ? nil : entry.id
         } label: {
             HStack(spacing: POS.posSpace12) {
-                POIcon(icon: icon(entry), size: POS.posSizeTile)
+                POIcon(icon: icon(entry), fill: scheme.auditSubtle, size: POS.posSizeTile)
                 VStack(alignment: .leading, spacing: POS.posSpace4) {
-                    Text(verbatim: entry.identity ?? entry.client).font(.posTitle).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: entry.purpose).font(.posControl).foregroundStyle(Color.hint).lineLimit(1)
+                    Text(verbatim: entry.identity ?? entry.signedApplication ?? entry.client)
+                        .font(.posTitle).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: entry.purpose.isEmpty ? entry.scopeLabel : entry.purpose)
+                        .font(.posControl).foregroundStyle(scheme.auditSecondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .trailing, spacing: POS.posSpace4) {
-                    Text(entry.resultLabel).font(.posControl).monospacedDigit()
-                        .foregroundStyle(["已允许", "自动允许"].contains(entry.outcome) ? POS.posTextSuccess : Color.hint)
+                    if scheme == .dark {
+                        Text(entry.resultLabel).foregroundStyle(.secondary)
+                    } else {
+                        Text(entry.resultLabel)
+                            .foregroundStyle(["已允许", "自动允许"].contains(entry.outcome) ? POS.posTextSuccess : Color.hint)
+                    }
                     let date = Date(timeIntervalSince1970: entry.created)
                     ViewThatFits(in: .horizontal) {
                         Text(date.formatted(date: .abbreviated, time: .standard))
                         Text(date.formatted(date: .numeric, time: .shortened))
-                    }.font(.posTime).foregroundStyle(Color.muted)
-                }.lineLimit(1).layoutPriority(1)
+                    }.font(.posTime).foregroundStyle(scheme.auditMuted)
+                }.font(.posControl).monospacedDigit().lineLimit(1).layoutPriority(1)
                 Image(systemName: entry.id == selected ? "chevron.up" : "chevron.down")
-                    .font(.posMeta).foregroundStyle(Color.muted)
+                    .font(.posMeta).foregroundStyle(scheme.auditMuted)
             }.padding(.vertical, POS.posSpace12).contentShape(Rectangle())
         }.buttonStyle(.plain)
         if entry.id == selected {
             AuditReceiptDetail(entry: entry, access: access)
             if let grantID = entry.grantID { grantActions(grantID) }
         }
-        Rule()
+        if scheme == .dark { Divider() } else { Rule() }
     }
 
     private func grantActions(_ id: String) -> some View {
         let count = events.filter { $0.grantID == id && $0.outcome == "自动允许" }.count
-        return HStack(spacing: 12) {
+        return HStack(spacing: POS.posSpace12) {
             Button(search == id ? String(localized: "查看全部记录") : String(localized: "查看同一授权")) {
                 search = search == id ? "" : id
                 filter = ""
             }.buttonStyle(POSChoice())
-            Text(String(localized: "近期自动允许 \(count.formatted()) 次")).font(.posControl).foregroundStyle(Color.hint)
+            Text(String(localized: "近期自动允许 \(count.formatted()) 次")).font(.posControl).foregroundStyle(scheme.auditSecondary)
             Spacer()
             if access.grants.contains(where: { $0.id == id }) {
                 Button(String(localized: "结束授权")) {
@@ -551,16 +601,15 @@ struct AccessHistoryView: View {
                     catch { issue = error.localizedDescription }
                 }.buttonStyle(POSChoice())
             } else {
-                Text(String(localized: "授权已结束")).foregroundStyle(Color.muted)
+                Text(String(localized: "授权已结束")).foregroundStyle(scheme.auditMuted)
             }
-        }.padding(.bottom, 14)
+        }.padding(.bottom, POS.posSpace12)
     }
 
     private func icon(_ entry: LinkedAudit) -> String {
         if entry.device == "自建资料库" { return "icloud" }
         return entry.device == "iPhone" ? "iphone" : entry.device == "系统" ? "clock" : "macbook"
     }
-
 }
 
 private extension LinkedAudit {
@@ -582,34 +631,35 @@ struct AuditReceiptDetail: View {
     let entry: LinkedAudit
     var access: LocalAccess?
     @State private var reviewing: Int?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
             if let app = entry.signedApplication {
-                Label(String(localized: "应用签名已验证 · \(app)"), systemImage: "checkmark.shield").foregroundStyle(Color.ink)
+                Label(String(localized: "应用签名已验证 · \(app)"), systemImage: "checkmark.shield").foregroundStyle(scheme.auditPrimary)
             }
             if let identity = entry.identity {
-                Label(identity, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
-                Text(verbatim: String(localized: "凭据已验证 · 自报名称 \(entry.client)")).foregroundStyle(Color.hint)
+                Label(identity, systemImage: "checkmark.shield").foregroundStyle(scheme.auditPrimary)
+                Text(verbatim: String(localized: "凭据已验证 · 自报名称 \(entry.client)")).foregroundStyle(scheme.auditSecondary)
             } else if entry.candidates != nil && entry.signedApplication == nil {
-                Text(verbatim: String(localized: "未验证 · 自报名称 \(entry.client)")).foregroundStyle(Color.hint)
+                Text(verbatim: String(localized: "未验证 · 自报名称 \(entry.client)")).foregroundStyle(scheme.auditSecondary)
             }
             if let grant = entry.grantID {
                 let identifier = String(grant.prefix(8))
                 if let expires = entry.expires {
                     let deadline = Date(timeIntervalSince1970: expires).formatted(date: .omitted, time: .standard)
-                    Text(verbatim: String(localized: "限时授权 \(identifier) · 原定截至 \(deadline)")).foregroundStyle(Color.hint)
+                    Text(verbatim: String(localized: "限时授权 \(identifier) · 原定截至 \(deadline)")).foregroundStyle(scheme.auditSecondary)
                 } else {
-                    Text(verbatim: String(localized: "限时授权 \(identifier)")).foregroundStyle(Color.hint)
+                    Text(verbatim: String(localized: "限时授权 \(identifier)")).foregroundStyle(scheme.auditSecondary)
                 }
             }
-            Text(verbatim: entry.purpose)
+            if !entry.purpose.isEmpty { Text(verbatim: entry.purpose) }
             Text(verbatim: [entry.deviceLabel, entry.scopeLabel, entry.query]
-                .filter { !$0.isEmpty }.joined(separator: "  ·  ")).foregroundStyle(Color.hint)
+                .filter { !$0.isEmpty }.joined(separator: "  ·  ")).foregroundStyle(scheme.auditSecondary)
             if !entry.titles.isEmpty {
-                Rule()
+                if scheme == .dark { Divider() } else { Rule() }
                 if let count = entry.characters {
-                    Text(String(localized: "获准资料 · 正文 \(count.formatted()) 字")).font(.posMeta).foregroundStyle(Color.hint)
+                    Text(String(localized: "获准资料 · 正文 \(count.formatted()) 字")).font(.posMeta).foregroundStyle(scheme.auditSecondary)
                 }
                 ForEach(entry.titles.indices, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline) {
@@ -618,7 +668,7 @@ struct AuditReceiptDetail: View {
                         if entry.canReview == true {
                             Button(reviewing == i ? String(localized: "收起") : String(localized: "核对摘录")) {
                                 reviewing = reviewing == i ? nil : i
-                            }.buttonStyle(.plain).foregroundStyle(Color.iris).fixedSize()
+                            }.buttonStyle(.plain).foregroundStyle(scheme.auditAccent).fixedSize()
                         }
                     }
                     if reviewing == i {
@@ -626,15 +676,15 @@ struct AuditReceiptDetail: View {
                             if let access { return try await access.reviewExcerpt(receipt: entry.id, position: i) }
                             return try await LocalStore.shared.reviewExcerpt(receipt: entry.id, position: i)
                         }
-                            .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 9))
+                            .padding(POS.posSpace12).background(scheme.auditPaper, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
                     }
                 }
                 if ["已允许", "自动允许"].contains(entry.outcome) {
-                    Text(String(localized: "允许表示已授权，无法确认申请方是否收到。")).font(.posMeta).foregroundStyle(Color.muted)
+                    Text(String(localized: "允许表示已授权，无法确认申请方是否收到。")).font(.posMeta).foregroundStyle(scheme.auditMuted)
                 }
             }
-            Text(verbatim: entry.id).font(.caption.monospaced()).foregroundStyle(Color.muted).textSelection(.enabled)
-        }.font(.posBody).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.soft, in: RoundedRectangle(cornerRadius: 12)).padding(.bottom, 14)
+            Text(verbatim: entry.id).font(.caption.monospaced()).foregroundStyle(scheme.auditMuted).textSelection(.enabled)
+        }.font(.posBody).padding(POS.posSpace16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(scheme.auditSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusCard)).padding(.bottom, POS.posSpace12)
     }
 }
