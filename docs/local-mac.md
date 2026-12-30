@@ -148,10 +148,20 @@ PersonOS 在本机检查所选时段最近最多 400 份当前可见且有正文
 - 应用运行期间默认每 5 分钟复查已连接的本机 Agent，间隔可在连接器中调整，插件不可用时也可补扫。退出后暂停，重开后补齐。断开后停止新增同步，尝试移除对应插件并保留已入库的原件。本机导入不上传聊天记录。明确选择[同步到个人主机](personal-host.md)的来源将传送会话文字。
 - 在「文件 → 导入资料 → ChatGPT」选取解压后的导出目录。手动导入个人对话当前分支的可见正文和已有语音转写，保留角色、原始时间和对话链接。群聊、旧分支、推理、工具记录和二进制附件留在原目录。仅在这台 Mac 上处理，不连接账号或监视文件夹。再次导入按会话 ID 更新，保留本机批注。暂停本机 AI 会话访问时不能导入。
 - 在「文件 → 导入资料」里选择 Codex、Claude Code、DeepSeek Harness 或 OpenClaw，可单次导入 JSONL 文件或目录，无需开启同步。再次导入同一会话会更新已有记录。应用会过滤已知的工具输出和系统包装，文件中的敏感信息仍需本人核对。文件与录音手动选择后由 Kristal 保管。
-- [Dia 与 Chrome 的插件](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)使用浏览器原生消息通道。点击侧栏里的「在 PersonOS 中查看」可直达原件。自动保存新书签、各站对话和访问记录均需单独开启。扩展设置里可以指定最多 20 个域名。开启「记录这些站点的新访问」并授权后，扩展只保存前台普通标签页上符合条件的新访问，按域名和分钟合并。网站访问不导入旧历史、页面路径或标题。手动剪藏网页时可预览文章。预览会向原图站点请求 HTTPS 图片。启用「离线保存图片」后，保存时还需允许临时访问图片站点。拒绝后保留可用链接。网页视频保存时间点和可读字幕。没有后台录屏、历史全量同步或受保护媒体下载。
+- [Chrome 与 Dia 剪藏扩展](#浏览器剪藏)通过浏览器原生消息连接这台 Mac。在扩展中点「在 PersonOS 中查看」可直达原件。自动保存新增书签和各站对话均需单独开启。0.5.3 不记录站点访问。预览文章时会向原图站点请求 HTTPS 图片。保存离线图片时需临时授权，拒绝后保留可用链接。网页视频仅保存时间点和可读字幕。
 - 在 Mac 桌面右键选择「编辑小组件」，搜索 PersonOS。预览版只提供快捷入口。在开启共享容器的签名构建中，小号和中号共用今天的手记统计，点记录入口唤起浮窗，点放大镜搜索本机原件。小组件只接收当天各小时的手记数量。新版不再发布正文或手记标识，启动时会清除旧版的共享预览文件。系统决定小组件的实际刷新时间。
 
 [Sayver 持续同步](sayver-sync.md)有独立的安装和授权流程。主机可另行启用[会话记忆](session-memory.md)，采集节点只需上传获准的原件。
+
+## 浏览器剪藏
+
+1. 从「应用程序」打开 PersonOS。在「连接器 → 浏览器剪藏 → 连接设置」中允许访问剪藏，选择 Chrome 或 Dia。两个浏览器需要分别注册。
+2. 点击「打开商店」，在所选浏览器内确认添加。若商店不可用，选「加载预览版」，在扩展管理页开启开发者模式，点击「加载已解压的扩展程序」。在选择目录时按 ⇧⌘G 粘贴复制的路径。若页面未打开，在地址栏输入 `chrome://extensions/`，或从浏览器菜单进入扩展管理。
+3. 已安装扩展可直接点「连接已有扩展」或「检测连接」。在普通网页上重新打开工具栏的 PersonOS，在「更多」查看「本机已连接」。Mac 显示的上次连接时间来自实际握手。仅注册连接器无法确认扩展已启用。
+
+若未收到确认，先检查 Mac 上的剪藏授权，确认选择了正确浏览器。在扩展管理页重新加载并启用扩展，关闭旧侧栏，再检测并打开扩展。出现注册冲突时可在访达查看注册位置，请核对是否保留了另一份 PersonOS，优先在原安装位置更新。程序不会改写其他应用的注册文件。
+
+商店版与预览版共用一个 ID。手动加载的版本不通过商店自动更新。更新 Mac 后，使用随附预览版的用户需在扩展管理页点「重新加载」。切换到商店版前先移除预览版，这会清空扩展设置和保存日志，已入库的剪藏保留。避免同时启用开发版和商店版。
 
 ## 存储和授权
 
@@ -160,7 +170,8 @@ PersonOS 在本机检查所选时段最近最多 400 份当前可见且有正文
 | `~/Pictures/PersonOS` | 只读媒体原件与 Photos.sqlite3 |
 | `~/Library/Application Support/PersonOS/PersonOS.sqlite3` | 渠道开关、导入进度、照片编辑、本地操作日志与旧版回退数据 |
 | 同目录下的 Drafts、Insights | 主窗口和浮窗草稿、手动整理的记忆、已有的复盘与旧版历史文件 |
-| 同目录下的 Browser | 安装时复制的插件文件 |
+| 同目录下的 Browser | 开发安装脚本复制的扩展，随附预览版位于应用包内 |
+| 同目录下的 browser-Chrome.ping 和 browser-Dia.ping | 空文件，修改时间表示上次获准连接的时间 |
 | ~/.kristal/kristal.db | 手记、剪藏、导入会话和文件元数据，由 SDK 管理 |
 | ~/.kristal/files/blobs/ | 托管文件本体，原文件名和类型由 SDK 返回 |
 | 应用组容器的 today-v2.json | 桌面小组件只读的当天摘要 |
@@ -184,12 +195,14 @@ node --test Hub/connectors/browser/tests/core.test.mjs
 
 应用锁测试会只读查询本机安全状态，并在隔离目录用模拟设备测试验证结果和窗口切换。不会更改磁盘设置或要求真实指纹。
 
-隔离浏览器回归步骤见[插件测试](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md#测试)。测试不会读取日常浏览器账号。
+Mac 构建使用[公开的 0.5.3 预览 ZIP](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-Chrome-Extension-0.5.3.zip)，首次构建缓存到 `.build`。离线构建可设置 `PERSONOS_BROWSER_ZIP` 指向同一文件。[打包脚本](../Scripts/prepare-browser.py)在解压前校验 SHA-256，并检查版本、公钥对应的扩展 ID 和权限。开发安装脚本保留原开发 ID。主仓固定的 Hub 版本仍提供旧开发版源码和 Node 离线阅读器。
 
-浏览器扩展源码位于 `Hub/connectors/browser`。构建脚本在临时目录中安装 npm 依赖，再将扩展、离线脚本和许可证复制到 Hub 仓库以外的目标目录。单独准备一份测试副本时，在仓库根目录运行以下命令。
+在仓库根目录执行 `bash Tests/browser-extension.sh`，用临时目录测试两个浏览器的注册、冲突和真实连接器来源校验。带有独立运行时的应用包可继续运行下列回归。最后一项需通过 `PLAYWRIGHT_CORE` 指定 Playwright Core 目录，使用其 Chromium 或通过 `CHROME_TEST_BIN` 指定 Chrome for Testing。测试使用临时浏览器配置、独立本机连接器名称和合成剪藏。
 
 ```sh
-/bin/bash Hub/connectors/browser/prepare-browser.sh "$PWD/.build/browser-test"
+contents=".build/PersonOS.app/Contents"
+"$contents/Resources/Runtime/Archive/bin/python3.11" -IB Tests/archive_host.py "$contents"
+node Tests/browser_preview.mjs "$contents"
 ```
 
 ### 测试搜索与分析

@@ -32,7 +32,7 @@ extension HubEntry {
         }
         switch package.id {
         case "agent-sessions": return "默认每 5 分钟，支持对话结束时同步"
-        case "browser": return "剪藏时保存，按站点开启自动采集"
+        case "browser": return "手动剪藏，可另行开启对话和新书签自动保存"
         case "file-import": return "选择文件时导入"
         case "app-activity": return "使用应用时持续统计"
         case "apple-health": return "由 iPhone 在健康数据变化时同步"

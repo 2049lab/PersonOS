@@ -3,6 +3,8 @@ import base64
 import json
 import os
 from pathlib import Path
+import plistlib
+import shutil
 import sqlite3
 import struct
 import subprocess
@@ -10,20 +12,29 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = Path(sys.argv[1]) if len(sys.argv) == 2 else ROOT / '.build/PersonOS.app/Contents'
+APP = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else ROOT / '.build/PersonOS.app/Contents'
 HOST = APP / 'Helpers/PersonOSBridge'
-ORIGIN = 'chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/'
+ORIGIN = 'chrome-extension://kcfaekcoilogeijnbcdoimegpgaapcip/'
+DEVELOPMENT = 'chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/'
 sys.path.insert(0, str(APP / 'Resources/Kristal'))
 import archive
 
 
-def messages(home, *requests):
+def messages(home, *requests, origin=ORIGIN, parent=None):
     packaged = bytearray()
     for req in requests:
         data = json.dumps(dict(v=1, **req)).encode()
         packaged += struct.pack('<I', len(data)) + data
-    result = subprocess.run([HOST, ORIGIN], input=bytes(packaged), check=True, capture_output=True,
-                            env=dict(os.environ, PERSONOS_HOME=str(home)), timeout=25)
+    # Using stdin and stdout pipes simultaneously can deadlock on a large reply on macOS.
+    # Preload request frames so the parent can drain stdout immediately.
+    command = [HOST, origin]
+    if parent:
+        command = [parent, "-c", '"$@"; exit $?', "test-browser", *command]
+    with tempfile.TemporaryFile() as stream:
+        stream.write(packaged)
+        stream.seek(0)
+        result = subprocess.run(command, stdin=stream, check=True, capture_output=True,
+                                env=dict(os.environ, PERSONOS_HOME=str(home)), timeout=25)
     remaining = result.stdout
     replies = []
     for _ in requests:
@@ -32,6 +43,52 @@ def messages(home, *requests):
         remaining = remaining[4+length:]
     assert not remaining
     return replies
+
+
+def check_resources():
+    browser = APP / "Resources/Browser"
+    manifest = json.loads((browser / "manifest.json").read_bytes())
+    info = plistlib.loads((APP / "Info.plist").read_bytes())
+    assert ORIGIN == f'chrome-extension://{info["PersonOSBrowserStoreID"]}/'
+    assert manifest["version"] == "0.5.3" and manifest["optional_permissions"] == ["bookmarks"]
+    assert not manifest.get("host_permissions") and not manifest.get("content_scripts")
+    for name in ("i18n.mjs", "_locales/en/messages.json", "_locales/zh_CN/messages.json", "vendor/NOTICES.txt"):
+        assert (browser / name).is_file()
+    assert not (browser / "visits.mjs").exists() and not (browser / "visit-worker.mjs").exists()
+    hub = json.loads((APP / "Resources/Kristal/hub-index.json").read_bytes())
+    entry, = [row for row in hub["connectors"] + hub.get("scoped", []) if row["id"] == "browser"]
+    assert entry["version"] == manifest["version"] and "访问记录" not in hub["disclosures"]["browser"]["reads"]
+    print("PASS  Bilingual browser resources, Hub disclosure and app identity")
+
+
+def check_connections(home):
+    env = dict(os.environ, PERSONOS_HOME=str(home),
+               PERSONOS_BROWSER_STORE_ID="a" * 32)
+    for origin in ("", ORIGIN + "suffix", ORIGIN[:-1], "https://" + ORIGIN.split("//")[1],
+                   "chrome-extension://*/", "chrome-extension://" + "a" * 32 + "/"):
+        result = subprocess.run([HOST, origin], input=b"", capture_output=True, env=env, timeout=10)
+        assert result.returncode == 64 and not result.stdout
+    assert not (home / "PersonOS.sqlite3").exists()
+    # Fake parent executables let the real host attribute a ping without opening a browser.
+    for name, bundle in [("Chrome", "com.google.Chrome"), ("Dia", "company.thebrowser.dia")]:
+        contents = home / (name + ".app") / "Contents"
+        parent = contents / "MacOS/test-parent"
+        parent.parent.mkdir(parents=True)
+        shutil.copy("/bin/bash", parent)
+        (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier=bundle, CFBundleExecutable=parent.name, CFBundlePackageType="APPL")))
+        receipt = home / ("browser-" + name + ".ping")
+        assert not receipt.exists()
+        ping, = messages(home, dict(action="ping"), parent=parent)
+        assert ping["ok"] and ping["enabled"] and receipt.read_bytes() == b""
+        receipt.unlink()
+        with sqlite3.connect(home / "PersonOS.sqlite3") as db:
+            db.execute("INSERT OR REPLACE INTO policy VALUES('browser', 'off')")
+        ping, denied = messages(home, dict(action="ping"), dict(action="list"), parent=parent, origin=DEVELOPMENT)
+        assert ping["ok"] and not ping["enabled"] and not denied["ok"] and not receipt.exists()
+        with sqlite3.connect(home / "PersonOS.sqlite3") as db:
+            db.execute("DELETE FROM policy WHERE key='browser'")
+    print("PASS  Origin rejection, per-browser ping and paused access")
 
 
 def run(home):
@@ -46,7 +103,7 @@ def run(home):
                                             dict(action='get', id='private'), dict(clip, id='private'))
     assert saved['ok'] and read['item']['text'] == clip['text']
     assert not denied['ok'] and not collision['ok']
-    listing, = messages(home, dict(action='list'))
+    listing, = messages(home, dict(action='list'), origin=DEVELOPMENT)
     assert [item['id'] for item in listing['items']] == ['sample']
     rows = archive.request(root, dict(op='page'))['rows']
     assert len(rows) == 2
@@ -72,4 +129,6 @@ def run(home):
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as directory:
+        check_resources()
+        check_connections(Path(directory))
         run(Path(directory))

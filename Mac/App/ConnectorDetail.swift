@@ -10,9 +10,6 @@ struct ConnectorDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var changing = false
     @State private var confirmDisconnect = false
-    @State private var copied = false
-    @State private var plugin: URL?
-    @State private var preparationError = ""
 
     private var enabled: Bool { item.enabled(permissions) }
 
@@ -38,7 +35,7 @@ struct ConnectorDetail: View {
             case .wechat: WeChatDetail(m: m, link: m.wechat)
             case .hi: WorkerConnectionDetail(hi: m.hi)
             case .redoc: WorkerConnectionDetail(hi: m.redoc)
-            case .browser: browser
+            case .browser: BrowserConnectionView(enabled: enabled, changing: $changing)
             }
             if let channel = item.channel, let title = permissionTitle {
                 POSFormGroup {
@@ -153,50 +150,5 @@ struct ConnectorDetail: View {
             if connect { await sync.connect([agent]) }
             else { await sync.disconnect(agent) }
         }
-    }
-
-    private func prepareBrowser() {
-        changing = true
-        preparationError = ""
-        let support = ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
-            ? Library.support.deletingLastPathComponent() : Library.support.appendingPathComponent("Application Support")
-        let installer = BrowserExtension(app: Bundle.main.bundleURL, applicationSupport: support)
-        Task {
-            defer { changing = false }
-            do {
-                plugin = try await Task.detached(priority: .userInitiated) { try installer.prepare() }.value
-            } catch {
-                preparationError = error.localizedDescription
-            }
-        }
-    }
-
-    @ViewBuilder private var browser: some View {
-        POSFormGroup {
-            POSFormRow(title: "Chrome 和 Dia 本机连接器", icon: "link") {
-                if plugin != nil {
-                    Label("已准备", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
-                } else {
-                    Button(changing ? "正在准备…" : "准备扩展", action: prepareBrowser)
-                        .buttonStyle(POSChoice(primary: true)).disabled(changing)
-                }
-            }
-            if let plugin {
-                POSFormRow(title: "扩展目录", icon: "puzzlepiece.extension") {
-                    Button(copied ? "已复制" : "复制路径") {
-                        NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(plugin.path, forType: .string)
-                    }.buttonStyle(POSChoice())
-                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([plugin]) }
-                        .buttonStyle(POSChoice())
-                }
-            }
-        }
-        let hint = plugin == nil
-            ? "准备扩展会为这两个浏览器注册 PersonOS 本机连接器。扩展需在浏览器中手动加载。"
-            : "复制路径后，在浏览器的扩展管理页开启开发者模式，选择「加载已解压的扩展程序」。按 ⇧⌘G 粘贴路径，选择该目录。更新后点「重新加载」。"
-        Text(preparationError.isEmpty ? hint : preparationError)
-            .font(.posControl).foregroundStyle(preparationError.isEmpty ? Color.hint : POS.posTextDanger)
-            .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
     }
 }

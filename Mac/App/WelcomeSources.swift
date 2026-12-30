@@ -128,8 +128,8 @@ enum LocalSource: CaseIterable {
        "确认范围后，行程单和子文件夹里的照片会一起保存。",
        "旅行结束后，把新照片放进去，PersonOS 会自动更新。"]
     case .browser:
-      ["点「准备扩展」，复制扩展目录的路径。",
-       "在 Chrome 或 Dia 开启开发者模式，加载已解压的扩展。",
+      ["允许访问剪藏，选择 Chrome 或 Dia。",
+       "从商店安装 PersonOS，或按提示加载预览版。",
        "打开攻略，点工具栏的 PersonOS，预览后保存。"]
     case .health:
       ["先把 iPhone 和这台 Mac 配对。",

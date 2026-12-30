@@ -582,7 +582,7 @@ extension HubEntry {
         case "apple-health": return "同步 iPhone 健康记录"
         case "app-activity": return "按天统计前台应用时长"
         case "apple-planner": return "同步选定的日历和清单"
-        case "browser": return "剪藏网页，按站点记录新增访问"
+        case "browser": return "剪藏网页和对话，按需保存新增书签"
         case "weflow": return "同步选定的微信对话"
         case "file-import": return "一次导入文件、照片和录音"
         default: return disclosure?.saves ?? source.name
