@@ -31,6 +31,14 @@ extension AgentCandidates {
 /// Both devices operate on one request. Only the owner on this Mac may turn
 /// a verified request into a short-lived grant for the exact selected excerpts.
 @MainActor final class LocalAccess: ObservableObject {
+    struct PendingReview: Identifiable {
+        let id: String
+        let client: String
+        let purpose: String
+        let expires: Date
+        let preview: LinkedRequest?
+    }
+
     private final class Ticket {
         let id: String
         let query: AgentQuery
@@ -120,7 +128,20 @@ extension AgentCandidates {
     var decisionCompleted: (String, Bool) -> Void = { _, _ in }
     var saved: () -> Void = {}
     var reportFailure: (String) -> Void = { _ in }
-    var first: LinkedRequest? { tickets.first?.preview }
+    // Project the live tickets only while unlocked. Mac review includes originals
+    // that must never appear in the paired phone's filtered preview.
+    var pendingReviews: [PendingReview] {
+        guard enabled, sessionActive() else { return [] }
+        let now = Date()
+        return tickets.compactMap { ticket in
+            guard !ticket.automatic else { return nil }
+            let expires = ticket.preview.map { Date(timeIntervalSince1970: $0.expires) } ?? ticket.expires
+            guard expires > now else { return nil }
+            return PendingReview(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
+                                 expires: expires, preview: ticket.preview)
+        }
+    }
+    var first: LinkedRequest? { enabled && sessionActive() ? tickets.first?.preview : nil }
     func preparingClient(_ id: String) -> String? {
         guard sessionActive(), let ticket = tickets.first, ticket.id == id, ticket.preview == nil,
               !ticket.automatic else { return nil }
@@ -132,7 +153,7 @@ extension AgentCandidates {
         return (ticket.id, ticket.expires)
     }
     var process: Int32? { tickets.first.flatMap { $0.pairedReview ? nil : $0.pid } }
-    var pending: [LinkedRequest] { tickets.compactMap(\.phonePreview) }
+    var pending: [LinkedRequest] { enabled && sessionActive() ? tickets.compactMap(\.phonePreview) : [] }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
          reviewDuration: TimeInterval = 60, ruleStore: (any PAConfigurationStore)? = nil,
@@ -191,6 +212,7 @@ extension AgentCandidates {
 
     func resume() {
         phone.resume()
+        if !tickets.isEmpty { objectWillChange.send() }
         for ticket in tickets { load(ticket) }
     }
 
@@ -350,7 +372,7 @@ extension AgentCandidates {
         } onCancel: {
             Task { @MainActor [weak self] in
                 guard let self, let ticket = self.tickets.first(where: { $0.id == id }) else { return }
-                self.finish(ticket, .denied)
+                self.finish(ticket, .denied, outcome: "已取消")
             }
         }
         try Task.checkCancellation()
@@ -420,6 +442,9 @@ extension AgentCandidates {
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
                     scope: q.scope, expires: reviewEnd.timeIntervalSince1970, items: items,
                     identity: ticket.identity?.label, limit: q.limit, signedApplication: ticket.signedPlugin?.name)
+                // Tickets are reference types. The queue count does not change
+                // when a preview is ready or a grant falls back to owner review.
+                if !ticket.automatic { objectWillChange.send() }
                 ticket.preview = request
                 if let plugin = ticket.automaticPlugin {
                     guard accepts(plugin), permitsAutomaticRead(ticket, by: plugin) else {
@@ -438,6 +463,7 @@ extension AgentCandidates {
                         return
                     }
                     permissions.removeAll { $0.summary.id == id }
+                    objectWillChange.send()
                     ticket.autoID = nil
                     wake()
                 }
@@ -530,29 +556,30 @@ extension AgentCandidates {
         ticket.lookup?.cancel()
         if promptID == ticket.id { prompt?.invalidate(); prompt = nil; promptID = nil }
         var result = status
-        if let preview = ticket.preview {
-            let label: String = switch status {
-            case .denied: "已拒绝"
-            case .approved: "已允许"
-            case .expired: "已超时"
-            default: "未交付"
-            }
-            let original = ["all", "note", "web", "file", "audio", "session"].contains(preview.scope)
-            let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
-                query: ticket.query.query, scope: ticket.query.scope, device: device, outcome: outcome ?? label,
-                created: Date().timeIntervalSince1970, titles: items.map { $0.localSourceTitle ?? $0.receiptTitle },
-                candidates: preview.items.count, characters: items.reduce(0) { $0 + $1.text.count },
-                canReview: original && !items.isEmpty, identity: ticket.identity?.label,
-                grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
-            do {
-                try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost)
-                revision += 1
-                issue = ""
-            } catch {
-                issue = String(localized: "授权记录写入失败，已停止交付。")
-                reportFailure(issue)
-                result = .unavailable
-            }
+        let label: String = switch status {
+        case .denied: "已拒绝"
+        case .approved: "已允许"
+        case .expired: "已超时"
+        default: "未交付"
+        }
+        // A request can end before lookup, including while the Mac is locked.
+        // Keep the caller and outcome without persisting unseen search terms.
+        let preview = ticket.preview
+        let original = ["all", "note", "web", "file", "audio", "session"].contains(ticket.query.scope)
+        let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: preview?.purpose ?? "",
+            query: preview?.query ?? "", scope: ticket.query.scope, device: device, outcome: outcome ?? label,
+            created: Date().timeIntervalSince1970, titles: items.map { $0.localSourceTitle ?? $0.receiptTitle },
+            candidates: preview?.items.count, characters: items.reduce(0) { $0 + $1.text.count },
+            canReview: original && !items.isEmpty, identity: ticket.identity?.label,
+            grantID: grant?.id, expires: grant?.expires, signedApplication: ticket.signedPlugin?.name)
+        do {
+            try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost)
+            revision += 1
+            issue = ""
+        } catch {
+            issue = String(localized: "授权记录写入失败，已停止交付。")
+            reportFailure(issue)
+            result = .unavailable
         }
         // A contended audit database can delay delivery across an expiry.
         if result == .approved {

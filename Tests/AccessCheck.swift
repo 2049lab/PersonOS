@@ -564,6 +564,10 @@ import SwiftUI
         }
         try verify(root.lastPathComponent.hasPrefix("smoke.") &&
                     Library.support.path == root.appendingPathComponent("library").path)
+        if CommandLine.arguments.contains("--pending-reviews") {
+            try await pendingReviewCheck()
+            return
+        }
         if CommandLine.arguments.contains("--review-inbox") {
             try await handoffInbox()
             return
@@ -800,6 +804,94 @@ import SwiftUI
         try await handoffCheck(preferences)
         try await remoteHandoffCheck(preferences)
         try await approvalPhaseCheck(preferences)
+        try await pendingReviewCheck()
+    }
+
+    private static func pendingReviewCheck() async throws {
+        let suite = "PendingReview." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let access = LocalAccess(preferences: preferences, lifetime: 0.6)
+        access.start()
+        defer { access.stop() }
+        let cold = try client(query: "#虚构待审标签")
+        try await wait { access.attention != nil }
+        guard let id = access.attention?.id else { throw LinkFailure() }
+        try verify(access.first == nil && access.pending.isEmpty && access.pendingReviews.isEmpty)
+        try verify(try AccessHistory.recent().allSatisfy { $0.id != id })
+        try await answer(cold, status: .expired)
+        let records = try AccessHistory.recent().filter { $0.id == id }
+        try verify(records.count == 1 && records.first?.outcome == "已超时")
+        try verify(access.waitingCount == 0 && access.revision == 1)
+        for outcome in ["已拒绝", "已取消", "已断开"] {
+            let request = try client(query: "#虚构待审标签")
+            try await wait { access.attention != nil }
+            guard let key = access.attention else { throw LinkFailure() }
+            switch outcome {
+            case "已拒绝": access.declineLockedRequest(id: key.id)
+            case "已取消": access.lock()
+            default: request.0.terminate()
+            }
+            if outcome != "已断开" { try await answer(request, status: .denied) }
+            try await wait { access.waitingCount == 0 && !request.0.isRunning }
+            access.declineLockedRequest(id: key.id)
+            let rows = try AccessHistory.recent().filter { $0.id == key.id }
+            try verify(rows.count == 1 && rows.first?.outcome == outcome)
+        }
+        try verify(access.revision == 4 && access.pendingReviews.isEmpty)
+        for row in try AccessHistory.recent().prefix(4) {
+            try verify(row.purpose.isEmpty && row.query.isEmpty && row.titles.isEmpty)
+            try verify(row.candidates == nil && row.characters == 0 && row.canReview == false)
+        }
+        print("PASS locked expiry, denial, cancellation and disconnect each leave one minimal receipt")
+        access.stop()
+        try await manualReviewCheck(preferences)
+    }
+
+    private static func manualReviewCheck(_ preferences: UserDefaults) async throws {
+        let tag = "#虚构待审标签"
+        let note = try await LocalStore.shared.save("来自测试港的消息 " + tag, file: nil)
+        var unlocked = false, prompts = 0, changes = 0
+        let access = LocalAccess(preferences: preferences, lifetime: 12, authenticate: { _, _ in
+            prompts += 1
+            return true
+        })
+        access.sessionActive = { unlocked }
+        access.start()
+        defer { access.stop() }
+        let subscription = access.objectWillChange.sink { changes += 1 }
+        defer { subscription.cancel() }
+        let first = try client(query: tag)
+        try await wait { access.waitingCount == 1 }
+        try verify(changes > 0 && access.pendingReviews.isEmpty)
+        guard let key = access.attention else { throw LinkFailure() }
+        unlocked = true
+        access.resume()
+        guard let loading = access.pendingReviews.first else { throw LinkFailure() }
+        try verify(loading.id == key.id && loading.expires == key.expires && loading.preview == nil)
+        try verify(loading.client == "日程助手" && loading.purpose == "安排下一次评审")
+        let beforePreview = changes
+        try await wait { access.pendingReviews.first?.preview != nil }
+        guard let row = access.pendingReviews.first, let preview = row.preview else { throw LinkFailure() }
+        try verify(changes > beforePreview && row.id == key.id && preview.id == row.id)
+        try verify(row.expires == Date(timeIntervalSince1970: preview.expires) && row.expires < key.expires)
+        try verify(preview.items.map(\.id) == [note.id])
+        unlocked = false
+        try verify(access.pendingReviews.isEmpty && access.first == nil && access.pending.isEmpty)
+        unlocked = true
+        let second = try client(query: "#另一个虚构标签")
+        try await wait { access.pendingReviews.count == 2 }
+        try verify(access.pendingReviews.first?.id == key.id && access.revision == 0)
+        let beforeCancel = changes
+        second.0.terminate()
+        try await wait { access.waitingCount == 1 }
+        try verify(changes > beforeCancel && access.pendingReviews.map(\.id) == [key.id])
+        let beforeApproval = changes
+        try await access.respond(id: key.id, allowed: [note.id])
+        try await answer(first, status: .approved, ids: [note.id])
+        try verify(prompts == 1 && access.pendingReviews.isEmpty && changes > beforeApproval)
+        try verify(access.revision == 2 && access.issue.isEmpty)
+        print("PASS observable manual queue, lookup, unlock, review deadline, cancellation and exact authenticated selection")
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
