@@ -23,3 +23,15 @@ PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 ## 比较限制
 
 引擎由产品自动选择，查看 `runtime.engine`。安装可选扩展的 `PassageMemory` 和公开环境的 `LiteralMemory` 即使包版本相同，中文能力也可能不同。只在运行时和题库指纹一致时比较改动。这里没有编码器，也没有 L2 阅读。未覆盖照片识别、语音转写、真实消息导入、桌面最终排序、自动关系推理、答案生成、实际引用和 Agent 交付。
+
+## Agent 消费侧
+
+在 Apple Silicon Mac 上使用 macOS 26 和对应 Swift SDK，运行以下定向检查。用临时目录编译一次小型 Swift 宿主，限制 `-j 2`。不构建整包，不启动已安装的应用。
+
+```sh
+"$PY" -IB Scripts/context_eval/consumer.py --json
+```
+
+`native.py` 从当前工作树取完整的 Swift 方法和类型，排除界面、写入、远程主机等依赖。找不到源码边界时直接失败。宿主使用真实的归档投影、`LocalStore.hybridCandidates`、`AgentReference`、`AccessHistory.record` 和回执复查、`AgentSocket`。当前仓库的本机插件在独立 stdio 进程调用 `context_read`。只连接临时 `PERSONOS_HOME` 下的 Unix 套接字。两个读者使用同一份临时归档。
+
+测试宿主代替人在合成资料上选择全部、仅首条或拒绝。它不测 Touch ID、正式应用中的 `LocalAccess` 决策流程、长期授权或安装版。每条交付都要求回执可复现，并核验 MCP 两种响应、来源、标题、时间和原件正文。`retrieval` 统计桌面原件检索，`delivered` 只用客户端实际收到的文字评估证据，`first_only` 单列多证据题只批准首条的情况。完整证据表示有据可查，不能算作回答正确。
