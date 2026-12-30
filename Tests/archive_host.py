@@ -80,13 +80,15 @@ def check_connections(home):
         receipt = home / ("browser-" + name + ".ping")
         assert not receipt.exists()
         ping, = messages(home, dict(action="ping"), parent=parent)
-        assert ping["ok"] and ping["enabled"] and receipt.read_bytes() == b""
+        assert ping["ok"] and ping["enabled"] and receipt.read_bytes() == b"", ping
         receipt.unlink()
         with sqlite3.connect(home / "PersonOS.sqlite3") as db:
+            db.create_function("personos_writer_version", 0, lambda: 1)
             db.execute("INSERT OR REPLACE INTO policy VALUES('browser', 'off')")
         ping, denied = messages(home, dict(action="ping"), dict(action="list"), parent=parent, origin=DEVELOPMENT)
         assert ping["ok"] and not ping["enabled"] and not denied["ok"] and not receipt.exists()
         with sqlite3.connect(home / "PersonOS.sqlite3") as db:
+            db.create_function("personos_writer_version", 0, lambda: 1)
             db.execute("DELETE FROM policy WHERE key='browser'")
     print("PASS  Origin rejection, per-browser ping and paused access")
 
@@ -131,5 +133,7 @@ def run(home):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as directory:
         check_resources()
-        check_connections(Path(directory))
-        run(Path(directory))
+        # macOS aliases /tmp to /private/tmp. The live registry rejects symlinked paths.
+        home = Path(directory).resolve()
+        check_connections(home)
+        run(home)
