@@ -28,10 +28,8 @@ class People(unittest.TestCase):
         self.enterContext(patch.object(actors, "support", self.root))
         self.enterContext(patch.object(actors, "folder", self.root))
         self.enterContext(patch.object(memory_atlas, "support", self.root))
-        self.source = self.database(self.base / "Kristal/kristal.db", """
-            create table kristal_items(item_id,version,payload,thread_id,user_id,account_domain,
-                owner_app_id,visibility,kind,subtype);
-        """)
+        self.source = {}
+        self.enterContext(patch.object(actors, "original_items", side_effect=self.authorized))
         self.progress = self.database(self.base / "progress.sqlite3", "create table eligible(chat,topic);")
         self.index = self.database(self.root / "kristal.db", """
             create table kristal_segments(segment_id,entries);
@@ -39,6 +37,10 @@ class People(unittest.TestCase):
             create table kristal_items(item_id,payload,metadata);
         """)
         self.rows, self.events = {}, {}
+
+    def authorized(self, path):
+        self.assertEqual(path, self.base / "Kristal")
+        return self.source.values()
 
     def database(self, path, schema):
         db = self.enterContext(closing(sqlite3.connect(path, isolation_level=None)))
@@ -63,15 +65,15 @@ class People(unittest.TestCase):
             entries.append(dict(role=role, content=body, source=dict(locator=dict(chars=[pos, end]))))
             pos = end
         data = dict(context_info=dict(chat_type=2 if group else 1), messages=messages)
-        self.source.execute("""insert into kristal_items values(?,1,?,?,'local','default','personos',
-                            'app','conversation','chat.im')""", (sid, json.dumps(data), digest(chat + "/main")))
+        self.source[sid] = dict(item_id=sid, version=1, payload=data, thread_id=digest(chat + "/main"),
+                                kind="conversation", subtype="chat.im")
         meta = dict(item=sid, library="Hi", version=1)
         raw = "\n".join(lines)
         self.index.execute("insert into kristal_items values(?,?,?)",
                            (sid, json.dumps(dict(content=[dict(text=raw)])), json.dumps(meta)))
         self.index.execute("insert into kristal_segments values(?,?)", (sid, json.dumps(entries)))
         self.index.execute("insert into kristal_segment_sources values(?,?)", (sid, sid))
-        self.rows[sid] = dict(meta=meta, lib="Hi", text=raw, day=when[:10], me=["unconfirmed"],
+        self.rows[sid] = dict(item_id=sid, meta=meta, lib="Hi", text=raw, day=when[:10], me=["unconfirmed"],
                               start_ms=day, end_ms=day)
         people = [dict(name=mention, sid=sid, role="项目负责人")] if mention else []
         self.events[sid] = dict(refs=[sid], people=people)
@@ -109,6 +111,8 @@ class People(unittest.TestCase):
         card, = self.cards()
         self.assertEqual(card["title"], "青舟")
         self.assertEqual({x["account"] for x in card["aliases"]}, {first, second})
+        self.assertIn("Hi · " + first[:8] + " · 云舟", card["summary"])
+        self.assertIn("Hi · " + second[:8] + " · 云舟、新舟", card["summary"])
         self.assertEqual(len(card["refs"]), 3)
         self.assertEqual(self.cards(), [card])
         self.progress.execute("delete from eligible where chat='room-first'")
@@ -124,7 +128,9 @@ class People(unittest.TestCase):
         self.chat("fake", "other", "林琦", spoof=True)
         self.chat("group", "third", "雨林", group=True)
         self.chat("changed", "fourth", "云岭")
-        self.source.execute("update kristal_items set version=2 where item_id='changed'")
+        self.source["changed"]["version"] = 2
+        self.chat("withdrawn", "other-peer", "青山")
+        self.source["withdrawn"]["payload"]["messages"][1]["withheld"] = True
         self.chat("offset", "fifth", "小满")
         self.index.execute("""update kristal_segments set entries=json_set(entries,
             '$[1].source.locator.chars[0]',0) where segment_id='offset'""")
