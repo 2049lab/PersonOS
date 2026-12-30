@@ -397,21 +397,28 @@ struct AccessHistoryView: View {
     @State private var search = ""
     @State private var filter = ""
     @State private var selected: String?
+    @State private var review: ReviewRequestSheet.Target?
     @State private var issue = ""
+    @Environment(\.colorScheme) private var scheme
 
     private func outcomeLabel(_ value: String) -> String {
-        value == "云端领取" ? String(localized: "云端领取") : LinkedAudit.outcomeLabel(value)
+        switch value {
+        case ReviewInboxQuery.pending: String(localized: "待审批")
+        default:
+            value == "云端领取" ? String(localized: "云端领取") : LinkedAudit.outcomeLabel(value)
+        }
     }
 
     private var outcomes: [String] {
         let standard = ["已允许", "自动允许", "已拒绝", "已撤销", "云端领取"]
         var available = Set(events.map(\.outcome))
         if !cloud.deliveries.isEmpty { available.insert("云端领取") }
-        return standard.filter(available.contains) + available.subtracting(standard).sorted()
+        return [ReviewInboxQuery.pending] + standard.filter(available.contains) + available.subtracting(standard).sorted()
     }
 
-    private var filtered: [LinkedAudit] {
-        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func receipts(matching query: ReviewInboxQuery) -> [LinkedAudit] {
+        guard !query.pendingOnly else { return [] }
+        let term = query.term
         let hosted = cloud.deliveries.map { item in
             let stamp = (try? Date(item.createdAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
                 ?? (try? Date(item.createdAt, strategy: .iso8601))
@@ -429,52 +436,62 @@ struct AccessHistoryView: View {
     }
 
     var body: some View {
-        let list = filtered
-        VStack(alignment: .leading, spacing: 16) {
+        let query = ReviewInboxQuery(search: search, filter: filter)
+        let list = receipts(matching: query)
+        let pending = access.pendingReviews.filter {
+            query.matches(id: $0.id, client: $0.client, purpose: $0.purpose, preview: $0.preview)
+        }
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
             AuditSearch(prompt: String(localized: "搜索申请方、用途、标题或授权编号"), all: String(localized: "全部结果"), choices: outcomes,
                         findFocus: findFocus, query: $search, filter: $filter, display: outcomeLabel)
-            if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
-            if !loaded {
-                ProgressView().frame(maxWidth: .infinity)
-            } else if list.isEmpty && issue.isEmpty {
-                AuditEmptyState(title: String(localized: "暂无授权记录"), icon: "checkmark.shield", search: $search, filter: $filter)
-            }
-            LazyVStack(spacing: 0) {
-                ForEach(list) { entry in
-                    Button {
-                        selected = selected == entry.id ? nil : entry.id
-                    } label: {
-                        HStack(spacing: 14) {
-                            POIcon(icon: icon(entry), size: 36)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: entry.identity ?? entry.client).font(.posTitle).lineLimit(1)
-                                Text(verbatim: entry.purpose).font(.posControl).foregroundStyle(Color.hint).lineLimit(1)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 5) {
-                                Text(entry.resultLabel).font(.posControl)
-                                    .foregroundStyle(["已允许", "自动允许"].contains(entry.outcome) ? POS.posTextSuccess : Color.hint)
-                                Text(Date(timeIntervalSince1970: entry.created).formatted(date: .abbreviated, time: .standard))
-                                    .font(.posMeta).foregroundStyle(Color.muted)
-                            }
-                            Image(systemName: entry.id == selected ? "chevron.up" : "chevron.down")
-                                .font(.posMeta).foregroundStyle(Color.muted)
-                        }.padding(.vertical, 14).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    if entry.id == selected {
-                        AuditReceiptDetail(entry: entry, access: access)
-                        if let grantID = entry.grantID {
-                            grantActions(grantID)
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    if query.pendingOnly && pending.isEmpty && query.term.isEmpty {
+                        ContentUnavailableView(String(localized: "暂无待审批申请"), systemImage: "checkmark.shield")
+                            .padding(.vertical, POS.posSpace48)
+                    } else if !query.pendingOnly && !loaded {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else if list.isEmpty && pending.isEmpty && (issue.isEmpty || query.pendingOnly) {
+                        AuditEmptyState(title: String(localized: "暂无授权记录"), icon: "checkmark.shield",
+                                        search: $search, filter: $filter)
+                    }
+                    if !query.pendingOnly {
+                        if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
+                        ForEach(list) { entry in receipt(entry) }
+                        if !list.isEmpty {
+                            Text(String(localized: "最近 250 条本机决定和 30 条云端领取记录。"))
+                                .font(.posMeta).foregroundStyle(Color.muted).padding(.top, POS.posSpace12)
+                                .help(String(localized: "最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。"))
                         }
                     }
-                    Rule()
+                } header: {
+                    if !pending.isEmpty {
+                        VStack(alignment: .leading, spacing: POS.posSpace8) {
+                            HStack(spacing: POS.posSpace8) {
+                                Text(String(localized: "待审批")).font(.posTitle)
+                                Text(pending.count.formatted()).font(.posTime).foregroundStyle(.secondary)
+                            }
+                            VStack(spacing: 0) {
+                                ForEach(pending) { request in
+                                    ReviewInboxRow(client: request.client, purpose: request.purpose,
+                                                   expires: request.expires, preview: request.preview) {
+                                        review = .init(id: request.id)
+                                    }
+                                }
+                            }
+                            .background(scheme == .dark ? Color.primary.opacity(0.06) : POS.posSurfaceSubtle,
+                                        in: RoundedRectangle(cornerRadius: POS.posRadiusCard, style: .continuous))
+                        }
+                        .padding(.vertical, POS.posSpace8)
+                        .background(scheme == .dark ? Color(nsColor: .windowBackgroundColor) : POS.posSurfacePaper)
+                    }
                 }
-            }.padding(.trailing, POS.posSpace36)
-            if !list.isEmpty {
-                Text(String(localized: "最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。"))
-                    .font(.posMeta).foregroundStyle(Color.muted)
             }
-        }.task(id: access.revision) {
+        }
+        .sheet(item: $review) { target in
+            ReviewRequestSheet(access: access, target: target).id(target.id)
+        }
+        .task(id: access.revision) {
             do {
                 let latest = try await LocalStore.shared.auditHistory()
                 guard !Task.isCancelled else { return }
@@ -487,6 +504,36 @@ struct AccessHistoryView: View {
             }
             loaded = true
         }
+    }
+
+    @ViewBuilder private func receipt(_ entry: LinkedAudit) -> some View {
+        Button {
+            selected = selected == entry.id ? nil : entry.id
+        } label: {
+            HStack(spacing: POS.posSpace12) {
+                POIcon(icon: icon(entry), size: POS.posSizeTile)
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    Text(verbatim: entry.identity ?? entry.client).font(.posTitle).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: entry.purpose).font(.posControl).foregroundStyle(Color.hint).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: POS.posSpace4) {
+                    Text(entry.resultLabel).font(.posControl).monospacedDigit()
+                        .foregroundStyle(["已允许", "自动允许"].contains(entry.outcome) ? POS.posTextSuccess : Color.hint)
+                    let date = Date(timeIntervalSince1970: entry.created)
+                    ViewThatFits(in: .horizontal) {
+                        Text(date.formatted(date: .abbreviated, time: .standard))
+                        Text(date.formatted(date: .numeric, time: .shortened))
+                    }.font(.posTime).foregroundStyle(Color.muted)
+                }.lineLimit(1).layoutPriority(1)
+                Image(systemName: entry.id == selected ? "chevron.up" : "chevron.down")
+                    .font(.posMeta).foregroundStyle(Color.muted)
+            }.padding(.vertical, POS.posSpace12).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        if entry.id == selected {
+            AuditReceiptDetail(entry: entry, access: access)
+            if let grantID = entry.grantID { grantActions(grantID) }
+        }
+        Rule()
     }
 
     private func grantActions(_ id: String) -> some View {
