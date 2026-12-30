@@ -34,7 +34,7 @@ struct AgentHandoff {
     /// Replaying that prefix must not transfer authorship of a later handoff.
     /// Store only the first uploader of each new marked turn, never its text.
     static func recordOrigins(in db: SQL, id: String, agent: LocalAgent, device: UUID,
-                              appended: ArraySlice<SessionTurn>) throws {
+                              appended: ArraySlice<SessionTurn>, inheritedCount: Int) throws {
         guard writers.contains(agent) else { return }
         let marks = appended.indices.filter { index in
             let turn = appended[index]
@@ -47,8 +47,11 @@ struct AgentHandoff {
                     item TEXT, ordinal INTEGER, device TEXT NOT NULL, PRIMARY KEY(item, ordinal))
                 """)
             for mark in marks {
+                // A fork repeats the original branch up to the split. Mark
+                // those ordinals as inherited so the copy cannot outlive a
+                // withdrawal on the original branch or acquire a new author.
                 try db.run("INSERT OR IGNORE INTO handoff_origins VALUES(?,?,?)",
-                           [id, String(mark), device.uuidString])
+                           [id, String(mark), mark < inheritedCount ? "" : device.uuidString])
             }
         }
     }
@@ -115,10 +118,11 @@ struct AgentHandoff {
             hasOrdinals = tables.contains("handoff_origins")
             parameters = devices.map(\.uuidString).sorted()
             let marks = Array(repeating: "?", count: parameters.count).joined(separator: ",")
-            // Records from earlier hosts are attributable only when the original
-            // has exactly one uploader, including peers that are now revoked.
+            // For earlier hosts, trust only a non-forked session with exactly
+            // one uploader, including peers that are now revoked.
             join = """
-                LEFT JOIN (SELECT item,CASE WHEN min(device)=max(device) THEN min(device) END AS node
+                LEFT JOIN (SELECT item,CASE WHEN min(device)=max(device) AND item='studio-'||min(source)
+                           THEN min(device) END AS node
                            FROM studio_origins GROUP BY item HAVING max(device IN (\(marks))))
                            AS uploads ON uploads.item=originals.id
                 """

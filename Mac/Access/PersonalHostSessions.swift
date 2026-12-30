@@ -84,6 +84,7 @@ extension LocalStore {
         // A divergent continuation gets its own stable branch. Replaying a shorter
         // prefix or retrying a lost response must never truncate either conversation.
         var key = "studio-" + source
+        var inheritedCount = 0
         for _ in 0..<16 {
             guard try a.allowed("restore:" + key) else { throw LinkFailure("主机已移除此会话。") }
             let old = try a.get(key)
@@ -100,6 +101,7 @@ extension LocalStore {
                     return lhs.role != rhs.role || lhs.text != rhs.text || a != b
                 }
                 if let split {
+                    inheritedCount = max(inheritedCount, split)
                     key = "studio-" + Library.hash(key + "/" + PersonalHostTranscript.digest(turns.prefix(split + 1)))
                     continue
                 }
@@ -112,7 +114,7 @@ extension LocalStore {
                                     occurred: packet.started ?? turns.first?.at, turns: turns)
                 try saveSession(entry)
                 try AgentHandoff.recordOrigins(in: a.db, id: key, agent: packet.agent, device: device,
-                                               appended: turns.dropFirst(previousCount))
+                                               appended: turns.dropFirst(previousCount), inheritedCount: inheritedCount)
             }
             try a.db.run("INSERT OR IGNORE INTO studio_origins VALUES(?,?,?)", [device.uuidString, source, key])
             if changed { try a.log("access", "Mac 同步 · " + device.uuidString, key) }

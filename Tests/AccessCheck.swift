@@ -1148,6 +1148,9 @@ import SwiftUI
             case "offline": gateway.lock(stopping: true)
             case "online": try await ready()
             case "revoke": try gateway.revoke(gateway.config.peers[0].id)
+            case "revoke-reader":
+                guard let node = gateway.config.peers.first(where: { $0.readsLibrary == true }) else { throw LinkFailure() }
+                try gateway.revoke(node.id)
             case "stop": return
             default: throw LinkFailure()
             }
@@ -1232,6 +1235,11 @@ import SwiftUI
                 // the author of these turns or of the first peer's later updates.
                 let mirror = try await node.call(.upload(delivery.packet)).receipt
                 try verify(mirror?.changed == false && mirror?.id == receipt.id)
+                var fork = delivery.packet
+                fork.turns[fork.turns.count - 1] = SessionTurn(role: "assistant",
+                    text: "#handoff/codex/\(project)/fork\n分支更新", at: 1750000003)
+                let branch = try await node.call(.upload(fork)).receipt
+                try verify(branch?.changed == true && branch?.id != receipt.id)
             }
             try await box.confirm(delivery, receipt: retry)
             try verify(try await box.count() == 0)
@@ -1295,6 +1303,13 @@ import SwiftUI
         try verify(try await child.fromNode(node).map(\.text) == [turns[2].text])
         try await control("revoke")
         try verify(try await child.fromNode(node).isEmpty)
+        let echo = AgentHandoffRead(route: .node, selector: selector + "/fork", limit: 1, receiver: .codex)
+        try verify(try await echo.fromNode(node).isEmpty)
+        let fork = AgentHandoffRead(route: .node, selector: selector + "/fork", limit: 1, receiver: .hermes)
+        try verify(try await fork.fromNode(node).map(\.text) == ["#handoff/codex/\(project)/fork\n分支更新"])
+        try await control("revoke-reader")
+        let denied = try? await fork.fromNode(node)
+        try verify(denied == nil)
         try input.fileHandleForWriting.write(contentsOf: Data("stop\n".utf8))
         try await wait { !process.isRunning }
         try verify(process.terminationStatus == 0)
