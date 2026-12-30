@@ -31,10 +31,10 @@ class _Hit(NamedTuple):
     locations: dict | None = None
 
 
-def _cue(word):
+def _cue(word, *, identifier=False):
     # Keep a code such as Z17 distinct from Z178, including in adjacent CJK text.
     escaped = re.escape(word)
-    if word.isascii() and any(ch.isdigit() for ch in word):
+    if identifier or (word.isascii() and any(ch.isdigit() for ch in word)):
         escaped = r"(?<![a-z0-9_])" + escaped + r"(?![a-z0-9_])"
     return re.compile(escaped, re.IGNORECASE)
 
@@ -49,7 +49,9 @@ class QuestionTerms:
     """A bounded lexical fallback for Chinese questions. Never synthesize answer text."""
 
     def __init__(self, term):
-        self.codes = [_cue(w) for w in _ID.findall(term) if any(c.isdigit() for c in w)]
+        tokens = tuple(dict.fromkeys(_ID.findall(term)))
+        self.codes = [_cue(w) for w in tokens if any(c.isdigit() for c in w)]
+        self.names = [_cue(w, identifier=True) for w in tokens if len(w) > 1 and not any(c.isdigit() for c in w)]
         words = _HAN.findall(_PARTS.sub(" ", term))
         pairs = dict.fromkeys(w[i:i+2] for w in words for i in range(len(w)-1))
         self.terms = tuple(pairs)[:32]
@@ -98,13 +100,24 @@ class QuestionTerms:
             if match is None:
                 return None
             positions.append(match.span())
+        matched_name = False
+        for name in self.names:
+            if match := name.search(text):
+                positions.append(match.span())
+            elif not name.search(title):
+                if self.cross_scope:
+                    continue
+                return None
+            matched_name = True
+        if self.names and not matched_name:
+            return None
         hits = [(i, i + 2) for pair in self.terms if (i := text.find(pair)) >= 0]
         if not hits and not positions:
             return None
         # A heading can disambiguate a real body hit. It cannot supply the
         # only match, satisfy a missing identifier or move a quote's offsets.
         extra = min(2, sum(p in title and p not in text for p in self.terms)) if title else 0
-        minimum = min(len(self.terms), 1 if self.codes or extra else 2) + len(positions)
+        minimum = min(len(self.terms), 1 if self.codes or self.names or extra else 2) + len(positions)
         if len(hits) + len(positions) < minimum:
             return None
         # Rank the strongest contiguous evidence first. Keep a partial match
@@ -124,7 +137,7 @@ class QuestionTerms:
         if best is None:
             return None
         score, start, end = best
-        return (score + 0.8 * extra) / (1 + len(self.terms) + len(self.codes)), start, end
+        return (score + 0.8 * extra) / (1 + len(self.terms) + len(self.codes) + len(self.names)), start, end
 
 
 _ENGLISH_QUESTION = re.compile(

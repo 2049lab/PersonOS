@@ -193,7 +193,7 @@ class SharedIndex:
             raise search_sources.RevisionChanged("Original changed after recall")
         return original
 
-    def raw_match(self, hit, index=None, *, query=None):
+    def raw_match(self, hit, index=None, *, query=None, turns=None):
         original = self.original(hit)
         if not original:
             raise search_sources.RevisionChanged("Missing original after recall")
@@ -204,11 +204,10 @@ class SharedIndex:
         links = []
         if locators[index] is not None:
             additional = hit.parts if hit.raw else ()
-            if query and query.question and not query.question.multiple:
-                # Secondary candidates can include another edition of this fact.
-                additional = ()
+            if turns is not None:
+                additional = turns
             for i in (index, *additional):
-                if i != index and query and not query.locate(row["chunks"][i]):
+                if i != index and turns is None and query and not query.locate(row["chunks"][i]):
                     continue
                 locator = locators[i]
                 if locator and not any(c["id"] == locator["id"] for c in links):
