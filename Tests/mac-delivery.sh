@@ -29,7 +29,7 @@ PERSONOS_TEST_SPARKLE_BIN=$(bash Scripts/sparkle.sh tools)
 for test in developer_id release_assets appcast delivery; do
     python3.11 -IB "Tests/test_$test.py"
 done
-for test in app-updates update-signal browser-extension node-login recovery sync-status; do
+for test in mac-localizations app-updates update-signal browser-extension node-login recovery sync-status; do
     bash "Tests/$test.sh"
 done
 bash Tests/private-network.sh --gateway
@@ -37,5 +37,6 @@ bash Tests/personal-host-clips.sh "$runtime"
 bash Tests/node-clips.sh "$runtime"
 bash Tests/run.sh --host-sources
 bash Tests/photo-link.sh
+PERSONOS_TEST_RUNTIME="$runtime" bash Tests/media-evidence.sh
 verify_checkout
 echo "PASS · local delivery checks ($revision). Physical-device tests are separate."

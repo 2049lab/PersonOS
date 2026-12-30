@@ -177,6 +177,17 @@ class SharedIndex:
         self._raw, self._fingerprints = raw, originals.copy()
         self._prepared = (view.stamp, view.items.copy())
 
+    def question_matches(self, query, scope, limit):
+        """Use only the same versioned raw windows the active reader was allowed to index."""
+        allowed = {k: v for k, v in scope.items() if self._fingerprints.get(k) == v and k in self._raw}
+        if not allowed:
+            return []
+        versions = {k: self._raw[k].row["version"] for k in allowed}
+        reader = LiteralMemory()
+        reader.prepare(allowed, versions, lambda _: None, originals=allowed,
+                       load_originals=lambda keys: _cached(self._raw, keys))
+        return reader.context(query.term, allowed=allowed, limit=limit, readings=False, query=query)
+
     def original(self, hit):
         original = self._raw.get(hit.item)
         if original and original.row["version"] != hit.version:

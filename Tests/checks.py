@@ -81,6 +81,7 @@ def main() -> None:
         ("Tests", "test_release_assets.py"),
         ("Tests", "test_appcast.py"),
         ("Tests", "test_delivery.py"),
+        ("Tests", "test_question_terms.py"),
         ("Tests", "test_hub.py"),
     ]:
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],

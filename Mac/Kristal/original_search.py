@@ -77,7 +77,7 @@ def _revision(query, title, text, span):
 
 
 class _Candidate(NamedTuple):
-    strength: int
+    strength: float
     priority: int
     evidence: tuple | None
     detail: dict
@@ -310,13 +310,16 @@ class DesktopSearch:
         groups = {}
         seen = set()
 
-        def collect(probe, *, vectors=False, supplement=False):
+        def collect(probe, *, vectors=False, supplement=False, question=False):
             options = {"query": query} if literal else {}
             remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
             if not remaining:
                 return 0
-            hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
-                                  readings=readings, vectors=vectors, **options)
+            if question:
+                hits = self.shared.question_matches(query, remaining, PAGE)
+            else:
+                hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
+                                      readings=readings, vectors=vectors, **options)
             for hit in hits:
                 item = hit.item
                 if (item not in remaining or item in seen or not hit.segment
@@ -340,10 +343,18 @@ class DesktopSearch:
             if count < PAGE or len(groups) >= limit or len(seen) == len(scope):
                 break
             count = collect(term)
-        if not literal and query.near and len(groups) < limit:
+        if not literal and query.question:
+            collect(term, question=True, supplement=True)
+        elif not literal and query.near and len(groups) < limit:
             # TiMem stops at exact matches. Ask its authorized text ledger for
             # adjacent words too, without encoding a second query.
             collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
+        if query.question and groups:
+            # Do not pad a specific question with hits on a common word alone.
+            # Preserve exact and semantic results from the primary index.
+            best = max((c.strength for group in groups.values() for c in group if 0 < c.strength < 1), default=0)
+            groups = {k: group for k, group in groups.items()
+                      if any(c.strength == 0 or c.strength >= best * 0.6 for c in group)}
         return _ranked(groups)[:limit]
 
     def _candidate(self, view, query, hit):

@@ -36,6 +36,52 @@ def _cue(word):
     return re.compile(escaped, re.IGNORECASE)
 
 
+_QUESTION = re.compile(r"[?？]|怎么|什么|哪里|哪儿|哪[个些位天次家种]|多少|如何|谁|是否|几[点月号天次个]|为何|吗[。！]?$")
+_PARTS = re.compile(r"请问|帮我|我想知道|到底|什么|哪儿|哪[里个些位天次家种]|多少|怎么|如何|是否|为何|几[点月号天次个]|[的了在去吗呢呀谁]")
+_HAN = re.compile(r"[\u3400-\u9fff]{2,}")
+_ID = re.compile(r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*")
+
+
+class QuestionTerms:
+    """A bounded lexical fallback for Chinese questions. Never synthesize answer text."""
+
+    def __init__(self, term):
+        self.codes = [_cue(w) for w in _ID.findall(term) if any(c.isdigit() for c in w)]
+        words = _HAN.findall(_PARTS.sub(" ", term))
+        pairs = dict.fromkeys(w[i:i+2] for w in words for i in range(len(w)-1))
+        self.pairs = tuple(pairs)[:32]
+
+    def locate(self, text):
+        positions = []
+        for code in self.codes:
+            match = code.search(text)
+            if match is None:
+                return None
+            positions.append(match.span())
+        hits = [(i, i + 2) for pair in self.pairs if (i := text.find(pair)) >= 0]
+        minimum = min(len(self.pairs), 1 if self.codes else 2) + len(positions)
+        if minimum == 0 or len(hits) + len(positions) < minimum:
+            return None
+        # Rank the strongest contiguous evidence first. Keep a partial match
+        # below every exact phrase and return a literal range in the original.
+        spans = sorted(positions + hits)
+        first = 0
+        best = None
+        for last, (_, right) in enumerate(spans):
+            while first < last and right - spans[first][0] > 180:
+                first += 1
+            count = last - first + 1
+            start = spans[first][0]
+            if count < minimum or any(a < start or b > right for a, b in positions):
+                continue
+            if best is None or count > best[0]:
+                best = count, start, right
+        if best is None:
+            return None
+        score, start, end = best
+        return score / (1 + len(self.pairs) + len(self.codes)), start, end
+
+
 class PassageQuery:
     """Locate the actual scalars to quote. Never rewrite indexed text or identifiers."""
 
@@ -44,6 +90,7 @@ class PassageQuery:
         self.words = tuple(dict.fromkeys(term.split()))
         self.cues = tuple(map(_cue, self.words))
         self.phrase = _cue(term)
+        self.question = QuestionTerms(term) if _QUESTION.search(term) and _HAN.search(term) else None
         self.near = None
         if re.fullmatch(r"[\u3400-\u9fff]{2,8}", term):
             # Preserve every character, in order and within one statement. A lexical
@@ -55,6 +102,10 @@ class PassageQuery:
 
     def locate(self, text):
         """Return match strength and the original half-open span, or None."""
+        if self.question:
+            if exact := self.phrase.search(text):
+                return 3, *exact.span()
+            return self.question.locate(text)
         if self.near:
             start = text.find(self.term)
             if start >= 0:
@@ -115,14 +166,23 @@ class LiteralMemory:
             for raw, source in ((False, reading if readings else None), (True, original)):
                 if source is None:
                     continue
-                indices = tuple(i for i, text in enumerate(source.parts)
-                                if (query.locate(text) if query else all(cue.search(text) for cue in cues)))
+                score = 0
+                if query and query.question:
+                    ranks = [(match[0], i) for i, text in enumerate(source.parts)
+                             if (match := query.locate(text))]
+                    ranks.sort(key=lambda pair: -pair[0])
+                    indices = tuple(i for _, i in ranks)
+                    if ranks:
+                        score = ranks[0][0]
+                else:
+                    indices = tuple(i for i, text in enumerate(source.parts)
+                                    if (query.locate(text) if query else all(cue.search(text) for cue in cues)))
                 if indices:
                     hit = _Hit(item, version, raw, indices[0], indices[1:], token_hex(16))
-                    matches.append((-source.at.timestamp(), source.order, hit))
+                    matches.append((-score, -source.at.timestamp(), source.order, item, hit))
                     break
         matches.sort()
-        return [hit for _, _, hit in matches[:limit]]
+        return [row[-1] for row in matches[:limit]]
 
 
 try:
