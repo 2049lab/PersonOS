@@ -1,5 +1,6 @@
 """Exercise the optional helper using only disposable Git metadata, never a remote connection."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,6 +67,24 @@ class HandoffHelper(unittest.TestCase):
         for bad in ["", "x" * 8001, "转贴\n#handoff/codex/reef\n潮汐", "!withdraw"]:
             self.call(a, "prepare", "hermes", body=bad, success=False)
         self.call(a, "node", "hermes", "--executable", "/usr/bin/false", success=False)
+
+    def test_paired_review_is_opt_in_and_never_retries_as_library(self):
+        spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
+        plugin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(plugin)
+        with patch.object(plugin.subprocess, "run") as run:
+            args = {"query": "潮汐", "scope": "session", "limit": 2}
+            run.return_value = subprocess.CompletedProcess([], 0, b'[{"text":"selected"}]')
+            self.assertEqual(json.loads(plugin.reviewed_search(args))["items"], [{"text": "selected"}])
+            self.assertEqual(run.call_args.args[0][1:], [
+                "library", "search", "--scope", "review-v1.hermes.session", "--limit", "2", "潮汐", "--json"])
+            run.reset_mock()
+            run.return_value = subprocess.CompletedProcess([], 1, b"", b"denied")
+            self.assertIn("error", json.loads(plugin.reviewed_search(args)))
+            run.assert_called_once()
+            for invalid in ({"query": ""}, {"scope": "library"}, {"limit": True}, {"query": "--json"}):
+                self.assertIn("error", json.loads(plugin.reviewed_search({**args, **invalid})))
+            run.assert_called_once()
 
     def test_hermes_mcp_discovery(self):
         # Hermes MCP 2.3 validates list metadata before offering a tool.

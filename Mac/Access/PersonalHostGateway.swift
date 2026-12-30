@@ -40,6 +40,7 @@ struct PersonalHostConfiguration: Codable {
     let name: String
     var changed: () -> Void = {}
     var refreshSources: () -> Void = {}
+    var reviewSearch: ((AgentQuery, PersonalHostPeer) async throws -> [LinkedItem])?
     var resetGrants: () -> Void = {}
     var available: () -> Bool = { true }
     var current: Bool { unlocked && available() }

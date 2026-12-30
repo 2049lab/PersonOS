@@ -18,6 +18,12 @@ extension PersonalHostGateway {
         return (current.acceptedSources ?? []).intersection(peer.acceptedSources ?? [])
     }
 
+    func permitsLibrary(_ peer: PersonalHostPeer) -> Bool {
+        serving && config.peers.contains {
+            $0.id == peer.id && $0.key == peer.key && $0.readsLibrary == true
+        }
+    }
+
     func handle(_ call: PersonalHostCall, peer: PersonalHostPeer) async throws -> PersonalHostReply {
         let device = peer.id
         let source = String(device.uuidString.prefix(8))
@@ -27,12 +33,29 @@ extension PersonalHostGateway {
         case let .library(request):
             // Validate the listener's authenticated device before and after the actor hop.
             func authorize() throws {
-                guard serving, config.peers.contains(where: {
-                    $0.id == device && $0.key == peer.key && $0.readsLibrary == true
-                }) else { throw LinkFailure("主机未开放资料读取权限，或此设备的授权已撤销。") }
+                guard permitsLibrary(peer) else { throw LinkFailure("主机未开放资料读取权限，或此设备的授权已撤销。") }
             }
             try authorize()
-            let result = try await local.readLibrary(request, reader: source)
+            // Explicit scope opt-in. Older hosts reject unknown scopes. Ordinary
+            // library calls, including original and attachment reads, stay unchanged.
+            let result: LibraryResult
+            if case let .search(scope, term, limit, offset) = request, scope.hasPrefix("review-v1.") {
+                let fields = scope.split(separator: ".", omittingEmptySubsequences: false)
+                guard fields.count == 3, offset == 0, (1...20).contains(limit),
+                      let agent = ["hermes": "Hermes", "claude": "Claude Code", "codex": "Codex"][String(fields[1])],
+                      let kind = ContextScope(rawValue: String(fields[2])),
+                      let topic = AgentQuery.hybridTopic(term, in: kind), let reviewSearch
+                else { throw LinkFailure("本次仅支持申请一页原文摘录。") }
+                // Only the peer is authenticated. Never grant the declared agent
+                // a plugin identity, an automatic rule or a reusable permission.
+                let query = AgentQuery(client: "\(agent) · 配对设备 \(source)",
+                    purpose: "在配对设备上继续讨论「\(String(topic.prefix(120)))」，仅申请本次选中的摘录。",
+                    query: topic, scope: kind.rawValue, limit: limit)
+                guard query.valid else { throw LinkFailure() }
+                result = .page(try await reviewSearch(query, peer))
+            } else {
+                result = try await local.readLibrary(request, reader: source)
+            }
             try authorize()
             return PersonalHostReply(library: result)
         case .status:

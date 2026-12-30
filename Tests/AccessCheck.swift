@@ -1430,6 +1430,43 @@ import SwiftUI
         access.declineLockedRequest(id: waiting.id)
         try await client.expect("denied")
         try verify(access.waitingCount == 0 && access.first == nil)
+        unlocked = true
+        let vault = Rules()
+        let peer = PersonalHostPeer(id: UUID(), name: "Paired", port: UInt16.random(in: 49152...65499),
+                                    key: PersonalHostWire.secret(), rights: [.collect],
+                                    address: "127.0.0.1", readsLibrary: true)
+        vault.data = try JSONEncoder().encode(PersonalHostConfiguration(hosting: true, bindAddress: "127.0.0.1",
+                                                                       peers: [peer]))
+        let gateway = PersonalHostGateway(vault: vault, local: store, name: "Approval fixture")
+        gateway.reviewSearch = access.personalHost.reviewSearch
+        access.personalHost = gateway
+        gateway.resume()
+        let request = PersonalHostCall.library(.search(scope: "review-v1.hermes.session", term: "西岸已核对",
+                                                       limit: 1, offset: 0))
+        let delivery = Task { try await gateway.handle(request, peer: peer) }
+        try await wait { access.first != nil }
+        guard let paired = access.first else { throw LinkFailure() }
+        try verify(paired.client.hasPrefix("Hermes") && paired.identity == nil && paired.signedApplication == nil)
+        try verify(paired.items.map(\.id) == [id] && access.process == nil)
+        try await access.respond(id: paired.id, allowed: [id])
+        guard case let .page(delivered)? = try await delivery.value.library else { throw LinkFailure() }
+        try verify(delivered == paired.items && access.grants.isEmpty)
+        let denied = Task { try await gateway.handle(request, peer: peer) }
+        try await wait { access.first != nil }
+        guard let waiting = access.first else { throw LinkFailure() }
+        try await access.respond(id: waiting.id, allowed: [])
+        do { _ = try await denied.value; throw LocalFailure("Paired rejection ignored") }
+        catch is LinkFailure {}
+        let revoked = Task { try await gateway.handle(request, peer: peer) }
+        try await wait { access.first != nil }
+        guard let pending = access.first else { throw LinkFailure() }
+        try gateway.revoke(peer.id)
+        do { try await access.respond(id: pending.id, allowed: [id]); throw LocalFailure("Revoked peer approved") }
+        catch is LinkFailure {}
+        do { _ = try await revoked.value; throw LocalFailure("Revoked peer received an excerpt") }
+        catch is LinkFailure {}
+        try verify(access.waitingCount == 0)
+        print("PASS paired search manual review, rejection and revocation during review")
         print("PASS unlock → lookup → review, delayed Touch ID, exact selection, stale edit, expiry, lookup cancellation")
     }
 
