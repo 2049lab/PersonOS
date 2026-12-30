@@ -89,6 +89,16 @@ private final class QuickPanel: NSPanel {
         super.init()
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard !isTest else { return }
+        HubUpdateNotifications.shared.bind { [weak self] in
+            self?.enter { model in
+                model.route(.sources)
+                HubStore.shared.updatesRequested = true
+            }
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         let w = WorkspaceWindow(
@@ -188,7 +198,7 @@ private final class QuickPanel: NSPanel {
                 do { try await Task.sleep(for: .seconds(3600)) } catch { return }
             }
         }
-        if !CommandLine.arguments.contains("--personos-background") { showWindow() }
+        if pending != nil || !CommandLine.arguments.contains("--personos-background") { showWindow() }
     }
 
     private func updateApprovals() {

@@ -1,4 +1,5 @@
 """The shipped Hub must treat catalogs and local packages as untrusted data."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -6,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -77,6 +79,163 @@ class MarketTest(unittest.TestCase):
         self.call("forget", source=source)
         result = self.call("remove", newer)
         self.assertEqual(result, public)
+
+    def test_background_checks_only_catalogs_and_keeps_last_good_data(self):
+        initial = self.call("add", address=str(self.repo))
+        self.call("install", self.find(initial, "sample"))
+        receipt = self.store / "installed/sample.json"
+        installed = receipt.read_bytes()
+        package = self.base / "standalone.zip"
+        with ZipFile(package, "w") as archive:
+            archive.writestr("connector.json", json.dumps(dict(self.package, id="standalone")))
+        preview = self.call("preview", path=str(package))["preview"]
+        self.call("install", preview, path=str(package))
+        package.unlink()
+        self.package.update(version="0.2.0")
+        self.publish()
+        request = {"op": "checkUpdates"}
+        with patch.object(self.hub, "request_public", return_value=(self.base / "hub-index.json").read_bytes()), \
+                patch.object(self.hub, "local", side_effect=AssertionError("reopened a local package")), \
+                patch.object(self.hub, "verify", side_effect=AssertionError("tried to install")):
+            result = self.hub.process(self.store, request)
+            self.assertEqual(result, self.call("list"))
+            self.assertTrue(self.find(result, "standalone")["isLocal"])
+            self.assertFalse(self.find(result, "standalone")["updateAvailable"])
+            self.assertTrue(self.find(result, "sample")["updateAvailable"])
+            with patch.object(self.hub, "atomic", side_effect=AssertionError("rewrote identical cache")):
+                self.assertEqual(self.hub.process(self.store, request), result)
+            (self.repo / "index.json").write_bytes(b"{}")
+            failed = self.hub.process(self.store, request)
+            self.assertTrue(failed["sources"][1]["issue"])
+            self.assertTrue(self.find(failed, "sample")["updateAvailable"])
+            self.assertEqual(self.find(failed, "sample")["package"], self.find(result, "sample")["package"])
+            self.publish()
+            self.assertEqual(self.hub.process(self.store, request), result)
+        self.assertEqual(receipt.read_bytes(), installed)
+
+    def test_slow_check_does_not_block_or_undo_manual_changes(self):
+        item = self.find(self.call("add", address=str(self.repo)), "sample")
+        self.package.update(version="0.2.0")
+        self.publish()
+        fetched, release = threading.Event(), threading.Event()
+        remote = self.hub.remote
+
+        def wait_on_local(src, *args, **kwargs):
+            if src["isDefault"]:
+                return self.hub.catalog((self.base / "hub-index.json").read_bytes())
+            rows = remote(src, *args, **kwargs)
+            fetched.set()
+            if not release.wait(20):
+                raise TimeoutError
+            return rows
+
+        with patch.object(self.hub, "remote", side_effect=wait_on_local), ThreadPoolExecutor(1) as executor:
+            pending = executor.submit(self.hub.process, self.store, {"op": "checkUpdates"})
+            try:
+                self.assertTrue(fetched.wait(3))
+                self.call("install", item)
+                self.call("forget", source=item["source"]["id"])
+                self.package.update(version="0.1.0")
+                self.publish()
+                # Identical address and catalog but a new source, not the one checked.
+                self.call("add", address=str(self.repo))
+                other = self.base / "other"
+                shutil.copytree(self.repo, other)
+                self.call("add", address=str(other))
+            finally:
+                release.set()
+            result = pending.result(timeout=5)
+        self.assertEqual(result, self.call("list"))
+        self.assertEqual(len(result["sources"]), 3)
+        self.assertTrue(self.find(result, "sample")["installed"])
+        self.assertFalse(self.find(result, "sample")["updateAvailable"])
+
+    def test_manual_refresh_and_removal_win_over_slow_check(self):
+        item = self.find(self.call("add", address=str(self.repo)), "sample")
+        self.call("install", item)
+        other = self.base / "other"
+        shutil.copytree(self.repo, other)
+        other_id = self.call("add", address=str(other))["sources"][-1]["id"]
+        self.package.update(version="0.2.0")
+        self.publish()
+        fetched, release = threading.Event(), threading.Event()
+        remote = self.hub.remote
+
+        def pause_after_fetch(src, *args, **kwargs):
+            rows = remote(src, *args, **kwargs)
+            if src["address"] == str(self.repo.resolve()) and kwargs.get("background"):
+                fetched.set()
+                if not release.wait(20):
+                    raise TimeoutError
+            return rows
+
+        with patch.object(self.hub, "request_public", return_value=(self.base / "hub-index.json").read_bytes()), \
+                patch.object(self.hub, "remote", side_effect=pause_after_fetch), ThreadPoolExecutor(1) as executor:
+            pending = executor.submit(self.hub.process, self.store, {"op": "checkUpdates"})
+            try:
+                self.assertTrue(fetched.wait(3))
+                self.call("remove", item)
+                self.call("forget", source=other_id)
+                self.package.update(version="0.3.0")
+                self.publish()
+                manual = self.hub.process(self.store, {"op": "refresh"})
+            finally:
+                release.set()
+            result = pending.result(timeout=5)
+        self.assertEqual(result, manual)
+        self.assertEqual(result, self.call("list"))
+        self.assertEqual(len(result["sources"]), 2)
+        self.assertFalse(self.find(result, "sample")["installed"])
+        self.assertEqual(self.find(result, "sample")["package"]["version"], "0.3.0")
+
+    def test_background_parallelism_is_bounded(self):
+        for index in range(7):
+            other = self.base / str(index)
+            shutil.copytree(self.repo, other)
+            self.call("add", address=str(other))
+        gate = threading.Barrier(4, timeout=4)
+        workers = set()
+
+        def parallel_fetch(_src, **kwargs):
+            workers.add(threading.get_ident())
+            gate.wait()
+            return self.hub.catalog((self.repo / "index.json").read_bytes())
+
+        with patch.object(self.hub, "remote", side_effect=parallel_fetch):
+            result = self.hub.process(self.store, {"op": "checkUpdates"})
+        self.assertEqual(len(workers), 4)
+        self.assertEqual(len(result["sources"]), 8)
+
+    def test_background_skips_interactive_helpers_or_locked_keychain(self):
+        for helper in (b"osxkeychain", b"manager", b"!open example"):
+            with self.subTest(helper=helper), \
+                    patch.object(self.hub, "keychain_unlocked", return_value=False), \
+                    patch.object(self.hub.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, helper)):
+                options = self.hub.background_git_options("https://example.invalid/org/hub", self.base, {})
+                self.assertEqual(options, ["-c", "credential.interactive=false", "-c", "credential.helper="])
+
+    def test_background_git_reuses_revision_and_suppresses_prompts_and_writes(self):
+        hub = self.hub
+        address = "https://example.invalid/team/hub"
+        revision = "a" * 40
+
+        def run(args, **kwargs):
+            if "config" in args:
+                return subprocess.CompletedProcess(args, 0, stdout=b"osxkeychain\n")
+            self.assertIn("ls-remote", args)
+            self.assertIn("credential.helper=", args)
+            self.assertIn("credential.interactive=false", args)
+            self.assertIn("get", " ".join(args))
+            self.assertIn("credential-osxkeychain", " ".join(args))
+            self.assertEqual(kwargs["env"]["GIT_ASKPASS"], "/usr/bin/false")
+            self.assertEqual(kwargs["env"]["GIT_SSH_COMMAND"], "/usr/bin/false")
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            return subprocess.CompletedProcess(args, 0, stdout=(revision + "\tHEAD\n").encode())
+
+        with patch.object(hub, "keychain_unlocked", return_value=True), \
+                patch.object(hub.subprocess, "run", side_effect=run) as commands:
+            self.assertIsNone(hub.from_git(address, background=True, revision=revision))
+        self.assertEqual(len(commands.call_args_list), 2)
 
     def community_index(self, **fields):
         self.publish()

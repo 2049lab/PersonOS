@@ -1,6 +1,7 @@
 """Local Hub package manager. Only the host's pinned validator runs during discovery."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
 import json
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 import zipfile
 
@@ -81,6 +83,7 @@ class Catalog(dict):
         super().__init__()
         self.disclosures = {}
         self.listings = {}
+        self.revision = None
 
 
 def catalog(data):
@@ -120,15 +123,50 @@ def request_public(path):
     return result.stdout
 
 
-def from_git(address, wanted=None):
+def keychain_unlocked():
+    # Query only the lock state. The system Git helper handles all credentials.
+    if sys.platform != "darwin":
+        return False
+    try:
+        import ctypes
+        security = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+        status = ctypes.c_uint32()
+        return security.SecKeychainGetStatus(None, ctypes.byref(status)) == 0 and bool(status.value & 1)
+    except (ImportError, OSError, AttributeError):
+        return False
+
+
+def background_git_options(address, cwd, env):
+    # Never start a browser, askpass, or arbitrary shell helper. Git still handles
+    # its own credentials. A failed background request must not erase a login.
+    options = ["-c", "credential.interactive=false", "-c", "credential.helper="]
+    result = subprocess.run(["/usr/bin/git", "config", "--get-urlmatch", "credential.helper", address + ".git"],
+                            cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=4)
+    helper = result.stdout.strip()
+    if result.returncode or helper not in (b"osxkeychain", b"cache", b"store"):
+        return options
+    if helper == b"osxkeychain" and not keychain_unlocked():
+        return options
+    command = f'!f() {{ if test "$1" = get; then git credential-{helper.decode()} get; fi; }}; f'
+    return options + ["-c", "credential.helper=" + command]
+
+
+def from_git(address, wanted=None, *, background=False, revision=None):
     # Fetch objects only. Do not check out a repository or run hooks, submodules or filters.
     with tempfile.TemporaryDirectory() as tmp:
+        options = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.allow=never",
+                   "-c", "protocol.https.allow=always", "-c", "http.followRedirects=false"]
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+        if background:
+            deadline = time.monotonic() + 35
+            env.update(GIT_ASKPASS="/usr/bin/false", SSH_ASKPASS="/usr/bin/false",
+                       GIT_SSH_COMMAND="/usr/bin/false", GCM_INTERACTIVE="never")
+            options += background_git_options(address, tmp, env)
+
         def git(*args):
-            return subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", "-c",
-                                   "protocol.allow=never", "-c", "protocol.https.allow=always",
-                                   "-c", "http.followRedirects=false", *args], cwd=tmp, capture_output=True,
-                                  env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"},
-                                  check=True, timeout=35).stdout
+            timeout = max(0.01, deadline - time.monotonic()) if background else 35
+            return subprocess.run(["/usr/bin/git", *options, *args], cwd=tmp, capture_output=True,
+                                  env=env, stdin=subprocess.DEVNULL, check=True, timeout=timeout).stdout
 
         def read(path):
             line = git("ls-tree", "FETCH_HEAD", "--", path)
@@ -139,14 +177,21 @@ def from_git(address, wanted=None):
                 raise ValueError("Oversized blob")
             return git("cat-file", "blob", ref)
 
+        if background and revision and wanted is None:
+            head = git("ls-remote", "--exit-code", "--", address + ".git", "HEAD").split()
+            if head == [revision.encode(), b"HEAD"]:
+                return None
         git("init", "--bare", "--quiet", "--template=")
         git("fetch", "--quiet", "--no-tags", "--depth=1", "--no-recurse-submodules", "--", address + ".git", "HEAD")
         if wanted is not None:
             return {path: read(path) for path in wanted}
-        return catalog(read("index.json"))
+        rows = catalog(read("index.json"))
+        rows.revision = git("rev-parse", "--verify", "FETCH_HEAD").decode().strip()
+        return rows
 
 
-def remote(src, files=None):
+def remote(src, files=None, *, background=False, revision=None):
+    options = dict(background=True, revision=revision) if background else {}
     try:
         if src["isDefault"]:
             try:
@@ -156,7 +201,7 @@ def remote(src, files=None):
             except (OSError, subprocess.SubprocessError):
                 # GitHub's raw host may be unavailable even when Git works.
                 # Read the whole request from one checkout, never mix partial responses.
-                return from_git(PUBLIC, files)
+                return from_git(PUBLIC, files, **options)
         if src["address"].startswith("/"):
             root = Path(src["address"])
             if files is not None:
@@ -165,10 +210,10 @@ def remote(src, files=None):
             if index.resolve() != index or not index.is_file() or index.stat().st_size > LIMIT:
                 raise Issue("此目录缺少有效的 index.json。")
             return catalog(index.read_bytes())
-        return from_git(src["address"], files)
+        return from_git(src["address"], files, **options)
     except (OSError, subprocess.SubprocessError):
         raise Issue("无法读取仓库。请检查网络、仓库地址及系统 Git 登录权限，也可本地安装 ZIP。")
-    except (ValueError, KeyError, AttributeError, TypeError):
+    except (ValueError, KeyError, AttributeError, TypeError, RecursionError):
         raise Issue("源目录无效或不兼容，请检查 index.json 和采集器格式。")
 
 
@@ -228,10 +273,27 @@ def version(row):
     return tuple(map(int, row["version"].split(".")))
 
 
-def fetch_catalog(src):
-    rows = remote(src)
+def fetch_catalog(src, *, background=False, revision=None):
+    rows = remote(src, background=background, revision=revision)
+    if rows is None:
+        return {}
     # Only the default market can associate a reviewed upstream with a mirrored package.
-    return dict(packages=rows, disclosures=rows.disclosures, listings=rows.listings if src["isDefault"] else {})
+    return dict(packages=rows, disclosures=rows.disclosures, listings=rows.listings if src["isDefault"] else {},
+                revision=rows.revision)
+
+
+def refresh_feed(feed, *, background=False):
+    src = feed["source"]
+    try:
+        updates = fetch_catalog(src, background=background, revision=feed.get("revision"))
+        issue = ""
+    except Issue as exc:
+        updates = {}
+        issue = str(exc)
+    new = dict(feed | updates, source=dict(src, issue=issue))
+    if not background or new != feed:
+        new["generation"] = os.urandom(12).hex()
+    return new
 
 
 def origin(listing):
@@ -263,17 +325,22 @@ def cached_publication(container, row, seed, *, receipt=False):
         return None, True
 
 
+def read_feeds(path):
+    feeds = decode(path.read_bytes()) if path.exists() else []
+    if not feeds:
+        return [dict(source=source(PUBLIC), packages={})]
+    feeds[0]["source"] = dict(source(PUBLIC), issue=feeds[0]["source"]["issue"])
+    for feed in feeds[1:]:
+        feed["source"]["isDefault"] = False
+    return feeds
+
+
 class Market:
     def __init__(self, root):
         self.root = root
         self.path = root / "sources.json"
         self.seed = catalog((RESOURCES / "hub-index.json").read_bytes())
-        self.feeds = decode(self.path.read_bytes()) if self.path.exists() else []
-        if not self.feeds:
-            self.feeds = [dict(source=source(PUBLIC), packages={})]
-        self.feeds[0]["source"] = dict(source(PUBLIC), issue=self.feeds[0]["source"]["issue"])
-        for feed in self.feeds[1:]:
-            feed["source"]["isDefault"] = False
+        self.feeds = read_feeds(self.path)
         self.installed = {p.stem: decode(p.read_bytes()) for p in (root / "installed").glob("*.json")}
         for receipt in self.installed.values():
             src = receipt["source"]
@@ -402,17 +469,11 @@ class Market:
                     raise Issue("已添加此源。")
                 if len(self.feeds) >= 16:
                     raise Issue("源数量已达上限。")
-                self.feeds.append(dict(source=src, **fetch_catalog(src)))
+                self.feeds.append(dict(source=src, generation=os.urandom(12).hex(), **fetch_catalog(src)))
             elif op == "forget":
                 self.feeds = [f for f in self.feeds if f["source"]["isDefault"] or f["source"]["id"] != req["source"]]
             else:
-                for feed in self.feeds:
-                    src = feed["source"]
-                    try:
-                        feed.update(fetch_catalog(src))
-                        src["issue"] = ""
-                    except Issue as exc:
-                        src["issue"] = str(exc)
+                self.feeds = [refresh_feed(feed) for feed in self.feeds]
             atomic(self.path, encoded(self.feeds))
             return
         if op not in ("install", "remove"):
@@ -466,21 +527,50 @@ class Market:
                     shutil.rmtree(folder, ignore_errors=True)
 
 
+def check_updates(root, lock):
+    # sources.json is atomically replaced. No lock during network I/O.
+    feeds = read_feeds(root / "sources.json")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = pool.map(lambda feed: refresh_feed(feed, background=True), feeds)
+        changes = {old["source"]["id"]: (old, new) for old, new in zip(feeds, results) if old != new}
+
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    market = Market(root)
+    # Each manual refresh or re-add changes the generation, even for identical
+    # contents. Keep those results and any installs/removals during the check.
+    changed = False
+    for index, feed in enumerate(market.feeds):
+        result = changes.get(feed["source"]["id"])
+        if result and result[0] == feed:
+            market.feeds[index] = result[1]
+            changed = True
+    if changed:
+        atomic(market.path, encoded(market.feeds))
+    return market
+
+
+def process(root, request):
+    with (root / ".lock").open("a") as lock:
+        try:
+            if request.get("op") == "checkUpdates":
+                market = check_updates(root, lock)
+                preview = None
+            else:
+                if request.get("op") != "list":
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                market = Market(root)
+                preview = market.run(request)
+            return dict(entries=list(market.listing()), sources=[f["source"] for f in market.feeds],
+                        preview=preview, issue="")
+        except Issue as exc:
+            return dict(issue=str(exc))
+
+
 def main():
     os.umask(0o077)
     root = Path(sys.argv[1])
     root.mkdir(parents=True, exist_ok=True)
-    with (root / ".lock").open("a") as lock:
-        request = json.load(sys.stdin)
-        if request.get("op") != "list":
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        market = Market(root)
-        try:
-            preview = market.run(request)
-            result = dict(entries=list(market.listing()), sources=[f["source"] for f in market.feeds],
-                          preview=preview, issue="")
-        except Issue as exc:
-            result = dict(issue=str(exc))
+    result = process(root, json.load(sys.stdin))
     print(json.dumps(result, ensure_ascii=False))
 
 

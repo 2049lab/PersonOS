@@ -225,7 +225,7 @@ struct POShell: View {
             else { studio.remoteView = true; m.route(.timeline) }
           }.help(remote ? "管理个人主机" : "查看主机资料")
         }
-        nav(.sources)
+        ConnectorSidebarItem(compact: compact, selected: m.page == .sources) { m.route(.sources) }
         nav(.access)
         nav(.audit)
       }.railGroup()
@@ -249,6 +249,30 @@ struct POShell: View {
       if id == .settings { m.settingsKey = 0 }
       m.route(id)
     }.help(help ?? id.rawValue)
+  }
+}
+
+private struct ConnectorSidebarItem: View {
+  @ObservedObject private var hub = HubStore.shared
+  let compact: Bool
+  let selected: Bool
+  let action: () -> Void
+
+  var body: some View {
+    let section = SectionID.sources
+    let unread = hub.unseenUpdateCount
+    let status = unread > 0 ? "\(unread) 个插件有更新" : ""
+    SidebarItem(title: section.rawValue, icon: section.icon, compact: compact, selected: selected, action: action)
+      .overlay(alignment: compact ? .topTrailing : .trailing) {
+        if unread > 0 {
+          Circle().fill(Color.iris).frame(width: 7, height: 7)
+            .padding(.top, compact ? POS.posSpace4 : 0)
+            .padding(.trailing, compact ? POS.posSpace4 : POS.posSpace12)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
+      .accessibilityValue(status)
+      .help(unread > 0 ? section.rawValue + " · " + status : section.rawValue)
   }
 }
 

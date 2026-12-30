@@ -62,6 +62,17 @@ private struct HubReply: Decodable, Sendable {
     @Published private(set) var entries: [HubEntry] = []
     @Published private(set) var busy = false
     @Published private(set) var issue = ""
+    @Published private(set) var checkingUpdates = false
+    @Published var updatesRequested = false
+    private static let settingsKey = "PersonOS.Hub.Updates.v1"
+    @Published private var policy = HubUpdatePolicy.read(from: .standard, key: HubStore.settingsKey) {
+        didSet {
+            if oldValue != policy { policy.save(to: .standard, key: Self.settingsKey) }
+        }
+    }
+    private var updateTimer: Task<Void, Never>?
+    private var monitoring = false
+    private var catalogRevision = 0
     private var startup: Task<Void, Never>?
     private var selected: (digest: String, url: URL)?
     private var profiles = [String: Task<Void, Never>]()
@@ -94,8 +105,10 @@ private struct HubReply: Decodable, Sendable {
         let requestData = try JSONEncoder().encode(request)
         try worker.run()
         let timeout = DispatchWorkItem { if worker.isRunning { worker.terminate() } }
-        if request["op"] == "list" {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30, execute: timeout)
+        let operation = request["op"]
+        if operation == "list" || operation == "checkUpdates" {
+            let budget: TimeInterval = operation == "list" ? 30 : 180
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + budget, execute: timeout)
         }
         defer {
             timeout.cancel()
@@ -120,8 +133,9 @@ private struct HubReply: Decodable, Sendable {
         return reply
     }
 
-    private func load(_ reply: HubReply) {
-        issue = reply.issue
+    private func load(_ reply: HubReply, background: Bool = false) {
+        catalogRevision += 1
+        if !background { issue = reply.issue }
         if let next = reply.sources { sources = next }
         if var next = reply.entries {
             if !entries.isEmpty {
@@ -131,6 +145,7 @@ private struct HubReply: Decodable, Sendable {
                 }
             }
             entries = next
+            if monitoring && unseenUpdateCount == 0 { HubUpdateNotifications.shared.clear() }
         }
     }
 
@@ -218,6 +233,10 @@ private struct HubReply: Decodable, Sendable {
             let reply = try await Self.call(request)
             if item != nil, reply.issue.isEmpty { selected = nil }
             load(reply)
+            if action == "refresh" {
+                recordCheck(reply.sources)
+                scheduleUpdateCheck()
+            }
             if let item, let oldSnapshot, reply.issue.isEmpty {
                 do { try HubSnapshot.revoke(item, hadSecret: oldSnapshot.secret) }
                 catch { issue = "采集已停止，请在钥匙串中清除插件凭证。" }
@@ -277,6 +296,10 @@ private struct HubReply: Decodable, Sendable {
 
     func startProfiles(_ model: PersonModel) {
         onImported = { [weak model] in model?.reload() }
+        if !monitoring {
+            monitoring = true
+            scheduleUpdateCheck(minimumDelay: 30)
+        }
         if sources.isEmpty { start() }
         else if !busy { resumeProfiles() }
     }
@@ -437,6 +460,119 @@ private struct HubReply: Decodable, Sendable {
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
                 }
             }
+        }
+    }
+}
+
+extension HubStore {
+    var availableUpdateCount: Int { HubUpdatePolicy.releases(in: entries).count }
+    var unseenUpdateCount: Int { policy.unseen(HubUpdatePolicy.releases(in: entries)).count }
+    var lastUpdateCheck: Date? { policy.lastCheck }
+    var notificationsEnabled: Bool { policy.notifications }
+
+    var automaticChecks: Bool {
+        get { policy.automatic }
+        set {
+            guard newValue != policy.automatic else { return }
+            policy.automatic = newValue
+            if !newValue { HubUpdateNotifications.shared.clear() }
+            scheduleUpdateCheck()
+        }
+    }
+
+    var updateIntervalHours: Int {
+        get { policy.intervalHours }
+        set {
+            guard HubUpdatePolicy.periods.contains(newValue) else { return }
+            policy.intervalHours = newValue
+            scheduleUpdateCheck()
+        }
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool) async {
+        if !enabled {
+            policy.notifications = false
+            HubUpdateNotifications.shared.clear()
+            return
+        }
+        let allowed = await HubUpdateNotifications.shared.requestPermission()
+        policy.notifications = allowed
+        if !allowed { issue = "请在系统设置的「通知」中允许 PersonOS 发送通知。" }
+    }
+
+    func markUpdatesSeen() { markUpdatesSeen(in: entries) }
+
+    func markUpdatesSeen(in visible: [HubEntry]) {
+        let unread = policy.unseen(HubUpdatePolicy.releases(in: visible))
+        guard !unread.isEmpty else { return }
+        policy.markSeen(unread)
+        if unseenUpdateCount == 0 { HubUpdateNotifications.shared.clear() }
+    }
+
+    /// Use the same deadline on launch, on returning to the market and after sleep.
+    func checkOnMarketOpen() {
+        guard monitoring, policy.delay(at: Date()) == 0 else { return }
+        scheduleUpdateCheck()
+    }
+
+    private func scheduleUpdateCheck(minimumDelay: TimeInterval = 0) {
+        updateTimer?.cancel()
+        updateTimer = nil
+        guard monitoring, !checkingUpdates, let delay = policy.delay(at: Date()) else { return }
+        updateTimer = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(minimumDelay, delay))) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.checkForUpdates()
+        }
+    }
+
+    private func recordCheck(_ results: [HubSource]?) {
+        let healthy = results?.filter { $0.issue.isEmpty }.count ?? 0
+        policy.checked(at: Date(), success: healthy > 0, partialFailure: healthy < (results?.count ?? 0))
+    }
+
+    /// Run without holding the UI's busy flag. A competing install or source edit takes precedence.
+    private func checkForUpdates() async {
+        updateTimer = nil
+        guard automaticChecks, !checkingUpdates else { return }
+        guard !busy else { scheduleUpdateCheck(minimumDelay: 15); return }
+        checkingUpdates = true
+        defer {
+            checkingUpdates = false
+            scheduleUpdateCheck()
+        }
+        let revision = catalogRevision
+        do {
+            let result = try await Self.call(["op": "checkUpdates"])
+            guard automaticChecks else { return }
+            guard result.issue.isEmpty, let results = result.sources else { recordCheck(nil); return }
+            if revision == catalogRevision && !busy {
+                load(result, background: true)
+            } else {
+                // Read the worker's merged cache. Never replay stale receipts or grants.
+                for _ in 0..<20 {
+                    guard busy && automaticChecks else { break }
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+                guard automaticChecks else { return }
+                guard !busy else { recordCheck(nil); return }
+                let current = catalogRevision
+                let fresh = try await Self.call(["op": "list"])
+                guard automaticChecks else { return }
+                guard current == catalogRevision, !busy, fresh.issue.isEmpty else { recordCheck(nil); return }
+                load(fresh, background: true)
+            }
+            recordCheck(results)
+            let healthy = Set(results.filter { $0.issue.isEmpty }.map(\.id))
+            let releases = HubUpdatePolicy.releases(in: entries.filter { healthy.contains($0.source.id) })
+            let pending = policy.pendingAlerts(releases)
+            guard !pending.isEmpty else { return }
+            if await HubUpdateNotifications.shared.send(count: policy.unseen(releases).count) {
+                policy.markNotified(pending)
+            }
+        } catch {
+            recordCheck(nil)
         }
     }
 }

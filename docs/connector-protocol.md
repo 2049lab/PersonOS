@@ -61,7 +61,15 @@ Both development and release builds remove private workers, including leftovers 
 
 Connectors opens directly to the public market. Choose the market name to switch sources or manage them. Installed packages are visible across sources. The app ships the public [index](https://github.com/2049lab/personos-hub/blob/main/index.json) and validator from the same reviewed commit. Launch uses the local index and saved sources. A user can refresh, add an HTTPS Git repository using system Git credentials, add a local checkout, or preview a local ZIP, directory or manifest. The public source cannot be removed. Removing a source stops updates and retains installed packages.
 
-The [runtime contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#installable-packages) permits file profiles and known worker entry points. For profiles the app owns all parsing. For a worker the user must trust the code to run with their full account permissions. Review source and digests before installing. The app never runs repository packagers at runtime. SHA-256 checks content integrity only. There is no publisher signature or automatic update.
+### Update reminders
+
+From build 26 the Mac checks registered markets every six hours by default while the workspace runs. A due check starts 30 seconds after workspace startup or when Connectors opens. In the market name menu, choose **更新检查** to change the interval (6 hours to 1 week), turn automatic checks off, or opt into macOS notifications. A manual refresh also resets the deadline. A failed source retains its last catalog and the app retries after 30 minutes.
+
+Only compatible updates from the installed source appear. The sidebar dot marks unseen versions. Viewing the updates clears the relevant dot without installing anything. The update count opens **已安装 → 可更新** across markets. A system notification shows only the count and opens the same list through the normal app lock. The app remembers seen and notified versions separately for each market and collector across restarts. A local ZIP has no update feed. Select the newer ZIP manually or [publish a market](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md) for recurring checks.
+
+### Installation and permissions
+
+The [runtime contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#installable-packages) permits file profiles and known worker entry points. For profiles the app owns all parsing. For a worker the user must trust the code to run with their full account permissions. Review source and digests before installing. The app never runs repository packagers at runtime. SHA-256 checks content integrity only. Installation always needs confirmation. Packages do not carry publisher signatures.
 
 The host stores source metadata, versioned payloads, install receipts and folder grants under the local library's `Hub/` directory. It confirms a package digest on installation, checks the file map and verifies worker bytes again at launch. Installing a package grants no data access. Replacing or uninstalling stops the old connection. A new version needs a fresh grant. Saved records remain available after disconnect.
 

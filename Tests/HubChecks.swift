@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 enum HubChecks {
     @MainActor static func run() async throws {
@@ -10,6 +11,7 @@ enum HubChecks {
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
         try HubPublicationChecks.run()
+        try HubReminderChecks.run()
         try CollectorScopes.check(hub.entries)
         try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
@@ -371,6 +373,63 @@ enum HubChecks {
         var denied = false
         do { _ = try await login.renew(invalid) } catch { denied = true }
         try LocalSmoke.check(denied, "Invalid tenant accepted")
+    }
+}
+
+enum HubReminderChecks {
+    @MainActor static func run() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var policy = HubUpdatePolicy()
+        try LocalSmoke.check(policy.delay(at: start) == 0 && !policy.notifications,
+                             "A fresh account is due for a background check without requesting notifications")
+        policy.checked(at: start, success: true)
+        try LocalSmoke.check(policy.delay(at: start) == 21_600 &&
+                             policy.delay(at: start.addingTimeInterval(21_601)) == 0,
+                             "The six-hour deadline survives sleep")
+        policy.intervalHours = 12
+        try LocalSmoke.check(policy.delay(at: start) == 43_200 &&
+                             policy.delay(at: start.addingTimeInterval(-60)) == 0, "Changed period and clock rollback")
+        let failure = start.addingTimeInterval(44_000)
+        policy.checked(at: failure, success: false)
+        try LocalSmoke.check(policy.lastCheck == start && policy.delay(at: failure) == 1_800,
+                             "A failed refresh keeps the last successful time and backs off")
+        policy.checked(at: failure, success: true, partialFailure: true)
+        try LocalSmoke.check(policy.lastCheck == failure && policy.delay(at: failure) == 1_800,
+                             "Partial success retries the unavailable market")
+        let sample = try HubPublicationChecks.sample()
+        let releases = HubUpdatePolicy.releases(in: [sample, sample])
+        try LocalSmoke.check(releases == [sample.id: "1.1.0"] && policy.pendingAlerts(releases).isEmpty,
+                             "One row per source and package with notifications off by default")
+        policy.notifications = true
+        try LocalSmoke.check(policy.pendingAlerts(releases) == releases, "Opted-in release is eligible")
+        policy.markNotified(releases)
+        try LocalSmoke.check(policy.unseen(releases) == releases && policy.pendingAlerts(releases).isEmpty,
+                             "Notification delivery never marks a release read")
+        policy.markSeen(releases)
+        let suite = "personos.hub.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        policy.save(to: defaults, key: "updates")
+        var restored = HubUpdatePolicy.read(from: defaults, key: "updates")
+        try LocalSmoke.check(restored == policy && restored.unseen(releases).isEmpty,
+                             "Restart preserves dismissed alerts and the automatic checking preference")
+        let independent = ["independent/reading": "1.1.0"]
+        try LocalSmoke.check(restored.unseen(independent) == independent, "Markets have distinct release histories")
+        let later = [sample.id: "1.10.0"]
+        try LocalSmoke.check(restored.pendingAlerts(later) == later, "A newer target can trigger a new reminder")
+        restored.markSeen(later)
+        try LocalSmoke.check(restored.unseen([sample.id: "1.9.0"]).isEmpty, "A stale source cannot resurrect an alert")
+        restored.automatic = false
+        try LocalSmoke.check(restored.delay(at: failure) == nil && restored.pendingAlerts(independent).isEmpty,
+                             "Disabling automatic checks stops the schedule and background alerts")
+        guard let first = HubUpdateNotifications.request(count: 1), let newer = HubUpdateNotifications.request(count: 2)
+        else { throw LocalFailure("Missing update request") }
+        try LocalSmoke.check(HubUpdateNotifications.request(count: 0) == nil &&
+                             first.identifier == newer.identifier && first.content.sound == nil &&
+                             first.content.badge == nil && first.content.userInfo.isEmpty &&
+                             !first.content.body.contains(sample.package.name) && newer.content.body.contains("2"),
+                             "One quiet system notification shows only the count")
+        print("PASS  Market deadlines, retry, seen versions, independent sources and aggregate notifications")
     }
 }
 

@@ -20,6 +20,24 @@ struct ConnectorGallery: View {
     @State private var publishing = false
     @State var health = MacHealthStore.Summary()
     @FocusState private var searching: Bool
+    @Environment(\.appearsActive) private var appearsActive
+    @State private var updatesVisible = false
+
+    private var marketActive: Bool {
+        appearsActive && m.setupStage == nil && !m.showImport && m.requestedConnector == nil &&
+            selected == nil && !market.managing && !publishing && market.review == nil
+    }
+
+    private var showingAllUpdates: Bool {
+        market.installedOnly && market.selectedID == nil && market.category == nil && query.isEmpty
+    }
+
+    private func openUpdates() {
+        searching = false
+        browse(installed: true)
+        if hub.updatesRequested { hub.updatesRequested = false }
+        hub.markUpdatesSeen()
+    }
 
     private func browse(_ category: HubCategory? = nil, installed: Bool = false, search: String = "") {
         market.category = category
@@ -78,7 +96,16 @@ struct ConnectorGallery: View {
             browse(installed: true, search: target.name)
             selected = target
         }
-        .onAppear { hub.start() }
+        .task {
+            hub.start()
+            hub.checkOnMarketOpen()
+        }
+        .task(id: hub.updatesRequested && marketActive && !hub.busy) {
+            guard hub.updatesRequested, marketActive, !hub.busy else { return }
+            await Task.yield()
+            guard !Task.isCancelled, hub.updatesRequested, marketActive, !hub.busy else { return }
+            openUpdates()
+        }
         .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
         .onChange(of: query) { _, value in
             if !value.isEmpty { market.selectedID = nil }
@@ -143,23 +170,49 @@ struct ConnectorGallery: View {
         return list
     }
 
+    private var updateMenu: some View {
+        Menu("更新检查") {
+            Toggle("自动检查更新", isOn: $hub.automaticChecks)
+            Picker("检查频率", selection: $hub.updateIntervalHours) {
+                Text("每 6 小时").tag(6)
+                Text("每 12 小时").tag(12)
+                Text("每天").tag(24)
+                Text("每 3 天").tag(72)
+                Text("每周").tag(168)
+            }.pickerStyle(.menu).disabled(!hub.automaticChecks)
+            Toggle("系统通知", isOn: Binding(
+                get: { hub.notificationsEnabled },
+                set: { enabled in Task { await hub.setNotificationsEnabled(enabled) } }
+            )).disabled(!hub.automaticChecks)
+            Divider()
+            if hub.checkingUpdates {
+                Text("正在检查…")
+            } else if let date = hub.lastUpdateCheck {
+                Text("上次检查 " + date.formatted(.dateTime.month().day().hour().minute()))
+            } else {
+                Text("尚未检查")
+            }
+        }
+    }
+
     private var marketMenu: some View {
         let sources = marketSources
         let current = sources.first { $0.id == market.sourceID } ?? sources.first(where: \.isDefault)
-        let title = current?.marketTitle ?? "PersonOS Hub"
-        let address = current?.address ?? ""
+        let title = market.installedOnly ? "全部市场" : current?.marketTitle ?? "PersonOS Hub"
+        let address = market.installedOnly ? "" : current?.address ?? ""
         return Menu {
             ForEach(sources) { source in
                 Button { switchMarket(source) } label: {
-                    if source.id == current?.id { Label(source.name, systemImage: "checkmark") }
+                    if !market.installedOnly && source.id == current?.id { Label(source.name, systemImage: "checkmark") }
                     else { Text(source.name) }
                 }
             }
             Divider()
             Button("管理市场…") { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
+            updateMenu
             Divider()
             Button("发布我的采集器…") { publishing = true }
-            Link("开发采集器…", destination: URL(string: "https://github.com/2049lab/personos-hub/blob/main/docs/develop.md")!)
+            Link("开发采集器…", destination: URL(string: "https://github.com/2049lab/personos-hub/blob/main/docs/develop.md#中文速览")!)
         } label: {
             HStack(spacing: 8) {
                 Text(title).font(.system(size: 22, weight: .semibold))
@@ -191,7 +244,7 @@ struct ConnectorGallery: View {
                     .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
             }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
                 .accessibilityLabel("排序").help("排序")
-            if hub.busy || sync.scanning {
+            if hub.busy || hub.checkingUpdates || sync.scanning {
                 ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
             } else {
                 POSIconButton(symbol: "arrow.clockwise", label: "刷新插件市场") {
@@ -244,6 +297,12 @@ struct ConnectorGallery: View {
             POSSegments(labels: ["发现", "已安装"], selected: market.installedOnly ? 1 : 0,
                         width: Connector.Filter.width, capsule: true) { index in
                 browse(installed: index == 1)
+            }
+            if hub.availableUpdateCount > 0 && !showingAllUpdates {
+                Button(action: openUpdates) {
+                    Text("\(hub.availableUpdateCount) 个更新").font(.posControl)
+                        .foregroundStyle(Color.iris).frame(height: POS.posSizeButton)
+                }.buttonStyle(.plain).fixedSize().help("查看全部市场的更新")
             }
             Spacer(minLength: 0)
             if market.selection(in: hub.entries) != nil {
@@ -298,7 +357,7 @@ struct ConnectorGallery: View {
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
-                    marketGroup("可更新", list.visible(list.updates))
+                    if !list.updates.isEmpty { updatesGroup(list) }
                     ForEach(list.categories, id: \.self) { group in
                         let cards = list.cards(in: group, order: market.order)
                         if !cards.isEmpty { categorySection(group, cards: cards) }
@@ -312,6 +371,20 @@ struct ConnectorGallery: View {
             .scrollPosition($market.position)
             .onChange(of: market.order) { _, _ in market.position.scrollTo(edge: .top) }
         }
+    }
+
+    private func updatesGroup(_ list: HubListing) -> some View {
+        let releases = marketActive && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
+        return marketGroup("可更新", list.visible(list.updates))
+            .onScrollVisibilityChange(threshold: 0.01) { updatesVisible = $0 }
+            .onDisappear { updatesVisible = false }
+            .task(id: releases) {
+                guard !releases.isEmpty else { return }
+                await Task.yield()
+                guard !Task.isCancelled, marketActive, updatesVisible else { return }
+                if showingAllUpdates { hub.markUpdatesSeen() }
+                else { hub.markUpdatesSeen(in: list.updates) }
+            }
     }
 
     private func categorySection(_ group: HubCategory, cards: [HubCard]) -> some View {
