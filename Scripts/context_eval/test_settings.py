@@ -28,6 +28,7 @@ def declarations():
     yield source("Mac/Insights/PAModel")
     yield source("Mac/Insights/OpenCodeCatalog")
     yield source("Mac/Insights/PASettings", stop="struct PAConfigurationView:")
+    yield source("Mac/App/RetrievalComparisonView")
     yield source("Mac/App/AdvancedRetrievalSettings")
     yield (HERE / "LabHost.swift").read_text()
 

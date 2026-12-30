@@ -41,6 +41,32 @@ enum LabHost {
         precondition(status.capabilities?.installed == false)
         let catalog = try await RetrievalLab.run(.init(action: "catalog"))
         precondition(catalog.cases?.count == 58)
+        let profiles = catalog.profiles!
+        precondition(profiles.count == 3)
+        for profile in profiles {
+            let path = CommandLine.arguments.dropFirst().first {
+                URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent == profile.id
+            }!
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            precondition(RetrievalOptions.imported(data) == profile.options)
+        }
+        let resume = profiles.first { $0.id == "resume-session" }!.options
+        let recent = profiles.first { $0.id == "review-recent" }!.options
+        let trial = catalog.trials!.first!
+        precondition(trial.profile == "resume-session")
+        let comparison = try await RetrievalLab.run(.init(action: "trace", suite: trial.suite,
+                                                         options: resume, question: trial.question, comparison: recent))
+        precondition(comparison.options == resume && comparison.comparison == recent)
+        let session = comparison.trace!
+        let review = comparison.defaultTrace!
+        precondition(session.limit == 2 && review.limit == 4)
+        precondition(session.returned != review.returned && !session.excerpts.isEmpty && !review.excerpts.isEmpty)
+        precondition(Set(session.excerpts.map(\.source)) == ["Codex", "Claude Code"])
+        for run in [session, review] {
+            precondition(run.returned == run.excerpts.map(\.id))
+            precondition(run.characters == run.excerpts.reduce(0) { $0 + $1.characters })
+        }
+        precondition(comparison.jobs == nil && RetrievalOptions.load(from: defaults) == RetrievalOptions())
         let question = catalog.cases![12].question
         let trace = try await RetrievalLab.run(.init(action: "trace", suite: "baseline",
                                                      options: options, question: question))
@@ -88,6 +114,8 @@ enum LabHost {
             try render(AdvancedRetrievalSettings(canSend: { false }), "settings")
             try render(RetrievalMetrics(report: report, summary: report.summary!), "metrics")
             try render(RetrievalTraceView(trace: trace.trace!, baseline: trace.defaultTrace), "trace")
+            try render(RetrievalComparisonView(trace: session, baseline: review, title: "继续上次会话",
+                                               baselineTitle: "回顾近期内容"), "comparison")
         }
         print("PASS · bundled fixtures / Swift settings / trace / 58 prompts / offline scoring")
     }

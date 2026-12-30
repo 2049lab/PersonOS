@@ -3,7 +3,8 @@
 set -euo pipefail
 dest="${1:?Pass the Kristal resource directory}"
 cd "$(dirname "$0")/context_eval"
-mkdir -p "$dest/context_eval/blind"
+mkdir -p "$dest/context_eval/blind" "$dest/context_eval/profiles"
+cp profiles/{resume-session,verify-original,review-recent}.json "$dest/context_eval/profiles/"
 cp lab.py "$dest/retrieval_lab.py"
-cp {answers,engine,facets,scoring}.py {facets,gaps,originals,questions}.json "$dest/context_eval/"
+cp {answers,engine,facets,scoring}.py {discussions,facets,gaps,originals,questions}.json "$dest/context_eval/"
 cp blind/{originals,questions}.json "$dest/context_eval/blind/"

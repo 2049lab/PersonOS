@@ -30,7 +30,17 @@ def capture(key, doc):
                text=doc["text"], created=at, updated=at, url="", html="",
                attachment="", note="", tags=[], anchor="")
     if channel == "agents":
-        row.update(turns=[dict(role="user", text=doc["text"], at=at)], text="我\n" + doc["text"])
+        import archive
+
+        # The fixture clock advances a minute per turn. Let the real archive
+        # render the transcript and assign stable turn identifiers.
+        parts = doc.get("turns", [dict(role="user", text=doc["text"])])
+        if not parts or "\n\n".join(part["text"] for part in parts) != doc["text"]:
+            raise ValueError("Fixture text must match its turns")
+        row["source"] = doc.get("agent", source)
+        row["turns"] = [dict(role=part["role"], text=part["text"], at=at + 60 * i) for i, part in enumerate(parts)]
+        row["updated"] = row["turns"][-1]["at"]
+        row["text"] = archive.transcript(archive.messages(row, None), row["source"])
     return dict(op="put", channel=channel, capture=row)
 
 
@@ -67,6 +77,30 @@ class Session:
             result.append(dict(id=key, channel=self.originals[key]["channel"], version=hit["version"],
                                excerpt=hit["excerpt"], citations=hit.get("citations", [])))
         return result
+
+    def verified_quotes(self, key, doc, citations):
+        """Resolve only the cited ranges against the archived synthetic conversation."""
+        import archive
+
+        row = capture(key, doc)["capture"]
+        if row["text"] != self.originals[key]["capture"]["text"]:
+            raise ValueError("Conversation text changed")
+        messages = archive.messages(row, None)
+        positions = {m["id"]: i for i, m in enumerate(messages)}
+        quotes = []
+        for link in citations:
+            index = positions.get(link["id"])
+            if index is None:
+                raise ValueError("Missing original turn")
+            message = messages[index]
+            text = message["content"][0]["text"]
+            start, length = link["offset"], link["length"]
+            if (message["role"] != link["role"] or
+                    datetime.fromisoformat(message["at"]) != datetime.fromisoformat(link["at"]) or
+                    type(start) is not int or type(length) is not int or not 0 <= start < start + length <= len(text)):
+                raise ValueError("Invalid original turn or range")
+            quotes.append(dict(index=index, offset=start, role=message["role"], text=text[start:start + length]))
+        return sorted(quotes, key=lambda quote: (quote["index"], quote["offset"]))
 
     def _grant(self, keys, level):
         import archive

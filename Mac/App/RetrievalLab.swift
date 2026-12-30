@@ -13,10 +13,31 @@ enum RetrievalLab {
         var budget = 0
         var compact = false
         var replay: [String: String]?
+        var comparison: RetrievalOptions?
+    }
+
+    struct Profile: Codable, Identifiable, Sendable {
+        let id: String
+        let options: RetrievalOptions
+    }
+
+    struct Excerpt: Codable, Identifiable, Sendable, Equatable {
+        struct Quote: Codable, Sendable, Equatable {
+            let index, offset: Int
+            let role, text: String
+        }
+        let id, title, source, at: String
+        let excerpt: String?
+        let quotes: [Quote]?
+
+        var characters: Int {
+            quotes?.reduce(0) { $0 + $1.text.unicodeScalars.count } ?? excerpt?.unicodeScalars.count ?? 0
+        }
     }
 
     struct Example: Codable, Identifiable, Sendable {
         let id, suite, question: String
+        let profile: String?
     }
 
     struct Job: Codable, Sendable {
@@ -40,7 +61,8 @@ enum RetrievalLab {
     struct Trace: Codable, Sendable {
         let question: String
         let terms, returned: [String]
-        let visible, limit: Int
+        let visible, limit, characters: Int
+        let excerpts: [Excerpt]
         let contextType: AgentContext.Kind?
         let intent: AgentContext.Intent?
         let maxChars: Int?
@@ -121,10 +143,11 @@ enum RetrievalLab {
 
     struct Report: Codable, Sendable {
         let capabilities: Capabilities?
-        let cases: [Example]?
+        let cases, trials: [Example]?
+        let profiles: [Profile]?
         let corpora: [String: String]?
         let runtime: Runtime?
-        let options: RetrievalOptions?
+        let options, comparison: RetrievalOptions?
         let budget: Int?
         let compact: Bool?
         let source: String?

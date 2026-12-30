@@ -39,6 +39,17 @@ private extension RetrievalOptions.Ranking {
     }
 }
 
+private extension RetrievalLab.Profile {
+    var trialTitle: String {
+        switch id {
+        case "resume-session": String(localized: "继续上次会话")
+        case "verify-original": String(localized: "核实原件")
+        case "review-recent": String(localized: "回顾近期内容")
+        default: id
+        }
+    }
+}
+
 struct AdvancedRetrievalSettings: View {
     let canSend: () async throws -> Bool
     @EnvironmentObject private var pa: PASettings
@@ -47,6 +58,10 @@ struct AdvancedRetrievalSettings: View {
     @State private var page = 0
     @State private var capabilities: RetrievalLab.Capabilities?
     @State private var examples: [RetrievalLab.Example] = []
+    @State private var profiles: [RetrievalLab.Profile] = []
+    @State private var profileID = ""
+    @State private var pendingCopy: RetrievalLab.Profile?
+    @State private var previousDraft: RetrievalOptions?
     @State private var question = ""
     @State private var suite = "baseline"
     @State private var source = "all"
@@ -67,9 +82,25 @@ struct AdvancedRetrievalSettings: View {
         .init(action: "evaluate", options: draft, source: source, compare: compare, budget: budget, compact: compact)
     }
 
-    private var inspection: RetrievalLab.Request {
-        .init(action: "trace", suite: suite, options: draft, source: source, compare: compare,
-              question: question.trimmingCharacters(in: .whitespacesAndNewlines))
+    private var selectedProfile: RetrievalLab.Profile? {
+        profiles.first { $0.id == profileID }
+    }
+
+    // Include the draft even when comparison is off, and the selected identity
+    // even when a profile happens to have the same options as the draft.
+    private struct Trial: Equatable {
+        let request: RetrievalLab.Request
+        let profileID, question: String
+        let draft: RetrievalOptions
+    }
+
+    private var inspection: Trial {
+        let profile = selectedProfile
+        let request = RetrievalLab.Request(action: "trace", suite: suite, options: profile?.options ?? draft,
+                                           source: source, compare: compare,
+                                           question: question.trimmingCharacters(in: .whitespacesAndNewlines),
+                                           comparison: compare && profile != nil ? draft : nil)
+        return Trial(request: request, profileID: profileID, question: question, draft: draft)
     }
 
     var body: some View {
@@ -79,8 +110,12 @@ struct AdvancedRetrievalSettings: View {
                             selected: page, width: 92) { page = $0; failure = nil }
                     .disabled(task != nil || !draft.valid)
                 Spacer()
-                if draft != saved { Text(String(localized: "未应用")).font(.posMeta).foregroundStyle(Color.hint) }
+                if draft != saved {
+                    Text(page == 1 && selectedProfile != nil ? String(localized: "草稿未应用") : String(localized: "未应用"))
+                        .font(.posMeta).foregroundStyle(Color.hint)
+                }
             }
+            if page == 1 { profilePicker.disabled(task != nil) }
             processingPath
             if let task {
                 HStack {
@@ -105,7 +140,10 @@ struct AdvancedRetrievalSettings: View {
             route = ""
             failure = nil
         }
-        .onChange(of: inspection) { _, _ in trace = nil }
+        .onChange(of: inspection) { _, _ in
+            trace = nil
+            if page == 1 { failure = nil }
+        }
         .task(id: page) {
             if page == 0 {
                 capabilities = try? await RetrievalLab.run(.init(action: "capabilities")).capabilities
@@ -113,9 +151,16 @@ struct AdvancedRetrievalSettings: View {
             }
             guard page == 1, examples.isEmpty else { return }
             do {
-                examples = try await RetrievalLab.run(.init(action: "catalog")).cases ?? []
-                if question.isEmpty, let example = examples.dropFirst(12).first ?? examples.first {
-                    select(example)
+                let catalog = try await RetrievalLab.run(.init(action: "catalog"))
+                examples = (catalog.cases ?? []) + (catalog.trials ?? [])
+                profiles = catalog.profiles ?? []
+                if question.isEmpty {
+                    if draft == saved, let example = catalog.trials?.first {
+                        select(example)
+                        profileID = profiles.first(where: { $0.id == example.profile })?.id ?? ""
+                    } else if let example = examples.dropFirst(12).first ?? examples.first {
+                        select(example)
+                    }
                 }
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
@@ -133,19 +178,24 @@ struct AdvancedRetrievalSettings: View {
 
     private var processingPath: some View {
         let sandboxed = page != 0
-        let content = draft.readings && !sandboxed ? String(localized: "原件与摘要") : String(localized: "原件")
-        let mode = draft.mode == .text || sandboxed ? String(localized: "仅文本") : String(localized: "自动混合")
+        let options = page == 1 ? inspection.request.options : draft
+        let content = options.readings && !sandboxed ? String(localized: "原件与摘要") : String(localized: "原件")
+        let mode = options.mode == .text || sandboxed ? String(localized: "仅文本") : String(localized: "自动混合")
         var stages = [String(localized: "授权范围"), content, mode]
-        if draft.rerank { stages.append(String(localized: "多证据重排")) }
-        stages.append(draft.ranking.title)
-        if draft.deduplicate { stages.append(String(localized: "合并重复原件")) }
-        if draft.topK > 0 { stages.append("Top \(draft.topK)") }
+        if options.revision == .current { stages.append(String(localized: "优先现行版本")) }
+        if options.revision == .history { stages.append(String(localized: "追溯历史")) }
+        if options.rerank { stages.append(String(localized: "多证据重排")) }
+        stages.append(options.ranking.title)
+        if options.deduplicate { stages.append(String(localized: "合并重复原件")) }
+        if options.topK > 0 { stages.append("Top \(options.topK)") }
         stages.append(String(localized: "原件核验"))
         return VStack(alignment: .leading, spacing: POS.posSpace4) {
             Text(stages.joined(separator: " → ")).font(.posControl).fixedSize(horizontal: false, vertical: true)
             if sandboxed {
-                let budget = draft.maxChars == 0 ? String(localized: "跟随请求") : String(draft.maxChars)
-                note([draft.contextType.retrievalTitle, draft.intent.retrievalTitle,
+                let budget = options.maxChars == 0 ? String(localized: "跟随请求") : String(options.maxChars)
+                let type = options.contextType == .auto ? String(localized: "自动") : options.contextType.retrievalTitle
+                let intent = options.intent == .auto ? String(localized: "自动") : options.intent.retrievalTitle
+                note([String(localized: "上下文类型") + " " + type, String(localized: "使用意图") + " " + intent,
                       String(localized: "正文上限") + " " + budget].joined(separator: " · "))
             }
         }
@@ -268,8 +318,11 @@ struct AdvancedRetrievalSettings: View {
                         .disabled(draft == RetrievalOptions())
                 }.fixedSize()
                 Spacer()
-                Button(String(localized: "撤销更改")) { draft = saved }.buttonStyle(POSChoice()).disabled(draft == saved)
-                Button(String(localized: "应用配置")) { draft.save(); saved = draft }
+                Button(previousDraft == nil ? String(localized: "撤销更改") : String(localized: "恢复复制前的草稿")) {
+                    draft = previousDraft ?? saved
+                    previousDraft = nil
+                }.buttonStyle(POSChoice()).disabled(previousDraft == nil && draft == saved)
+                Button(String(localized: "应用配置")) { draft.save(); saved = draft; previousDraft = nil }
                     .buttonStyle(POSChoice(primary: true)).disabled(draft == saved || !draft.valid)
             }
             note(String(localized: "可以先调试和评测草稿。应用后，桌面搜索和已授权的 Agent 从下一次检索开始使用。"))
@@ -298,7 +351,8 @@ struct AdvancedRetrievalSettings: View {
                     Text(String(localized: "会议")).tag("meeting")
                 }.fixedSize()
                 Spacer()
-                Toggle(String(localized: "与默认配置对比"), isOn: $compare)
+                let comparingDraft = page == 1 && selectedProfile != nil
+                Toggle(comparingDraft ? String(localized: "与当前草稿对比") : String(localized: "与默认配置对比"), isOn: $compare)
             }.font(.posControl)
         }
     }
@@ -308,10 +362,55 @@ struct AdvancedRetrievalSettings: View {
         suite = example.suite
     }
 
+    private var profilePicker: some View {
+        HStack {
+            Picker(String(localized: "试用方案"), selection: $profileID) {
+                Text(String(localized: "当前草稿")).tag("")
+                ForEach(profiles) { profile in
+                    Text(profile.trialTitle).tag(profile.id)
+                }
+            }.fixedSize()
+            Spacer()
+            if let profile = selectedProfile {
+                Button(String(localized: "复制为草稿")) {
+                    if draft == saved { copyToDraft(profile) }
+                    else { pendingCopy = profile }
+                }.buttonStyle(POSChoice()).disabled(draft == profile.options)
+            }
+        }.font(.posControl)
+        .alert(String(localized: "替换未应用的草稿？"), isPresented: Binding(
+            get: { pendingCopy != nil }, set: { if !$0 { pendingCopy = nil } }
+        ), presenting: pendingCopy) { profile in
+            Button(String(localized: "替换")) { copyToDraft(profile) }
+            Button(String(localized: "取消"), role: .cancel) {}
+        } message: { profile in
+            Text(String(localized: "将「\(profile.trialTitle)」复制为草稿。应用前可以恢复原草稿，现有设置保持不变。"))
+        }
+    }
+
+    private func copyToDraft(_ profile: RetrievalLab.Profile) {
+        pendingCopy = nil
+        previousDraft = draft
+        draft = profile.options
+        profileID = ""
+        page = 0
+    }
+
+    private func inspect() {
+        let trial = inspection
+        trace = nil
+        start {
+            let report = try await RetrievalLab.run(trial.request)
+            guard trial == inspection else { return }
+            trace = report
+        }
+    }
+
     private var debugger: some View {
         Group {
             HStack {
                 Picker(String(localized: "合成资料"), selection: $suite) {
+                    Text(String(localized: "多轮讨论")).tag("discussions")
                     Text(String(localized: "基础集")).tag("baseline")
                     Text(String(localized: "留出集")).tag("blind")
                 }.fixedSize().onChange(of: suite) { _, value in
@@ -330,23 +429,32 @@ struct AdvancedRetrievalSettings: View {
             HStack {
                 TextField(String(localized: "输入检索问题"), text: $question, axis: .vertical)
                     .lineLimit(1...4).textFieldStyle(.roundedBorder)
-                Button(String(localized: "跟踪检索")) {
-                    let request = inspection
-                    start { trace = try await RetrievalLab.run(request) }
-                }.buttonStyle(POSChoice(primary: true)).disabled(!validQuestion)
+                Button(String(localized: "跟踪检索"), action: inspect)
+                    .buttonStyle(POSChoice(primary: true)).disabled(!validQuestion)
             }
             if !validQuestion && !question.isEmpty {
                 note(String(localized: "请输入 1 到 256 个字符，不能使用标签查询。"))
             }
-            if let current = trace?.trace {
+            if let trace, let current = trace.trace {
+                let title = selectedProfile?.trialTitle ?? String(localized: "当前草稿")
+                let baselineTitle = selectedProfile == nil ? String(localized: "默认配置") : String(localized: "当前草稿")
+                RetrievalComparisonView(trace: current, baseline: trace.defaultTrace, title: title, baselineTitle: baselineTitle)
+                traceDetails(current, title: title)
+                if let baseline = trace.defaultTrace { traceDetails(baseline, title: baselineTitle) }
                 Button(String(localized: "导出跟踪记录")) { save(trace, "trace") }.buttonStyle(POSChoice())
-                RetrievalTraceView(trace: current, baseline: trace?.defaultTrace)
             }
         }
     }
 
+    private func traceDetails(_ trace: RetrievalLab.Trace, title: String) -> some View {
+        DisclosureGroup(String(localized: "检索细节 · \(title)")) {
+            RetrievalTraceView(trace: trace, baseline: nil)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, POS.posSpace8)
+        }.font(.posControl)
+    }
+
     private var validQuestion: Bool {
-        guard let term = inspection.question, (1...256).contains(term.unicodeScalars.count) else { return false }
+        guard let term = inspection.request.question, (1...256).contains(term.unicodeScalars.count) else { return false }
         return !term.hasPrefix("#") && !term.hasPrefix("\u{ff03}")
     }
 
@@ -385,6 +493,7 @@ struct AdvancedRetrievalSettings: View {
                 LazyVStack(alignment: .leading, spacing: POS.posSpace12) {
                     ForEach(rows.filter { !onlyIssues || $0.needsReview }) { row in
                         RetrievalCaseView(row: row) {
+                            profileID = ""
                             question = row.question
                             suite = row.suite
                             page = 1
@@ -491,6 +600,7 @@ struct AdvancedRetrievalSettings: View {
                 throw LocalFailure(String(localized: "无法读取检索配置。请选择完整的 v1 JSON 文件。"))
             }
             draft = options
+            previousDraft = nil
             failure = nil
         } catch { failure = error.localizedDescription }
     }

@@ -17,7 +17,9 @@ Version 1 profiles also accept optional `contextType`, `intent`, `maxChars` and 
 
 ### Import a starting profile
 
-Download one JSON file. In **Settings → Advanced**, import it as a draft, compare it against the defaults in **Debug**, then apply or discard the draft. Applying changes the saved defaults for all eligible requests, so use the per-request fields below for a single task. None of these examples restricts the source.
+Open **Settings → Advanced → Debug**. In **Multi-turn chats**, try the same topic with different profiles. A built-in profile runs against the current draft. Selecting the draft compares it with the defaults. Both runs use the same temporary library, source filter and question. The comparison shows additions, removals, rank changes and returned excerpts. Turn numbers point to the original utterances. Character counts include only quoted text, excluding labels and protocol metadata. The fixed 58-question evaluation stays separate from this demonstration.
+
+Copy a profile into the draft to edit it. You can restore the previous draft before applying. You can also [compare two JSON files](../Scripts/context_eval/README.md) from the command line with `--options-file` and `--compare-with`. Applying a draft changes the saved defaults for all eligible requests, so use the per-request fields below for a single task. None of these examples restricts the source.
 
 | Profile | Goal | Settings |
 | --- | --- | --- |

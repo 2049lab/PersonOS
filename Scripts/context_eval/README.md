@@ -2,6 +2,25 @@
 
 Mac 端打开「设置 → 高级」。默认不需要模型、账号、个人归档或后台服务。在「检索配置」把候选上限改成 1，先别点应用。进入「调试」，选择基础集 Q13，打开默认对比并跟踪。原先日期和改期原因来自两份原件，可以看到哪一项被上限截掉。进入「评测」跑 58 道固定中文问题，查看多证据齐全数，再点「调试这道题」回到检索过程。
 
+## 同题对比
+
+在「调试」页选择「试用方案」，输入同一个问题，比较返回的原文、次序和正文字符数。选择内置方案时，对照组是当前草稿。选择当前草稿时，对照组是默认配置。两边使用相同的合成原件、问题和来源范围。试用不会修改正式设置。把方案复制成草稿后，可继续微调并运行混合题库，检查专用方案对其他问题的影响。
+
+返回字符数按实际检索摘录中的 Unicode 码点累计，不含标题、来源、发言人和协议开销。多轮素材只展示 TiMem 指向的原文范围。发言人后的数字是对话中原始的发言序号，跳号表示中间的发言未被选中。详情中的候选摘录可能来自预算裁剪前的检索阶段。这里使用纯文本合成资料，不代表向量检索质量、真实库延迟或最终 Agent 交付大小。
+
+在命令行中，`--compare` 使用默认配置作为对照，也可以用 `--compare-with` 指定另一份配置。两者互斥。以下命令对比同一主题在两种任务中的表现。
+
+```sh
+PY="$PWD/.build/context-eval/bin/python"
+"$PY" -IB Scripts/context_eval/lab.py trace --question '栖帆灯会' \
+    --options-file Scripts/context_eval/profiles/resume-session.json \
+    --compare-with Scripts/context_eval/profiles/review-recent.json
+```
+
+### 体验多轮讨论
+
+从合成资料选择「多轮讨论」，先试「灯塔夜航」。同一份小型合成库包含两段不同助手参与的工作对话、后来的重复追问、会议纪要、现场照片转写和修订文件。分别试「继续上次会话」「回顾近期内容」和「核实原件」。还可以保留当前草稿，直接输入「继续上次灯塔夜航的讨论」观察 TiMem 如何识别意图。该演示独立于 58 道固定评测题，只用于本地检索跟踪，不生成问答请求。
+
 ## 开发环境
 
 已有开发运行时可直接用下方的 `PY`。从干净的仓库开始，只跑 Python 评测可用这个独立环境。首次安装依赖需要联网，之后检索与评分均可离线运行。
@@ -34,15 +53,18 @@ PY="$PWD/.build/context-eval/bin/python"
 | `rerank` | 多项证据、不同来源和版本的覆盖重排。关闭后按匹配强度和优先级排序，仍检查问题范围。 |
 | `deduplicate` | 合并跨原件副本和可核对的转发。一份原件仍只出现一次。 |
 | `readings` | 仅在调用方本来允许时纳入已完成的会话阅读。 |
+| `contextType`、`intent` | 类型和使用意图分开配置。显式请求优先，未指定的维度交给 TiMem 识别。 |
+| `maxChars` | 0 跟随请求，256–16000 可收紧正文预算。标题单独命中时只显示原件标题和来源信息，不计入正文。 |
+| `ranking` | `default` 保留任务排序，`fusion` 采用融合顺序，`recent` 按相关原件时间倒序。 |
 
 配置不接受路径、权限或版本白名单。每次查询仍检查当前授权、版本和排除项。扩展字段同时更新 [Swift 配置](../../Mac/App/RetrievalOptions.swift)、[共享检索器](../../Mac/Kristal/original_search.py)中的 `RetrievalOptions` 以及对应测试。跨版本保留未配置时的默认行为。向量维数、窗口和重叠长度属于索引格式，变更前需设计重建策略。
 
 ## 复现与调试
 
-- `lab.py catalog` 列出所有问题。`trace` 可选 `--suite baseline` 或 `--suite blind`，`evaluate` 默认依次创建两份相互隔离的合成归档。使用 `--options-file personos-retrieval-v1.json` 复用应用导出的配置。也可以通过 `--options` 只覆盖少数字段。
-- `--source all|chat|file|photo|meeting` 限制合成资料来源。对比使用同一可见范围、默认配置和上限 5。来源过滤和 `--budget` 只用于实验。按排名截取文本时，预算以 Unicode 码位计，0 保留全部。只有 `rows[].excerpts` 里的正文交给答题模型。题目标签始终留在评分端。
+- `lab.py catalog` 列出所有问题。`trace` 可选 `--suite baseline`、`--suite blind` 或 `--suite discussions`，`evaluate` 默认依次创建两份相互隔离的合成归档。使用 `--options-file personos-retrieval-v1.json` 复用应用导出的配置。也可以通过 `--options` 只覆盖少数字段。
+- `--source all|chat|file|photo|meeting` 限制合成资料来源。对比使用同一可见范围，两边分别使用所选配置，未指定上限时最多返回 5 条。来源过滤和 `--budget` 只用于实验。按排名截取文本时，预算以 Unicode 码位计，0 保留全部。只有 `rows[].excerpts` 里的正文交给答题模型。题目标签始终留在评分端。
 - `trace.candidates` 包含候选原件、摘录、来源、版本判断和去留原因。`strength` 是文本匹配强度，`priority` 是标题和修订加权，都不是概率。耗时包含首次准备，默认对照会复用已加载的临时库，不能直接当性能基准。记录只保留在本次界面，主动导出的跟踪文件包含手写问题。
-- `summary` 统计检索，`delivered` 统计摘录截取后的证据，`baseline` 为默认检索对照。界面实验不经过 Agent 授权传输。用 `consumer.py --options-file personos-retrieval-v1.json --json` 独立核验 Agent 真实交付，调用方固定最多 5 条。配置只注入测试宿主的进程内偏好。
+- `summary` 统计检索，`delivered` 统计摘录截取后的证据，`baseline` 为对照组，`comparison` 记录对照组的完整配置。界面实验不经过 Agent 授权传输。用 `consumer.py --options-file personos-retrieval-v1.json --json` 独立核验 Agent 真实交付，调用方固定最多 5 条。配置只注入测试宿主的进程内偏好。
 - `lab.py evaluate --prompts` 导出仅含 `instructions` 和 `prompt` 的输入映射。模型接入方保留输入摘要作键，将每题原始 JSON 回答作为**字符串**作值，即可在界面导入或用 `lab.py evaluate --replay replies.json` 打分。精简摘录模式加 `--compact`。题库、来源、配置、预算和回答要求应保持一致。摘要只绑定模型实际收到的输入，缺失回答不计分。
 - 「用分析模型作答」需已有供应商模型、允许外部资料分析且逐次确认整批请求。仅固定合成题可调用，无工具、无 Agent 会话。运行中可停止，保留页面内的部分回复并支持同模型继续。请求可能产生费用。自定义问题只在本机调试。导出评测报告会包含模型回答，分享前自行核对。
 
