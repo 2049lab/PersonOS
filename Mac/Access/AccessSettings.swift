@@ -30,7 +30,7 @@ struct ApprovalStyleRow: View {
     var body: some View {
         POSFormRow(title: String(localized: "读取申请提醒"), icon: "bell") {
             POSSegments(labels: [String(localized: "灵动岛"), String(localized: "通知")], selected: access.reminderStyle == .island ? 0 : 1,
-                        width: 82, onPaper: true) { access.setReminderStyle($0 == 0 ? .island : .notification) }
+                        width: 96, onPaper: true) { access.setReminderStyle($0 == 0 ? .island : .notification) }
         }
     }
 }
@@ -39,16 +39,91 @@ struct AccessSettings: View {
     @ObservedObject var access: LocalAccess
     @ObservedObject var cloud: PersonCloud
     @ObservedObject var apple: PersonAppleSync
+    @State private var showingSetup = false
     @State private var showingApple = false
     @State private var showingCloud = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: POS.posSpace20) {
+            POSFormGroup {
+                VStack(alignment: .leading, spacing: 0) {
+                    POSFormRow(title: String(localized: "允许本机 AI 申请读取"), icon: "checkmark.shield") {
+                        Toggle(String(localized: "允许本机 AI 申请读取"), isOn: Binding(get: { access.enabled }, set: access.setEnabled))
+                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                    Text(String(localized: "关闭后，待审批申请和限时授权会结束。凭据和免确认读取设置会保留。"))
+                        .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, POS.posSpace32).padding(.bottom, POS.posSpace12)
+                }
+                if !access.issue.isEmpty {
+                    HStack(spacing: POS.posSpace12) {
+                        Text(access.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(String(localized: "重试")) { access.start() }.buttonStyle(POSChoice()).fixedSize()
+                    }.padding(.vertical, POS.posSpace12)
+                }
+                POSNavigationRow(title: String(localized: "接入 AI 客户端"), icon: "puzzlepiece.extension",
+                                 value: AgentSetupMethod.allCases.map(\.title).joined(separator: " · ")) {
+                    showingSetup = true
+                }
+            }
+            AgentTrustSettings(access: access)
+            DeviceSettings(host: access.personalHost, phone: access.phone)
+            VStack(alignment: .leading, spacing: POS.posSpace8) {
+                POSFormGroup {
+                    if cloud.offersHostedLibrary {
+                        POSNavigationRow(title: String(localized: "自建资料库"), icon: "icloud",
+                                         value: cloud.signedIn ? cloud.username : String(localized: "未连接")) { showingCloud = true }
+                    }
+                    POSNavigationRow(title: String(localized: "iCloud 同步"), icon: "arrow.triangle.2.circlepath.icloud",
+                                     value: apple.status) { showingApple = true }
+                }
+                Text(String(localized: "局域网配对无需 iCloud。仅同步你主动加入的文字。"))
+                    .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, POS.posSpace16)
+            }
+        }.sheet(isPresented: $showingSetup) {
+            AgentClientSetup(access: access)
+        }.sheet(isPresented: $showingCloud) {
+            PersonCloudView(cloud: cloud).frame(width: 640, height: 620)
+        }.sheet(isPresented: $showingApple) {
+            PersonAppleSyncView(sync: apple).frame(width: 640, height: 620)
+        }
+    }
+}
+
+enum AgentSetupMethod: Int, CaseIterable {
+    case mcp, plugin, a2a
+
+    var title: String {
+        switch self {
+        case .mcp: "MCP"
+        case .plugin: String(localized: "插件")
+        case .a2a: "A2A"
+        }
+    }
+
+    var instructions: String {
+        switch self {
+        case .mcp: String(localized: "将配置合并到 AI 客户端的 MCP 设置，保留已有服务。")
+        case .plugin: String(localized: "在「连接器」安装插件并同步后，无需重复配置。只需授权读取时，可单独运行安装命令并重新打开会话。")
+        case .a2a: String(localized: "在终端运行命令以启动本机服务。客户端需使用相同的访问令牌。")
+        }
+    }
+}
+
+struct AgentClientSetup: View {
+    @ObservedObject var access: LocalAccess
+    @Environment(\.dismiss) private var dismiss
     @State private var copied = ""
-    @State private var protocolName = 1
+    @State private var method = AgentSetupMethod.plugin
     @State private var pluginHost = 0
     @State private var format = 0
     @State private var credentialID: String?
-    private var credential: AgentIdentity? { access.identities.first { $0.id == credentialID } }
     @State private var preview = false
     @State private var copyFailed = false
+    private var credential: AgentIdentity? { access.identities.first { $0.id == credentialID } }
 
     private var folder: URL {
         (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("Connectors")
@@ -61,12 +136,12 @@ struct AccessSettings: View {
     }
 
     private var setup: String? {
-        switch protocolName {
-        case 1:
+        switch method {
+        case .plugin:
             let installer = folder.deletingLastPathComponent().appendingPathComponent("AgentPlugins/plugin.py")
             return "/usr/bin/python3 -IB " + quote(installer.path) + (pluginHost == 0 ? " codex" : " claude") + " install"
-        case 2: return "export PERSONOS_A2A_TOKEN=\"$(/usr/bin/openssl rand -hex 32)\"\n" + launcher + " a2a"
-        default: return try? MCPSetup.configuration(script: script, vscode: format == 1, identity: credential)
+        case .a2a: return "export PERSONOS_A2A_TOKEN=\"$(/usr/bin/openssl rand -hex 32)\"\n" + launcher + " a2a"
+        case .mcp: return try? MCPSetup.configuration(script: script, vscode: format == 1, identity: credential)
         }
     }
 
@@ -77,148 +152,135 @@ struct AccessSettings: View {
         copied = copyFailed ? "" : value
     }
 
-    @ViewBuilder private var setupControls: some View {
-        if let setup {
-            if protocolName == 0, !access.identities.isEmpty {
-                let identities = access.identities
-                let options = [String(localized: "不使用凭据")] + identities.map { String($0.name.prefix(16)) + " · " + String($0.id.prefix(8)) }
-                let selected = identities.firstIndex(where: { $0.id == credentialID }).map { $0 + 1 } ?? 0
-                HStack {
-                    Text(String(localized: "本机身份")).font(.posControl)
-                    POSValueMenu(label: String(localized: "本机身份"), choices: options, current: options[selected]) { index in
-                        credentialID = index == 0 ? nil : identities[index - 1].id
-                        copyFailed = false
-                    }
-                }
-                if let credential {
-                    Text(verbatim: String(localized: "仅复制变量名。请向该 MCP 进程单独注入 \(credential.variable)，值为已保存的专用凭据。"))
-                        .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
-                }
-            } else if protocolName == 1, pluginHost == 0, !access.identities.isEmpty {
-                Text(String(localized: "可向 Codex 插件单独注入 PERSONOS_CODEX_TOKEN，用于限时重读已选摘录。"))
-                    .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
-            }
+    var body: some View {
+        VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack {
-                if protocolName == 0 {
-                    let options = [String(localized: "通用 JSON"), "VS Code"]
-                    POSValueMenu(label: String(localized: "配置格式"), choices: options, current: options[format]) {
-                        format = $0
-                        copyFailed = false
-                    }
-                } else if protocolName == 1 {
-                    let hosts = ["Codex", "Claude Code"]
-                    POSValueMenu(label: String(localized: "客户端"), choices: hosts, current: hosts[pluginHost]) {
-                        pluginHost = $0
-                        copyFailed = false
-                    }
-                }
-                Button {
-                    preview.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(preview ? String(localized: "收起") : protocolName == 0 ? String(localized: "预览配置") : String(localized: "查看命令"))
-                        Image(systemName: preview ? "chevron.up" : "chevron.down").font(.caption2)
-                    }
-                }.buttonStyle(.plain).foregroundStyle(Color.hint)
+                Text(String(localized: "接入 AI 客户端")).font(.posSection)
                 Spacer()
-                Button { copy(setup) } label: {
-                    Label(copied == setup ? String(localized: "已复制") : protocolName == 0 ? String(localized: "复制配置") : String(localized: "复制命令"),
-                          systemImage: copied == setup ? "checkmark" : "doc.on.doc")
+                Button(String(localized: "完成")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+            }
+            HStack(spacing: POS.posSpace12) {
+                POSSegments(labels: AgentSetupMethod.allCases.map(\.title), selected: method.rawValue, width: 80, onPaper: true) {
+                    method = AgentSetupMethod.allCases[$0]
+                    preview = false
+                }
+                Spacer(minLength: 0)
+                Button(String(localized: "接入说明")) {
+                    NSWorkspace.shared.open(folder.appendingPathComponent("README.md"))
                 }.buttonStyle(POSChoice())
             }
-            if preview || copyFailed {
-                Text(verbatim: setup).font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 10))
-                if copyFailed { Text(String(localized: "无法访问剪贴板，请手动复制。")).foregroundStyle(POS.posTextWarning) }
-            }
-        } else {
-            Text(String(localized: "配置生成失败。可在「接入说明」查看终端命令。")).foregroundStyle(POS.posTextWarning)
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            POSFormGroup {
-                POSFormRow(title: String(localized: "允许本机 AI 申请读取"), icon: "checkmark.shield") {
-                    Toggle(String(localized: "允许本机 AI 申请读取"), isOn: Binding(get: { access.enabled }, set: access.setEnabled))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                }
-                ApprovalStyleRow(access: access)
-                AutomaticReadRow(access: access)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        POSSegments(labels: ["MCP", String(localized: "插件"), "A2A"], selected: protocolName, width: 92) {
-                            protocolName = $0
-                            preview = false
-                            copyFailed = false
-                        }
-                        Spacer()
-                        Button(String(localized: "接入说明")) {
-                            NSWorkspace.shared.open(folder.appendingPathComponent("README.md"))
-                        }.buttonStyle(POSChoice())
-                    }
-                    Text([String(localized: "将配置合并到 AI 客户端的 MCP 设置，保留已有服务。"),
-                          String(localized: "在「连接器」安装插件并同步后，无需重复配置。只需授权读取时，可单独运行安装命令并重新打开会话。"),
-                          String(localized: "在终端运行命令以启动本机服务。客户端需使用相同的访问令牌。")][protocolName])
-                        .font(.posControl).foregroundStyle(Color.hint)
-                    setupControls
-                }.padding(.vertical, 16)
-            }
-            if !access.issue.isEmpty {
-                HStack {
-                    Text(access.issue).foregroundStyle(POS.posTextWarning)
-                    Button(String(localized: "重试")) { access.start() }.buttonStyle(POSChoice())
-                }
-            }
-            AgentTrustSettings(access: access)
-            PersonalHostRow(personalHost: access.personalHost)
-            PhoneSettings(phone: access.phone)
-            RemoteSettings(phone: access.phone, relay: access.phone.relay)
-            if cloud.offersHostedLibrary {
+            if method != .a2a {
                 POSFormGroup {
-                    POSNavigationRow(title: String(localized: "自建资料库"), icon: "icloud",
-                                     value: cloud.signedIn ? cloud.username : String(localized: "未连接")) { showingCloud = true }
+                    if method == .mcp {
+                        let options = [String(localized: "通用 JSON"), "VS Code"]
+                        POSFormRow(title: String(localized: "配置格式"), icon: "doc.text") {
+                            POSValueMenu(label: String(localized: "配置格式"), choices: options, current: options[format]) { format = $0 }
+                        }
+                        if !access.identities.isEmpty { identityMenu }
+                    } else {
+                        let hosts = ["Codex", "Claude Code"]
+                        POSFormRow(title: String(localized: "客户端"), icon: "app") {
+                            POSValueMenu(label: String(localized: "客户端"), choices: hosts, current: hosts[pluginHost]) { pluginHost = $0 }
+                        }
+                    }
                 }
             }
-            POSFormGroup {
-                POSNavigationRow(title: String(localized: "iCloud 同步"), icon: "arrow.triangle.2.circlepath.icloud",
-                                 value: apple.status) { showingApple = true }
+            VStack(alignment: .leading, spacing: POS.posSpace8) {
+                Text(method.instructions)
+                if method == .mcp, let credential {
+                    Text(verbatim: String(localized: "仅复制变量名。请向该 MCP 进程单独注入 \(credential.variable)，值为已保存的专用凭据。"))
+                } else if method == .plugin, pluginHost == 0, !access.identities.isEmpty {
+                    Text(String(localized: "可向 Codex 插件单独注入 PERSONOS_CODEX_TOKEN，用于限时重读已选摘录。"))
+                }
+            }.foregroundStyle(Color.hint).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let setup {
+                actions(setup)
+            } else {
+                Text(String(localized: "配置生成失败。可在「接入说明」查看终端命令。")).foregroundStyle(POS.posTextWarning)
             }
-            Text(String(localized: "局域网配对无需 iCloud。仅同步你主动加入的文字。"))
-                .font(.posControl).foregroundStyle(Color.hint)
-        }.sheet(isPresented: $showingCloud) {
-            PersonCloudView(cloud: cloud).frame(width: 640, height: 620)
-        }.sheet(isPresented: $showingApple) {
-            PersonAppleSyncView(sync: apple).frame(width: 640, height: 620)
-        }.task(id: copied) {
+        }
+        .font(.posControl).padding(POS.posSpace24).frame(width: 460).background(POS.posSurfacePaper)
+        .onChange(of: setup) { _, _ in copyFailed = false; copied = "" }
+        .task(id: copied) {
             guard !copied.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(2)); copied = "" } catch { return }
         }
     }
+
+    private var identityMenu: some View {
+        let identities = access.identities
+        let options = [String(localized: "不使用凭据")] + identities.map { identity in
+            let name = identity.name.count > 10 ? String(identity.name.prefix(10)) + "…" : identity.name
+            return name + " · " + String(identity.id.prefix(8))
+        }
+        let selected = identities.firstIndex { $0.id == credentialID }.map { $0 + 1 } ?? 0
+        return POSFormRow(title: String(localized: "本机身份"), icon: "key") {
+            POSValueMenu(label: String(localized: "本机身份"), choices: options, current: options[selected]) { index in
+                credentialID = index == 0 ? nil : identities[index - 1].id
+            }.help(credential?.label ?? options[0])
+        }
+    }
+
+    @ViewBuilder private func actions(_ setup: String) -> some View {
+        HStack(spacing: POS.posSpace12) {
+            Button { preview.toggle() } label: {
+                HStack(spacing: POS.posSpace4) {
+                    Text(preview ? String(localized: "收起") : method == .mcp ? String(localized: "预览配置") : String(localized: "查看命令"))
+                    Image(systemName: preview ? "chevron.up" : "chevron.down").font(.posMeta)
+                }
+            }.buttonStyle(.plain).foregroundStyle(Color.hint)
+            Spacer(minLength: 0)
+            Button { copy(setup) } label: {
+                Label(copied == setup ? String(localized: "已复制") : method == .mcp ? String(localized: "复制配置") : String(localized: "复制命令"),
+                      systemImage: copied == setup ? "checkmark" : "doc.on.doc")
+            }.buttonStyle(POSChoice(primary: true))
+        }
+        if preview || copyFailed {
+            ScrollView {
+                Text(verbatim: setup).font(.posMeta.monospaced()).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
+            .frame(height: POS.posLeadingMeta * 8).padding(POS.posSpace12)
+            .background(POS.posSurfaceSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusCard))
+            if copyFailed { Text(String(localized: "无法访问剪贴板，请手动复制。")).foregroundStyle(POS.posTextWarning) }
+        }
+    }
 }
 
-private struct PhoneSettings: View {
+private struct DeviceSettings: View {
+    let host: PersonalHostGateway
     @ObservedObject var phone: MacPhoneLink
     @State private var confirming = false
     @State private var failure = ""
     @State private var showingCode = false
     var body: some View {
         POSFormGroup {
+            PersonalHostRow(personalHost: host)
             POSFormRow(title: String(localized: "iPhone 直连"), icon: "iphone") {
                 if phone.paired {
                     Text(phone.online ? String(localized: "已配对") : String(localized: "未连接")).foregroundStyle(Color.hint)
-                    if !phone.online { Button(String(localized: "重试")) { phone.resume() }.buttonStyle(POSChoice()) }
-                    Button(String(localized: "解除配对")) { confirming = true }.buttonStyle(POSChoice())
+                    Button(String(localized: "解除配对")) { confirming = true }.buttonStyle(POSChoice()).fixedSize()
                 } else {
-                    Button(String(localized: "配对 iPhone")) { Task { await phone.beginPairing() } }
-                        .buttonStyle(POSChoice()).disabled(phone.busy)
+                    Button(String(localized: "配对 iPhone")) {
+                        failure = ""
+                        Task { await phone.beginPairing() }
+                    }.buttonStyle(POSChoice()).disabled(phone.busy)
                 }
             }
-            if !failure.isEmpty || !phone.issue.isEmpty {
-                Text(failure.isEmpty ? phone.issue : failure).font(.posControl)
-                    .foregroundStyle(POS.posTextWarning).padding(.vertical, 12)
+            if !failure.isEmpty || !phone.issue.isEmpty || (phone.paired && !phone.online) {
+                HStack(spacing: POS.posSpace12) {
+                    Text(failure.isEmpty ? phone.issue : failure)
+                        .font(.posControl).foregroundStyle(POS.posTextWarning)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if phone.paired && !phone.online {
+                        Spacer(minLength: 0)
+                        Button(String(localized: "重试")) { phone.resume() }.buttonStyle(POSChoice()).fixedSize()
+                    }
+                }.padding(.vertical, POS.posSpace12)
+            }
+            if phone.paired {
+                RemoteSettings(phone: phone, relay: phone.relay)
             }
         }
         .alert(String(localized: "解除与 iPhone 的配对？"), isPresented: $confirming) {
@@ -230,7 +292,7 @@ private struct PhoneSettings: View {
         .onChange(of: phone.code) { _, value in showingCode = value != nil }
         .sheet(isPresented: $showingCode, onDismiss: { if phone.code != nil { phone.cancelPairing() } }) {
             if let code = phone.code {
-                VStack(spacing: 16) {
+                VStack(spacing: POS.posSpace16) {
                     Text(String(localized: "用 iPhone 扫码配对")).font(.posSection)
                     if let image = qr(code) {
                         Image(decorative: image, scale: 1).interpolation(.none).resizable().frame(width: 232, height: 232)
@@ -238,7 +300,7 @@ private struct PhoneSettings: View {
                     Text(String(localized: "两台设备需在同一局域网。配对后自动双向同步手记文字，应用锁定时也可同步。浏览其他资料和审批申请需解锁 Mac。"))
                     Text(String(localized: "仅限本人扫码，2 分钟内有效。")).foregroundStyle(Color.hint)
                     Button(String(localized: "取消")) { phone.cancelPairing() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                }.padding(28).frame(width: 410).background(.white)
+                }.padding(POS.posSpace28).frame(width: 410).background(POS.posSurfacePaper)
             }
         }
         .onDisappear { if phone.code != nil { phone.cancelPairing() } }

@@ -1,0 +1,5 @@
+{
+  "撤销凭据？": "Revoke this credential?",
+  "接入 AI 客户端": "Connect an AI Client",
+  "关闭后，待审批申请和限时授权会结束。凭据和免确认读取设置会保留。": "Turning this off cancels pending requests and ends temporary access. Credentials and automatic read settings are kept."
+}
