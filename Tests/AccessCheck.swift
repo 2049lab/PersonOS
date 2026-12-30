@@ -811,6 +811,20 @@ import SwiftUI
         let suite = "PendingReview." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite)!
         defer { preferences.removePersistentDomain(forName: suite) }
+        try await lockedReviewCheck(preferences)
+        // Simulate a callback reaching the main actor before an overdue timer.
+        let expired = LocalAccess(preferences: preferences, lifetime: 0)
+        expired.wake = { [weak expired] in expired?.declineWaiting() }
+        expired.start()
+        try await answer(client(), status: .expired)
+        expired.stop()
+        try verify(expired.revision == 1 && expired.waitingCount == 0)
+        try verify(try AccessHistory.recent().first?.outcome == "已超时")
+        try await manualReviewCheck(preferences)
+        try await finalDecisionCheck(preferences)
+    }
+
+    private static func lockedReviewCheck(_ preferences: UserDefaults) async throws {
         let access = LocalAccess(preferences: preferences, lifetime: 0.6)
         access.start()
         defer { access.stop() }
@@ -844,16 +858,15 @@ import SwiftUI
             try verify(row.candidates == nil && row.characters == 0 && row.canReview == false)
         }
         print("PASS locked expiry, denial, cancellation and disconnect each leave one minimal receipt")
-        access.stop()
-        try await manualReviewCheck(preferences)
     }
 
     private static func manualReviewCheck(_ preferences: UserDefaults) async throws {
-        let tag = "#虚构待审标签"
+        let tag = "#待审" + UUID().uuidString
         let note = try await LocalStore.shared.save("来自测试港的消息 " + tag, file: nil)
         var unlocked = false, prompts = 0, changes = 0
-        let access = LocalAccess(preferences: preferences, lifetime: 12, authenticate: { _, _ in
+        let access = LocalAccess(preferences: preferences, lifetime: 12, reviewDuration: 1, authenticate: { _, _ in
             prompts += 1
+            if prompts == 1 { try await Task.sleep(for: .milliseconds(1100)) }
             return true
         })
         access.sessionActive = { unlocked }
@@ -892,6 +905,53 @@ import SwiftUI
         try verify(prompts == 1 && access.pendingReviews.isEmpty && changes > beforeApproval)
         try verify(access.revision == 2 && access.issue.isEmpty)
         print("PASS observable manual queue, lookup, unlock, review deadline, cancellation and exact authenticated selection")
+
+        let db = try Archive.openRegistry()
+        try db.run("CREATE TRIGGER ignore_receipt BEFORE INSERT ON access_history BEGIN SELECT RAISE(IGNORE); END")
+        defer { _ = try? db.run("DROP TRIGGER ignore_receipt") }
+        let ignored = try client(query: tag)
+        try await wait { access.first != nil }
+        guard let request = access.first else { throw LinkFailure() }
+        do {
+            try await access.respond(id: request.id, allowed: [note.id])
+            throw LocalFailure("Approval without an audit receipt")
+        } catch is LinkFailure {}
+        try await answer(ignored, status: .unavailable)
+        try verify(access.revision == 2 && !access.issue.isEmpty && access.pendingReviews.isEmpty)
+        try verify(try AccessHistory.recent().allSatisfy { $0.id != request.id })
+        print("PASS a silently skipped receipt blocks delivery")
+    }
+
+    private static func finalDecisionCheck(_ preferences: UserDefaults) async throws {
+        let tag = "#验证" + UUID().uuidString
+        let note = try await LocalStore.shared.save("核对签名时失效 " + tag, file: nil)
+        try await LocalStore.shared.access(LocalAgent.codex.key, enable: true)
+        var checks = 0
+        let access = LocalAccess(preferences: preferences, ruleStore: Rules(), verifyPlugin: { _, _, _ in
+            checks += 1
+            return checks == 1
+        }, authenticate: { _, _ in true })
+        access.sessionActive = { true }
+        access.start()
+        defer { access.stop() }
+        try await access.setAutomaticScopes([.note], for: .codex)
+        var manualCount: Int?
+        let subscription = access.$waitingCount.sink { count in
+            if count == 1 { manualCount = access.pendingReviews.count }
+        }
+        defer { subscription.cancel() }
+        let codex = try Plugin(.codex)
+        defer { codex.client.terminate() }
+        try codex.call("context_read", ["purpose": "核对虚构签名", "scope": "note", "query": tag])
+        try await codex.expect("denied")
+        try verify(manualCount == 0 && checks == 2 && access.revision == 1)
+        let receipts = try AccessHistory.recent().filter { $0.query == tag }
+        guard receipts.count == 1, let event = receipts.first else { throw LinkFailure() }
+        try verify(event.outcome == "未交付" && event.candidates == 1)
+        try verify(event.titles.isEmpty && event.characters == 0 && event.canReview == false && event.grantID == nil)
+        let raw = try Archive.openRegistry().run("SELECT receipt FROM access_history WHERE id=?", [event.id])[0]["receipt"]
+        try verify(!raw.contains("proofs") && !raw.contains(note.id) && !raw.contains(note.title))
+        print("PASS automatic reads stay out of manual reviews and failed final checks leave no approval or proofs")
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,

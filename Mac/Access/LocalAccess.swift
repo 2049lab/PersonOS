@@ -72,6 +72,9 @@ extension AgentCandidates {
         var lookup: Task<Void, Never>?
         var authenticating = false
         var deciding = false
+        var reviewDeadline: Date { preview.map { Date(timeIntervalSince1970: $0.expires) } ?? expires }
+        // Authentication and revalidation may use the reserved delivery time.
+        var deadline: Date { automatic || authenticating || deciding ? expires : reviewDeadline }
         var timeout: Task<Void, Never>?
         var reviewTimeout: Task<Void, Never>?
         init(id: String, query: AgentQuery, pid: Int32, lifetime: TimeInterval, identity: AgentIdentity?) {
@@ -134,11 +137,9 @@ extension AgentCandidates {
         guard enabled, sessionActive() else { return [] }
         let now = Date()
         return tickets.compactMap { ticket in
-            guard !ticket.automatic else { return nil }
-            let expires = ticket.preview.map { Date(timeIntervalSince1970: $0.expires) } ?? ticket.expires
-            guard expires > now else { return nil }
+            guard !ticket.automatic, ticket.reviewDeadline > now else { return nil }
             return PendingReview(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
-                                 expires: expires, preview: ticket.preview)
+                                 expires: ticket.reviewDeadline, preview: ticket.preview)
         }
     }
     var first: LinkedRequest? { enabled && sessionActive() ? tickets.first?.preview : nil }
@@ -399,9 +400,10 @@ extension AgentCandidates {
     private func enqueue(_ ticket: Ticket) {
         tickets.append(ticket)
         waitingCount = tickets.count
-        let wait = max(0, ticket.expires.timeIntervalSinceNow)
+        let expires = ticket.expires
         ticket.timeout = Task { [weak self, weak ticket] in
-            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            do { try await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow)), tolerance: .zero) }
+            catch { return }
             if let ticket { self?.finish(ticket, .expired) }
         }
         if !ticket.automatic { wake() }
@@ -416,6 +418,7 @@ extension AgentCandidates {
             let q = ticket.query
             do {
                 try Task.checkCancellation()
+                guard valid(ticket) else { return }
                 if let plugin = ticket.automaticPlugin {
                     guard permitsAutomaticRead(ticket, by: plugin) else { finish(ticket, .denied); return }
                 }
@@ -442,15 +445,12 @@ extension AgentCandidates {
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
                     scope: q.scope, expires: reviewEnd.timeIntervalSince1970, items: items,
                     identity: ticket.identity?.label, limit: q.limit, signedApplication: ticket.signedPlugin?.name)
-                // Tickets are reference types. The queue count does not change
-                // when a preview is ready or a grant falls back to owner review.
-                if !ticket.automatic { objectWillChange.send() }
-                ticket.preview = request
                 if let plugin = ticket.automaticPlugin {
                     guard accepts(plugin), permitsAutomaticRead(ticket, by: plugin) else {
                         finish(ticket, .denied, outcome: "已取消")
                         return
                     }
+                    ticket.preview = request
                     finish(ticket, .approved, items: items, device: "Mac", outcome: "自动允许")
                     return
                 }
@@ -459,21 +459,27 @@ extension AgentCandidates {
                     if let grant = permissions.first(where: { $0.summary.id == id }),
                        let selected = try grant.verified(items),
                        ticket.oneTimeIDs.isDisjoint(with: selected.map(\.id)) {
+                        ticket.preview = request
                         finish(ticket, .approved, items: selected, device: "Mac", outcome: "自动允许", grant: grant.summary)
                         return
                     }
                     permissions.removeAll { $0.summary.id == id }
-                    objectWillChange.send()
-                    ticket.autoID = nil
-                    wake()
                 }
                 guard reviewEnd > Date() else {
                     finish(ticket, .expired)
                     reportFailure(String(localized: "查找用时过长，未发送资料。请缩小申请范围后重试。"))
                     return
                 }
+                // Tickets are reference types. The queue count does not change
+                // when a preview is ready or a grant falls back to owner review.
+                objectWillChange.send()
+                ticket.preview = request
+                if ticket.autoID != nil {
+                    ticket.autoID = nil
+                    wake()
+                }
                 ticket.reviewTimeout = Task { [weak self = self, weak ticket = ticket] in
-                    do { try await Task.sleep(for: .seconds(max(0, reviewEnd.timeIntervalSinceNow))) }
+                    do { try await Task.sleep(for: .seconds(max(0, reviewEnd.timeIntervalSinceNow)), tolerance: .zero) }
                     catch { return }
                     guard let ticket, !ticket.authenticating, !ticket.deciding else { return }
                     self?.finish(ticket, .expired)
@@ -531,18 +537,29 @@ extension AgentCandidates {
 
     private func valid(_ ticket: Ticket) -> Bool {
         guard tickets.contains(where: { $0 === ticket }) else { return false }
-        guard ticket.expires > Date() else { finish(ticket, .expired); return false }
-        if let preview = ticket.preview, !ticket.authenticating, !ticket.deciding,
-           preview.expires <= Date().timeIntervalSince1970 {
-            finish(ticket, .expired)
-            return false
-        }
+        guard ticket.deadline > Date() else { finish(ticket, .expired); return false }
         guard enabled, sessionActive(), ticket.identity.map(identities.contains) ?? true,
               ticket.peer.map(personalHost.permitsLibrary) ?? true else {
             finish(ticket, .denied)
             return false
         }
         return true
+    }
+
+    private func deliveryStatus(_ ticket: Ticket, items: [LinkedItem]) -> AgentAnswer.Status {
+        guard accepts(ticket.query.plugin), sessionActive() else { return .denied }
+        if let host = ticket.handoffHost {
+            guard personalHost.current, personalHost.browsing, personalHost.config.upstream?.mcp == true,
+                  personalHost.config.upstream?.id == host else { return .denied }
+        } else if AgentHandoff.reserved(ticket.query.query) {
+            guard personalHost.config.upstream?.mcp != true, AgentHandoff.stillShared(items) else { return .denied }
+        }
+        if let plugin = ticket.automaticPlugin {
+            guard permitsAutomaticRead(ticket, by: plugin), verifiedApplication(for: ticket) == plugin else { return .denied }
+        } else if let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
+            return .expired
+        }
+        return ticket.expires > Date() ? .approved : .expired
     }
 
     @discardableResult
@@ -555,51 +572,41 @@ extension AgentCandidates {
         ticket.reviewTimeout?.cancel()
         ticket.lookup?.cancel()
         if promptID == ticket.id { prompt?.invalidate(); prompt = nil; promptID = nil }
-        var result = status
-        let label: String = switch status {
-        case .denied: "已拒绝"
-        case .approved: "已允许"
-        case .expired: "已超时"
-        default: "未交付"
+        // A disconnect can reach the main actor before the timeout callback
+        // even though the request has already run out of time.
+        let ended = Date()
+        var result: AgentAnswer.Status = ticket.deadline <= ended ? .expired : status
+        func receipt(_ label: String, approved: [LinkedItem] = [], permission: LinkedGrant? = nil) -> LinkedAudit {
+            // A request can end before lookup, including while the Mac is locked.
+            // Keep the caller and outcome without persisting unseen search terms.
+            let preview = ticket.preview
+            let original = ["all", "note", "web", "file", "audio", "session"].contains(ticket.query.scope)
+            return LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: preview?.purpose ?? "",
+                query: preview?.query ?? "", scope: ticket.query.scope, device: device, outcome: label,
+                created: ended.timeIntervalSince1970, titles: approved.map { $0.localSourceTitle ?? $0.receiptTitle },
+                candidates: preview?.items.count, characters: approved.reduce(0) { $0 + $1.text.count },
+                canReview: original && !approved.isEmpty, identity: ticket.identity?.label,
+                grantID: permission?.id, expires: permission?.expires, signedApplication: ticket.signedPlugin?.name)
         }
-        // A request can end before lookup, including while the Mac is locked.
-        // Keep the caller and outcome without persisting unseen search terms.
-        let preview = ticket.preview
-        let original = ["all", "note", "web", "file", "audio", "session"].contains(ticket.query.scope)
-        let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: preview?.purpose ?? "",
-            query: preview?.query ?? "", scope: ticket.query.scope, device: device, outcome: outcome ?? label,
-            created: Date().timeIntervalSince1970, titles: items.map { $0.localSourceTitle ?? $0.receiptTitle },
-            candidates: preview?.items.count, characters: items.reduce(0) { $0 + $1.text.count },
-            canReview: original && !items.isEmpty, identity: ticket.identity?.label,
-            grantID: grant?.id, expires: grant?.expires, signedApplication: ticket.signedPlugin?.name)
+        let event: LinkedAudit = switch result {
+        case .denied: receipt(outcome ?? "已拒绝")
+        case .approved: receipt(outcome ?? "已允许", approved: items, permission: grant)
+        case .expired: receipt("已超时")
+        default: receipt("未交付")
+        }
         do {
-            try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost)
+            try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost) {
+                guard result == .approved else { return nil }
+                result = deliveryStatus(ticket, items: items)
+                guard result != .approved else { return nil }
+                return receipt(result == .expired ? "已超时" : "未交付")
+            }
             revision += 1
             issue = ""
         } catch {
             issue = String(localized: "授权记录写入失败，已停止交付。")
             reportFailure(issue)
             result = .unavailable
-        }
-        // A contended audit database can delay delivery across an expiry.
-        if result == .approved {
-            if ticket.expires <= Date() { result = .expired }
-            else if !accepts(ticket.query.plugin) || !sessionActive() { result = .denied }
-            else if let host = ticket.handoffHost {
-                if !personalHost.current || !personalHost.browsing || personalHost.config.upstream?.mcp != true
-                    || personalHost.config.upstream?.id != host { result = .denied }
-            }
-            else if AgentHandoff.reserved(ticket.query.query),
-                    personalHost.config.upstream?.mcp == true || !AgentHandoff.stillShared(items) {
-                result = .denied
-            }
-            if result == .approved, let plugin = ticket.automaticPlugin,
-                    !permitsAutomaticRead(ticket, by: plugin) || verifiedApplication(for: ticket) != plugin {
-                result = .denied
-            }
-            else if result == .approved, let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
-                result = .expired
-            }
         }
         let answer = AgentAnswer(status: result, items: result == .approved ? items : [])
         if let peer = ticket.peerAnswer {
@@ -608,7 +615,7 @@ extension AgentCandidates {
         } else {
             socket.answer(ticket.id, answer)
         }
-        if ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
+        if result == status, ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
            result == .approved || result == .denied {
             decisionCompleted(ticket.id, result == .approved)
         }
@@ -715,7 +722,7 @@ extension AgentCandidates {
             permissions.removeAll { $0.matches(ticket.query, identity: identity) }
         }
         if allowed.isEmpty && !reportEmpty {
-            guard finish(ticket, .denied, device: device) else { throw LinkFailure(issue) }
+            guard finish(ticket, .denied, device: device) else { throw issue.isEmpty ? ended : LinkFailure(issue) }
             return
         }
         ticket.deciding = true
@@ -755,7 +762,9 @@ extension AgentCandidates {
                 grant = try AgentGrant(identity: identity, query: ticket.query, selected: selected, duration: duration)
             }
             guard finish(ticket, .approved, items: selected, device: device,
-                         outcome: reportEmpty ? "已告知无结果" : nil, grant: grant?.summary) else { throw LinkFailure(issue) }
+                         outcome: reportEmpty ? "已告知无结果" : nil, grant: grant?.summary) else {
+                throw issue.isEmpty ? ended : LinkFailure(issue)
+            }
             if let grant, let identity = ticket.identity, sessionActive(), enabled, identities.contains(identity) {
                 permissions.removeAll { !$0.active || $0.matches(ticket.query, identity: identity) }
                 permissions.append(grant)

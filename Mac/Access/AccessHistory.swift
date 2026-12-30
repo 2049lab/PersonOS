@@ -28,7 +28,7 @@ enum AccessHistory {
 
         init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference], handoffHost: UUID?) throws {
             self.event = event
-            self.handoffHost = handoffHost
+            self.handoffHost = event.canReview == true ? handoffHost : nil
             proofs = event.canReview == true ? try items.map { try Proof($0, reference: references[$0.id]) } : []
         }
 
@@ -56,11 +56,24 @@ enum AccessHistory {
     static func digest(_ item: LinkedItem) throws -> String { try Proof(item).digest }
 
     static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:],
-                       handoffHost: UUID? = nil) throws {
+                       handoffHost: UUID? = nil, recheck: () -> LinkedAudit? = { nil }) throws {
         let db = try open()
         let receipt = try StoredReceipt(event, items: items, references: references, handoffHost: handoffHost)
         let encoded = String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
-        try db.run("INSERT INTO access_history VALUES(?,?,?)", [event.id, String(event.created), encoded])
+        // A busy writer can outlast a request. Recheck after the insert, while
+        // the receipt is still private to this transaction, before publishing it.
+        try db.write {
+            let rows = try db.run("INSERT INTO access_history VALUES(?,?,?) RETURNING id",
+                                  [event.id, String(event.created), encoded])
+            guard rows.first?["id"] == event.id else { throw LinkFailure() }
+            if let stopped = recheck() {
+                // Replace the entire receipt so no approval proof or handoff survives.
+                let redacted = String(decoding: try JSONEncoder().encode(stopped), as: UTF8.self)
+                let updated = try db.run("UPDATE access_history SET receipt=? WHERE id=? RETURNING id",
+                                         [redacted, event.id])
+                guard updated.first?["id"] == event.id else { throw LinkFailure() }
+            }
+        }
     }
 
     private static func load(receipt: String, position: Int, phone: Bool) throws -> StoredReceipt {
