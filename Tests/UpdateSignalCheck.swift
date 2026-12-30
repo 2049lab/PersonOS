@@ -1,7 +1,29 @@
 import Foundation
 
 @main struct UpdateSignalCheck {
-    static func main() async throws {
+    @MainActor static func main() async throws {
+        var attempts = 0
+        try await ReleaseSignal.checkWhenReady(retryDelay: .milliseconds(1)) {
+            attempts += 1
+            return attempts > 2
+        }
+        guard attempts == 3 else {
+            throw NSError(domain: "A version was consumed before Sparkle could begin a check", code: attempts)
+        }
+        let pending = Task { @MainActor in
+            try await ReleaseSignal.checkWhenReady {
+                attempts += 1
+                return false
+            }
+        }
+        while attempts == 3 { await Task.yield() }
+        pending.cancel()
+        do {
+            try await pending.value
+            preconditionFailure("A cancelled notice should not start another check")
+        } catch is CancellationError {}
+        precondition(attempts == 4)
+
         let host = "https://updates.example.org"
         precondition(ReleaseSignal.endpoint(host, channel: "preview")?.absoluteString == host + "/v1/releases/preview")
         for invalid in ["http://updates.example.org", "https://name@updates.example.org",
