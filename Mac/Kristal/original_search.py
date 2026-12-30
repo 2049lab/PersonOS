@@ -20,11 +20,14 @@ sys.path.insert(0, str(LIB))
 if LIB.parent.name == "Mac":
     sys.path.insert(1, str(LIB.parents[1] / "Scripts/session_memory"))
 
+import search_media
 import search_sources
+import search_wechat
 from retrieval import CITATION_LIMIT, ReadingIndex as ReadingCatalog
 from local_passages import LiteralMemory, PassageQuery
 from search_index import SharedIndex, evidence_key
 
+LOCAL_SOURCES = (search_wechat, search_media)
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
 PAGE = 20  # Kristal returns at most this many authorized handles per call.
@@ -283,6 +286,22 @@ class InteractiveRequest(Exception):
     """An interactive reader needs the leased directory at the next batch boundary."""
 
 
+def _scope(view, request):
+    """Reuse the full inventory only when every source and original version is covered."""
+    local = getattr(view, "local", {})
+    groups = getattr(view, "by_kind", {})
+    requested = request.get("sources")
+    sources = {k for k in requested if isinstance(k, str)} if isinstance(requested, list) else set()
+    allowed = {k for k, v in request["allowed"].items()
+               if k in view.metadata and view.metadata[k]["version"] == v and k not in local}
+    if not request["excluded"] and len(allowed) + len(local) == len(view.items) and groups.keys() <= sources:
+        return view.items
+    for kind in sources:
+        allowed.update(groups.get(kind, ()))
+    allowed.difference_update(request["excluded"])
+    return allowed
+
+
 class DesktopSearch:
     """Keep queries scoped and independent of the asynchronous initial backfill."""
 
@@ -309,8 +328,8 @@ class DesktopSearch:
             self.shared.close()
 
     def snapshot(self):
-        if self.view is None or self.view.stamp != search_sources.stamp(self.support, self.archive):
-            self.view = search_sources.snapshot(self.support, self.archive)
+        if self.view is None or self.view.stamp != search_sources.stamp(self.support, self.archive, LOCAL_SOURCES):
+            self.view = search_sources.snapshot(self.support, self.archive, LOCAL_SOURCES, self.view)
         return self.view
 
     def connect(self, *, wait):
@@ -347,7 +366,7 @@ class DesktopSearch:
             self.encoder_start = self.pool.submit(self.shared.embedder.warm)
             self.cache_load = self.pool.submit(self._load_cache)
         self.shared.prepare(view)
-        return view.stamp == search_sources.stamp(self.support, self.archive)
+        return view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES)
 
     def _prepared(self):
         if self.preparation is None:
@@ -396,11 +415,11 @@ class DesktopSearch:
             if not self.pending.done() and not wait:
                 return
             self.finish_pending()
-        if not connected or not self.shared.memory.needs_sync(view.items):
+        if not connected or not self.shared.needs_sync(view):
             return
 
         def current():
-            return not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive)
+            return not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES)
 
         if not self.shared.embedder.installed:
             self.shared.prune(view, reconcile=current)
@@ -470,13 +489,11 @@ class DesktopSearch:
                 else:
                     view = self.snapshot()
                     self.maintain(view)
-                allowed = {k for k, v in request["allowed"].items()
-                           if k in view.metadata and view.metadata[k]["version"] == v}
-                allowed.difference_update(request["excluded"])
+                allowed = _scope(view, request)
                 hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
                 if not hits and allowed and options.mode != "text" and self.finish_initial_write():
                     hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
-                if view.stamp == search_sources.stamp(self.support, self.archive):
+                if view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES):
                     if trace is not None:
                         trace["ms"] = round((time.perf_counter() - started) * 1000, 2)
                     return dict(hits=hits)
@@ -486,7 +503,9 @@ class DesktopSearch:
 
     def find(self, view, term, allowed, limit, *, readings=True, policy=RetrievalOptions(), trace=None):
         self.shared.prepare(view)
-        scope = {item: view.items[item] for item in allowed if item in view.items}
+        scope = view.items if allowed is view.items else {
+            item: view.items[item] for item in allowed if item in view.items
+        }
         query = PassageQuery(term)
         q = query.question
         if q and policy.revision != "auto":
@@ -573,6 +592,10 @@ class DesktopSearch:
                 trace["pool"][hit["item"]].update(rank=rank, reason="returned")
                 for item in hit.get("copies", {}):
                     trace["pool"][item].update(reason="copy", representative=hit["item"])
+        # Local matches are lookup hints. Swift verifies the original before displaying an excerpt.
+        for hit in selected:
+            if "source" in hit:
+                hit.pop("excerpt", None)
         return selected
 
     def _candidate(self, view, query, hit):
@@ -598,13 +621,13 @@ class DesktopSearch:
             # the strongest actual passage, keeping the same authorized handle.
             best = (span[0] if span else 0, 0, 0, 0, 0)
             prior = getattr(hit, "locations", None) if hit.raw else None
-            chunks = original.row["chunks"]
+            chunks = original.lexical()["chunks"]
             for i in prior if prior else range(len(chunks)):
                 text = chunks[i]
                 found = prior[i] if prior else query.locate(text, title)
                 if not found:
                     continue
-                located = bool(original.locators[i])
+                located = original.locators[i] is not None
                 if match and not located:
                     continue  # Don't lose a reading's citations to a bare title or annotation.
                 revision = _revision(query, title, text, found)
@@ -624,7 +647,15 @@ class DesktopSearch:
                     index, span, best = i, found, rank
             if index is None and hit.raw:
                 index = hit.part
-        if index is not None:
+        if index is not None and item in getattr(view, "local", {}):
+            doc = view.local[item]
+            source = self.shared.source_match(doc, hit, index)
+            text = original.header + original.row["chunks"][index]
+            span = span or query.locate(text, title)
+            info = dict(kind=doc["kind"], source=source, raw=True, excerpt=excerpt_of(text, query.term, span))
+            # Local receipts must keep their own identity, even when a message quotes an archive item.
+            key = None
+        elif index is not None:
             # For comparisons an earlier matching turn can be the missing half.
             # Keep the authorized body order, never reuse reading part numbers.
             turns = None
@@ -645,7 +676,7 @@ class DesktopSearch:
         else:
             return None
         detail = dict(item=item, version=hit.version, segment=hit.segment, **info)
-        if span and info.get("raw") and span[2] - span[1] <= 256:
+        if span and info.get("raw") and "source" not in info and span[2] - span[1] <= 256:
             detail["focus"] = text[span[1]:span[2]]
         strength = span[0] if span else 0
         title_weight = 0
@@ -673,10 +704,10 @@ def sync(support, archive):
                     def current():
                         if shared.requested():
                             raise InteractiveRequest()
-                        return view.stamp == search_sources.stamp(support, archive)
+                        return view.stamp == search_sources.stamp(support, archive, LOCAL_SOURCES)
 
                     shared.scheduled(view, reconcile=current)
-                if view.stamp == search_sources.stamp(support, archive):
+                if view.stamp == search_sources.stamp(support, archive, LOCAL_SOURCES):
                     return
             except InteractiveRequest:
                 return

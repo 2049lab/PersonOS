@@ -6,6 +6,8 @@ import os
 import re
 import unicodedata
 from datetime import datetime, timezone
+from inspect import signature
+from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
@@ -18,20 +20,31 @@ from retrieval import CITATION_LIMIT, ReadingIndex, parts
 FORMAT = "passages-v2"
 WINDOW = 480
 OVERLAP = 48
-BATCH = 8
+LEGACY_BATCH = 8
+BATCH = 2048
+MAX_WINDOWS = 1024
 IMMEDIATE_WINDOWS = 24
 
 
 class _Original(NamedTuple):
     row: dict
-    locators: tuple[dict | None, ...]
+    locators: tuple[dict | int | None, ...]
     title: str
     title_count: int
+    header: str = ""
+
+    def lexical(self):
+        """Search the conversation and sender without embedding or citing them."""
+        if not self.header:
+            return self.row
+        return dict(self.row, chunks=[self.header + text for text in self.row["chunks"]])
 
     def evidence(self, index):
         """Compare complete bounded bodies or turns, never a shared heading or preview."""
         chunks = self.row["chunks"]
         locator = self.locators[index]
+        if isinstance(locator, int):
+            return None  # Local records have independent receipts.
         if locator:
             texts = [text for text, link in zip(chunks, self.locators)
                      if link and link["id"] == locator["id"]]
@@ -74,6 +87,21 @@ def passages(row):
     return [dict(part, text=text) for part in parts(row) for text in windows(part["text"])]
 
 
+def _local_original(doc):
+    """Use the same windows for ranking and for resolving a frame or message."""
+    chunks, positions = [], []
+    for index, text in enumerate(doc["chunks"]):
+        if doc["channel"] == "wechat":
+            text = text[doc["header"]:]
+        for part in windows(text):
+            chunks.append(part)
+            positions.append(index)
+    at = datetime.fromtimestamp(doc["locator"].get("sent", 0) / 1000, timezone.utc)
+    header = doc["chunks"][0][:doc.get("header", 0)]
+    return _Original(dict(item=doc["item"], version=doc["version"], chunks=chunks,
+                          at=at, order=doc["item"]), tuple(positions), doc["title"], 0, header)
+
+
 def _original(doc):
     """Retain the existing vector window order and attach exact offsets for raw hits."""
     chunks = [(doc["note"], None), *((c["text"], c) for c in doc["chunks"])]
@@ -107,6 +135,7 @@ def _cached(raw, keys):
 
 def raw_documents(view, keys, *, cache=None):
     """Stream original windows once. A prepared worker can also retain their locators."""
+    keys = list(keys)
     if cache:
         # Acquiring or losing an L2 changes the internal location of raw text
         # but need not read its unchanged original again.
@@ -114,8 +143,17 @@ def raw_documents(view, keys, *, cache=None):
         keys = [k for k in keys if k not in cache]
     if not keys:
         return
-    for doc in view.documents(keys, include_readings=False):
-        original = _original(doc)
+    # Messages and media are already part of this snapshot. The writer
+    # reconciles before publication and the reader before serving any hits.
+    local = getattr(view, "local", {})
+    if local:
+        archive_keys = [key for key in keys if key not in local]
+        archived = view.documents(archive_keys, include_readings=False) if archive_keys else ()
+        rows = chain((local[key] for key in keys if key in local), archived)
+    else:
+        rows = view.documents(keys, include_readings=False)
+    for doc in rows:
+        original = _local_original(doc) if "locator" in doc else _original(doc)
         if cache is not None:
             cache[doc["item"]] = original
         if original.row["chunks"]:
@@ -152,6 +190,7 @@ class SharedIndex:
         self.catalog = catalog if catalog is not None else ReadingIndex()
         self.memory = self.catalog.memory
         self._prepared = None
+        self._clean = False
         self._raw = {}
         self._fingerprints = {}
         self._lock = None
@@ -172,10 +211,34 @@ class SharedIndex:
         # A failed refresh can unpublish the previous ledger. Retrying that
         # same snapshot must go back through Kristal before we serve it.
         self._prepared = None
+        self._clean = False
+
+        def lexical(keys):
+            for row in raw_documents(view, keys, cache=raw):
+                yield raw[row["item"]].lexical()
+
         self.catalog.sync(view.readings, view.items, versions=versions, originals=originals or None,
-                          load_originals=lambda keys: raw_documents(view, keys, cache=raw))
+                          load_originals=lexical)
         self._raw, self._fingerprints = raw, originals.copy()
         self._prepared = (view.stamp, view.items.copy())
+
+    def needs_sync(self, view):
+        """Only the owner can modify the store. Each new preparation invalidates this check."""
+        if not self._clean:
+            self._clean = not self.memory.needs_sync(view.items)
+        return not self._clean
+
+    def source_match(self, doc, hit, index):
+        original = self.original(hit)
+        if not original or doc["version"] != hit.version:
+            raise search_sources.RevisionChanged("Source changed after recall")
+        chunk = original.locators[index]
+        source = doc["locator"].copy()
+        if doc["channel"] == "wechat":
+            source["text"] = original.row["chunks"][index]
+        else:
+            source.update(doc["parts"][chunk])
+        return source
 
     def question_matches(self, query, scope, limit):
         """Use only the same versioned raw windows the active reader was allowed to index."""
@@ -185,7 +248,7 @@ class SharedIndex:
             return []
         revisions = self._prepared[1]
         keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
-        return raw_questions(query, _cached(self._raw, keys), limit)
+        return raw_questions(query, (self._raw[k].lexical() for k in keys if k in self._raw), limit)
 
     def original(self, hit):
         original = self._raw.get(hit.item)
@@ -315,9 +378,11 @@ class SharedIndex:
         if not self.embedder.installed:
             self.prune(view, reconcile=reconcile)
             return
-        versions = {key: view.metadata[key]["version"] for key in view.items}
-        self.catalog.sync(view.readings, view.items, versions=versions, originals=view.raw_items,
-                          load_originals=lambda keys: ())
+        # Older optional providers still require preparing a text inventory first.
+        if "versions" not in signature(self.memory.sync_vectors).parameters:
+            versions = {key: view.metadata[key]["version"] for key in view.items}
+            self.catalog.sync(view.readings, view.items, versions=versions, originals=view.raw_items,
+                              load_originals=lambda keys: ())
         self.sync_vectors(view, reconcile=reconcile, lazy=True)
 
     def sync_vectors(self, view, *, reconcile, progress=None, best_effort=False, lazy=False):
@@ -329,8 +394,19 @@ class SharedIndex:
         def originals(keys):
             return raw_documents(view, keys) if lazy else _cached(raw, keys)
 
+        inventory = {}
+        parameters = signature(self.memory.sync_vectors).parameters
+        if lazy and "versions" in parameters:
+            versions = {key: view.metadata[key]["version"] for key in view.items}
+            inventory = dict(versions=versions, originals=view.raw_items, readings=set(view.readings))
+        # A bounded window budget lets small messages share one publication
+        # without putting whole conversations into a single encoding batch.
+        batch_size = LEGACY_BATCH
+        if "max_chunks" in parameters:
+            inventory["max_chunks"] = MAX_WINDOWS
+            batch_size = BATCH
         return self.memory.sync_vectors(
             view.items, lambda keys: documents(view, keys, originals=originals),
             load_originals=originals, reconcile=lambda: _check(reconcile),
-            batch_size=BATCH, progress=progress, best_effort=best_effort,
+            batch_size=batch_size, progress=progress, best_effort=best_effort, **inventory,
         )

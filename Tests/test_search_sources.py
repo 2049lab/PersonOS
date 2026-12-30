@@ -162,6 +162,9 @@ class Sources(unittest.TestCase):
         with patch.object(sources.session_readings, "_generation", changing):
             with self.assertRaises(sources.RevisionChanged):
                 self.snapshot()
+        with patch.object(sources.session_readings, "stamp", side_effect=sources.session_readings.ReadingChanged):
+            with self.assertRaises(sources.RevisionChanged):
+                self.stamp()
         doc, = current.documents([a])
         self.assertEqual(doc["reading"], current.readings[a])
         self.assertEqual(self.snapshot(readings=False).items, initial.items)

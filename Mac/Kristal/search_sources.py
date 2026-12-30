@@ -10,7 +10,7 @@ import sqlite3
 import time
 from collections import deque
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache, partial
 from inspect import signature
 from pathlib import Path
@@ -174,7 +174,10 @@ def _lease(root, *, write):
 
 def _view(support, root, enabled, *, rows):
     with _lease(root, write=False):
-        return _inspect(support, root, enabled, rows)
+        try:
+            return _inspect(support, root, enabled, rows)
+        except session_readings.ReadingChanged as exc:
+            raise RevisionChanged("Reading input is changing") from exc
 
 
 def _inspect(support, root, enabled, rows):
@@ -188,10 +191,7 @@ def _inspect(support, root, enabled, rows):
         version, l2 = "", []
         if enabled and catalog.has_sessions:
             if rows:
-                try:
-                    version, l2 = session_readings.snapshot(support, root)
-                except session_readings.ReadingChanged as exc:
-                    raise RevisionChanged("Reading input is changing") from exc
+                version, l2 = session_readings.snapshot(support, root)
             else:
                 version = session_readings.stamp(support, root)
         after = _files(support, root)
@@ -208,12 +208,18 @@ def _inspect(support, root, enabled, rows):
     raise RevisionChanged("Originals changed during enumeration")
 
 
-def stamp(support: Path, archive: Path, *, readings: bool = True) -> str:
+def _combined(version, generations):
+    return digest([version, generations]) if any(generations) else version
+
+
+def stamp(support: Path, archive: Path, sources=(), *, readings: bool = True) -> str:
     """Compare this value again before publishing a generation or serving hits."""
-    return _view(support, archive, readings, rows=False)[0]
+    version = _view(support, archive, readings, rows=False)[0]
+    return _combined(version, [source.stamp(support) for source in sources])
 
 
-def snapshot(support: Path, archive: Path, *, readings: bool = True) -> Snapshot:
+def snapshot(support: Path, archive: Path, sources=(), previous: Snapshot | None = None, *,
+             readings: bool = True) -> Snapshot:
     version, catalog, rows = _view(support, archive, readings, rows=True)
     items = catalog.fingerprints.copy()
     approved = {}
@@ -226,8 +232,17 @@ def snapshot(support: Path, archive: Path, *, readings: bool = True) -> Snapshot
                 raise RevisionChanged("Ambiguous session reading")
             approved[item] = reading
             items[item] = digest([items[item], reading])
-    view = Snapshot(version, items, catalog.fingerprints.copy(), {k: v.copy() for k, v in catalog.metadata.items()},
-                    approved, support, archive, readings, catalog.guard)
+    generations = [source.stamp(support) for source in sources]
+    view = Snapshot(_combined(version, generations), items, catalog.fingerprints.copy(),
+                    {k: v.copy() for k, v in catalog.metadata.items()}, approved, support, archive,
+                    readings, catalog.guard, sources, tuple(generations))
+    if (previous and sources and previous._support == support and previous._root == archive
+            and previous._sources == sources and previous._generations == view._generations):
+        view.reuse_local(previous)
+    else:
+        for source, generation in zip(sources, generations):
+            if generation:
+                view.extend(source.rows(support))
     view._check()
     return view
 
@@ -243,9 +258,34 @@ class Snapshot:
     _root: Path
     _enabled: bool
     _guard: str
+    _sources: tuple = ()
+    _generations: tuple = ()
+    local: dict[str, dict] = field(default_factory=dict)
+    by_kind: dict[str, set[str]] = field(default_factory=dict)
+
+    def reuse_local(self, previous):
+        """An unrelated archive edit does not require reading every message again."""
+        if not self.items.keys().isdisjoint(previous.local):
+            raise RevisionChanged("Ambiguous local evidence")
+        self.local = previous.local
+        self.by_kind = previous.by_kind
+        for item in self.local:
+            self.items[item] = self.raw_items[item] = previous.raw_items[item]
+            self.metadata[item] = previous.metadata[item]
+
+    def extend(self, rows):
+        for row in rows:
+            item, kind = row["item"], row["kind"]
+            if item in self.items or kind not in ("photo", "video", "wechat"):
+                raise RevisionChanged("Ambiguous local evidence")
+            revision = digest(["local-passage-2", item, row["version"], row["chunks"]])
+            self.items[item] = self.raw_items[item] = revision
+            self.metadata[item] = dict(id=item, kind=kind, channel=row["channel"], version=row["version"])
+            self.local[item] = row
+            self.by_kind.setdefault(kind, set()).add(item)
 
     def _check(self):
-        if self.stamp != stamp(self._support, self._root, readings=self._enabled):
+        if self.stamp != stamp(self._support, self._root, self._sources, readings=self._enabled):
             raise RevisionChanged("Search inputs changed")
 
     def documents(self, ids: Iterable[str], *, include_readings: bool = True) -> Iterator[dict]:
@@ -255,6 +295,14 @@ class Snapshot:
         if not set(keys) <= self.items.keys():
             raise RevisionChanged("Unapproved source")
         self._check()
+        if self.local:
+            for key in keys:
+                if key in self.local:
+                    yield self.local[key]
+                    self._check()
+            keys = [key for key in keys if key not in self.local]
+            if not keys:
+                return
         with _reader(self._root) as service, closing(story_sources.readonly(self._root / "kristal.db")) as db:
             yield from self._documents(keys, service, db, include_readings)
         self._check()
