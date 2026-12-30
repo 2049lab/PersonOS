@@ -15,7 +15,6 @@ HUB = ROOT / "Hub"
 CLI = HUB / "scripts/connector.py"
 PYTHON = [sys.executable, "-IB"]
 
-
 sys.path.insert(0, str(HERE))
 from fixtures import require, run_cases
 
@@ -120,12 +119,16 @@ def check(args, stage):
     # after preview. The independent directory cannot replace an installed ZIP.
     upgrade = str(args.upgrade_zip.absolute()) if args.upgrade_zip else next_zip(stage, package, preview, archive, cli)
     local_id = local["id"]
+    candidate = market("preview", path=upgrade)["preview"]
+    require(candidate["id"] == local_id and candidate["digest"] != local["digest"],
+            "Choose a different ZIP with the same collector ID and a higher version")
     market("install", id=local_id, digest=local["digest"], path=upgrade, rejected=True)
     market("install", id=local_id, digest=local["digest"], path=archive)
     installed_zip = store / "packages" / slug / local["digest"]
     market("install", **confirmation, rejected=True)
     newer = market("preview", path=upgrade)["preview"]
-    require(newer["id"] == local_id and newer["isLocal"] and newer["updateAvailable"]
+    require(newer["digest"] == candidate["digest"] and newer["id"] == local_id
+            and newer["isLocal"] and newer["updateAvailable"]
             and newer["installedDigest"] == local["digest"] and not newer["disclosure"]
             and newer["package"]["runtime"]["type"] == "python-worker-v1"
             and set(newer["package"]["permissions"]) == set(package["permissions"]),
@@ -145,6 +148,14 @@ def check(args, stage):
     shutil.copyfile(archive, stage / "current.zip")
     shutil.copyfile(upgrade, stage / "upgrade.zip")
     run_mac(stage, args.archive_runtime, env, plan)
+    if args.screenshots:
+        args.screenshots.mkdir(mode=0o700)
+        for name in ("directory", "preview", "connected", "zip", "update"):
+            file = stage / (name + ".png")
+            require(file.is_file() and not file.is_symlink(), "Expected a rendered sheet")
+            with (args.screenshots / file.name).open("xb") as out:
+                out.write(file.read_bytes())
+        print("Mac previews saved to", args.screenshots)
 
 
 def run_mac(stage, archive_runtime, env, plan):
@@ -167,11 +178,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hub", type=Path, default=ROOT / "examples/taskwarrior", help="local Hub directory")
     parser.add_argument("--id", default="taskwarrior-done", help="collector ID")
-    parser.add_argument("--trust-worker", action="store_true", help="run the reviewed worker and any upgrade with your local user permissions")
+    parser.add_argument("--trust-worker", action="store_true",
+                        help="run the reviewed worker and any upgrade with your local user permissions")
     parser.add_argument("--archive-runtime", type=Path, help="Mac Archive runtime with bin/python3.11 and Kristal 0.2.3")
     parser.add_argument("--upgrade-zip", type=Path, help="test a reviewed higher version, executed on Mac after reauthorization")
     parser.add_argument("--wait-for-poll", action="store_true", help="wait one minute for the Mac scheduler to import edits")
+    parser.add_argument("--screenshots", type=Path, metavar="NEW_DIR",
+                        help="save the offscreen Mac review and connection previews to a new directory")
     args = parser.parse_args()
+    if args.screenshots and (not args.archive_runtime or args.screenshots.exists()
+                             or not args.screenshots.parent.is_dir()):
+        parser.error("--screenshots requires --archive-runtime and a new directory under an existing parent")
     if args.wait_for_poll and not args.archive_runtime:
         parser.error("--wait-for-poll requires --archive-runtime")
     if args.upgrade_zip and not args.trust_worker:
