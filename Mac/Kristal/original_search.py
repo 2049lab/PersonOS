@@ -23,6 +23,7 @@ import search_sources
 import search_wechat
 from retrieval import CITATION_LIMIT, ReadingIndex as ReadingCatalog
 from timem.evidence import EvidencePolicy
+from timem.retrieval import RetrievalPipeline
 from timem.passage_query import excerpt_of
 from search_index import SharedIndex
 
@@ -42,6 +43,27 @@ class RetrievalOptions:
     rerank: bool = True
     deduplicate: bool = True
     readings: bool = True
+    contextType: str = "auto"
+    intent: str = "auto"
+    maxChars: int = 0
+    ranking: str = "default"
+
+    def pipeline(self) -> RetrievalPipeline:
+        return RetrievalPipeline.from_config(dict(recall="text" if self.mode == "text" else "hybrid",
+                                                  ranking=self.ranking))
+
+    def evidence(self, request: dict) -> EvidencePolicy:
+        def resolve(field, fallback):
+            value = request.get(field, "auto")
+            return fallback if value == "auto" else value
+
+        budget = request.get("max_chars", 4000)
+        if type(budget) is not int or not 256 <= budget <= 16000:
+            raise ValueError("Invalid request budget")
+        return EvidencePolicy(context_type=resolve("context_type", self.contextType),
+                              intent=resolve("intent", self.intent),
+                              max_chars=min(budget, self.maxChars or budget),
+                              revision=self.revision, rerank=self.rerank, deduplicate=self.deduplicate)
 
     @classmethod
     def parse(cls, data):
@@ -51,9 +73,14 @@ class RetrievalOptions:
         if (type(options.version) is not int or options.version != 1
                 or options.mode not in ("auto", "text")
                 or options.revision not in ("auto", "current", "history")
+                or type(options.maxChars) is not int
+                or (options.maxChars != 0 and not 256 <= options.maxChars <= 16000)
+                or type(options.contextType) is not str or type(options.intent) is not str
                 or type(options.topK) is not int or not 0 <= options.topK <= PAGE
                 or any(type(v) is not bool for v in (options.rerank, options.deduplicate, options.readings))):
             raise ValueError("Invalid retrieval setting")
+        options.pipeline()
+        options.evidence({})
         return options
 
 
@@ -263,11 +290,7 @@ class DesktopSearch:
             return self.stories.call(request["story"], archive, Path(request["media"]))
         term = request["term"].strip()
         options = RetrievalOptions.parse(request.get("retrieval", {}))
-        evidence = EvidencePolicy(context_type=request.get("context_type", "auto"),
-                                  intent=request.get("intent", "auto"),
-                                  max_chars=request.get("max_chars", 4000),
-                                  revision=options.revision, rerank=options.rerank,
-                                  deduplicate=options.deduplicate)
+        evidence = options.evidence(request)
         limit = min(options.topK or PAGE, request["limit"])
         readings = request["readings"] and options.readings
         if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
@@ -298,8 +321,7 @@ class DesktopSearch:
         scope = view.items if allowed is view.items else {
             item: view.items[item] for item in allowed if item in view.items
         }
-        evidence = evidence or EvidencePolicy(revision=policy.revision, rerank=policy.rerank,
-                                              deduplicate=policy.deduplicate)
+        evidence = evidence or policy.evidence({})
         vectors = policy.mode != "text" and not self.warming and self.shared.embedder.installed
         if trace is not None:
             trace.clear()
@@ -308,9 +330,12 @@ class DesktopSearch:
                 trace.update(visible=0, pool={}, probes=[], limit=limit, readings=readings, vectors=vectors)
             return []
         hits = self.shared.memory.context(term, allowed=scope, executor=self.pool, limit=limit,
-                                          readings=readings, vectors=vectors, policy=evidence, trace=trace)
+                                          readings=readings, vectors=vectors, policy=evidence,
+                                          pipeline=policy.pipeline(), trace=trace)
         if trace is not None:
-            trace.update(visible=len(scope), readings=readings, vectors=vectors)
+            trace.update(visible=len(scope), readings=readings, vectors=vectors,
+                         contextType=trace.get("context_type", evidence.context_type),
+                         intent=trace.get("intent", evidence.intent), maxChars=evidence.max_chars)
         verified = []
         for hit in hits:
             if (hit.item not in scope or not hit.segment or hit.version != view.metadata[hit.item]["version"]

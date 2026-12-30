@@ -2,11 +2,50 @@
 # Install immutable, checksum-verified artifacts without downloading any personal data.
 set -euo pipefail
 umask 077
-[[ $(uname -m) == arm64 && $(uname -s) == Darwin ]] || { echo 'Requires Apple silicon.' >&2; exit 1; }
-runtime="$HOME/Library/Application Support/PersonOS/Runtime"
+if [[ $# != 0 && $# != 2 ]]; then
+    echo "Usage: $0 [python staged-kristal-directory]" >&2
+    exit 2
+fi
+support="$HOME/Library/Application Support/PersonOS"
+runtime="$support/Runtime"
+profile="$runtime/embeddings.json"
+if [[ -L "$runtime" || -L "$profile" ]]; then
+    echo 'Expected a local embedding configuration without symbolic links.' >&2
+    exit 1
+fi
+
+# An explicit selection never requests the default artifacts, even on a configuration error.
+if [[ -e "$profile" ]]; then
+    python="${1:-$(command -v python3.11 || command -v python3)}"
+    lib="${2:-$(dirname "$0")/../Mac/Kristal}"
+    "$python" -ISB - "$lib" "$support" <<'PY'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+from local_embeddings import LocalEmbeddings
+
+encoder = LocalEmbeddings(Path(sys.argv[2]))
+if encoder.configuration_error or getattr(encoder, "default", False):
+    raise SystemExit("Invalid or changed Runtime/embeddings.json. Check the embedding provider settings.")
+if encoder.provider == "none":
+    print("Text-only retrieval selected.")
+elif not encoder.verify():
+    raise SystemExit("Check the configured GGUF file, its SHA-256 and the local llama-server installation.")
+else:
+    print("Verified the configured local embedding provider.")
+PY
+    exit 0
+fi
+
+[[ $(uname -m) == arm64 && $(uname -s) == Darwin ]] || { echo 'The default model requires Apple silicon.' >&2; exit 1; }
 dest="$runtime/qwen3-embedding-0.6b-q8-b13800"
+[[ ! -L "$dest" ]] || { echo 'Unexpected model directory link.' >&2; exit 1; }
 mkdir -p "$runtime"
 if [[ -d "$dest" ]]; then
+    for name in model.gguf llama llama/llama-server SHA256SUMS; do
+        [[ ! -L "$dest/$name" ]] || { echo 'Unexpected embedding artifact link.' >&2; exit 1; }
+    done
     (cd "$dest" && shasum -a 256 --quiet -c SHA256SUMS)
     exit 0
 fi

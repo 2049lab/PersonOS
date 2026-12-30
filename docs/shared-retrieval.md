@@ -13,6 +13,14 @@ python3.11 -IB Scripts/context_eval/lab.py evaluate --compare --options '{"topK"
 python3.11 -IB Scripts/context_eval/lab.py trace --suite blind --question '芦湾巡演那辆运布景的车到底什么时候走？'
 ```
 
+Version 1 profiles also accept optional `contextType`, `intent`, `maxChars` and `ranking`. `contextType` and `intent` default to auto. Explicit request values win over saved defaults, then TiMem infers unresolved fields. `maxChars` is a cap on the complete page in Unicode scalars, including speaker labels. Zero follows the caller (4,000 by default) and an explicit cap from 256 to 16,000 can only narrow it. `ranking` selects default for task-aware order, fusion for reciprocal rank fusion or recent for recency among relevant candidates. These settings never grant access. A draft can be compared with defaults on the same corpus before applying it.
+
+For example, an offline profile for resuming prior work can use this JSON.
+
+    {"version":1,"mode":"text","revision":"auto","topK":4,"readings":true,"rerank":true,"deduplicate":true,"contextType":"session","intent":"continue","maxChars":1200,"ranking":"default"}
+
+The desktop exposes data-only choices for [TiMem retrieval pipelines](https://github.com/2049lab/timem/blob/v0.8.0/docs/retrieval-pipeline.md). Custom candidate selectors and rankers belong in trusted application code. Importing a profile cannot load plugins or call a remote service.
+
 Use `--options-file` with an exported draft, or `--fixtures` with your own local directory of synthetic originals and questions. The lab reports retrieval, evidence after truncation and answer quality separately. Export prompts with `evaluate --prompts` and score an input-hash-to-response-string map with `evaluate --replay replies.json`. Only an explicit confirmed run on the built-in corpora can send prompts to the configured model from Settings. The CLI lab has no provider client. Applied retrieval settings can narrow the shared reader, while caller permissions, version checks and receipt validation remain in effect.
 
 ## Default build
@@ -40,7 +48,7 @@ python3 -IB Hub/connectors/agent-access/plugins/personos-local/personos.py read 
 
 Omit `--source` to continue across approved agents. On the same topic, `decision` with `review` favors the choice and its rationale. `knowledge` with `research` favors findings and comparisons. `original` with `verify` excludes generated readings. Supply a topic even when the request implies continuation. Explicit controls take priority over language cues. Semantic types can rank unlabelled evidence by text signals. They do not establish facts or imply that every source has been classified. The local connector requires a one-time Mac review for WeChat. Paired requests cannot select it.
 
-The app bundles a [Kristal external memory adapter](../Mac/Kristal/evidence_adapter/) alongside the public Kristal 0.2.3 package. It registers opaque handles for the authorized snapshot. [TiMem Core 0.7.1](https://github.com/2049lab/timem/blob/v0.7.1/docs/integrations.md) owns query interpretation, passage recall, deduplication, rank fusion and evidence selection. It uses only the revisions permitted by the caller. An approved Agent request preserves the resulting order, including an empty page. The Mac reopens each cited original, checks the revision, role, time and offsets, and applies the final delivery budget. Offline literal browsing is separate.
+The app bundles a [Kristal external memory adapter](../Mac/Kristal/evidence_adapter/) alongside the public Kristal 0.2.3 package. It registers opaque handles for the authorized snapshot. [TiMem Core 0.8.0](https://github.com/2049lab/timem/blob/v0.8.0/docs/integrations.md) owns query interpretation, passage recall, deduplication, rank fusion and evidence selection. It uses only the revisions permitted by the caller. An approved Agent request preserves the resulting order, including an empty page. The Mac reopens each cited original, checks the revision, role, time and offsets, and applies the final delivery budget. Offline literal browsing is separate.
 
 For continuity, TiMem counts matching turns once even when one message spans overlapping windows. A nearby answer may contribute progress and next actions without repeating the keyword. It keeps the source turn and reply independently locatable. Repeated lookups provide weaker support than work with concrete progress. An explicit correction can still supersede an older exchange. Equal questions with different replies keep separate receipts.
 
@@ -61,7 +69,7 @@ On Apple silicon, choose how to update the index.
 - For on-demand encoding, run `bash Scripts/install-embeddings.sh`.
 - For scheduled updates, install the Mac app in `~/Applications` and run `bash Scripts/install-retrieval.sh`. The script checks compatibility before downloading files or scheduling the per-user job `com.personos.kristal-retrieval`. The job checks permissions and fingerprints at login and every two minutes. The foreground worker takes over while it owns the database. If source revisions keep changing during three attempts, the scheduled worker releases its lock and retries on the next run. It never publishes an unverified batch.
 
-The installer verifies the pinned Qwen3 Embedding 0.6B Q8_0 weights and llama.cpp runtime. The encoder runs on demand on a private Unix socket, with last-token pooling, truncation to 512 dimensions and normalization. Only queries receive a retrieval instruction. A change of model, dimension or representation requires reindexing. Prepared text remains searchable while the encoder or store is unavailable.
+Choose a [local embedding provider](embedding-providers.md) or disable vector retrieval. Without a profile, the installer verifies the pinned Qwen3 Embedding 0.6B Q8_0 weights and llama.cpp runtime. The encoder runs on demand on a private Unix socket, with last-token pooling, truncation to 512 dimensions and normalization. Only queries receive a retrieval instruction. A change of model, dimension or representation requires reindexing. Prepared text remains searchable while the encoder or store is unavailable.
 
 Kristal routes scoped text and vector retrieval through TiMem, which fuses candidates by reciprocal rank. The reader keeps an in-memory ledger of opaque handles tied to authorized item versions. Its vector windows contain up to 480 characters, with 48 characters of overlap within a passage. Each window keeps its own references. Text retrieval can use full quotations. The client's segment handle expires with the worker.
 

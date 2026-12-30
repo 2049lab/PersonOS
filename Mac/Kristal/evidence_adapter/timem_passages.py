@@ -22,6 +22,7 @@ from .passage_vectors import PassageVectors
 
 if TYPE_CHECKING:
     from timem.evidence import EvidencePolicy
+    from timem.retrieval import RetrievalPipeline
 
 
 # A single local reader, never registered in a shared service. [initial]
@@ -64,6 +65,7 @@ class _Read:
     exact: bool
     vectors: bool
     policy: EvidencePolicy | None
+    pipeline: RetrievalPipeline | None
     trace: dict | None
     staged: dict[str, PassageHit] = field(default_factory=dict)
 
@@ -112,6 +114,8 @@ class TiMemPassages(ExternalMemoryModel):
         backend = PassageVectors(directory / "index", embedder, model_id=model_id, existing_only=existing_only)
         try:
             self.vectors = VectorCollection(directory, backend)
+            self._minimum = getattr(embedder, "minimum", self._minimum)
+            self._margin = getattr(embedder, "margin", self._margin)
             self.backend = backend
         finally:
             if self.backend is None:
@@ -230,14 +234,14 @@ class TiMemPassages(ExternalMemoryModel):
     @contextmanager
     def reading(self, term: str, allowed: Mapping[str, str], limit: int, executor: Executor | None,
                 readings: bool, exact: bool, vectors: bool,
-                policy: EvidencePolicy | None, trace: dict | None) -> Iterator[str]:
+                policy: EvidencePolicy | None, pipeline: RetrievalPipeline | None, trace: dict | None) -> Iterator[str]:
         """A one-use nonce crosses the SDK query boundary in place of the user's text."""
         revisions = self.views.revisions
         scope = revisions if type(allowed) is dict and allowed == revisions else {
             k: r for k, r in allowed.items() if k in revisions and revisions[k] == r
         }
         request = _Read(uuid4().hex, term, scope, min(limit, _MAX_HITS), executor,
-                        readings, exact, vectors, policy, {} if trace is not None else None)
+                        readings, exact, vectors, policy, pipeline, {} if trace is not None else None)
         self._read = request
         try:
             yield request.nonce
@@ -260,7 +264,7 @@ class TiMemPassages(ExternalMemoryModel):
                                       executor=req.executor, exact=req.exact,
                                       limit=count, groups=views.aliases,
                                       minimum=self._minimum, margin=self._margin,
-                                      policy=req.policy, trace=trace)
+                                      policy=req.policy, pipeline=req.pipeline, trace=trace)
             if self._read is not req:
                 return []
             result = []

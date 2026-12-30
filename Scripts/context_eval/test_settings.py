@@ -17,6 +17,7 @@ def declarations():
     yield source("Mac/Shared/ArchiveHealth", stop="enum WorkspaceRun {")
     yield source("Mac/Shared/KristalArchive", "enum WorkerRuntime {", "struct IndexRevisionChanged:")
     yield source("Mac/Shared/KristalArchive", "final class KristalJSONPipe {")
+    yield source("Mac/Access/AgentSocket", "struct AgentContext:", "struct AgentQuery:")
     yield source("Mac/App/RetrievalOptions")
     yield source("Mac/App/RetrievalLab")
     yield source("Mac/App/Shell", stop="struct POShell:")

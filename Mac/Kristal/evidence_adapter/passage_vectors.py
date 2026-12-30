@@ -85,7 +85,10 @@ class PassageVectors:
         if not model_id or type(embedder.dim) is not int or embedder.dim < 1:
             raise ValueError("Invalid embedding space")
         self.existing_only = existing_only
-        if existing_only and not (directory / "kristal.db").is_file():
+        self._withdraw_only = not getattr(embedder, "installed", True)
+        if self._withdraw_only and existing_only:
+            raise ValueError("No verified encoder for vector reads")
+        if (existing_only or self._withdraw_only) and not (directory / "kristal.db").is_file():
             raise ValueError("Missing existing vector index")
         _check_directory(directory)
         self._path = directory / "manifest.json"
@@ -148,7 +151,7 @@ class PassageVectors:
         if not self._writer.acquire(blocking=False):
             return False
         try:
-            if self._closed or self._pending or not self._active:
+            if self._closed or self._withdraw_only or self._pending or not self._active:
                 return False
             snapshot, _, labels = self._visible(None)
             rows = sum(ref["count"] for ref in snapshot.values())
@@ -190,6 +193,10 @@ class PassageVectors:
     def _restore(self) -> None:
         state = json.loads(self._path.read_bytes())
         active, pending = state["active"], set(state["pending"])
+        if self._withdraw_only:
+            # Keep a disabled encoder from replacing the published space. Only
+            # withdrawals are permitted until a new owner verifies an encoder.
+            self._space = state["space"]
         if self.existing_only and (state["space"] != self._space or pending):
             raise ValueError("No compatible published vector index")
         if state["space"] != self._space:
@@ -268,6 +275,8 @@ class PassageVectors:
             same = {key: self._active[key] for key in retained}
             changed = {}
             for row in documents:
+                if self._withdraw_only:
+                    raise RuntimeError("A verified encoder is required to publish vectors")
                 doc = _Document.parse(row)
                 if doc.item in same or doc.item in changed:
                     raise ValueError("Duplicate passage identity")
@@ -320,7 +329,7 @@ class PassageVectors:
         with self._reader:
             if self._closed:
                 raise RuntimeError("Passage index is closed")
-            if limit <= 0 or not term.strip():
+            if self._withdraw_only or limit <= 0 or not term.strip():
                 return []
             snapshot, visible, labels = self._visible(allowed)
             if not visible:

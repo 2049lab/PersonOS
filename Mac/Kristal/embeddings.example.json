@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "provider": "llama_cpp",
+  "model": "models/forest.gguf",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "dimensions": 768,
+  "projection": 512,
+  "minimum": 0.38,
+  "margin": 0.12,
+  "pooling": "mean",
+  "query_template": "query: {text}",
+  "document_template": "passage: {text}"
+}

@@ -41,6 +41,9 @@ enum RetrievalLab {
         let question: String
         let terms, returned: [String]
         let visible, limit: Int
+        let contextType: AgentContext.Kind?
+        let intent: AgentContext.Intent?
+        let maxChars: Int?
         let ms: Double
         let vectors, readings, isQuestion, multiple, current, history: Bool
         let probes: [Probe]
@@ -112,6 +115,8 @@ enum RetrievalLab {
         let hybrid, installed: Bool
         let model: String
         let dimension: Int
+        let provider: String?
+        let configurationError: Bool?
     }
 
     struct Report: Codable, Sendable {

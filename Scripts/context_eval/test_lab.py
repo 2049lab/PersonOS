@@ -37,6 +37,28 @@ class LabTests(unittest.TestCase):
                 reader.query(term, trace=trace, options=dict(deduplicate=False, rerank=False))
                 self.assertNotIn("L03", {reader.ids[k] for k in trace["pool"]})
 
+    def test_retrieval_profile_only_narrows_evidence(self):
+        docs, cases = suite()
+        with desktop(docs) as reader:
+            from original_search import RetrievalOptions
+            for invalid in [{"ranking": "module:function"}, {"contextType": "unknown"},
+                            {"intent": None}, {"maxChars": False}, {"maxChars": 255}, {"maxChars": 16001}]:
+                with self.assertRaises(ValueError):
+                    RetrievalOptions.parse(invalid)
+            profile = dict(contextType="session", intent="continue", maxChars=600, ranking="recent")
+            options = RetrievalOptions.parse(profile)
+            defaults = options.evidence({})
+            self.assertEqual((defaults.context_type, defaults.intent, defaults.max_chars), ("session", "continue", 600))
+            explicit = options.evidence(dict(context_type="decision", intent="review", max_chars=300))
+            self.assertEqual((explicit.context_type, explicit.intent, explicit.max_chars), ("decision", "review", 300))
+            self.assertEqual(RetrievalOptions().evidence({"max_chars": 8000}).max_chars, 8000)
+            with self.assertRaises(ValueError):
+                options.evidence({"max_chars": 20000})
+            trace = {}
+            reader.query(cases[0]["question"], trace=trace, options=profile)
+            self.assertEqual((trace["contextType"], trace["intent"], trace["maxChars"]),
+                             ("session", "continue", 600))
+
     def test_inspection_and_compare(self):
         docs, cases = suite()
         cmd = dict(action="trace", suite="baseline", question=cases[12]["question"], compare=True,

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import search_sources
+from embedding_providers import TextOnly
 from local_embeddings import LocalEmbeddings
 from timem.passages import Turn
 from retrieval import CITATION_LIMIT, ReadingIndex, parts, spans, windows
@@ -144,7 +145,7 @@ class SharedIndex:
     """The app worker and scheduled producer serialize writes through the same private directory."""
 
     def __init__(self, support: Path, embedder=None, *, catalog=None):
-        self.embedder = embedder or LocalEmbeddings(support)
+        self.embedder = embedder if embedder is not None else LocalEmbeddings(support)
         self.directory = support / "KristalRetrieval"
         self.catalog = catalog if catalog is not None else ReadingIndex()
         self.memory = self.catalog.memory
@@ -225,7 +226,8 @@ class SharedIndex:
             return True
         path = self.directory
         # A removed model prevents inference, never withdrawal from a previous index.
-        installed = self.embedder.installed
+        verify = getattr(type(self.embedder), "verify", None)
+        installed = self.embedder.verify() if verify else self.embedder.installed
         if existing_only and not installed:
             return False
         if (existing_only or not installed) and not (path / "index/kristal.db").is_file():
@@ -253,6 +255,10 @@ class SharedIndex:
                 self._waiting = None
             if any((path / name).is_symlink() for name in ("index", "inputs.json", "empty.json")):
                 raise PermissionError("Unexpected retrieval path")
+            if not installed and not isinstance(self.embedder, TextOnly):
+                # Reappearing weights must not enable inference on a maintenance lease.
+                self.embedder.close()
+                self.embedder = TextOnly("No verified local encoder")
             self.memory.connect(path, self.embedder, model_id=f"{self.embedder.model_id}:{FORMAT}",
                                 existing_only=existing_only)
             self._lock = lease

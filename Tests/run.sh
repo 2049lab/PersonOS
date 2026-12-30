@@ -113,6 +113,7 @@ if [[ "${1:-}" == --timem ]]; then
     /bin/bash Scripts/prepare-memory-production.sh "$runtime/production"
     for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration \
         test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context \
+        test_embedding_providers test_embedding_packaging test_session_recipe_compatibility \
         test_evidence_adapter test_local_retrieval test_session_ranking test_retrieval_quality test_context_intent \
         test_search_sources test_search_media test_search_wechat test_memory_publication test_memory_decisions \
         test_memory_history StoryMedia test_story_authorship \

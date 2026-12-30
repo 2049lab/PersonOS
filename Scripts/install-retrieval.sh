@@ -14,7 +14,7 @@ worker="$resources/Kristal/original_search.py"
 }
 source Scripts/retrieval-runtime.sh
 check_retrieval_runtime "$python" "$resources/Kristal"
-bash Scripts/install-embeddings.sh
+bash Scripts/install-embeddings.sh "$python" "$resources/Kristal"
 label=com.personos.kristal-retrieval
 domain="gui/$(id -u)"
 mkdir -p "$HOME/Library/LaunchAgents"

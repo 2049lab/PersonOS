@@ -107,7 +107,8 @@ def run(command, *, fixtures=None):
         sys.path.insert(0, str(WORKER))
         from local_embeddings import LocalEmbeddings
         model = LocalEmbeddings(Path.home())
-        return dict(capabilities=dict(hybrid=True, installed=model.installed,
+        return dict(capabilities=dict(hybrid=model.provider != "none", installed=model.installed,
+                                      provider=model.provider, configurationError=bool(model.configuration_error),
                                       model=model.model_id, dimension=model.dim))
     if action == "catalog":
         return dict(cases=[dict(id=q["id"], suite=name, question=q["question"])

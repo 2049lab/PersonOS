@@ -197,7 +197,8 @@ struct AgentCandidates: Sendable {
 
     /// The approval, delivery and receipt must all use these exact excerpts.
     /// Bound Unicode scalars over the whole page, including turn labels.
-    func bounded(to limit: Int, topic: String) -> Self {
+    func bounded(to requested: Int, topic: String) -> Self {
+        let limit = RetrievalOptions.load().effectiveLimit(requested)
         guard items.reduce(0, { $0 + $1.text.unicodeScalars.count }) > limit else { return self }
         var page = self
         page.items = []

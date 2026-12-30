@@ -6,6 +6,26 @@ enum LabHost {
         let encoded = try JSONEncoder().encode(options)
         precondition(RetrievalOptions.imported(encoded) == options)
         var unknown = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        for key in ["contextType", "intent", "maxChars", "ranking"] { unknown.removeValue(forKey: key) }
+        let legacy = try JSONSerialization.data(withJSONObject: unknown)
+        precondition(RetrievalOptions.imported(legacy) == options)
+        precondition(options.effectiveLimit(16_000) == 16_000)
+        var custom = options
+        custom.contextType = .decision
+        custom.intent = .verify
+        custom.maxChars = 600
+        custom.ranking = .fusion
+        custom.save(to: defaults)
+        precondition(RetrievalOptions.load(from: defaults) == custom)
+        precondition(custom.effectiveLimit(4000) == 600 && custom.effectiveLimit(256) == 256)
+        let badValues: [(String, Any)] = [("maxChars", 255), ("maxChars", 16_001), ("maxChars", NSNull()),
+                                         ("contextType", "other"), ("intent", "other"), ("ranking", "other")]
+        for (key, value) in badValues {
+            var bad = unknown
+            bad[key] = value
+            let data = try JSONSerialization.data(withJSONObject: bad)
+            precondition(RetrievalOptions.imported(data) == nil)
+        }
         unknown["allowed"] = ["all"]
         let invalid = try JSONSerialization.data(withJSONObject: unknown)
         precondition(RetrievalOptions.imported(invalid) == nil)

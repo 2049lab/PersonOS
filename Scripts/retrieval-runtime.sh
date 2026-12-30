@@ -60,9 +60,9 @@ for method, required in (
     (PassageSource, {"turns", "channel", "context_types", "quotes"}),
     (PassageMemory.connect, {"existing_only"}),
     (PassageMemory.prepare, {"originals", "load_originals"}),
-    (PassageMemory.context, {"vectors", "readings", "policy", "trace"}),
+    (PassageMemory.context, {"vectors", "readings", "policy", "pipeline", "trace"}),
     (PassageMemory.sync_vectors, {"load_originals", "best_effort", "versions", "max_chunks"}),
-    (PassageIndex.recall, {"exact", "policy", "trace"}),
+    (PassageIndex.recall, {"exact", "policy", "pipeline", "trace"}),
     (VectorCollection.prune, {"reconcile"}),
     (PassageMemory.prune, {"reconcile"}),
 ):

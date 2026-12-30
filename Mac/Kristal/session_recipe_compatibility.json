@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "reviews": [
+    {
+      "producer": "f1b68671c11eda8cc9d5f6abb59b26e80fa93dc5296479a256e4c194db56b9d4",
+      "producer_commit": "1bcbb964fb76fbb999d9019c3b378c8de9e6603e",
+      "consumer": "7d64fdc3886e1ba49d773b68192b59680a3fd22677c235721f7ff02c58393098",
+      "consumer_commit": "534c32fc5d10ac54e02d2d0b67183206f259b0f3",
+      "prompt": "418c809cceefb3a7b6ea745140ecfe6af1000919d29285f377e8f8f4eebe7c3e",
+      "thread_namespace": "PersonOS",
+      "reason": "Search evidence only. L2 input order, absolute timestamps, extraction, prompt, validation and merge rules are unchanged. Local time buckets and attribution outputs are outside this projection."
+    }
+  ]
+}

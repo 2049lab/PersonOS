@@ -23,6 +23,7 @@ from .timem_passages import PassageHit, TiMemPassages
 
 if TYPE_CHECKING:
     from timem.evidence import EvidencePolicy
+    from timem.retrieval import RetrievalPipeline
 
 
 _APP, _OWNER, _INVENTORY = "prepared", "local", "passage-inventory"
@@ -145,7 +146,7 @@ class PassageMemory:
     def context(self, term: str, *, allowed: Mapping[str, str], limit: int = 10,
                 executor: Executor | None = None, readings: bool = True, exact: bool = False,
                 vectors: bool = True, policy: EvidencePolicy | None = None,
-                trace: dict | None = None) -> list[PassageHit]:
+                pipeline: RetrievalPipeline | None = None, trace: dict | None = None) -> list[PassageHit]:
         """Resolve only authorized, linked hits from one ordinary Kristal context package."""
         with self._reader:
             self._check()
@@ -154,7 +155,7 @@ class PassageMemory:
             if not self._published or not term.strip() or not allowed or limit < 1:
                 return []
             model = self._model
-            with model.reading(term, allowed, limit, executor, readings, exact, vectors, policy, trace) as nonce:
+            with model.reading(term, allowed, limit, executor, readings, exact, vectors, policy, pipeline, trace) as nonce:
                 package = self._k.context(_OWNER, query=nonce, memory_types=[model.memory_type],
                                           include_segments=True)
                 return model.resolve(package, trace)

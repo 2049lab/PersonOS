@@ -1,6 +1,44 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private extension AgentContext.Kind {
+    var retrievalTitle: String {
+        switch self {
+        case .auto: String(localized: "根据问题判断")
+        case .session: String(localized: "会话")
+        case .project: String(localized: "项目")
+        case .decision: String(localized: "决策")
+        case .person: String(localized: "人物")
+        case .event: String(localized: "事件")
+        case .knowledge: String(localized: "知识")
+        case .preference: String(localized: "偏好")
+        case .original: String(localized: "原件")
+        }
+    }
+}
+
+private extension AgentContext.Intent {
+    var retrievalTitle: String {
+        switch self {
+        case .auto: String(localized: "根据问题判断")
+        case .continue: String(localized: "继续工作")
+        case .review: String(localized: "回顾")
+        case .research: String(localized: "研究")
+        case .verify: String(localized: "核实")
+        }
+    }
+}
+
+private extension RetrievalOptions.Ranking {
+    var title: String {
+        switch self {
+        case .default: String(localized: "TiMem 默认")
+        case .fusion: String(localized: "融合顺序（RRF）")
+        case .recent: String(localized: "最近相关")
+        }
+    }
+}
+
 struct AdvancedRetrievalSettings: View {
     let canSend: () async throws -> Bool
     @EnvironmentObject private var pa: PASettings
@@ -39,10 +77,11 @@ struct AdvancedRetrievalSettings: View {
             HStack {
                 POSSegments(labels: [String(localized: "检索配置"), String(localized: "调试"), String(localized: "评测")],
                             selected: page, width: 92) { page = $0; failure = nil }
-                    .disabled(task != nil)
+                    .disabled(task != nil || !draft.valid)
                 Spacer()
                 if draft != saved { Text(String(localized: "未应用")).font(.posMeta).foregroundStyle(Color.hint) }
             }
+            processingPath
             if let task {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -92,8 +131,104 @@ struct AdvancedRetrievalSettings: View {
         }
     }
 
+    private var processingPath: some View {
+        let sandboxed = page != 0
+        let content = draft.readings && !sandboxed ? String(localized: "原件与摘要") : String(localized: "原件")
+        let mode = draft.mode == .text || sandboxed ? String(localized: "仅文本") : String(localized: "自动混合")
+        var stages = [String(localized: "授权范围"), content, mode]
+        if draft.rerank { stages.append(String(localized: "多证据重排")) }
+        stages.append(draft.ranking.title)
+        if draft.deduplicate { stages.append(String(localized: "合并重复原件")) }
+        if draft.topK > 0 { stages.append("Top \(draft.topK)") }
+        stages.append(String(localized: "原件核验"))
+        return VStack(alignment: .leading, spacing: POS.posSpace4) {
+            Text(stages.joined(separator: " → ")).font(.posControl).fixedSize(horizontal: false, vertical: true)
+            if sandboxed {
+                let budget = draft.maxChars == 0 ? String(localized: "跟随请求") : String(draft.maxChars)
+                note([draft.contextType.retrievalTitle, draft.intent.retrievalTitle,
+                      String(localized: "正文上限") + " " + budget].joined(separator: " · "))
+            }
+        }
+    }
+
+    private var contextSettings: some View {
+        POSFormGroup {
+            POSFormRow(title: String(localized: "上下文类型"), icon: "square.stack") {
+                Picker(String(localized: "上下文类型"), selection: $draft.contextType) {
+                    ForEach(AgentContext.Kind.allCases, id: \.self) { Text($0.retrievalTitle).tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            POSFormRow(title: String(localized: "使用意图"), icon: "scope") {
+                Picker(String(localized: "使用意图"), selection: $draft.intent) {
+                    ForEach(AgentContext.Intent.allCases, id: \.self) { Text($0.retrievalTitle).tag($0) }
+                }.labelsHidden().fixedSize()
+            }
+            POSFormRow(title: String(localized: "正文上限"), icon: "text.alignleft") {
+                if draft.maxChars != 0 {
+                    TextField(String(localized: "正文上限"), value: $draft.maxChars, format: .number.grouping(.never))
+                        .frame(width: POS.posSpace64).multilineTextAlignment(.trailing).monospacedDigit()
+                        .textFieldStyle(.roundedBorder)
+                }
+                Toggle(String(localized: "跟随请求"), isOn: Binding(
+                    get: { draft.maxChars == 0 },
+                    set: { draft.maxChars = $0 ? 0 : AgentContext().maxChars }
+                )).toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    private func modelState(_ capabilities: RetrievalLab.Capabilities) -> String {
+        if capabilities.configurationError == true { return String(localized: "向量模型配置无效，使用文本检索") }
+        if !capabilities.hybrid || capabilities.model == "disabled" { return String(localized: "当前运行时仅支持文本") }
+        return capabilities.installed ? String(localized: "已找到向量模型文件") : String(localized: "未安装向量模型，使用文本检索")
+    }
+
+    private var modelSettings: some View {
+        HStack(spacing: POS.posSpace12) {
+            if let capabilities {
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    Label(modelState(capabilities), systemImage: "cpu").foregroundStyle(Color.hint)
+                    if capabilities.hybrid && capabilities.model != "disabled" {
+                        let provider = capabilities.provider.map { $0 + " · " } ?? ""
+                        Text(verbatim: provider + capabilities.model + " · " + String(capabilities.dimension) + "D")
+                            .lineLimit(1).truncationMode(.middle).help(capabilities.model).textSelection(.enabled)
+                    }
+                }
+            }
+            Spacer()
+            Menu(String(localized: "向量模型")) {
+                Button(String(localized: "打开配置目录")) { revealModelSettings() }
+                if let template = Bundle.main.url(forResource: "embeddings.example", withExtension: "json", subdirectory: "Kristal") {
+                    Button(String(localized: "查看配置模板")) { NSWorkspace.shared.activateFileViewerSelecting([template]) }
+                }
+                Button(String(localized: "刷新")) {
+                    start { capabilities = try await RetrievalLab.run(.init(action: "capabilities")).capabilities }
+                }
+            }.fixedSize()
+        }.font(.posControl)
+    }
+
+    private func revealModelSettings() {
+        let directory = Library.support.appendingPathComponent("Runtime", isDirectory: true)
+        let config = directory.appendingPathComponent("embeddings.json")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            if FileManager.default.fileExists(atPath: config.path) {
+                NSWorkspace.shared.activateFileViewerSelecting([config])
+            } else {
+                NSWorkspace.shared.open(directory)
+            }
+        } catch { failure = error.localizedDescription }
+    }
+
     private var configuration: some View {
         Group {
+            contextSettings
+            if !draft.valid {
+                Text(String(localized: "请输入 256 到 16000 之间的整数。")).font(.posControl).foregroundStyle(POS.posTextDanger)
+            }
+            note(String(localized: "默认 4000，最多 16000 个字符。指定上限后仅收窄请求，类型与意图以显式请求为先。"))
             POSFormGroup {
                 POSFormRow(title: String(localized: "检索方式"), icon: "magnifyingglass") {
                     Picker(String(localized: "检索方式"), selection: $draft.mode) {
@@ -112,21 +247,22 @@ struct AdvancedRetrievalSettings: View {
                         Text(String(localized: "追溯历史")).tag(RetrievalOptions.Revision.history)
                     }.labelsHidden().fixedSize()
                 }
+                POSFormRow(title: String(localized: "排序方式"), icon: "list.number") {
+                    Picker(String(localized: "排序方式"), selection: $draft.ranking) {
+                        ForEach(RetrievalOptions.Ranking.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().fixedSize()
+                }
                 toggle(String(localized: "多证据重排"), "arrow.up.arrow.down", $draft.rerank)
                 toggle(String(localized: "合并重复原件"), "doc.on.doc", $draft.deduplicate)
                 toggle(String(localized: "允许会话摘要参与检索"), "text.bubble", $draft.readings)
             }
-            if let capabilities {
-                let state = !capabilities.hybrid ? String(localized: "当前运行时仅支持文本") :
-                    capabilities.installed ? String(localized: "已找到向量模型文件") : String(localized: "未安装向量模型，使用文本检索")
-                Label(state, systemImage: "cpu").font(.posControl).foregroundStyle(Color.hint)
-                    .help(capabilities.model + " · " + String(capabilities.dimension))
-            }
+            modelSettings
+            note(String(localized: "将配置模板补全后存为 Runtime/embeddings.json，重新启动后生效。"))
             note(String(localized: "自动混合在本机向量可用时结合文本检索。候选上限只收窄上下文结果，不改变直接搜索、授权范围和原件版本校验。"))
             HStack {
                 Menu(String(localized: "管理配置")) {
                     Button(String(localized: "导入配置草稿")) { loadOptions() }
-                    Button(String(localized: "导出配置草稿")) { save(draft, "retrieval-v1") }
+                    Button(String(localized: "导出配置草稿")) { save(draft, "retrieval-v1") }.disabled(!draft.valid)
                     Divider()
                     Button(String(localized: "恢复默认值")) { draft = RetrievalOptions() }
                         .disabled(draft == RetrievalOptions())
@@ -134,7 +270,7 @@ struct AdvancedRetrievalSettings: View {
                 Spacer()
                 Button(String(localized: "撤销更改")) { draft = saved }.buttonStyle(POSChoice()).disabled(draft == saved)
                 Button(String(localized: "应用配置")) { draft.save(); saved = draft }
-                    .buttonStyle(POSChoice(primary: true)).disabled(draft == saved)
+                    .buttonStyle(POSChoice(primary: true)).disabled(draft == saved || !draft.valid)
             }
             note(String(localized: "可以先调试和评测草稿。应用后，桌面搜索和已授权的 Agent 从下一次检索开始使用。"))
         }
@@ -383,6 +519,12 @@ struct RetrievalTraceView: View {
     let trace: RetrievalLab.Trace
     let baseline: RetrievalLab.Trace?
 
+    private func context(_ trace: RetrievalLab.Trace) -> String {
+        [trace.contextType?.retrievalTitle, trace.intent?.retrievalTitle,
+         trace.maxChars.map { String(localized: "正文上限") + " " + String($0) }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     private func reason(_ c: RetrievalLab.Candidate) -> String {
         switch c.reason {
         case "returned": return "#" + String(c.rank ?? 0)
@@ -422,12 +564,16 @@ struct RetrievalTraceView: View {
                 trace.isQuestion ? String(localized: "单项问题") : String(localized: "关键词")
             Text([mode, scope, String(localized: "可见原件 \(String(trace.visible)) 份"),
                   String(format: "%.2f ms", trace.ms)].joined(separator: " · ")).font(.posTitle)
+            if !context(trace).isEmpty { Text(context(trace)) }
             Text(trace.terms.joined(separator: " / ")).foregroundStyle(Color.hint)
             ForEach(trace.probes.indices, id: \.self) { i in
                 let probe = trace.probes[i]
                 Text(stage(probe.origin) + "  " + String(probe.count) + "  ·  " + String(format: "%.2f ms", probe.ms))
             }
             if let baseline {
+                if context(baseline) != context(trace), !context(baseline).isEmpty {
+                    Text(String(localized: "默认返回") + "  " + context(baseline)).foregroundStyle(Color.hint)
+                }
                 Text(String(localized: "默认返回") + "  " + baseline.returned.joined(separator: " → "))
             }
             Text(String(localized: "当前返回") + "  " + (trace.returned.isEmpty ? "—" : trace.returned.joined(separator: " → ")))
