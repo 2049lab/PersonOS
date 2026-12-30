@@ -40,7 +40,7 @@ import WebKit
                 film.turn(to: next, at: 10)
                 let start = film.frame(at: 10)
                 let mid = film.frame(at: 10.33)
-                precondition(start.cursor == Double(page.rawValue))
+                precondition(start.cursor(in: pages) == Double(page.rawValue))
                 precondition(mid.leaving?.page == page && mid.current.page == next)
                 precondition(mid.current.away > 0 && mid.current.away < 1)
                 let reduced = film.frame(at: 10.33, reduce: true)
@@ -49,7 +49,7 @@ import WebKit
                 precondition(film.frame(at: 12).layers.count == 1)
                 film.turn(to: page, at: 10.33)
                 let reverse = film.frame(at: 10.33)
-                precondition(abs(mid.cursor - reverse.cursor) < 0.000001)
+                precondition(abs(mid.cursor(in: pages) - reverse.cursor(in: pages)) < 0.000001)
                 precondition(mid.current.away == reverse.leaving?.away)
                 precondition(film.frame(at: 12).current.page == page)
             }
@@ -59,7 +59,7 @@ import WebKit
         film.turn(to: .agents, at: 6.1)
         let before = film.frame(at: 6.15)
         film.turn(to: .cloud, at: 6.15)
-        precondition(film.frame(at: 6.15).cursor == before.cursor)
+        precondition(film.frame(at: 6.15).cursor(in: pages) == before.cursor(in: pages))
         precondition(film.frame(at: 6.4).current.page == .cloud)
         film.turn(to: .ready, at: 8)
         film.settle()
@@ -258,6 +258,21 @@ import WebKit
         await HubStore.shared.start()?.value
         let walkthrough = WelcomeStory()
         let catalog = walkthrough.catalog
+        var separate = WelcomeStory(separateInstall: true)
+        separate.populateCatalog(catalog.entries)
+        precondition(separate.catalog.entries.isEmpty && separate.cloud == nil)
+        precondition(separate.records == [.note, .file, .session] && walkthrough.records == [.note, .clip, .session])
+        let connections: [WelcomeStory.Action] = [.agents, .sources, .personalHost, .configure(.browser),
+                                                   .configure(.folder), .configure(.health)]
+        for action in connections {
+            precondition(walkthrough.allows(action) && !separate.allows(action))
+        }
+        let common: [WelcomeStory.Action] = [.skip, .compose, .importRecords, .timeline]
+        for action in common { precondition(walkthrough.allows(action) && separate.allows(action)) }
+        for page in walkthrough.chapters where !separate.chapters.contains(page) {
+            separate.chapter = page
+            precondition(separate.chapter == .opening)
+        }
         precondition(walkthrough.local == .folder && walkthrough.cloud?.package.id == "gmail")
         precondition(catalog.featured.map { $0.package.id } ==
             ["gmail", "notion", "todoist", "readwise", "github", "googlecalendar"])
@@ -286,6 +301,9 @@ import WebKit
         }
         try await Task.sleep(for: .milliseconds(300))
         func clickGuide(_ x: CGFloat, _ top: CGFloat, delay: Int = 500) async throws {
+            guard let guide = desktop.setupPanel, let preview = guide.contentView else {
+                throw LocalFailure("Missing walkthrough for click")
+            }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guide.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: preview.bounds.height - top),
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: guide.windowNumber,
@@ -396,6 +414,28 @@ import WebKit
         precondition(model.setupStage == .welcome)
         try await clickGuide(567, 431)
         try await wait { desktop.setupPanel == nil && model.page == .timeline && model.setupStage == nil }
+        // Exercise the separate tour against the same isolated model. Neither path picks or saves a file.
+        func openSeparateTour() async throws {
+            desktop.settings()
+            desktop.showSetup()
+            guard let panel = desktop.setupPanel else { throw LocalFailure("Missing separate walkthrough") }
+            let view = NSHostingView(rootView: AgentSetupView(m: model, sync: model.agents, separateInstall: true))
+            view.sizingOptions = []
+            panel.contentView = view
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        try await openSeparateTour()
+        try await clickGuide(490, 366)
+        try await wait { desktop.setupPanel == nil && model.showImport && window.attachedSheet != nil }
+        precondition(model.page == .timeline && !model.showingSearch && model.timelineSource == nil)
+        model.showImport = false
+        try await wait { window.attachedSheet == nil }
+        try await openSeparateTour()
+        try await clickGuide(350, 366)
+        try await wait { desktop.setupPanel == nil && model.page == .timeline && window.firstResponder is NSTextView }
+        precondition(!model.showImport && model.agents.connected.isEmpty)
+        let afterRecordActions = try await model.local.sourcePermissions()
+        precondition(permissions == afterRecordActions)
         desktop.showSetup()
         guard let cancellation = desktop.setupPanel else { throw LocalFailure("Missing guide for Escape") }
         try await Task.sleep(for: .milliseconds(200))

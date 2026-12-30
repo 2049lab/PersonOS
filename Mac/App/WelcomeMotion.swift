@@ -114,10 +114,10 @@ struct WelcomeFrame {
   let current: Layer
   var leaving: Layer?
   var layers: [Layer] { leaving.map { [$0, current] } ?? [current] }
-  var cursor: Double {
-    let destination = Double(current.page.rawValue)
-    guard let leaving else { return destination }
-    return destination + Double(leaving.page.rawValue - current.page.rawValue) * current.away.cue(0, 1)
+  func cursor(in chapters: [Page]) -> Double {
+    let destination = Double(chapters.firstIndex(of: current.page) ?? 0)
+    guard let leaving, let origin = chapters.firstIndex(of: leaving.page) else { return destination }
+    return destination + (Double(origin) - destination) * current.away.cue(0, 1)
   }
 }
 

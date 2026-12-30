@@ -57,25 +57,38 @@ import SwiftUI
 
         // Rendering the pure walkthrough screen avoids WelcomeFilm's catalog startup task.
         _ = NSApplication.shared
-        var story = WelcomeStory()
-        for page in WelcomeStory.Chapter.allCases {
-            verify(page.title)
-            verify(page.next)
-            verify(page.caption)
-            story.playback = WelcomePlayback(page: page, at: 0)
-            let screen = WelcomeScreen(story: .constant(story),
-                                       frame: story.playback.frame(at: 20, reduce: true), perform: { _ in })
-                .frame(width: 832, height: 564).background(.white).environment(\.colorScheme, .light)
-            let renderer = ImageRenderer(content: screen)
-            guard let image = renderer.cgImage, image.width == 832, image.height == 564,
-                  let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-            else { LocalizationProbe.fail("Cannot render \(page)") }
-            do {
-                try png.write(to: directory.appendingPathComponent("\(language)-\(page).png"))
-            } catch {
-                LocalizationProbe.fail("Could not save \(page): \(error)")
+        for separate in [false, true] {
+            var story = WelcomeStory(separateInstall: separate)
+            let expected: [WelcomeStory.Chapter] = separate
+                ? [.opening, .capture, .timeline, .memory, .ready] : WelcomeStory.Chapter.allCases
+            LocalizationProbe.require(story.chapters == expected, "Unexpected tour chapters")
+            let prefix = separate ? "\(language)-separate" : language
+            for (index, page) in expected.enumerated() {
+                verify(page.title)
+                verify(story.nextTitle(after: page))
+                verify(story.caption(for: page))
+                let frame = story.playback.frame(at: 20, reduce: true)
+                LocalizationProbe.require(frame.current.page == page && frame.cursor(in: expected) == Double(index),
+                                          "Incorrect tour destination or progress at \(page)")
+                let screen = WelcomeScreen(story: .constant(story), frame: frame, perform: { _ in })
+                    .frame(width: 832, height: 564).background(.white).environment(\.colorScheme, .light)
+                let renderer = ImageRenderer(content: screen)
+                guard let image = renderer.cgImage, image.width == 832, image.height == 564,
+                      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+                else { LocalizationProbe.fail("Cannot render \(page)") }
+                do {
+                    try png.write(to: directory.appendingPathComponent("\(prefix)-\(page).png"))
+                } catch {
+                    LocalizationProbe.fail("Could not save \(page): \(error)")
+                }
+                story.move(1)
             }
+            for page in expected.reversed() {
+                LocalizationProbe.require(story.chapter == page, "Incorrect reverse destination at \(page)")
+                story.move(-1)
+            }
+            LocalizationProbe.require(story.chapter == .opening, "Moved before first chapter")
         }
-        print("OK \(language): navigation, persisted names, grants, imports, errors, cloud and nine walkthrough screens")
+        print("OK \(language): navigation, persisted names, grants, imports, errors, cloud and both walkthroughs")
     }
 }

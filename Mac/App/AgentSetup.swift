@@ -3,14 +3,20 @@ import SwiftUI
 struct AgentSetupView: View {
   @ObservedObject var m: PersonModel
   @ObservedObject var sync: AgentSync
-  @State private var story = WelcomeStory()
+  @State private var story: WelcomeStory
   @Environment(\.accessibilityReduceMotion) private var reduce
-  private var stage: AgentSetupStage { m.setupStage ?? .welcome }
+  private var stage: AgentSetupStage { story.separateInstall ? .welcome : (m.setupStage ?? .welcome) }
   @State private var selection = Set<LocalAgent>()
   @State private var settings: Connector?
   @State private var installPlugins = false
   @State private var saving = false
   @State private var addedSource = false
+
+  init(m: PersonModel, sync: AgentSync, separateInstall: Bool = Library.separateInstall) {
+    self.m = m
+    self.sync = sync
+    _story = State(initialValue: WelcomeStory(separateInstall: separateInstall))
+  }
 
   private var backdropChapter: WelcomeStory.Chapter {
     switch stage {
@@ -77,18 +83,26 @@ struct AgentSetupView: View {
   }
 
   private func perform(_ action: WelcomeStory.Action) {
+    guard m.canPresent, m.setupStage != nil, story.allows(action) else { return }
     switch action {
     case .skip: m.finishSetup()
     case .timeline: finish(.timeline)
-    case .compose: m.finishSetup(); m.compose()
+    case .compose:
+      m.finishSetup()
+      m.localAccess.personalHost.remoteView = false
+      m.compose()
+    case .importRecords:
+      m.finishSetup()
+      m.localAccess.personalHost.remoteView = false
+      m.showOriginals(on: m.selected)
+      m.showImport = true
     case .sources: finish(.sources)
     case .agents:
       story.playback.settle()
       m.setupStage = .select
     case .personalHost:
       m.finishSetup()
-      if Library.separateInstall { m.openSettings(.devices) }
-      else { m.localAccess.personalHost.presenting = true }
+      m.localAccess.personalHost.presenting = true
     case .originals: m.openOriginals()
     case .configure(let item): settings = item
     }
@@ -166,6 +180,7 @@ struct AgentSetupView: View {
         Spacer()
         Button(String(localized: "查看时间线")) { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
       } else if noSources {
+        WelcomeRecordActions(perform: perform).buttonStyle(SetupButtonStyle(kind: .secondary))
         Spacer()
         Button(String(localized: "进入时间线")) { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
           .keyboardShortcut(.defaultAction)

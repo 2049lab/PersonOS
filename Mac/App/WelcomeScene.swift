@@ -10,8 +10,13 @@ struct WelcomeScene: View {
       switch layer.page {
       case .opening:
         SourceFlow(layer: layer, story: $story).offset(y: -46)
+        if story.separateInstall {
+          HStack(spacing: 12) { WelcomeRecordActions(perform: perform) }
+            .buttonStyle(SetupButtonStyle(kind: .secondary))
+            .offset(y: 84).opacity(1 - layer.away.cue(0, 0.34))
+        }
       case .capture:
-        SampleCapture(layer: layer, perform: perform).offset(y: -44)
+        SampleCapture(layer: layer, guide: story.guide, perform: perform).offset(y: -44)
       case .agents:
         WelcomeAgents(layer: layer, selected: $story.agent) { perform(.agents) }.offset(y: -44)
       case .local:
@@ -19,9 +24,11 @@ struct WelcomeScene: View {
       case .cloud:
         WelcomeCloud(layer: layer, catalog: story.catalog, selected: $story.cloud).offset(y: -44)
       case .timeline:
-        SampleTimeline(layer: layer, agent: story.agent, selected: story.original) { story.showOriginal($0) }.offset(y: -44)
+        SampleTimeline(layer: layer, agent: story.agent, records: story.records, selected: story.original) {
+          story.showOriginal($0)
+        }.offset(y: -44)
       case .memory:
-        SampleMemory(layer: layer, agent: story.agent, record: $story.original).offset(y: -44)
+        SampleMemory(layer: layer, agent: story.agent, records: story.records, record: $story.original).offset(y: -44)
       case .devices:
         SampleDevices(layer: layer, role: $story.device) { perform(.personalHost) }.offset(y: -44)
       case .ready:
@@ -59,6 +66,7 @@ private struct SourceFlow: View {
   private var time: TimeInterval { layer.time }
   private typealias Tile = (item: HubCard, x: Double, y: Double, size: Double)
   private var sources: [Tile] {
+    guard !story.separateInstall else { return [] }
     var tiles: [Tile] = [
       (.connector(.agent(.claude)), -196, -112, 64), (.connector(.agent(.codex)), 252, -53, 80)
     ]
@@ -99,7 +107,7 @@ private struct SourceFlow: View {
     let gather = max(layer.toward(.capture), direct)
     let fold = gather.cue(0.18, 0.88)
     let tuck = gather.cue(0.28, 0.89)
-    let iconZoom = 1.94 - zoom * 0.98 + 0.04 * time.cue(1.15, 1.64)
+    let iconZoom = story.separateInstall ? 1 : 1.94 - zoom * 0.98 + 0.04 * time.cue(1.15, 1.64)
     let iconScale = iconZoom * (1 + 0.07 * gather.cue(0, 0.26) - 0.83 * fold)
     let iconY = -103.4 * tuck - 40 * sin(.pi * tuck)
     ZStack {
@@ -181,51 +189,52 @@ private struct SourceFlow: View {
 }
 
 /// All scenes share the same records. Switching dates never invokes a real search.
-enum SampleRecord: CaseIterable {
-  case note, clip, session
+enum SampleRecord {
+  case note, clip, file, session
   var column: Double {
-    switch self { case .note: -236; case .clip: 0; case .session: 236 }
+    switch self { case .note: -236; case .clip, .file: 0; case .session: 236 }
   }
 
   var category: Category {
     switch self {
     case .note: .journal
     case .clip: .web
+    case .file: .file
     case .session: .session
     }
   }
   var clock: String {
     switch self {
     case .note: "09:12"
-    case .clip: "13:40"
+    case .clip, .file: "13:40"
     case .session: "21:05"
     }
   }
   var date: String {
     switch self {
     case .note: String(localized: "11 月 16 日")
-    case .clip: String(localized: "11 月 19 日")
+    case .clip, .file: String(localized: "11 月 19 日")
     case .session: String(localized: "11 月 28 日")
     }
   }
   var step: String {
     switch self {
     case .note: String(localized: "出游心愿")
-    case .clip: String(localized: "路线攻略")
+    case .clip, .file: String(localized: "路线攻略")
     case .session: String(localized: "出发时间")
     }
   }
   var headline: String {
     switch self {
     case .note: String(localized: "周末带爸妈去海边")
-    case .clip: String(localized: "海边灯塔步行路线")
+    case .clip, .file: String(localized: "海边灯塔步行路线")
     case .session: String(localized: "灯塔日落行程")
     }
   }
   var excerpt: String {
     switch self {
     case .note: String(localized: "想带爸妈去海边看日落。选条平坦的路，少爬台阶。")
-    case .clip: String(localized: "从东门沿海边木栈道走，约 15 分钟到灯塔。西门近一些，但有一段长台阶。")
+    case .clip, .file: String(localized: "从东门沿海边木栈道走，约 15 分钟到灯塔。西门近一些，但有一段长台阶。")
     case .session: String(localized: "16:30 东门集合，沿海边木栈道步行。16:45 到达灯塔，拍照、等日落。")
     }
   }
@@ -292,6 +301,7 @@ private struct RecordFace: View {
 private struct SampleTimeline: View {
   let layer: WelcomeFrame.Layer
   let agent: LocalAgent
+  let records: [SampleRecord]
   let selected: SampleRecord
   let open: (SampleRecord) -> Void
 
@@ -312,7 +322,7 @@ private struct SampleTimeline: View {
       }.font(.posReading).foregroundStyle(Color.hint).frame(width: 678)
         .offset(y: -121 - 20 * (1 - heading)).opacity(heading)
       Capsule().fill(.white).frame(width: 468 * heading, height: 2).offset(y: -69.5).zIndex(-2)
-      ForEach(Array(SampleRecord.allCases.enumerated()), id: \.offset) { index, record in
+      ForEach(Array(records.enumerated()), id: \.offset) { index, record in
         let delay = Double(index) * 0.08
         let sort = enter.cue(0.13 + delay, 0.83 + delay)
         let move = layer.toward(.memory).cue(delay, 0.72 + delay)
@@ -349,6 +359,7 @@ private struct SampleTimeline: View {
 private struct SampleMemory: View {
   let layer: WelcomeFrame.Layer
   let agent: LocalAgent
+  let records: [SampleRecord]
   @Binding var record: SampleRecord
   @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -361,7 +372,7 @@ private struct SampleMemory: View {
         Label(String(localized: "记忆主线示例"), systemImage: SectionID.memory.icon)
           .font(.posReading).foregroundStyle(Color.iris)
         Text(String(localized: "周末去海边")).font(.system(size: 24, weight: .medium)).padding(.bottom, 5)
-        ForEach(SampleRecord.allCases, id: \.self) { item in
+        ForEach(records, id: \.self) { item in
           let active = item == record
           Button {
             withAnimation(reduce ? nil : .smooth(duration: POS.posDurationChange)) { record = item }

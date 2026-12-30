@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SampleCapture: View {
   let layer: WelcomeFrame.Layer
+  let guide: SampleRecord
   private var time: TimeInterval { layer.time }
   let perform: (WelcomeStory.Action) -> Void
 
@@ -35,12 +36,16 @@ struct SampleCapture: View {
       .rotationEffect(.degrees(-6 * (1 - unfold) + 5 * collect))
       .opacity(unfold.cue(0, 0.28) * (1 - collect.cue(0.47, 1)))
       .offset(x: 235 * collect, y: 12 * pullBack + 23 * collect)
-      page(.clip) {
+      page(guide) {
         let marker = time.cue(3.04, 4.32)
-        Text(SampleRecord.clip.excerpt)
+        Text(guide.excerpt)
           .textRenderer(ClipHighlight(progress: marker))
       } action: {
-        SetupLink(title: String(localized: "设置浏览器剪藏")) { perform(.configure(.browser)) }
+        if guide == .file {
+          SetupLink(title: String(localized: "导入资料")) { perform(.importRecords) }
+        } else {
+          SetupLink(title: String(localized: "设置浏览器剪藏")) { perform(.configure(.browser)) }
+        }
         Spacer()
         Mark(size: 20)
       }

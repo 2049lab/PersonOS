@@ -4,7 +4,7 @@ import SwiftUI
 /// may cross over to real setup or open the workspace.
 struct WelcomeStory {
   enum Action {
-    case skip, timeline, compose, sources, agents, personalHost, originals, configure(Connector)
+    case skip, timeline, compose, importRecords, sources, agents, personalHost, originals, configure(Connector)
   }
 
   enum Chapter: Int, CaseIterable {
@@ -59,25 +59,31 @@ struct WelcomeStory {
       }
     }
 
-    var next: String {
+    var entryTitle: String {
       switch self {
-      case .opening: String(localized: "开始体验")
-      case .capture: String(localized: "保存对话")
-      case .agents: String(localized: "本机来源")
-      case .local: String(localized: "云端应用")
-      case .cloud: String(localized: "查看时间线")
-      case .timeline: String(localized: "查看主线")
-      case .memory: String(localized: "多台设备")
-      case .devices: String(localized: "完成体验")
-      case .ready: String(localized: "进入时间线")
+      case .opening, .capture: String(localized: "开始体验")
+      case .agents: String(localized: "保存对话")
+      case .local: String(localized: "本机来源")
+      case .cloud: String(localized: "云端应用")
+      case .timeline: String(localized: "查看时间线")
+      case .memory: String(localized: "查看主线")
+      case .devices: String(localized: "多台设备")
+      case .ready: String(localized: "完成体验")
       }
     }
   }
 
+  let separateInstall: Bool
+  let chapters: [Chapter]
+  var guide: SampleRecord { separateInstall ? .file : .clip }
+  var records: [SampleRecord] { [.note, guide, .session] }
   var playback = WelcomePlayback()
   var chapter: Chapter {
     get { playback.target }
-    set { playback.turn(to: newValue, at: Date.timeIntervalSinceReferenceDate) }
+    set {
+      guard chapters.contains(newValue) else { return }
+      playback.turn(to: newValue, at: Date.timeIntervalSinceReferenceDate)
+    }
   }
   var original = SampleRecord.note
   var agent = LocalAgent.codex
@@ -86,18 +92,49 @@ struct WelcomeStory {
   var cloud: HubEntry?
   var device = SampleDevices.Role.client
 
-  @MainActor init() {
-    populateCatalog(HubStore.shared.entries)
+  @MainActor init(separateInstall: Bool = Library.separateInstall) {
+    self.separateInstall = separateInstall
+    chapters = separateInstall ? [.opening, .capture, .timeline, .memory, .ready] : Chapter.allCases
+    if !separateInstall { populateCatalog(HubStore.shared.entries) }
+  }
+
+  func allows(_ action: Action) -> Bool {
+    switch action {
+    case .skip, .timeline, .compose, .importRecords: true
+    case .sources, .agents, .personalHost, .originals, .configure: !separateInstall
+    }
+  }
+
+  func caption(for page: Chapter) -> String {
+    guard separateInstall else { return page.caption }
+    switch page {
+    case .opening:
+      return String(localized: "体验版使用独立资料库。写一条手记，或导入一份已有的资料。\n也可以先看看「周末带爸妈去海边」的示例，示例不会存入资料库。")
+    case .capture:
+      return String(localized: "在时间线按 ⌘ N 写手记，按 ⌘ Return 保存。\n按 ⌘ I 选择文件、照片或对话记录，预览后再确认导入。")
+    case .timeline:
+      return String(localized: "按 ⌘ F 跨日期查找手记和导入的资料。\n点一张示例卡片，看看这条路线是怎么定下来的。")
+    default: return page.caption
+    }
   }
 
   mutating func populateCatalog(_ entries: [HubEntry]) {
-    guard catalog.entries.isEmpty, !entries.isEmpty else { return }
+    guard !separateInstall, catalog.entries.isEmpty, !entries.isEmpty else { return }
     catalog = WelcomeCatalog(entries: entries)
     cloud = catalog.featured.first
   }
 
+  private func neighbor(of page: Chapter, step: Int) -> Chapter? {
+    guard let index = chapters.firstIndex(of: page), chapters.indices.contains(index + step) else { return nil }
+    return chapters[index + step]
+  }
+
+  func nextTitle(after page: Chapter) -> String {
+    neighbor(of: page, step: 1)?.entryTitle ?? String(localized: "进入时间线")
+  }
+
   mutating func move(_ step: Int) {
-    if let next = Chapter(rawValue: chapter.rawValue + step) { chapter = next }
+    if let next = neighbor(of: chapter, step: step) { chapter = next }
   }
 
   mutating func showOriginal(_ record: SampleRecord) {
@@ -119,7 +156,7 @@ struct WelcomeFilm: View {
       WelcomeScreen(story: $story, frame: frame, perform: perform)
     }
     .task {
-      guard story.catalog.entries.isEmpty else { return }
+      guard !story.separateInstall, story.catalog.entries.isEmpty else { return }
       await HubStore.shared.start()?.value
       guard !Task.isCancelled else { return }
       story.populateCatalog(HubStore.shared.entries)
@@ -194,7 +231,7 @@ struct WelcomeScreen: View {
     }
     .overlay {
       HStack(spacing: 0) {
-        ForEach(WelcomeStory.Chapter.allCases, id: \.self) { page in
+        ForEach(Array(story.chapters.enumerated()), id: \.element) { index, page in
           let current = page == story.chapter
           Button { story.chapter = page } label: {
             Circle().fill(Color.iris.opacity(0.22))
@@ -202,13 +239,14 @@ struct WelcomeScreen: View {
               .frame(width: 25, height: 28).contentShape(Rectangle())
           }
           .help(page.title)
-          .accessibilityLabel(String(localized: "第 \(String(page.rawValue + 1)) 步，\(page.title)"))
+          .accessibilityLabel(String(localized: "第 \(String(index + 1)) 步，\(page.title)"))
           .accessibilityAddTraits(current ? .isSelected : [])
         }
       }
       .overlay {
         Capsule().fill(Color.iris).frame(width: 21, height: 6)
-          .offset(x: (frame.cursor - 4) * 25).allowsHitTesting(false)
+          .offset(x: (frame.cursor(in: story.chapters) - Double(story.chapters.count - 1) / 2) * 25)
+          .allowsHitTesting(false)
       }
     }
   }
@@ -223,7 +261,7 @@ struct WelcomeScreen: View {
             Text(layer.page.title).font(.system(size: layer.page == .opening ? 38 : 32, weight: .medium))
               .tracking(-0.6).accessibilityAddTraits(.isHeader)
               .offset(y: -layer.direction * 14 * title).opacity(1 - title)
-            Text(layer.page.caption).font(.system(size: 15)).lineSpacing(5)
+            Text(story.caption(for: layer.page)).font(.system(size: 15)).lineSpacing(5)
               .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
               .offset(y: -layer.direction * 12 * caption).opacity(1 - caption)
           }.accessibilityHidden(layer.page != story.chapter)
@@ -242,11 +280,11 @@ struct WelcomeScreen: View {
         ZStack {
           ForEach(frame.layers.filter { $0.page != .ready }) { layer in
             let shift = layer.direction > 0 ? layer.away.cue(0.2, 0.56) : layer.away.cue(0.44, 0.8)
-            Text(layer.page.next).lineLimit(1).minimumScaleFactor(0.85).offset(y: -layer.direction * 23 * shift)
+            Text(story.nextTitle(after: layer.page)).lineLimit(1).minimumScaleFactor(0.85).offset(y: -layer.direction * 23 * shift)
           }
         }.frame(width: 82, height: 21).clipped()
       }.buttonStyle(SetupButtonStyle(kind: .primary))
-        .accessibilityLabel(story.chapter.next)
+        .accessibilityLabel(story.nextTitle(after: story.chapter))
         .keyboardShortcut(.defaultAction).disabled(ready)
     }
   }
@@ -257,16 +295,31 @@ struct WelcomeScreen: View {
         .accessibilityAddTraits(.isHeader)
       Text(WelcomeStory.Chapter.ready.caption).font(.posReading).foregroundStyle(Color.hint).padding(.top, 16)
       HStack(spacing: 12) {
-        Button(String(localized: "打开连接器")) { perform(.sources) }.buttonStyle(SetupButtonStyle(kind: .secondary))
-        Button(String(localized: "查找本机 Agent")) { perform(.agents) }.buttonStyle(SetupButtonStyle(kind: .secondary))
+        if story.separateInstall {
+          WelcomeRecordActions(perform: perform).buttonStyle(SetupButtonStyle(kind: .secondary))
+        } else {
+          Button(String(localized: "打开连接器")) { perform(.sources) }.buttonStyle(SetupButtonStyle(kind: .secondary))
+          Button(String(localized: "查找本机 Agent")) { perform(.agents) }.buttonStyle(SetupButtonStyle(kind: .secondary))
+        }
         Button(String(localized: "进入时间线")) { perform(.timeline) }
           .buttonStyle(SetupButtonStyle(kind: .primary)).keyboardShortcut(.defaultAction).disabled(!ready)
       }.padding(.top, 32)
-      HStack(spacing: 24) {
-        Button(String(localized: "写第一条手记")) { perform(.compose) }
-        Button(String(localized: "连接个人主机")) { perform(.personalHost) }
-        Button(String(localized: "在访达中查看原件库")) { perform(.originals) }
-      }.font(.posBody).foregroundStyle(Color.hint).padding(.top, 36)
+      if !story.separateInstall {
+        HStack(spacing: 24) {
+          WelcomeRecordActions(perform: perform)
+          Button(String(localized: "连接个人主机")) { perform(.personalHost) }
+          Button(String(localized: "在访达中查看原件库")) { perform(.originals) }
+        }.font(.posBody).foregroundStyle(Color.hint).padding(.top, 36)
+      }
     }.frame(maxWidth: .infinity).padding(.bottom, 22)
+  }
+}
+
+struct WelcomeRecordActions: View {
+  let perform: (WelcomeStory.Action) -> Void
+
+  var body: some View {
+    Button(String(localized: "写第一条手记")) { perform(.compose) }
+    Button(String(localized: "导入资料")) { perform(.importRecords) }
   }
 }
