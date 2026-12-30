@@ -2,6 +2,19 @@
 
 Mac search, approved [Agent requests](../Hub/connectors/agent-access/README.md) and the session CLI search local evidence. The [original archive](native-index.md) remains authoritative and its pipeline stays off. Search has no network listener and sends no material to a remote model. Generating new readings has separate [model and permission settings](session-memory.md).
 
+## Try a retrieval change
+
+Open **Settings → Advanced** on the Mac. Change the candidate limit to 1 and leave it unapplied. In **Debug**, choose baseline question Q13 and compare it with the defaults. Its original date and reason for rescheduling occur in different records. In **Evaluate**, run all 58 synthetic questions and check how often the reader finds every required source. No account, personal archive or model is needed.
+
+The [lab CLI](../Scripts/context_eval/README.md) uses the same reader, fixtures and scoring as Settings. With Python 3.11 and the [pinned packages](../Mac/Kristal/requirements.txt), run these commands from the repository root.
+
+```sh
+python3.11 -IB Scripts/context_eval/lab.py evaluate --compare --options '{"topK":1}'
+python3.11 -IB Scripts/context_eval/lab.py trace --suite blind --question '芦湾巡演那辆运布景的车到底什么时候走？'
+```
+
+Use `--options-file` with an exported draft, or `--fixtures` with your own local directory of synthetic originals and questions. The lab reports retrieval, evidence after truncation and answer quality separately. Export prompts with `evaluate --prompts` and score an input-hash-to-response-string map with `evaluate --replay replies.json`. Only an explicit confirmed run on the built-in corpora can send prompts to the configured model from Settings. The CLI lab has no provider client. Applied retrieval settings can narrow the shared reader, while caller permissions, direct search, final merging and receipt validation remain in effect.
+
 ## Default build
 
 The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build reports which retrieval mode it detected.

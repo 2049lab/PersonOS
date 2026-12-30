@@ -110,10 +110,10 @@ def child(args, env):
 
 
 @contextmanager
-def agent(exe, home):
+def agent(exe, home, settings):
     support = home / "support"
     env = dict(HOME=str(home), PERSONOS_HOME=str(support), PATH="/usr/bin:/bin", TMPDIR=str(home))
-    with child([exe], env) as server:
+    with child([exe], dict(env, PERSONOS_EVAL_OPTIONS=json.dumps(settings))) as server:
         ready = receive(server)
         if not (support / "access.sock").is_socket():
             raise RuntimeError("No private test socket")

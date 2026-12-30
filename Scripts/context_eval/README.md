@@ -1,4 +1,88 @@
-# 本地原件检索评测
+# 检索调试与评测
+
+Mac 端打开「设置 → 高级」。默认不需要模型、账号、个人归档或后台服务。在「检索配置」把候选上限改成 1，先别点应用。进入「调试」，选择基础集 Q13，打开默认对比并跟踪。原先日期和改期原因来自两份原件，可以看到哪一项被上限截掉。进入「评测」跑 58 道固定中文问题，查看多证据齐全数，再点「调试这道题」回到检索过程。
+
+## 开发环境
+
+已有开发运行时可直接用下方的 `PY`。从干净的仓库开始，只跑 Python 评测可用这个独立环境。首次安装依赖需要联网，之后检索与评分均可离线运行。
+
+```sh
+python3.11 -m venv .build/context-eval
+PY="$PWD/.build/context-eval/bin/python"
+"$PY" -m pip install -r Mac/Kristal/requirements.txt
+"$PY" -IB Scripts/context_eval/lab.py trace --compare --options '{"topK":1}' --question '栖帆灯会试灯原先定在哪天，又为什么要改期？'
+"$PY" -IB Scripts/context_eval/lab.py evaluate --compare --options '{"topK":1}' > .build/compare.json
+"$PY" -IB Scripts/context_eval/test_lab.py
+"$PY" -IB Scripts/context_eval/test_facets.py
+```
+
+命令行和应用使用同一份 [lab.py](lab.py)。应用只打包明确列出的脚本和合成题库，见 [prepare-retrieval-lab.sh](../prepare-retrieval-lab.sh)。完整 Xcode、macOS 26 和已检出的 Hub 子模块可额外运行 `"$PY" -IB Scripts/context_eval/test_settings.py --preview`。它在临时目录用 `-j 2` 编译设置页面和原生通信代码，使用实际打包资源验证配置、追踪、题库、输入摘要和评分。手写回答只测评测器。可选预览图留在本目录的 `.build/preview/`。
+
+## 配置和影响范围
+
+「管理配置」导出草稿，在另一台 Mac 导入时仍为草稿。点「应用配置」才写入本机偏好。可恢复默认值或撤销未应用的改动。有效的完整 v1 文件如下。
+
+```json
+{"version":1,"mode":"auto","revision":"auto","topK":0,"rerank":true,"deduplicate":true,"readings":true}
+```
+
+| 字段 | 行为 |
+| --- | --- |
+| `mode` | `auto` 允许本机可用的向量参与查询，`text` 只做文本查询。不会下载模型或变更后台索引任务。 |
+| `topK` | 0 遵循调用方限制，实验默认 5。1–20 进一步限制共享上下文结果。直接搜索、标签和最终合并的结果数另由调用方决定。 |
+| `revision` | `auto` 识别问句，`current` 偏向现行记录，`history` 追溯历史。强制偏好可能漏掉前后变化。 |
+| `rerank` | 多项证据、不同来源和版本的覆盖重排。关闭后按匹配强度和优先级排序，仍检查问题范围。 |
+| `deduplicate` | 合并跨原件副本和可核对的转发。一份原件仍只出现一次。 |
+| `readings` | 仅在调用方本来允许时纳入已完成的会话阅读。 |
+
+配置不接受路径、权限或版本白名单。每次查询仍检查当前授权、版本和排除项。扩展字段同时更新 [Swift 配置](../../Mac/App/RetrievalOptions.swift)、[共享检索器](../../Mac/Kristal/original_search.py)中的 `RetrievalOptions` 以及对应测试。跨版本保留未配置时的默认行为。向量维数、窗口和重叠长度属于索引格式，变更前需设计重建策略。
+
+## 复现与调试
+
+- `lab.py catalog` 列出所有问题。`trace` 可选 `--suite baseline` 或 `--suite blind`，`evaluate` 默认依次创建两份相互隔离的合成归档。使用 `--options-file personos-retrieval-v1.json` 复用应用导出的配置。也可以通过 `--options` 只覆盖少数字段。
+- `--source all|chat|file|photo|meeting` 限制合成资料来源。对比使用同一可见范围、默认配置和上限 5。来源过滤和 `--budget` 只用于实验。按排名截取文本时，预算以 Unicode 码位计，0 保留全部。只有 `rows[].excerpts` 里的正文交给答题模型。题目标签始终留在评分端。
+- `trace.candidates` 包含候选原件、摘录、来源、版本判断和去留原因。`strength` 是文本匹配强度，`priority` 是标题和修订加权，都不是概率。耗时包含首次准备，默认对照会复用已加载的临时库，不能直接当性能基准。记录只保留在本次界面，主动导出的跟踪文件包含手写问题。
+- `summary` 统计检索，`delivered` 统计摘录截取后的证据，`baseline` 为默认检索对照。界面实验不经过 Agent 授权传输。用 `consumer.py --options-file personos-retrieval-v1.json --json` 独立核验 Agent 真实交付，调用方固定最多 5 条。配置只注入测试宿主的进程内偏好。
+- `lab.py evaluate --prompts` 导出仅含 `instructions` 和 `prompt` 的输入映射。模型接入方保留输入摘要作键，将每题原始 JSON 回答作为**字符串**作值，即可在界面导入或用 `lab.py evaluate --replay replies.json` 打分。精简摘录模式加 `--compact`。题库、来源、配置、预算和回答要求应保持一致。摘要只绑定模型实际收到的输入，缺失回答不计分。
+- 「用分析模型作答」需已有供应商模型、允许外部资料分析且逐次确认整批请求。仅固定合成题可调用，无工具、无 Agent 会话。运行中可停止，保留页面内的部分回复并支持同模型继续。请求可能产生费用。自定义问题只在本机调试。导出评测报告会包含模型回答，分享前自行核对。
+
+## 自定义题库
+
+将两个 JSON 文件放入同一目录，以下例子无需修改仓库内置数据。使用唯一编号及带时区的不同时间，来源可选聊天、文件、照片转写、会议。每个正例用 `need` 指向必须在原件正文出现的证据片段。缺证题使用空 `need` 和 `why`。
+
+```sh
+sample=$(mktemp -d)
+cat > "$sample/originals.json" <<'JSON'
+{"X1":{"source":"文件","title":"装箱单","project":"绿篱","text":"背包放在石阶旁。","at":"2025-10-25T00:00:00+08:00"}}
+JSON
+cat > "$sample/questions.json" <<'JSON'
+[{"id":"T1","question":"背包放在哪儿？","group":"物件","need":{"X1":"放在石阶旁"}}]
+JSON
+echo '{"放在石阶旁":[["石阶旁"]]}' > "$sample/facets.json"
+"$PY" -IB Scripts/context_eval/lab.py evaluate --fixtures "$sample"
+```
+
+`--fixtures` 仅供本地命令行使用，模型自动调用资格始终关闭。可选的 `gaps.json` 按缺证题编号和原件编号标出明确未定的原话。[facets.json](facets.json) 用原证据片段作键，外层数组列出必须覆盖的事实，内层数组列出同一个事实可接受的原文写法。空数组表示辅助来源，缺引会单列。未标注的事实仍按原始短语匹配。新增规则要补相似编号、错误人物、过时提议、重复引文和错误单位等反例。
+
+## 回答评分 v2
+
+原有严格评分继续要求完整短语。新增的 [事实评分](facets.py)允许短答案和同一原件分条回答，不接受仅在长引句中出现正确内容、回答实际指向其他事实的情形。它核对显式标注和逐字引用，无法判断任意自由改写。可复用旧的完整 DeepSeek 交付和回答离线评分，不需要密钥，也不会联网。
+
+```sh
+"$PY" -IB Scripts/context_eval/deepseek_eval.py "$out/consumer.json" --replay "$out/live/replies.json"
+```
+
+| 指标 | 核对内容 |
+| --- | --- |
+| `facts.correct` | 基于实际摘录作答或在证据不足时拒答 |
+| `facts.end_to_end` | 题库有答案但摘录漏证时，即使合理拒答也算端到端失败 |
+| `facts.bad_citations` | 错源、伪引、引句不支持回答、重复或错误事实等，逐条原因见 `grade.facts.citations` |
+| `facts.incomplete_sources` | 作答时遗漏了标注的来源，独立于事实覆盖 |
+| `strict.negative_abstained` | 在已评的原始缺证题中正确拒答的数量 |
+
+固定题已公开，适合做回归和诊断。使用评测发现的问题调整规则后，应另取未参与调优的题目验证泛化能力。
+
+## 原始 40 题基线
 
 40 个固定中文问题、30 份虚构原件。只用仓库已有的 Python 3.11 和 [Kristal 依赖](../../Mac/Kristal/requirements.txt)。不需要账号、模型、运行中的应用或用户归档。已有开发运行时的 Mac 可在仓库根目录执行以下命令，其他环境将 `PY` 指向已具备同一套依赖的解释器。
 
