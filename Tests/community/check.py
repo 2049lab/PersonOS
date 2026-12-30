@@ -1,6 +1,5 @@
 """Check one independent selected-file collector without opening the app or using a network."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -16,9 +16,28 @@ CLI = HUB / "scripts/connector.py"
 PYTHON = [sys.executable, "-IB"]
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+sys.path.insert(0, str(HERE))
+from fixtures import require, run_cases
+
+
+def next_zip(stage, package, preview, archive, cli):
+    # Build a synthetic patch release from the reviewed bytes without touching
+    # the author's directory. No network refresh or extra permissions.
+    slug = package["id"]
+    major, minor, patch = package["version"].split(".")
+    root = stage / "upgrade"
+    target = root / "connectors" / slug
+    target.mkdir(parents=True)
+    updated = dict(package, version=f"{major}.{minor}.{int(patch) + 1}")
+    (target / "connector.json").write_text(json.dumps(updated))
+    (target / "disclosure.json").write_text(json.dumps(preview))
+    with ZipFile(archive) as source:
+        for relative in package["runtime"]["files"]:
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read(relative))
+    cli("update", root)
+    return cli("pack", root, slug)
 
 
 def prepare(stage):
@@ -35,7 +54,7 @@ def prepare(stage):
 
 def check(args, stage):
     env = prepare(stage)
-    store = stage / "library/Hub"
+    store = stage / "review/Hub"
     slug = args.id
     source = Path(os.path.abspath(args.hub))
 
@@ -91,71 +110,72 @@ def check(args, stage):
             and installed["installedDisclosure"] == preview and not any(grants.glob("*")),
             "Installation must preserve the reviewed disclosure without granting access")
     worker = store / "packages" / slug / item["digest"] / "collect.py"
-    fixtures = stage / "home/fixtures"
-    fixtures.mkdir()
-    expected = []
-    account = hashlib.sha256(b"default").hexdigest()
-    for stem, result in (("input", "expected"), ("updated", "updated")):
-        path = fixture / (stem + ".json")
-        require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1
-                and path.stat().st_size <= 8 * 1024 * 1024, "Use ordinary, unlinked synthetic inputs up to 8 MiB")
-        selected = fixtures / path.name
-        shutil.copyfile(path, selected)
-        output = stage / stem
-        output.mkdir()
-        request = dict(input=str(selected), output=str(output), id=slug, account=account)
-        subprocess.run([*PYTHON, worker], input=json.dumps(request).encode(), cwd=output, env=env, timeout=30,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-        files = [p for p in output.glob("*.posfeed") if not p.name.startswith(".")]
-        require(len(files) == 1 and not files[0].is_symlink() and files[0].is_file()
-                and files[0].stat().st_nlink == 1, "Expected one regular snapshot")
-        cli("fixture", files[0])
-        rows = json.loads((fixture / (result + ".posfeed")).read_bytes())
-        require(isinstance(rows, list) and len(rows) == 1 and rows[0]["account"] == "demo",
-                "Use one expected demo record for each input")
-        row = dict(rows[0], account=account)
-        require(json.loads(files[0].read_bytes()) == [row], f"Installed worker differs from {result}.posfeed")
-        expected.append(row)
-        (fixtures / (result + ".posfeed")).write_text(json.dumps([row]))
-    require(expected[0] != expected[1] and all(expected[0][k] == expected[1][k] for k in ("source", "account", "id")),
-            "The edit must change content while preserving the source, account and ID")
-    print("PASS  Install, replay fixture, opaque account and edited snapshot with stable identity", flush=True)
-
-    def native(*arguments):
-        subprocess.run([stage / "check", *arguments], input=json.dumps(installed).encode(),
-                       env=env, cwd=stage, check=True, timeout=120)
-
-    if args.archive_runtime:
-        runtime = stage / "Resources/Runtime"
-        runtime.mkdir()
-        (runtime / "Archive").symlink_to(args.archive_runtime.resolve(), target_is_directory=True)
-        result = subprocess.run([runtime / "Archive/bin/python3.11", "-IB", "-c",
-                                 "from importlib.metadata import version; print(version('kristal'))"],
-                                cwd=stage, env=env, capture_output=True, timeout=15)
-        require(result.returncode == 0 and result.stdout.strip() == b"0.2.3",
-                "The Archive runtime must include kristal==0.2.3")
-        print("Building the isolated Mac import check (Swift, two jobs)…", flush=True)
-        subprocess.run(["bash", HERE / "build.sh", stage], check=True, timeout=300)
-        native()
-        require(len(list(grants.glob("*.json"))) == 1, "Missing reconnected grant before uninstall")
+    run_cases(cli, env, stage, worker, fixture, slug)
     removed = entry(market("remove", **confirmation))
     require(not removed["installed"] and not (store / "packages" / slug).exists()
             and not (store / "installed" / (slug + ".json")).exists() and not any(grants.glob("*")),
             "Uninstall left a receipt, grant or payload behind")
-    print("PASS  Removed local package and receipt", flush=True)
-    if args.archive_runtime:
-        native("removed")
-    else:
+
+    # Exercise the actual local ZIP update channel, including a swapped file
+    # after preview. The independent directory cannot replace an installed ZIP.
+    upgrade = str(args.upgrade_zip.absolute()) if args.upgrade_zip else next_zip(stage, package, preview, archive, cli)
+    local_id = local["id"]
+    market("install", id=local_id, digest=local["digest"], path=upgrade, rejected=True)
+    market("install", id=local_id, digest=local["digest"], path=archive)
+    installed_zip = store / "packages" / slug / local["digest"]
+    market("install", **confirmation, rejected=True)
+    newer = market("preview", path=upgrade)["preview"]
+    require(newer["id"] == local_id and newer["isLocal"] and newer["updateAvailable"]
+            and newer["installedDigest"] == local["digest"] and not newer["disclosure"]
+            and newer["package"]["runtime"]["type"] == "python-worker-v1"
+            and set(newer["package"]["permissions"]) == set(package["permissions"]),
+            "Expected a newer selected-file ZIP for the same collector without new permissions")
+    market("install", id=local_id, digest=newer["digest"], path=upgrade)
+    market("preview", path=archive, rejected=True)
+    require(not installed_zip.exists() and not any(grants.glob("*")), "Old package or grant survived update")
+    market("remove", id=local_id, digest=newer["digest"])
+    print(f"PASS  ZIP reinstall and {package['version']} → {newer['package']['version']}, "
+          "stale confirmation, source switch and downgrade rejected", flush=True)
+    if not args.archive_runtime:
         print("Snapshot checks only. Use --archive-runtime on macOS to test persistence and revocation.")
+        return
+
+    plan = dict(slug=slug, source=str(source), digest=item["digest"], disclosure=preview,
+                upgradeDigest=newer["digest"], waitForPoll=args.wait_for_poll)
+    shutil.copyfile(archive, stage / "current.zip")
+    shutil.copyfile(upgrade, stage / "upgrade.zip")
+    run_mac(stage, args.archive_runtime, env, plan)
+
+
+def run_mac(stage, archive_runtime, env, plan):
+    runtime = stage / "Resources/Runtime"
+    runtime.mkdir()
+    (runtime / "Archive").symlink_to(archive_runtime.resolve(), target_is_directory=True)
+    result = subprocess.run([runtime / "Archive/bin/python3.11", "-IB", "-c",
+                             "from importlib.metadata import version; print(version('kristal'))"],
+                            cwd=stage, env=env, capture_output=True, timeout=15)
+    require(result.returncode == 0 and result.stdout.strip() == b"0.2.3",
+            "The Archive runtime must include kristal==0.2.3")
+    print("Building the isolated Mac import check (Swift, two jobs)…", flush=True)
+    subprocess.run(["bash", HERE / "build.sh", stage], check=True, timeout=300)
+    for phase in ("import", "restart"):
+        subprocess.run([stage / "check", phase], input=json.dumps(plan).encode(),
+                       env=env, cwd=stage, check=True, timeout=240)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hub", type=Path, default=ROOT / "examples/taskwarrior", help="local Hub directory")
     parser.add_argument("--id", default="taskwarrior-done", help="collector ID")
-    parser.add_argument("--trust-worker", action="store_true", help="execute reviewed code with your user permissions")
+    parser.add_argument("--trust-worker", action="store_true", help="run the reviewed worker and any upgrade with your local user permissions")
     parser.add_argument("--archive-runtime", type=Path, help="Mac Archive runtime with bin/python3.11 and Kristal 0.2.3")
+    parser.add_argument("--upgrade-zip", type=Path, help="test a reviewed higher version, executed on Mac after reauthorization")
+    parser.add_argument("--wait-for-poll", action="store_true", help="wait one minute for the Mac scheduler to import edits")
     args = parser.parse_args()
+    if args.wait_for_poll and not args.archive_runtime:
+        parser.error("--wait-for-poll requires --archive-runtime")
+    if args.upgrade_zip and not args.trust_worker:
+        parser.error("--upgrade-zip requires --trust-worker")
     if sys.version_info < (3, 11) or not CLI.is_file():
         parser.error("Use Python 3.11+ and a checkout containing the pinned Hub submodule")
     if args.archive_runtime and (not args.trust_worker or sys.platform != "darwin"

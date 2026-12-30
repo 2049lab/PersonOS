@@ -1,99 +1,162 @@
-import Foundation
+import SwiftUI
 
-@main
-enum ImportCheck {
+struct Reference: Codable, Equatable {
+    let id: String
+    let version: Int
+}
+
+typealias Expected = [String: ImportedRecord]
+typealias Saved = [String: Reference]
+
+extension LocalStore {
+    func verify(_ expected: Expected) throws -> Saved {
+        let db = try archive()
+        guard try db.db.run("SELECT id FROM originals").count == expected.count else {
+            throw LocalFailure("Unexpected item count after import")
+        }
+        var saved = Saved()
+        for (key, record) in expected {
+            guard let row = try db.get("record-" + Library.hash(ImportFormat.taskFeed.rawValue + "/" + key)),
+                  row.title == record.title, row.text == record.text,
+                  row.occurred == record.date?.timeIntervalSince1970,
+                  let id = row.itemID, let version = row.itemVersion else {
+                throw LocalFailure("Archive does not match the expected scoped records")
+            }
+            saved[key] = Reference(id: id, version: version)
+        }
+        return saved
+    }
+}
+
+struct Plan: Decodable {
+    let slug, source, digest, upgradeDigest: String
+    let disclosure: HubDisclosure
+    let waitForPoll: Bool
+}
+
+@main @MainActor
+struct ImportCheck {
+    let plan: Plan
+    let stage: URL
+    let gallery = ConnectorGallery()
+    var hub: HubStore { gallery.hub }
+    var fixtures: URL { stage.appendingPathComponent("home/fixtures") }
+    var input: URL { fixtures.appendingPathComponent("input.json") }
+    var versions: URL { stage.appendingPathComponent("versions.json") }
+    var installed: HubEntry? { hub.entries.first { $0.package.id == plan.slug && $0.installed } }
+
     static func main() async {
-        do { try await check() }
-        catch {
+        do {
+            let stage = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+            let fm = FileManager.default
+            guard Library.support.path == stage.appendingPathComponent("library").path,
+                  Library.kristal.path == Library.support.appendingPathComponent(".kristal").path,
+                  FolderFiles.diskURL(fm.homeDirectoryForCurrentUser).path == stage.appendingPathComponent("home").path,
+                  fm.fileExists(atPath: stage.appendingPathComponent("Resources/Runtime/Archive/bin/python3.11").path)
+            else { throw LocalFailure("Expected an isolated library and Archive runtime") }
+            let plan = try JSONDecoder().decode(Plan.self, from: FileHandle.standardInput.readDataToEndOfFile())
+            guard plan.source.hasPrefix("/") else { throw LocalFailure("Only local markets are supported") }
+            let test = ImportCheck(plan: plan, stage: stage)
+            await test.hub.start()?.value
+            try await test.check(restarting: CommandLine.arguments.last == "restart")
+        } catch {
             FileHandle.standardError.write(Data("Import check failed: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
     }
 
-    private static func check() async throws {
-        let fm = FileManager.default
-        let stage = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-        let home = stage.appendingPathComponent("home")
-        let fixtures = home.appendingPathComponent("fixtures")
-        guard Library.support.path == stage.appendingPathComponent("library").path,
-              Library.kristal.path == Library.support.appendingPathComponent(".kristal").path,
-              FolderFiles.diskURL(fm.homeDirectoryForCurrentUser).path == home.path,
-              fm.fileExists(atPath: stage.appendingPathComponent("Resources/Runtime/Archive/bin/python3.11").path)
-        else { throw LocalFailure("Expected an isolated library and Archive runtime") }
-
-        let item = try JSONDecoder().decode(HubEntry.self, from: FileHandle.standardInput.readDataToEndOfFile())
-        guard item.snapshotUsesFile, item.installed, item.checkInterval == 60, HubSnapshot.grant(item) == nil else {
-            throw LocalFailure("Expected an inactive selected-file installation")
+    func wait(_ action: String, seconds: Int = 30, until done: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while ContinuousClock.now < deadline {
+            if !hub.issue.isEmpty { throw LocalFailure("\(action) · \(hub.issue)") }
+            if try await done() { return }
+            try await Task.sleep(for: .milliseconds(150))
         }
-        let input = fixtures.appendingPathComponent("input.json")
-        let account = Library.hash("default")
-        let options = ["input": input.path, "account": account]
+        throw LocalFailure("Timed out during \(action) · \(installed?.status ?? "")")
+    }
 
-        // Compare fresh archive reads to the fixture using the Mac's opaque account label.
-        func readBack(_ file: String) throws -> Capture {
-            let url = fixtures.appendingPathComponent(file)
-            let expected = try ImportFormat.taskFeed.parse(url)
-            let archive = try Archive()
-            guard expected.count == 1, let record = expected.first,
-                  try archive.db.run("SELECT id FROM originals").count == 1,
-                  let saved = try archive.get("record-" + Library.hash("taskFeed/" + record.identifier)),
-                  saved.itemID != nil, saved.itemVersion != nil,
-                  saved.title == record.title, saved.text == record.text,
-                  saved.occurred == record.date?.timeIntervalSince1970
-            else { throw LocalFailure("Archive differs from \(file) or contains extra items") }
-            return saved
-        }
+    func expected(_ name: String) throws -> Expected {
+        let rows = try ImportFormat.taskFeed.parse(fixtures.appendingPathComponent(name + ".posfeed"))
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.identifier, $0) })
+    }
 
-        if CommandLine.arguments.dropFirst().first == "removed" {
-            _ = try readBack("updated.posfeed")
-            print("PASS  Saved item survived uninstall and process restart")
+    func replaceInput(_ name: String) throws {
+        try Data(contentsOf: fixtures.appendingPathComponent(name + ".json")).write(to: input, options: .atomic)
+    }
+
+    func check(restarting: Bool) async throws {
+        let first = try expected("expected"), second = try expected("updated")
+        let all = first.merging(second) { _, latest in latest }
+        let store = LocalStore.shared
+        guard hub.issue.isEmpty, installed == nil else { throw LocalFailure("Expected no installed copy") }
+        if restarting {
+            let saved = try JSONDecoder().decode(Saved.self, from: Data(contentsOf: versions))
+            guard try await store.verify(all) == saved, try await store.importHistory().count == 2 else {
+                throw LocalFailure("Uninstall or restart changed the saved records")
+            }
+            print("PASS  Reopened \(saved.count) originals with matching IDs and versions after uninstall")
             return
         }
 
-        try HubSnapshot.allow(item, options: options, credentials: [:])
-        guard let job = HubSnapshot.grant(item), !job.secret, job.grantID != nil else {
-            throw LocalFailure("Missing file-only grant")
-        }
-        let first = try await job.scan(item)
-        let saved = try readBack("expected.posfeed")
-        guard first.checked == 1, first.writes == 1 else { throw LocalFailure("Expected one initial write") }
-        print("PASS  First import wrote one item")
-
+        let item = try await installDirectory()
+        let job = try await connect(item, checked: first.count, writes: first.count)
+        let saved = try await store.verify(first)
         let replay = try await job.scan(item)
-        let same = try readBack("expected.posfeed")
-        guard replay.checked == 1, replay.writes == 0, same.itemID == saved.itemID,
-              same.itemVersion == saved.itemVersion else { throw LocalFailure("Replay changed the item") }
-        print("PASS  Replay checked one item and wrote zero")
-
-        let initial = try Data(contentsOf: input)
-        try Data(contentsOf: fixtures.appendingPathComponent("updated.json")).write(to: input, options: .atomic)
-        let edit = try await job.scan(item)
-        let updated = try readBack("updated.posfeed")
-        let history = try await LocalStore.shared.importHistory()
-        guard edit.checked == 1, edit.writes == 1, updated.itemID == saved.itemID,
-              let before = saved.itemVersion, let after = updated.itemVersion, after > before, history.count == 2,
-              history.contains(where: { $0.added == 1 && $0.updated == 0 }),
-              history.contains(where: { $0.added == 0 && $0.updated == 1 })
-        else { throw LocalFailure("Expected one update on the original item") }
-        print("PASS  One add and one update with the same item ID and a higher version")
-
-        try HubSnapshot.revoke(item, hadSecret: job.secret)
-        guard HubSnapshot.grant(item) == nil else { throw LocalFailure("Grant survived disconnect") }
-        try initial.write(to: input, options: .atomic)
-        func rejectStaleScan() async throws {
-            do {
-                _ = try await job.scan(item)
-                throw LocalFailure("A stale grant could scan")
-            } catch is CancellationError {}
+        guard replay.checked == first.count, replay.writes == 0, try await store.verify(first) == saved else {
+            throw LocalFailure("Replay changed saved items")
         }
-        try await rejectStaleScan()
-        // Leave an active grant so the package manager must remove it on uninstall.
-        try HubSnapshot.allow(item, options: options, credentials: [:])
-        try await rejectStaleScan()
-        let retained = try readBack("updated.posfeed")
-        guard retained.itemID == updated.itemID, retained.itemVersion == updated.itemVersion else {
-            throw LocalFailure("Disconnect or stale scan changed the archive")
+        print("PASS  \(saved.count) initial writes, replay checked \(replay.checked) and wrote zero")
+
+        if FileManager.default.fileExists(atPath: fixtures.appendingPathComponent("invalid.json").path) {
+            try replaceInput("invalid")
+            var rejected = false
+            do { _ = try await job.scan(item) } catch is LocalFailure { rejected = true }
+            guard rejected, try await store.verify(first) == saved else { throw LocalFailure("Partial failed import") }
+            print("PASS  Invalid export rejected without changing originals")
         }
-        print("PASS  Old grant rejected after disconnect and after a new connection")
+        if FileManager.default.fileExists(atPath: fixtures.appendingPathComponent("empty.json").path) {
+            try replaceInput("empty")
+            let empty = try await job.scan(item)
+            guard empty.checked == 0, empty.writes == 0, try await store.verify(first) == saved else {
+                throw LocalFailure("An empty feed removed or changed originals")
+            }
+            print("PASS  Empty selection retained prior items")
+        }
+
+        try replaceInput("updated")
+        if plan.waitForPoll {
+            print("Waiting for the Mac scheduler to detect the new export…")
+            fflush(stdout)
+            try await wait("scheduled edit", seconds: 100) {
+                try await store.importHistory().contains { $0.updated > 0 && $0.failed == 0 && $0.state == "已完成" }
+            }
+        } else {
+            _ = try await job.scan(item)
+        }
+        let updated = try await store.verify(all)
+        var changed = 0
+        for (key, prior) in saved {
+            guard let current = updated[key], prior.id == current.id, let a = first[key], let b = all[key] else {
+                throw LocalFailure("A missing or edited record lost its identity")
+            }
+            let edited = a.title != b.title || a.text != b.text || a.date != b.date
+            if edited { changed += 1 }
+            guard edited ? current.version > prior.version : current.version == prior.version else {
+                throw LocalFailure("Only edited records should advance in version")
+            }
+        }
+        let added = all.count - first.count
+        let unchanged = second.count - added - changed
+        let history = try await store.importHistory()
+        guard changed > 0, history.count == 2,
+              history.contains(where: { $0.added == first.count && $0.updated == 0 }),
+              history.contains(where: { $0.added == added && $0.updated == changed && $0.duplicates == unchanged }),
+              history.allSatisfy({ $0.failed == 0 && $0.skipped == 0 }) else {
+            throw LocalFailure("Unexpected import history")
+        }
+        print("PASS  Added \(added), updated \(changed), duplicate \(unchanged), retained \(all.count - second.count) absent")
+        try JSONEncoder().encode(updated).write(to: versions)
+        try await exerciseManagement(item, job: job, count: second.count)
+        guard try await store.verify(all) == updated else { throw LocalFailure("Package changes altered the archive") }
     }
 }
