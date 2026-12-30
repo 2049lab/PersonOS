@@ -264,9 +264,10 @@ def review_conclusions(build, groups, answers, workers):
                 check_dialogue(row.text, row.entries, a)
             ordered.append((row.segment_id, a))
         refs = list(witnesses(ordered))
+        audited = dict(ordered)
         lines = []
         for n, (_, sid, i, e) in enumerate(refs):
-            a = answers[sid]
+            a = audited[sid]
             allowed = a["kind"] == "decision" and i in supported(a)
             lines.append([n, e["role"], a["kind"], allowed, safe(e["quote"])])
         prompt = DECISION_REVIEW + "\n" + encode(lines)
@@ -277,6 +278,7 @@ def review_conclusions(build, groups, answers, workers):
 
     def resolve(job, result):
         ordered, refs, _ = job[-1]
+        audited = dict(ordered)
         if not isinstance(result, dict) or not isinstance(result.get("events"), list):
             raise ValueError("Invalid decision review")
         changes = {}
@@ -291,10 +293,24 @@ def review_conclusions(build, groups, answers, workers):
             last = i
             if prev is not None and (type(prev) is not int or not 0 <= prev < i):
                 raise ValueError("Bad predecessor")
+            key, sid, ref, evidence = refs[i]
+            state = item.get("state")
             if "binding" in item:
-                bindings[refs[i][0]] = item["binding"]
-            changes[refs[i][0]] = (
-                item.get("state"),
+                fields = item["binding"]
+                a = audited[sid]
+                if (
+                    state == "corrected"
+                    and prev is None
+                    and evidence["role"] == "user"
+                    and (a["kind"] != "decision" or ref not in supported(a))
+                ):
+                    # The owner has questioned the old value. No independent
+                    # attribution confirms adoption of the proposed replacement.
+                    state = "insufficient"
+                    fields = {k: v for k, v in fields.items() if k != "value"}
+                bindings[key] = fields
+            changes[key] = (
+                state,
                 refs[prev][0] if prev is not None else None,
             )
         # Omitting an attributed candidate cannot leave the old draft in circulation.

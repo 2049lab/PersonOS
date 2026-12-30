@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from kristal.application.container import sql_repos
 from kristal.infrastructure.clients.sqlite import SQLite
 from memory_build import Build
-from memory_decision_history import previous
+from memory_decision_history import contested, previous
 from memory_decisions import owner_note, reconcile
 from memory_publish import publish
 from memory_refine import audit_dialogues, finish, review_conclusions, verify_claims
@@ -120,7 +120,7 @@ def preview(build, rows, parents, answers, workers, retired):
     retired = dict(retired)
     for token, at in previous(build.folder / "preview.db", rows, projected).items():
         retired[token] = max(at, retired.get(token, at))
-    reconcile(rows, projected, retired)
+    reconcile(rows, projected, retired, withheld=contested(build.folder / "kristal.db"))
     groups = group_sources(build, rows, "session")
     rollups = summaries(build, groups, projected, "session", workers)
     publish(

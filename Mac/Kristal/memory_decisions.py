@@ -219,7 +219,7 @@ def verify_session(ordered):
             raise ValueError("Stale decision projection")
 
 
-def reconcile(rows, answers, retired, *, verify=False):
+def reconcile(rows, answers, retired, *, verify=False, withheld=()):
     """Recompute from the original local readings, never previously projected heads."""
     sessions = defaultdict(list)
     for row in rows:
@@ -237,6 +237,15 @@ def reconcile(rows, answers, retired, *, verify=False):
         r = a.get("resolution")
         if r is None:
             continue
+        if verify:
+            withheld = {
+                e["anchor"]
+                for e in answers[sid]["resolution"]["events"]
+                if e.get("limited")
+            }
+        for event in r["events"]:
+            if event["current"] and event["anchor"] in withheld:
+                event.update(current=False, status="conflict", limited=True)
         value = render(a, r["events"], r["attribution"])
         if verify and value != answers[sid]:
             raise ValueError("Stale decision projection")

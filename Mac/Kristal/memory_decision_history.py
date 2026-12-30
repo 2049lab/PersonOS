@@ -123,6 +123,26 @@ def previous(path, rows=None, answers=None):
         return retired
 
 
+def contested(path):
+    """A session-only view cannot resolve a conflict by hiding an authored note."""
+    if not path.exists():
+        return set()
+    if path.is_symlink():
+        raise PermissionError("Unexpected formal snapshot")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("begin")
+        if not any(
+            r[1] == "anchor" for r in db.execute("pragma table_info(timem_decisions)")
+        ):
+            return set()
+        return {
+            key
+            for (key,) in db.execute(
+                "select anchor from timem_decisions where status in ('conflict','insufficient') and anchor is not null"
+            )
+        }
+
+
 def resolve(rows, answers, retired):
     """Apply explicit links to fresh local projections. Never merge by topic alone."""
     groups = defaultdict(list)
@@ -172,6 +192,10 @@ def link_group(topic, items, retired):
             ]
             if len(candidates) == 1:
                 targets[candidates[0]["id"]].append((candidates[0], event))
+            elif candidates:
+                # Two independently cited predecessors cannot be distinguished
+                # by their value. Never retire both on a single ambiguous edit.
+                event.update(status="conflict", current=False)
             else:
                 event.update(status="insufficient", current=False)
     for links in targets.values():
@@ -192,8 +216,8 @@ def link_group(topic, items, retired):
         old.update(next=change["id"], status="superseded", current=False)
         change.update(
             previous=old["id"],
-            status=change["state"],
-            current=change["state"] == "corrected",
+            status=change["state"] if change["next"] is None else "superseded",
+            current=change["state"] == "corrected" and change["next"] is None,
         )
 
     for at, _, event in items:
@@ -201,6 +225,7 @@ def link_group(topic, items, retired):
         if (
             event["state"] in ("corrected", "withdrawn")
             and event["status"] != "conflict"
+            and event.get("local_previous") is None
         ):
             token = fingerprint(*topic, fields["replaces"])
             retired[token] = max(retired.get(token, at), at)

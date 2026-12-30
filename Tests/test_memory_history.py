@@ -33,6 +33,17 @@ CASES = {
     "f": ("秋游渡轮东岸还需复核。", "insufficient", dict(TOPIC, replaces="东岸")),
     "g": ("秋游火车我选东岸。", "decided", dict(TOPIC, object="火车", value="东岸")),
     "h": ("秋游渡轮我重新选东岸。", "decided", dict(TOPIC, value="东岸")),
+    "i": (
+        "秋游渡轮从东岸改为北岸。",
+        "corrected",
+        dict(TOPIC, value="北岸", replaces="东岸"),
+    ),
+    "j": (
+        "秋游渡轮从东岸改去外港吗？",
+        "corrected",
+        dict(TOPIC, value="外港", replaces="东岸"),
+    ),
+    "k": ("秋游渡轮手记决定选内港。", "decided", dict(TOPIC, value="内港")),
 }
 
 
@@ -78,7 +89,7 @@ class CrossSource(unittest.TestCase):
         for i, (name, (quote, _, _)) in enumerate(CASES.items()):
             at = f"2025-08-{i + 1:02d}T12:00:00+08:00"
             content = [dict(type="text", text=quote)]
-            if name == "c":
+            if name in ("c", "k"):
                 meta = dict(
                     library="PersonOS",
                     channel="manual",
@@ -165,11 +176,17 @@ class CrossSource(unittest.TestCase):
             )
             if prompt.startswith(INSTRUCTION):
                 quote = next(v[0] for v in CASES.values() if v[0] in row["text"])
-                out.append(dict(draft, kind="discussion", quote=quote))
+                out.append(
+                    dict(
+                        draft,
+                        kind="decision" if quote == CASES["k"][0] else "discussion",
+                        quote=quote,
+                    )
+                )
             elif prompt.startswith(REVIEW):
                 kind = (
                     "discussion"
-                    if row["evidence"][0][-1] == CASES["f"][0]
+                    if row["evidence"][0][-1] in (CASES["f"][0], CASES["j"][0])
                     else "decision"
                 )
                 out.append(dict(draft, kind=kind, user_refs=[0], assistant_refs=[]))
@@ -317,6 +334,36 @@ class CrossSource(unittest.TestCase):
         self.assertEqual(
             read(path, subject="渡轮", scope="秋游")["status"], "unavailable"
         )
+
+    def test_ambiguous_old_value_and_competing_changes_cannot_retire_both(self):
+        for visible in ("ahi", "abi"):
+            with self.subTest(visible=visible):
+                data = self.publish(visible)
+                self.assertEqual(data["current"], [])
+                self.assertEqual(len(data["unresolved"]), 3)
+                self.assertTrue(all(not r["next_id"] for r in data["history"]))
+
+    def test_preview_cannot_resolve_a_conflict_by_omitting_the_journal(self):
+        cross = self.publish("ak")
+        self.assertEqual(len(cross["unresolved"]), 2)
+        preview = read(self.root / "preview.db")
+        self.assertEqual(preview["current"], [])
+        self.assertEqual([x["original"] for x in preview["unresolved"]], ["chat-a"])
+        from memory_verify import verify
+
+        verify(self.root / "preview.db")
+        # A disagreement does not permanently retire either side.
+        self.assertEqual(len(self.publish("a", cached=True)["current"]), 1)
+        self.assertEqual(len(read(self.root / "preview.db")["current"]), 1)
+
+    def test_note_confirmation_and_insufficient_dialogue_correction(self):
+        result = self.publish("k")
+        self.assertEqual(result["current"][0]["choice"], "内港")
+        result = self.publish("aj")
+        self.assertEqual(
+            [row["status"] for row in result["history"]], ["conflict", "insufficient"]
+        )
+        self.assertEqual(result["current"], [])
 
     def test_unresolved_branches_remain_side_by_side(self):
         for visible, statuses in (
