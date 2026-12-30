@@ -133,6 +133,17 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(row["summary"], "已撤回 · 「旧码头2」")
         self.assertEqual(row["events"][1]["conclusion"]["state"], "decided")
 
+    def test_parallel_owner_readings_do_not_choose_last_by_time(self):
+        self.traced()
+        self.row["events"][2]["conclusion"] = dict(state="decided", previous=None)
+        self.save()
+        row, = self.load()["reviews"]
+        self.assertTrue(row["pending"])
+        self.assertEqual(row["current"], [])
+        self.assertEqual([e["conclusion"]["status"] for e in row["events"][1:]], ["conflict", "conflict"])
+        self.assertIn("旧码头1", row["summary"])
+        self.assertIn("旧码头2", row["summary"])
+
     def test_unreviewed_append_suspends_current_without_losing_citations(self):
         self.traced()
         self.conn.execute("update originals set body=body||'。另行通知' where id='1'")

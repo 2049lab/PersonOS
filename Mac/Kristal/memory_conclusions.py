@@ -8,6 +8,7 @@ LABELS = {
     "corrected": "更正后已定",
     "withdrawn": "已撤回",
     "insufficient": "证据不足",
+    "conflict": "存在分歧，待核对",
     "superseded": "历史记录，已被后续说明取代",
 }
 DECISIONS = {"decided", "corrected"}
