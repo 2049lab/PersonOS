@@ -102,7 +102,7 @@ extension PersonalHostGateway {
         }
         if peer.clipScope != nil {
             let clips = clipStatus[id]
-            rows.append(SyncStatusSource(id: "clips", title: "浏览器手动剪藏",
+            rows.append(SyncStatusSource(id: "clips", title: String(localized: "浏览器手动剪藏"),
                                          stored: clips?.confirmed == nil ? nil : clips?.eligible,
                                          pending: clips?.pending, delivered: clips?.confirmed,
                                          failure: clips?.issue?.message, retry: retry))
@@ -150,23 +150,23 @@ struct DesktopSyncSnapshot {
                 row.delivered = counts?.receipts(for: agent)
                 row.readable = permissions?.sessionReading(desktop: true)
                 if row.delivered == nil, let known = counts?.delivered[agent] {
-                    row.detail = "可归属的回执至少 \(known) 份"
+                    row.detail = String(localized: "可归属的回执至少 \(known.formatted()) 份")
                 }
             }
             if !enabled {
-                row.detail = sending && !routed ? "已停止发送，原队列保留" : "已暂停"
+                row.detail = sending && !routed ? String(localized: "已停止发送，原队列保留") : String(localized: "已暂停")
             } else if sending && (peer?.rights.contains(.collect) != true || permissions?.acceptsSessions == false) {
-                row.failure = "主机未开放会话同步，请检查授权。"
+                row.failure = String(localized: "主机未开放会话同步，请检查授权。")
             } else if (progress == nil && sync.discoveries[agent]?.unreadable == true) || progress?.issue == "请检查来源目录与读取权限" {
-                row.failure = "无法读取来源，请检查目录和文件访问权限。"
+                row.failure = String(localized: "无法读取来源，请检查目录和文件访问权限。")
             } else if let progress, !progress.issue.isEmpty || progress.failed > 0 {
-                row.failure = progress.failed > 0 ? "\(progress.failed) 份处理失败，请检查原件与权限。" : "未完成同步，请检查来源后重试。"
+                row.failure = progress.failed > 0 ? String(localized: "\(progress.failed.formatted()) 份处理失败，请检查原件与权限。") : String(localized: "未完成同步，请检查来源后重试。")
             } else if sending && client.failedSources.contains(agent) {
-                row.failure = "主机未确认接收，原件仍在队列中。"
+                row.failure = String(localized: "主机未确认接收，原件仍在队列中。")
             } else if sync.again.contains(agent) || progress?.scanning == true {
-                row.detail = "等待检查"
+                row.detail = String(localized: "等待检查")
             } else if let remaining = progress?.pending, remaining > 0 {
-                row.detail = "待处理 \(remaining) 份"
+                row.detail = String(localized: "待处理 \(remaining.formatted()) 份")
             }
             if enabled, row.failure != nil, !sync.again.contains(agent), !client.syncing || !sending {
                 let id = peer?.id

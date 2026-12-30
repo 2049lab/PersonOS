@@ -5,16 +5,18 @@ import Foundation
 enum LockInterval: Int, CaseIterable {
     case minute = 60, fiveMinutes = 300, tenMinutes = 600, fifteenMinutes = 900
     case halfHour = 1800, hour = 3600, twoHours = 7200, fourHours = 14400
-    var title: String { rawValue < 3600 ? "\(rawValue / 60) 分钟" : "\(rawValue / 3600) 小时" }
+    var title: String {
+        rawValue < 3600 ? String(localized: "\(String(rawValue / 60)) 分钟") : String(localized: "\(String(rawValue / 3600)) 小时")
+    }
 }
 
 enum DeviceUnlock: String, CaseIterable, Hashable {
     case always, eightHours, off
     var title: String {
         switch self {
-        case .always: "始终"
-        case .eightHours: "8 小时"
-        case .off: "关"
+        case .always: String(localized: "始终")
+        case .eightHours: String(localized: "8 小时")
+        case .off: String(localized: "关")
         }
     }
 
@@ -40,10 +42,10 @@ struct MacLockPolicy: Hashable {
 
     var preset: String {
         switch self {
-        case .convenient: "方便"
-        case .balanced: "平衡"
-        case .strict: "严格"
-        default: "自定义"
+        case .convenient: String(localized: "方便")
+        case .balanced: String(localized: "平衡")
+        case .strict: String(localized: "严格")
+        default: String(localized: "自定义")
         }
     }
 }

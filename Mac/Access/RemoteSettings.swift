@@ -11,18 +11,18 @@ struct RemoteSettings: View {
     var body: some View {
         if phone.paired {
             POSFormGroup {
-                POSFormRow(title: "跨网络连接", icon: "network") {
+                POSFormRow(title: String(localized: "跨网络连接"), icon: "network") {
                     if relay.endpoint != nil {
-                        Text(relay.online ? "已连接" : "正在连接").foregroundStyle(Color.hint)
-                        Button("关闭") { closing = true }.buttonStyle(POSChoice())
+                        Text(relay.online ? String(localized: "已连接") : String(localized: "正在连接")).foregroundStyle(Color.hint)
+                        Button(String(localized: "关闭中继")) { closing = true }.buttonStyle(POSChoice())
                     } else {
-                        Button("设置中继") { showing = true }.buttonStyle(POSChoice()).disabled(phone.busy)
+                        Button(String(localized: "设置中继")) { showing = true }.buttonStyle(POSChoice()).disabled(phone.busy)
                     }
                 }
                 if let endpoint = relay.endpoint {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(verbatim: [endpoint.server, relay.push].filter { !$0.isEmpty }.joined(separator: " · "))
-                        Text("首次开启后，请在同一局域网打开一次 iPhone 端。Mac 锁定或睡眠期间连接暂停。")
+                        Text(String(localized: "首次开启后，请在同一局域网打开一次 iPhone 端。Mac 锁定或睡眠期间连接暂停。"))
                     }.font(.posControl).foregroundStyle(Color.hint).padding(.vertical, 12)
                 }
                 if !relay.issue.isEmpty || !error.isEmpty {
@@ -31,12 +31,12 @@ struct RemoteSettings: View {
                 }
             }
             .sheet(isPresented: $showing) { RelayEnrollment(phone: phone) }
-            .alert("关闭跨网络连接？", isPresented: $closing) {
-                Button("取消", role: .cancel) {}
-                Button("关闭", role: .destructive) {
+            .alert(String(localized: "关闭跨网络连接？"), isPresented: $closing) {
+                Button(String(localized: "取消"), role: .cancel) {}
+                Button(String(localized: "关闭中继"), role: .destructive) {
                     do { try phone.disableRemote(); error = "" } catch { self.error = error.localizedDescription }
                 }
-            } message: { Text("手机将停止通过中继访问这台 Mac 和接收审批通知，局域网配对会保留。") }
+            } message: { Text(String(localized: "手机将停止通过中继访问这台 Mac 和接收审批通知，局域网配对会保留。")) }
         }
     }
 }
@@ -52,19 +52,19 @@ private struct RelayEnrollment: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("跨网络连接").font(.posSection)
-            Text("在外也能用已配对的 iPhone 查询这台 Mac、写手记和处理申请。优先走局域网。")
+            Text(String(localized: "跨网络连接")).font(.posSection)
+            Text(String(localized: "在外也能用已配对的 iPhone 查询这台 Mac、写手记和处理申请。优先走局域网。"))
                 .font(.posReading)
-            TextField("中继地址  https://…", text: $server)
-            SecureField("一次性中继接入码", text: $code)
-            Text("仅使用你信任的中继。它能看到连接时间和通知标识，无法读取加密的资料和决定。接入码由中继管理员生成，10 分钟有效。")
+            TextField(String(localized: "中继地址  https://…"), text: $server)
+            SecureField(String(localized: "一次性中继接入码"), text: $code)
+            Text(String(localized: "仅使用你信任的中继。它能看到连接时间和通知标识，无法读取加密的资料和决定。接入码由中继管理员生成，10 分钟有效。"))
                 .foregroundStyle(Color.hint).font(.posControl)
             if !message.isEmpty { Text(message).foregroundStyle(POS.posTextWarning) }
             HStack {
                 if working { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                Button("验证并连接") { Task { await connect() } }
+                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "验证并连接")) { Task { await connect() } }
                     .buttonStyle(POSChoice(primary: true)).disabled(server.isEmpty || code.isEmpty)
             }
         }.frame(width: 414).padding(26).disabled(working).interactiveDismissDisabled(working)
@@ -82,9 +82,9 @@ private struct RelayEnrollment: View {
             context.localizedFallbackTitle = ""
             context.touchIDAuthenticationAllowableReuseDuration = 0
             guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                localizedReason: "允许配对的 iPhone 通过中继访问这台 Mac") else { return }
+                localizedReason: String(localized: "允许配对的 iPhone 通过中继访问这台 Mac")) else { return }
             try await phone.enableRemote(server: origin, invitation: code)
             dismiss()
-        } catch { message = (error as? LinkFailure)?.reason ?? "未完成验证或连接，请重试。" }
+        } catch { message = (error as? LinkFailure)?.reason ?? String(localized: "未完成验证或连接，请重试。") }
     }
 }

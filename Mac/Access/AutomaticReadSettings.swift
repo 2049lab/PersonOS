@@ -7,15 +7,15 @@ struct AutomaticReadRow: View {
     @State private var editing = false
 
     private var summary: String {
-        guard access.enabled else { return "本机 AI 读取已关闭" }
+        guard access.enabled else { return String(localized: "本机 AI 读取已关闭") }
         let apps = supportedApps.filter { !access.automaticScopes(for: $0).isEmpty }
-        guard let first = apps.first else { return "逐次确认" }
-        if apps.count == 1 { return "\(first.name) · \(access.automaticScopes(for: first).count) 类" }
-        return "\(apps.count) 个应用"
+        guard let first = apps.first else { return String(localized: "逐次确认") }
+        if apps.count == 1 { return String(localized: "\(first.name) · \(access.automaticScopes(for: first).count.formatted()) 类") }
+        return String(localized: "\(apps.count.formatted()) 个应用")
     }
 
     var body: some View {
-        POSNavigationRow(title: "免确认读取", icon: "checkmark.seal", value: summary) { editing = true }
+        POSNavigationRow(title: String(localized: "免确认读取"), icon: "checkmark.seal", value: summary) { editing = true }
             .sheet(isPresented: $editing) {
                 AutomaticReadSettings(access: access).preferredColorScheme(.light)
             }
@@ -46,50 +46,50 @@ private struct AutomaticReadSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack {
-                Text("免确认读取").font(.posSection)
+                Text(String(localized: "免确认读取")).font(.posSection)
                 Spacer()
-                Picker("应用", selection: Binding(get: { plugin }, set: select)) {
+                Picker(String(localized: "应用"), selection: Binding(get: { plugin }, set: select)) {
                     ForEach(supportedApps) { Text($0.name).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }
-            note("插件须由通过签名验证的 \(plugin.name) 直接启动。仅自报名称的请求、新应用和远端读取仍需确认。")
+            note(String(localized: "插件须由通过签名验证的 \(plugin.name) 直接启动。仅自报名称的请求、新应用和远端读取仍需确认。"))
             HStack {
-                Text(selection.isEmpty ? "尚未选择类别" : "已选 \(selection.count) 类摘录")
+                Text(selection.isEmpty ? String(localized: "尚未选择类别") : String(localized: "已选 \(selection.count.formatted()) 类摘录"))
                     .font(.posTitle)
                 Spacer()
-                Button("逐次确认") { update([]) }.disabled(selection.isEmpty)
-                Button("全选") { update(Set(scopes)) }.disabled(!access.enabled || selection.count == scopes.count)
+                Button(String(localized: "逐次确认")) { update([]) }.disabled(selection.isEmpty)
+                Button(String(localized: "全选")) { update(Set(scopes)) }.disabled(!access.enabled || selection.count == scopes.count)
             }.buttonStyle(POSChoice())
             HStack(alignment: .top, spacing: POS.posSpace24) {
-                group("原件", originals)
-                group("整理与关联资料", scopes.filter { !originals.contains($0) })
+                group(String(localized: "原件"), originals)
+                group(String(localized: "整理与关联资料"), scopes.filter { !originals.contains($0) })
             }
             .padding(POS.posSpace16)
             .background(POS.posSurfaceSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusCard))
             if access.enabled {
-                note("可读取所选类别的现有和新增摘录。选齐五类原件后也可跨类搜索。锁定 PersonOS 时暂停，每次读取都记入审计。")
+                note(String(localized: "可读取所选类别的现有和新增摘录。选齐五类原件后也可跨类搜索。锁定 PersonOS 时暂停，每次读取都记入审计。"))
             } else {
-                note("本机 AI 读取已关闭。可在「授权」中重新开启，现在仍可缩小范围。")
+                note(String(localized: "本机 AI 读取已关闭。可在「授权」中重新开启，现在仍可缩小范围。"))
             }
             if !warning.isEmpty { Text(warning).foregroundStyle(POS.posTextWarning) }
             HStack {
                 if saving { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 Button(action: save) {
-                    if expanding { Label("验证并保存", systemImage: "touchid") }
-                    else { Text("保存") }
+                    if expanding { Label(String(localized: "验证并保存"), systemImage: "touchid") }
+                    else { Text(String(localized: "保存")) }
                 }.buttonStyle(POSChoice(primary: true)).keyboardShortcut(.defaultAction)
                     .disabled(selection == saved || (expanding && !access.enabled))
             }
         }
         .font(.posControl).padding(POS.posSpace24).frame(width: 500).background(POS.posSurfacePaper)
         .disabled(saving).interactiveDismissDisabled(saving)
-        .alert("放弃对 \(plugin.name) 的更改？", isPresented: Binding(
+        .alert(String(localized: "放弃对 \(plugin.name) 的更改？"), isPresented: Binding(
             get: { switchingTo != nil }, set: { if !$0 { switchingTo = nil } }
         ), presenting: switchingTo) { next in
-            Button("放弃更改", role: .destructive) { draft = nil; plugin = next; warning = "" }
-            Button("取消", role: .cancel) {}
+            Button(String(localized: "放弃更改"), role: .destructive) { draft = nil; plugin = next; warning = "" }
+            Button(String(localized: "取消"), role: .cancel) {}
         }
     }
 
@@ -101,7 +101,7 @@ private struct AutomaticReadSettings: View {
         VStack(alignment: .leading, spacing: POS.posSpace12) {
             Text(title).font(.posMeta).foregroundStyle(Color.hint)
             ForEach(items, id: \.self) { scope in
-                Toggle(scope.title, isOn: Binding(get: { selection.contains(scope) }, set: { enabled in
+                Toggle(scope.settingsTitle, isOn: Binding(get: { selection.contains(scope) }, set: { enabled in
                     update(enabled ? selection.union([scope]) : selection.subtracting([scope]))
                 })).toggleStyle(.checkbox)
                     .disabled(!access.enabled && !saved.contains(scope))
@@ -131,8 +131,25 @@ private struct AutomaticReadSettings: View {
                 try await access.setAutomaticScopes(selection, for: plugin)
                 dismiss()
             } catch {
-                warning = (error as? LinkFailure)?.reason ?? "未能保存，请重试。"
+                warning = (error as? LinkFailure)?.reason ?? String(localized: "未能保存，请重试。")
             }
+        }
+    }
+}
+
+// ContextScope.title is also used in source metadata. Keep settings labels separate.
+extension ContextScope {
+    var settingsTitle: String {
+        switch self {
+        case .all: String(localized: "所有原件")
+        case .note, .file, .audio, .session: category.title
+        case .web: String(localized: "网页剪藏")
+        case .memory: SectionID.memory.title
+        case .library: String(localized: "连接器资料")
+        case .matter: String(localized: "事项")
+        case .goal: String(localized: "目标")
+        case .person: String(localized: "人物")
+        case .day: String(localized: "按天回顾")
         }
     }
 }

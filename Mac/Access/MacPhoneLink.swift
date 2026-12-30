@@ -26,7 +26,7 @@ import SystemConfiguration
         var result: CFTypeRef?
         guard SecItemCopyMatching(attributes as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data, let link = try? JSONDecoder().decode(LinkedMac.self, from: data),
-              link.valid else { throw LinkFailure("无法读取配对信息，请解除后重新配对。") }
+              link.valid else { throw LinkFailure(String(localized: "无法读取配对信息，请解除后重新配对。")) }
         return link
     }
 
@@ -38,13 +38,13 @@ import SystemConfiguration
             if status == errSecItemNotFound {
                 status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil)
             }
-            guard status == errSecSuccess else { throw LinkFailure("无法保存到钥匙串。") }
+            guard status == errSecSuccess else { throw LinkFailure(String(localized: "无法保存到钥匙串。")) }
             UserDefaults.standard.set(true, forKey: enabled)
         } else {
             UserDefaults.standard.removeObject(forKey: enabled)
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else {
-                throw LinkFailure("已停用连接，但未能移除钥匙串中的配对信息。")
+                throw LinkFailure(String(localized: "已停用连接，但未能移除钥匙串中的配对信息。"))
             }
         }
     }
@@ -90,16 +90,16 @@ extension LinkCall.Action {
         paired = store.paired
         guard paired else { return }
         do {
-            guard let link = try store.read() else { throw LinkFailure("无法恢复手机配对。") }
+            guard let link = try store.read() else { throw LinkFailure(String(localized: "无法恢复手机配对。")) }
             linked = link
             startRelay(link)
             guard link.host == hostname || (link.host == "127.0.0.1" && ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil) else {
-                throw LinkFailure("Mac 主机名已变化，局域网连接需重新配对。")
+                throw LinkFailure(String(localized: "Mac 主机名已变化，局域网连接需重新配对。"))
             }
             Task {
                 guard device == nil, paired, linked?.key == link.key else { return }
                 do { _ = try await listen(link: link, host: link.host) }
-                catch { if sessionActive(), paired { issue = "无法恢复手机连接，请重试。" } }
+                catch { if sessionActive(), paired { issue = String(localized: "无法恢复手机连接，请重试。") } }
             }
         } catch { issue = error.localizedDescription }
     }
@@ -148,13 +148,13 @@ extension LinkCall.Action {
         }
         do {
             guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                    localizedReason: "允许配对的 iPhone 在应用锁定时同步手记文字，并在解锁后浏览资料和审批申请"),
+                    localizedReason: String(localized: "允许配对的 iPhone 在应用锁定时同步手记文字，并在解锁后浏览资料和审批申请")),
                   prompt === context, sessionActive(), let hostname else { return }
             try await invite(host: hostname)
         } catch {
             if prompt === context {
                 cancelPairing()
-                issue = (error as? LinkFailure)?.reason ?? "未完成配对。"
+                issue = (error as? LinkFailure)?.reason ?? String(localized: "未完成配对。")
             }
         }
     }
@@ -186,7 +186,7 @@ extension LinkCall.Action {
                 self.disconnectListener()
                 listener.retire()
                 self.invitation = nil
-                self.issue = "配对未完成，请重新生成配对码。"
+                self.issue = String(localized: "配对未完成，请重新生成配对码。")
                 throw error
             }
         }
@@ -211,7 +211,7 @@ extension LinkCall.Action {
         listener.failed = { [weak self, weak listener] in
             guard let listener, self?.device === listener else { return }
             self?.disconnectListener()
-            self?.issue = "手机连接已中断。"
+            self?.issue = String(localized: "手机连接已中断。")
         }
         do {
             let saved = try await listener.start(host: host, name: link?.name ?? "我的 Mac") { [weak self, weak listener] call in

@@ -36,7 +36,7 @@ import Foundation
                 } catch {
                     guard self?.epoch == session, !Task.isCancelled else { return }
                     self?.online = false
-                    self?.issue = (error as? LinkFailure)?.reason ?? "中继连接中断，正在重试。"
+                    self?.issue = (error as? LinkFailure)?.reason ?? String(localized: "中继连接中断，正在重试。")
                     started = false
                     do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                     delay = min(delay * 2, 15)
@@ -52,8 +52,8 @@ import Foundation
     }
 
     private func updatePushState(_ response: RelayResponse) {
-        let label = response.pushAvailable != true ? "服务端未配置推送" :
-            response.pushEnabled == true ? "iPhone 已开启提醒" : "可在 iPhone 开启提醒"
+        let label = response.pushAvailable != true ? String(localized: "服务端未配置推送") :
+            response.pushEnabled == true ? String(localized: "iPhone 已开启提醒") : String(localized: "可在 iPhone 开启提醒")
         if push != label { push = label }
     }
 
@@ -88,7 +88,7 @@ import Foundation
                 let result = try await client.notify(id: id, expires: expires)
                 if self?.epoch == session { self?.updatePushState(result) }
             } catch {
-                if self?.epoch == session { self?.push = "推送未确认，可在手机授权页查看" }
+                if self?.epoch == session { self?.push = String(localized: "推送未确认，可在手机授权页查看") }
             }
         }
     }

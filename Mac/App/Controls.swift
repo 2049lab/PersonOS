@@ -3,7 +3,12 @@ import ServiceManagement
 import SwiftUI
 
 private let controls: [(String, String)] = [
-    ("通用", "gearshape"), ("快捷键", "command"), ("数据与存储", "internaldrive"), ("隐私", "lock"), ("分析模型", "slider.horizontal.3"), ("关于", "info.circle"),
+    (String(localized: "通用"), "gearshape"),
+    (String(localized: "快捷键"), "command"),
+    (String(localized: "数据与存储"), "internaldrive"),
+    (String(localized: "隐私"), "lock"),
+    (String(localized: "分析模型"), "slider.horizontal.3"),
+    (String(localized: "关于"), "info.circle"),
 ]
 
 private struct FileVaultStatus: View {
@@ -14,13 +19,13 @@ private struct FileVaultStatus: View {
         Group {
             switch state {
             case .enabled:
-                Label("已开启", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
+                Label(String(localized: "已开启"), systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
             case .disabled:
-                Text("未开启 · 可选").foregroundStyle(Color.hint)
+                Text(String(localized: "未开启 · 可选")).foregroundStyle(Color.hint)
             case .unknown:
-                Text("状态未知 · 可选").foregroundStyle(Color.hint)
+                Text(String(localized: "状态未知 · 可选")).foregroundStyle(Color.hint)
             case nil:
-                Text("正在检查…").foregroundStyle(Color.hint)
+                Text(String(localized: "正在检查…")).foregroundStyle(Color.hint)
             }
         }
         .task(id: active) {
@@ -33,8 +38,8 @@ private struct FileVaultStatus: View {
 
 struct ControlCenterView: View {
     static let assistantIndex = 4
-    static let accessTabs = ["AI 与设备", "访问权限"]
-    static let auditTabs = ["授权记录", "访问记录"]
+    static let accessTabs = [String(localized: "AI 与设备"), String(localized: "访问权限")]
+    static let auditTabs = [String(localized: "授权记录"), String(localized: "访问记录")]
     static let tabWidth: CGFloat = 88
     @EnvironmentObject private var pa: PASettings
     @ObservedObject var m: PersonModel
@@ -124,7 +129,7 @@ struct ControlCenterView: View {
                     selectedTab = $0
                 }
             } actions: {
-                Button(audit ? "管理授权" : "查看审计") { m.route(audit ? .access : .audit) }
+                Button(audit ? String(localized: "管理授权") : String(localized: "查看审计")) { m.route(audit ? .access : .audit) }
                     .buttonStyle(POSChoice())
             }
             ScrollView {
@@ -153,11 +158,11 @@ struct ControlCenterView: View {
 
     private var sourceControls: some View {
         POSFormGroup {
-            sourceToggle("browser", "浏览器插件", "globe", "允许浏览器保存和读取剪藏。")
-            sourceToggle("chat", "外部资料分析", "doc.text.magnifyingglass", "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。")
-            sourceToggle("media", "本地照片与视频", "photo.on.rectangle", "读取已导入这台 Mac 的照片与视频。")
-            sourceToggle("files", "文件与录音", "folder", "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。")
-            sourceToggle("agents", "本地 AI 会话", "bubble.left.and.bubble.right", "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。")
+            sourceToggle("browser", String(localized: "浏览器插件"), "globe", String(localized: "允许浏览器保存和读取剪藏。"))
+            sourceToggle("chat", String(localized: "外部资料分析"), "doc.text.magnifyingglass", String(localized: "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。"))
+            sourceToggle("media", String(localized: "本地照片与视频"), "photo.on.rectangle", String(localized: "读取已导入这台 Mac 的照片与视频。"))
+            sourceToggle("files", String(localized: "文件与录音"), "folder", String(localized: "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。"))
+            sourceToggle("agents", String(localized: "本地 AI 会话"), "bubble.left.and.bubble.right", String(localized: "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。"))
         }
     }
 
@@ -194,51 +199,51 @@ struct ControlCenterView: View {
         switch m.settingsKey {
         case 0:
             POSFormGroup {
-                POSFormRow(title: "登录时启动", icon: "power") {
-                    Toggle("登录时启动", isOn: Binding(get: { login }, set: setLogin))
+                POSFormRow(title: String(localized: "登录时启动"), icon: "power") {
+                    Toggle(String(localized: "登录时启动"), isOn: Binding(get: { login }, set: setLogin))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
                 ApprovalStyleRow(access: m.localAccess)
                 AutomaticReadRow(access: m.localAccess)
             }
             POSFormGroup {
-                POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
-                POSNavigationRow(title: "桌面小组件", icon: "rectangle.grid.2x2", value: "隐私选项") { m.settingsKey = 3 }
+                POSNavigationRow(title: String(localized: "快捷浮窗"), icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
+                POSNavigationRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2", value: String(localized: "隐私选项")) { m.settingsKey = 3 }
                 POSNavigationRow(title: SectionID.sources.title, icon: SectionID.sources.icon) { m.route(.sources) }
                 accessLinks
             }
         case 1:
             POSFormGroup {
-                POSFormRow(title: "全局记录与搜索", icon: "command") {
-                    POSValueMenu(label: "全局记录与搜索", choices: HotKeys.names, current: HotKeys.names[hot]) {
+                POSFormRow(title: String(localized: "全局记录与搜索"), icon: "command") {
+                    POSValueMenu(label: String(localized: "全局记录与搜索"), choices: HotKeys.names, current: HotKeys.names[hot]) {
                         m.setHotKey?($0)
                     }
                 }
             }
             POSFormGroup {
-                shortcut("立即锁定", "lock", "⌘ L")
-                shortcut("新建手记", "square.and.pencil", "⌘ N")
-                shortcut("时间线", "clock", "⌘ 1")
-                shortcut("记忆中的洞察", SectionID.memory.icon, "⌘ 2")
-                shortcut("搜索", "magnifyingglass", "⌘ F")
-                shortcut("保存记录", "checkmark", "⌘ Return")
-                shortcut("时间线缩放", "plus.magnifyingglass", "⌘ + / −")
+                shortcut(String(localized: "立即锁定"), "lock", "⌘ L")
+                shortcut(String(localized: "新建手记"), "square.and.pencil", "⌘ N")
+                shortcut(String(localized: "时间线"), "clock", "⌘ 1")
+                shortcut(String(localized: "记忆中的洞察"), SectionID.memory.icon, "⌘ 2")
+                shortcut(String(localized: "搜索"), "magnifyingglass", "⌘ F")
+                shortcut(String(localized: "保存记录"), "checkmark", "⌘ Return")
+                shortcut(String(localized: "时间线缩放"), "plus.magnifyingglass", "⌘ + / −")
             }
         case 2:
             POSFormGroup {
-                POSFormRow(title: "本机原件库", icon: "internaldrive") {
-                    Button("在访达中显示") { m.openOriginals() }.buttonStyle(POSChoice())
-                }.help("Kristal 保管手记、剪藏、导入会话与文件。请在应用内管理原件。")
-                POSFormRow(title: "应用数据", icon: "folder") {
-                    Button("在访达中显示") { NSWorkspace.shared.open(Library.support) }.buttonStyle(POSChoice())
-                }.help("草稿、手动整理的记忆、本机偏好和操作日志。")
-                POSFormRow(title: "已导入的照片与视频", icon: "photo.on.rectangle") {
-                    Button("重新读取") {
+                POSFormRow(title: String(localized: "本机原件库"), icon: "internaldrive") {
+                    Button(String(localized: "在访达中显示")) { m.openOriginals() }.buttonStyle(POSChoice())
+                }.help(String(localized: "Kristal 保管手记、剪藏、导入会话与文件。请在应用内管理原件。"))
+                POSFormRow(title: String(localized: "应用数据"), icon: "folder") {
+                    Button(String(localized: "在访达中显示")) { NSWorkspace.shared.open(Library.support) }.buttonStyle(POSChoice())
+                }.help(String(localized: "草稿、手动整理的记忆、本机偏好和操作日志。"))
+                POSFormRow(title: String(localized: "已导入的照片与视频"), icon: "photo.on.rectangle") {
+                    Button(String(localized: "重新读取")) {
                         m.reload()
-                        m.notify("已请求刷新")
+                        m.notify(String(localized: "已请求刷新"))
                     }.buttonStyle(POSChoice()).disabled(permissions["media"] != true)
-                    Button("在访达中显示") { m.openMedia() }.buttonStyle(POSChoice())
-                }.help("只读取已导入这台 Mac 的本地副本。")
+                    Button(String(localized: "在访达中显示")) { m.openMedia() }.buttonStyle(POSChoice())
+                }.help(String(localized: "只读取已导入这台 Mac 的本地副本。"))
             }
             sessionIndex
             POSFormGroup {
@@ -249,19 +254,19 @@ struct ControlCenterView: View {
                 MacLockSettings(timeout: lock.timeout)
             }
             POSFormGroup {
-                POSFormRow(title: "应用锁", icon: "lock") {
-                    Button("立即锁定") { m.lockNow?() }.buttonStyle(POSChoice())
+                POSFormRow(title: String(localized: "应用锁"), icon: "lock") {
+                    Button(String(localized: "立即锁定")) { m.lockNow?() }.buttonStyle(POSChoice())
                 }
-                POSFormRow(title: "触控 ID", icon: "touchid") {
-                    Text("首次打开及手动锁定后验证").foregroundStyle(Color.hint)
+                POSFormRow(title: String(localized: "触控 ID"), icon: "touchid") {
+                    Text(String(localized: "首次打开及手动锁定后验证")).foregroundStyle(Color.hint)
                 }
-                POSFormRow(title: "文件保险箱 (FileVault)", icon: "internaldrive") {
+                POSFormRow(title: String(localized: "文件保险箱 (FileVault)"), icon: "internaldrive") {
                     FileVaultStatus()
                 }
             }
             POSFormGroup {
-                POSFormRow(title: "桌面小组件", icon: "rectangle.grid.2x2") {
-                    Text("仅显示数量和时段").foregroundStyle(Color.hint)
+                POSFormRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2") {
+                    Text(String(localized: "仅显示数量和时段")).foregroundStyle(Color.hint)
                 }
                 accessLinks
             }
@@ -276,29 +281,29 @@ struct ControlCenterView: View {
         let allowed = permissions["agents"] == true
         return VStack(alignment: .leading, spacing: POS.posSpace8) {
             POSFormGroup {
-                POSFormRow(title: "本机会话索引", icon: "bubble.left.and.bubble.right") {
+                POSFormRow(title: String(localized: "本机会话索引"), icon: "bubble.left.and.bubble.right") {
                     if permissions["agents"] == false {
-                        Text("访问已暂停").foregroundStyle(Color.hint)
+                        Text(String(localized: "访问已暂停")).foregroundStyle(Color.hint)
                     }
-                    Toggle("本机会话索引", isOn: Binding(get: { m.showsSessions }, set: m.showSessions))
+                    Toggle(String(localized: "本机会话索引"), isOn: Binding(get: { m.showsSessions }, set: m.showSessions))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(!allowed)
                 }
                 if m.showsSessions && allowed {
-                    POSFormRow(title: "上次更新", icon: "clock") {
-                        Text(m.sessionLastSuccess?.formatted(date: .abbreviated, time: .standard) ?? "尚未更新")
+                    POSFormRow(title: String(localized: "上次更新"), icon: "clock") {
+                        Text(m.sessionLastSuccess?.formatted(date: .abbreviated, time: .standard) ?? String(localized: "尚未更新"))
                             .foregroundStyle(Color.hint)
-                        Button(m.checkingSessions ? "更新中" : "立即更新") { m.refreshSessions() }
+                        Button(m.checkingSessions ? String(localized: "更新中") : String(localized: "立即更新")) { m.refreshSessions() }
                             .buttonStyle(POSChoice()).disabled(m.checkingSessions)
                     }
-                    POSFormRow(title: "只读会话", icon: "text.bubble") {
+                    POSFormRow(title: String(localized: "只读会话"), icon: "text.bubble") {
                         if m.unreadableSessions > 0 {
-                            Text("\(m.unreadableSessions) 份来源暂不可读").foregroundStyle(POS.posTextWarning)
+                            Text(String(localized: "\(m.unreadableSessions.formatted()) 份来源暂不可读")).foregroundStyle(POS.posTextWarning)
                         }
-                        Button("查看全部") { m.browseSessions() }.buttonStyle(POSChoice())
+                        Button(String(localized: "查看全部")) { m.browseSessions() }.buttonStyle(POSChoice())
                     }
                 }
             }
-            Text("在时间线显示本机 AI 会话的标题和时间。打开会话时才读取正文。")
+            Text(String(localized: "在时间线显示本机 AI 会话的标题和时间。打开会话时才读取正文。"))
                 .font(.posControl).foregroundStyle(Color.hint).padding(.horizontal, POS.posSpace16)
         }
     }
@@ -322,24 +327,24 @@ struct MacLockSettings: View {
 
     var body: some View {
         POSFormGroup {
-            POSFormRow(title: "本机解锁预设", icon: "lock.open") {
+            POSFormRow(title: String(localized: "本机解锁预设"), icon: "lock.open") {
                 Text(timeout.policy.preset).foregroundStyle(Color.hint)
-                Button("选择预设") { editing = true }.buttonStyle(POSChoice())
+                Button(String(localized: "选择预设")) { editing = true }.buttonStyle(POSChoice())
             }
-            POSFormRow(title: "随 Mac 解锁", icon: "laptopcomputer") {
+            POSFormRow(title: String(localized: "随 Mac 解锁"), icon: "laptopcomputer") {
                 let choices = DeviceUnlock.allCases
-                POSValueMenu(label: "随 Mac 解锁", choices: choices.map(\.title), current: timeout.policy.device.title) {
+                POSValueMenu(label: String(localized: "随 Mac 解锁"), choices: choices.map(\.title), current: timeout.policy.device.title) {
                     update(.init(device: choices[$0], idle: timeout.interval))
                 }
-            }.help("8 小时从上次使用触控 ID 解锁 PersonOS 时开始计算。")
-            POSFormRow(title: "Mac 闲置后锁定", icon: "timer") {
+            }.help(String(localized: "8 小时从上次使用触控 ID 解锁 PersonOS 时开始计算。"))
+            POSFormRow(title: String(localized: "Mac 闲置后锁定"), icon: "timer") {
                 let choices = LockInterval.allCases
-                POSValueMenu(label: "Mac 闲置后锁定", choices: choices.map(\.title), current: timeout.interval.title) {
+                POSValueMenu(label: String(localized: "Mac 闲置后锁定"), choices: choices.map(\.title), current: timeout.interval.title) {
                     update(.init(device: timeout.policy.device, idle: choices[$0]))
                 }
             }
-            POSFormRow(title: "锁屏或休眠时锁定", icon: "moon") {
-                Text("始终").foregroundStyle(Color.hint)
+            POSFormRow(title: String(localized: "锁屏或休眠时锁定"), icon: "moon") {
+                Text(String(localized: "始终")).foregroundStyle(Color.hint)
             }
         }.sheet(isPresented: $editing) {
             LockPolicyEditor(current: timeout.policy) { choice in
@@ -369,7 +374,7 @@ struct LockPolicyEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("本机解锁预设").font(.system(size: 20, weight: .semibold))
+            Text(String(localized: "本机解锁预设")).font(.system(size: 20, weight: .semibold))
             HStack(spacing: 10) {
                 ForEach(MacLockPolicy.presets, id: \.self) { policy in
                     let selected = choice == policy
@@ -383,7 +388,7 @@ struct LockPolicyEditor: View {
                                     .font(.system(size: 16)).foregroundStyle(selected ? Color.iris : Color.muted)
                             }
                             Text(summary(policy.device)).foregroundStyle(Color.hint)
-                            Text("闲置 \(policy.idle.title) 后锁定").foregroundStyle(Color.hint)
+                            Text(String(localized: "闲置 \(policy.idle.title) 后锁定")).foregroundStyle(Color.hint)
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .background(selected ? Color.iris.opacity(0.08) : Color.white, in: shape)
                             .overlay(shape.strokeBorder(selected ? Color.iris : POS.posLineLight))
@@ -393,30 +398,30 @@ struct LockPolicyEditor: View {
             }
             VStack(spacing: 10) {
                 HStack {
-                    Text("随 Mac 解锁")
+                    Text(String(localized: "随 Mac 解锁"))
                     Spacer()
                     previous(current.device.title, choice.device.title)
                     let modes = DeviceUnlock.allCases
-                    POSValueMenu(label: "随 Mac 解锁", choices: modes.map(\.title), current: choice.device.title) {
+                    POSValueMenu(label: String(localized: "随 Mac 解锁"), choices: modes.map(\.title), current: choice.device.title) {
                         choice.device = modes[$0]
                     }
                 }
                 Rule()
                 HStack {
-                    Text("Mac 闲置后锁定")
+                    Text(String(localized: "Mac 闲置后锁定"))
                     Spacer()
                     previous(current.idle.title, choice.idle.title)
                     let times = LockInterval.allCases
-                    POSValueMenu(label: "Mac 闲置后锁定", choices: times.map(\.title), current: choice.idle.title) {
+                    POSValueMenu(label: String(localized: "Mac 闲置后锁定"), choices: times.map(\.title), current: choice.idle.title) {
                         choice.idle = times[$0]
                     }
                 }
             }
             HStack {
-                if choice.preset == "自定义" { Text("自定义").foregroundStyle(Color.hint) }
+                if !MacLockPolicy.presets.contains(choice) { Text(String(localized: "自定义")).foregroundStyle(Color.hint) }
                 Spacer()
-                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                Button("应用更改") { apply(choice) }.buttonStyle(POSChoice(primary: true))
+                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "应用更改")) { apply(choice) }.buttonStyle(POSChoice(primary: true))
                     .disabled(choice == current)
             }
         }.font(.posControl).foregroundStyle(Color.ink).padding(26).frame(width: 576).background(.white)
@@ -424,9 +429,9 @@ struct LockPolicyEditor: View {
 
     private func summary(_ device: DeviceUnlock) -> String {
         switch device {
-        case .always: "始终随 Mac 解锁"
-        case .eightHours: "8 小时内随 Mac 解锁"
-        case .off: "每次用触控 ID 解锁"
+        case .always: String(localized: "始终随 Mac 解锁")
+        case .eightHours: String(localized: "8 小时内随 Mac 解锁")
+        case .off: String(localized: "每次用触控 ID 解锁")
         }
     }
 
