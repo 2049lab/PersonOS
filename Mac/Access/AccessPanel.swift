@@ -41,11 +41,7 @@ import SwiftUI
             Image(systemName: "lock.shield").font(.system(size: 23, weight: .medium)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 5) {
                 Text(String(localized: "PersonOS · 读取申请")).font(.system(size: 14, weight: .semibold))
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    let remaining = max(0, Int(ceil(expires.timeIntervalSince(clock.date))))
-                    Text(String(localized: "还剩 \(remaining.formatted()) 秒"))
-                        .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-                }
+                Text(String(localized: "查看并选择要发送的资料")).font(.system(size: 12)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             Button(String(localized: "查看申请"), action: review).buttonStyle(.borderedProminent)
@@ -282,17 +278,21 @@ struct AgentApprovalView: View {
                 let additional = access.waitingCount - 1
                 Text(String(localized: "另有 \(additional.formatted()) 个")).font(.posMeta).foregroundStyle(secondaryInk)
             }
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                let seconds = max(0, Int(ceil(ticket.expires - clock.date.timeIntervalSince1970)))
-                HStack(spacing: 5) {
-                    ZStack {
-                        Circle().stroke(secondaryInk.opacity(0.32), lineWidth: 2)
-                        Circle().trim(from: 0, to: min(1, CGFloat(seconds) / 90))
-                            .stroke(style: .init(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }.frame(width: 12, height: 12).accessibilityHidden(true)
-                    Text(String(localized: "\(seconds.formatted()) 秒")).font(.system(size: 12, weight: .medium).monospacedDigit())
-                }.foregroundStyle(seconds <= 10 ? (island ? Color.orange : POS.posTextWarning) : secondaryInk)
-            }.fixedSize()
+            if checking {
+                Text(String(localized: "正在核对")).font(.system(size: 12)).foregroundStyle(secondaryInk)
+            } else {
+                TimelineView(.periodic(from: .now, by: 1)) { clock in
+                    let seconds = max(0, Int(ceil(ticket.expires - clock.date.timeIntervalSince1970)))
+                    HStack(spacing: 5) {
+                        ZStack {
+                            Circle().stroke(secondaryInk.opacity(0.32), lineWidth: 2)
+                            Circle().trim(from: 0, to: min(1, CGFloat(seconds) / 60))
+                                .stroke(style: .init(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                        }.frame(width: 12, height: 12).accessibilityHidden(true)
+                        Text(String(localized: "\(seconds.formatted()) 秒")).font(.system(size: 12, weight: .medium).monospacedDigit())
+                    }.foregroundStyle(seconds <= 10 ? (island ? Color.orange : POS.posTextWarning) : secondaryInk)
+                }.fixedSize()
+            }
             if island {
                 Button(action: collapse) {
                     Image(systemName: "chevron.up").font(.system(size: 13, weight: .medium))

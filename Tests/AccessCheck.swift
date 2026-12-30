@@ -795,6 +795,7 @@ import SwiftUI
         try await automaticReadCheck(preferences)
         try await handoffCheck(preferences)
         try await remoteHandoffCheck(preferences)
+        try await approvalPhaseCheck(preferences)
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
@@ -1314,6 +1315,122 @@ import SwiftUI
         try await wait { !process.isRunning }
         try verify(process.terminationStatus == 0)
         print("PASS independent host, Node grants, MCP approval and review, offline delta, replay, withdrawal and device revoke")
+    }
+
+    private static func approvalEvidence(_ store: isolated LocalStore, id: String) throws -> (LinkedItem, AgentReference) {
+        let archive = try store.archive()
+        guard let item = try archive.db.run("SELECT item_id FROM originals WHERE id=?", [id]).first?["item_id"],
+              let row = try store.agentOriginals(scope: .session, items: [item])[item],
+              let version = Int(row["version"]) else { throw LinkFailure() }
+        let turns = try archive.dialogue(id)
+        guard turns.count == 2, let stamp = turns.last?.at else { throw LinkFailure() }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let citation = OriginalVectors.Citation(id: "turn-1", role: "assistant",
+                                                at: formatter.string(from: Date(timeIntervalSince1970: stamp)),
+                                                offset: 0, length: turns[1].text.unicodeScalars.count)
+        let hit = OriginalVectors.Hit(item: item, kind: "引文", segment: "sample", version: version,
+                                      excerpt: nil, citations: [citation], raw: true)
+        let reference = try AgentReference(hit: hit, row: row, turns: turns)
+        let excerpt = try reference.excerpt(row, topic: "航线", turns: turns)
+        try store.validateApproval([excerpt], references: [id: reference], scope: .session, query: "航线", client: "Hermes")
+        return (excerpt, reference)
+    }
+
+    private static func approvalPhaseCheck(_ preferences: UserDefaults) async throws {
+        let store = LocalStore.shared
+        try await store.access("agents", enable: true)
+        try await store.access(LocalAgent.codex.key, enable: true)
+        let time = Date().timeIntervalSince1970
+        func save(_ id: String, _ body: String, _ stamp: Double) async throws -> String {
+            let turns = [SessionTurn(role: "user", text: "潮汐测试", at: stamp),
+                         SessionTurn(role: "assistant", text: body, at: stamp + 1)]
+            let session = AgentsView.Conversation(id: id, title: "临时航线", started: stamp, turns: turns)
+            guard let item = SessionText.normalized(session, from: .codex) else { throw LinkFailure() }
+            try await store.saveSession(item)
+            return item.id
+        }
+        let id = try await save("approval-bay", "西岸已核对", time)
+        var unlocked = false, delay = true
+        let access = LocalAccess(preferences: preferences, lifetime: 5, reviewDuration: 0.6, ruleStore: Rules(),
+                                 verifyPlugin: { _, _, _ in false }, authenticate: { _, _ in
+            if delay { try await Task.sleep(for: .milliseconds(800)) }
+            return true
+        })
+        access.sessionActive = { unlocked }
+        access.setEnabled(true)
+        access.start()
+        defer { access.stop() }
+        let client = try Plugin(.claude)
+        defer { client.client.terminate() }
+        let args: [String: Any] = ["query": "", "scope": "session", "limit": 1, "purpose": "核对临时航线"]
+        try client.call("context_read", args)
+        try await wait { access.attention != nil }
+        let island = AccessIsland()
+        defer { island.dismiss() }
+        island.present(access) {}
+        island.toggle()
+        let panel = island.window
+        try verify(panel != nil && island.awaitingUnlock && island.ticket == nil)
+        try await Task.sleep(for: .milliseconds(750))
+        guard let key = access.attention else { throw LinkFailure() }
+        try verify(access.preparingClient(key.id) == nil)
+        unlocked = true
+        access.resume()
+        island.present(access) {}
+        try verify(island.window === panel && !island.awaitingUnlock && island.ticket == nil)
+        try verify(access.preparingClient(key.id) == LocalAgent.claude.name)
+        try await wait { access.first != nil }
+        guard let original = access.first, let choice = original.items.first else { throw LinkFailure() }
+        island.present(access) {}
+        try verify(island.ticket?.id == key.id && choice.id == id)
+        island.dismiss()
+        // Newly arrived unrelated results may change the ranking but cannot
+        // replace, invalidate or enlarge the owner's actual selection.
+        let newer = try await save("approval-reef", "另一条航线", time + 2)
+        try await access.respond(id: original.id, allowed: [id])
+        try verify(try await client.answer().items == [choice])
+        let (quote, reference) = try await approvalEvidence(store, id: newer)
+        let fast = try await AgentCandidates.reviewPage(limit: 1, delay: .milliseconds(20), ranked: {
+            try await Task.sleep(for: .seconds(2))
+            throw LinkFailure()
+        }, literal: {
+            try await store.linkedOriginals(scope: .session, term: "西岸已核对", limit: 1)
+        })
+        try verify(fast.items.map(\.id) == [id])
+        let related = try await AgentCandidates.reviewPage(limit: 2, delay: .milliseconds(10), ranked: {
+            try await Task.sleep(for: .milliseconds(80))
+            return AgentCandidates(items: [quote], references: [quote.id: reference])
+        }, literal: { [choice] })
+        try verify(related.items == [quote] && related.oneTimeIDs == [newer])
+        delay = false
+        try client.call("context_read", args)
+        try await wait { access.first != nil }
+        guard let stale = access.first else { throw LinkFailure() }
+        try verify(stale.items.first?.id == newer)
+        _ = try await save("approval-reef", "已更正航线", time + 2)
+        do {
+            try await store.validateApproval([quote], references: [newer: reference], scope: .session,
+                                             query: "航线", client: "Hermes")
+            throw LocalFailure("Delivered edited quotation")
+        } catch is LinkFailure {}
+        do {
+            try await access.respond(id: stale.id, allowed: [newer])
+            throw LocalFailure("Delivered edited content")
+        } catch is LinkFailure {}
+        try await client.expect("unavailable")
+        try client.call("context_read", args)
+        try await client.expect("expired")
+        unlocked = false
+        try client.call("context_read", args)
+        try await wait { access.attention != nil }
+        guard let waiting = access.attention else { throw LinkFailure() }
+        unlocked = true
+        access.resume()
+        access.declineLockedRequest(id: waiting.id)
+        try await client.expect("denied")
+        try verify(access.waitingCount == 0 && access.first == nil)
+        print("PASS unlock → lookup → review, delayed Touch ID, exact selection, stale edit, expiry, lookup cancellation")
     }
 
     private static func automaticReadCheck(_ preferences: UserDefaults) async throws {

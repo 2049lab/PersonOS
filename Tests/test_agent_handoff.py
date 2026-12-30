@@ -66,6 +66,33 @@ class HandoffHelper(unittest.TestCase):
             self.call(a, "prepare", "hermes", body=bad, success=False)
         self.call(a, "node", "hermes", "--executable", "/usr/bin/false", success=False)
 
+    def test_hermes_mcp_discovery(self):
+        # Hermes MCP 2.3 validates list metadata before offering a tool.
+        # Exercise discovery through stdio without accessing any user library.
+        self.env["PERSONOS_HOME"] = str(self.home)
+        modern = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                            "io.modelcontextprotocol/clientCapabilities": {}}}
+        calls = [("server/discover", modern), ("tools/list", modern), ("ping", modern),
+                 ("initialize", {"protocolVersion": "2025-11-25", "clientInfo": {"name": "Hermes"}}),
+                 ("notifications/initialized", {}), ("tools/list", {})]
+        lines = []
+        for index, (method, params) in enumerate(calls):
+            request = {"jsonrpc": "2.0", "method": method, "params": params}
+            if not method.startswith("notifications/"):
+                request["id"] = index
+            lines.append(json.dumps(request))
+        explicit = ROOT / "Hub/connectors/agent-access/plugins/personos-local/personos.py"
+        for flags in [[], ["--connector", str(explicit)]]:
+            out = self.call(self.home, "hermes-mcp", *flags, body="\n".join(lines) + "\n")
+            results = {reply["id"]: reply["result"] for reply in map(json.loads, out.splitlines())}
+            self.assertEqual(results[1]["cacheScope"], "private")
+            self.assertEqual(results[1]["ttlMs"], 60000)
+            self.assertEqual([tool["name"] for tool in results[1]["tools"]], ["context_read"])
+            self.assertEqual(results[5], {"tools": results[1]["tools"]})
+            self.assertNotIn("cacheScope", results[2])
+            self.assertNotIn("ttlMs", results[2])
+        self.call(self.home, "hermes-mcp", "--connector", str(self.home / "personos.py"), success=False)
+
 
 if __name__ == "__main__":
     unittest.main()
