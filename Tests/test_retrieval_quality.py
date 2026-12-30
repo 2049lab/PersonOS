@@ -198,6 +198,32 @@ class RetrievalQuality(unittest.TestCase):
                 self.assertIn("mirror", again)
                 self.assertNotIn("copies", again["mirror"])
 
+    def test_clearance_supersedes_an_unconfirmed_capacity(self):
+        rows = [
+            ("idea", "files", "前期计划", "澄空学堂拟增设二十个夜间名额，等校方审核。"),
+            ("reply", "agents", "回复", "澄空学堂经批准增设十二个夜间名额。"),
+            ("archive", "manual", "备查", "仅作留档，旧计划已经撤销。澄空学堂拟增设二十个夜间名额，等校方审核。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                current = query("澄空学堂现在经审核增设多少夜间名额？")
+                self.assertEqual([k for k, _ in current], ["reply"])
+                history = query("澄空学堂夜间名额最初和后来分别有多少？")
+                self.assertEqual(set(dict(history)), {"idea", "reply"})
+                self.assertEqual(len(dict(history)["idea"]["copies"]), 1)
+
+    def test_current_rejects_retracted_candidates_without_revealing_withdrawn_items(self):
+        rows = [
+            ("old", "manual", "初稿", "花圃开放日暂定周六。"),
+            ("new", "files", "更正", "花圃开放日改为周一。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                term = "花圃开放日最终定在哪天？"
+                key = dict(query(term))["new"]["item"]
+                self.assertEqual(query(term, excluded=[key]), [])
+                self.assertEqual([k for k, _ in query("花圃开放日原先定在哪天？", excluded=[key])], ["old"])
+
     def test_copy_flood_and_same_heading(self):
         rows = [
             ("north", "manual", "工坊预约", "工坊预约请在北楼办理。"),

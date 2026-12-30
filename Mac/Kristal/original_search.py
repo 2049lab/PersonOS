@@ -81,7 +81,11 @@ def _revision(query, title, text, span):
     return _status(before + text[start:end] + after)
 
 
-_PROVISIONAL = re.compile(r"暂定|待定|拟定|提议|草拟|设想|备选|征求意见|未生效|已撤销|已撤回|仅供讨论|已失效")
+_PROVISIONAL = re.compile(
+    r"暂定|待定|拟定|提议|草拟|设想|备选|征求意见|未生效|已撤销|已经撤销|已撤回|仅供讨论|已失效|"
+    r"(?<![模虚草])拟(?=[\u3400-\u9fff])|尚未通过|未获批准|待审核|待核实|有待确认")
+_APPROVED = re.compile(r"经批准|已批准|获批|核准|审核通过|审定|批准执行|已生效")
+_ARCHIVE = re.compile(r"存档|留档|归档|仅供查阅|仅供参考|历史资料|备查")
 _CHANGE = re.compile(r"改[为成到在]|变更为|调整为|更改为|迁[至到]|延[至到]|推迟|提前至|修正为|现行|正式生效")
 _FORWARD = re.compile(r"转发|转述|转贴|转寄|转载|转抄|抄录|照抄|摘自|复述|复制自|原话|旧版|备份")
 _CLAUSE = re.compile(r"[，。；：！？,;:!?\n]+")
@@ -90,13 +94,13 @@ _CLAUSE = re.compile(r"[，。；：！？,;:!?\n]+")
 def _state(title, text):
     # A correction may mention that a previous value is invalid. Do not
     # classify that entire record as a draft just because it explains why.
-    if _DRAFT.search(title):
+    if _DRAFT.search(title) or _PROVISIONAL.search(title):
         return -1
     if _CHANGE.search(text) or _REVISED.search(title):
         return 1
     if _PROVISIONAL.search(text) or _DRAFT.search(text):
         return -1
-    return int(bool(_REVISED.search(text)))
+    return int(bool(_REVISED.search(text) or _APPROVED.search(text)))
 
 
 class _Candidate(NamedTuple):
@@ -113,6 +117,14 @@ class _Candidate(NamedTuple):
     def repeats(self, other):
         if not self.evidence or not other.evidence or len(self.evidence) != 1 or len(other.evidence) != 1:
             return False
+        # A lifecycle notice may precede an intact copy of a multi-clause
+        # record. Never strip a suffix, which could add a correction or limit.
+        source, quoted = other.evidence[0], self.evidence[0]
+        if quoted.endswith(source) and len(quoted) > len(source):
+            header = quoted[:-len(source)]
+            if len(header) <= 48 and _CLAUSE.search(header[-1]) and (
+                    _ARCHIVE.search(header) or _FORWARD.search(header)):
+                return True
         # The forwarded assertion must end at an actual clause boundary in
         # both sources. A changed number or appended qualification is distinct.
         last = _CLAUSE.split(self.evidence[0].strip(" 。！？；，,;!?"))[-1]
@@ -539,7 +551,8 @@ class DesktopSearch:
         channel = view.metadata[item].get("channel", "")
         at = original.row["at"].timestamp() if original else 0
         state = _state(title, info["excerpt"]) if query.question else 0
-        forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])))
+        forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])
+                                             or _ARCHIVE.search(title) or _ARCHIVE.search(text[:12])))
         revision = _revision(query, title, text, span)
         return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded)
 
