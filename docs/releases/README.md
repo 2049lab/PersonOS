@@ -68,6 +68,8 @@ Keep signing status, build numbers and internal staging names out of filenames. 
 
 ## Homebrew
 
+See [Mac app updates](mac-updates.md) for the direct-install channels, signed feeds and Homebrew detection.
+
 [2049lab/homebrew-tap](https://github.com/2049lab/homebrew-tap) contains the cask. PersonOS owns the release, binaries, documentation and issues. Keep a single recommended Mac channel. The unversioned cask currently follows the preview line. After the first stable release, keep it on stable, even while testing the next beta.
 
 1. After public verification, set `version` in [personos.rb](https://github.com/2049lab/homebrew-tap/blob/main/Casks/personos.rb) to the recommended release tag without `v`. Copy the Mac SHA-256 from the tested record. Leave the URL versioned and point it directly at the main repository. Skip extension-only releases.

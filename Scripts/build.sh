@@ -34,8 +34,13 @@ ditto Mac/Resources/HardwareIcons "$app/Contents/Resources/HardwareIcons"
 args=(-swift-version 5 -j 6 -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-O); fi
 xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
+sparkle=$(bash Scripts/sparkle.sh embed "$app")
+if [[ -n "$sparkle" ]]; then
+  args+=(-D PERSONOS_SPARKLE -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+fi
 # SwiftUI.VideoPlayer needs the AVPlayerView superclass at runtime, even without direct AppKit references.
 xcrun swiftc "${args[@]}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library Mac/Shared/*.swift Mac/App/*.swift "${hub_sources[@]}" Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift -o "$app/Contents/MacOS/PersonOS"
+if [[ -n "$sparkle" ]]; then bash Scripts/sparkle.sh sign "$app"; fi
 if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
   chmod -R a+rX "$app"
   xattr -cr "$app"

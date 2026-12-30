@@ -265,12 +265,7 @@ struct ControlCenterView: View {
         case Self.assistantIndex:
             PAConfigurationView()
         default:
-            POSFormGroup {
-                POSFormRow(title: "PersonOS", icon: "app") {
-                    Text("本地版  ·  " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"))
-                        .foregroundStyle(Color.muted)
-                }
-            }
+            AppUpdateSettings()
         }
     }
 

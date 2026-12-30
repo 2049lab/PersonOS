@@ -12,6 +12,14 @@ from pathlib import Path
 
 CODESIGN = "/usr/bin/codesign"
 WIDGET = Path("Contents/PlugIns/PersonOSWidget.appex")
+SPARKLE = Path("Contents/Frameworks/Sparkle.framework")
+SPARKLE_VERSION = SPARKLE / "Versions/B"
+UPDATER = SPARKLE_VERSION / "Updater.app"
+SPARKLE_LINKS = {
+    SPARKLE / name: "Versions/Current/" + name
+    for name in ("Sparkle", "Resources", "Autoupdate", "Updater.app")
+}
+SPARKLE_LINKS[SPARKLE / "Versions/Current"] = "B"
 RUNTIME = Path("Contents/Resources/Runtime")
 PYTHON = RUNTIME / "Archive"
 HELPERS = ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode")
@@ -60,13 +68,23 @@ def signing_order(app: Path) -> list[Path]:
     executables = {Path("Contents/Helpers") / name for name in HELPERS}
     executables.add(PYTHON / "bin/python3.11")
     required = executables | {Path("Contents/MacOS/PersonOS"), WIDGET / "Contents/MacOS/PersonOSWidget"}
+    updates = (app / SPARKLE).is_dir()
+    links = SPARKLE_LINKS.copy() if updates else {}
+    nested = [WIDGET]
+    if updates:
+        required.update({SPARKLE_VERSION / "Sparkle", SPARKLE_VERSION / "Autoupdate",
+                         UPDATER / "Contents/MacOS/Updater"})
+        nested = [SPARKLE_VERSION / "Autoupdate", UPDATER, SPARKLE, WIDGET]
     libraries = []
     for path in app.rglob("*"):
         relative = path.relative_to(app)
+        if relative in links and path.is_symlink() and str(path.readlink()) == links[relative]:
+            del links[relative]
+            continue
         if path.is_symlink() or path.suffix == ".provisionprofile":
             raise ValueError(f"Unexpected link or provisioning profile: {relative}")
         if path.is_dir():
-            if path.suffix in {".app", ".appex", ".framework", ".xpc"} and relative != WIDGET:
+            if path.suffix in {".app", ".appex", ".framework", ".xpc"} and relative not in nested:
                 raise ValueError(f"Unexpected nested bundle: {relative}")
             continue
         if not path.is_file():
@@ -87,11 +105,22 @@ def signing_order(app: Path) -> list[Path]:
             raise ValueError(f"Unexpected Mach-O binary: {relative}")
     if required:
         raise ValueError(f"Missing Mach-O binary: {min(required)}")
+    if links:
+        raise ValueError(f"Missing framework link: {min(links)}")
     check_bundle(app, "com.personos.local", "PersonOS")
     check_bundle(app / WIDGET, "com.personos.local.widget", "PersonOSWidget")
-    # Libraries first, then the Python interpreter and native helpers, then both bundles.
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    if updates != bool(info.get("SUPublicEDKey")) or updates != bool(info.get("SUFeedURL")):
+        raise ValueError("Sparkle framework and update configuration do not match")
+    if updates:
+        check_bundle(app / UPDATER, "org.sparkle-project.Sparkle.Updater", "Updater")
+        framework = plistlib.loads((app / SPARKLE_VERSION / "Resources/Info.plist").read_bytes())
+        if (framework.get("CFBundleIdentifier"), framework.get("CFBundleExecutable"),
+                framework.get("CFBundleShortVersionString")) != ("org.sparkle-project.Sparkle", "Sparkle", "2.11.2"):
+            raise ValueError("Unexpected Sparkle framework")
+    # Libraries first, then the Python interpreter and native helpers, then bundles inside out.
     libraries.sort(key=lambda path: (path.suffix != ".dylib", path))
-    return [app / path for path in libraries + sorted(executables)] + [app / WIDGET, app]
+    return [app / path for path in libraries + sorted(executables) + nested] + [app]
 
 
 def sign(targets: list[Path], fingerprint: str) -> None:
