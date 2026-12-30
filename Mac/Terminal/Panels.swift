@@ -34,7 +34,7 @@ extension Presentation {
     private var guidance: String? {
         if state.running { return nil }
         if !state.loaded { return "Open Sync to start the service." }
-        if state.connected == false { return "Check Tailscale and the inbox. Pending uploads will retry." }
+        if state.connected == false { return "Check the private network and inbox. Pending uploads will retry." }
         if state.failures > 0 || (state.lastExit ?? 0) != 0 { return "Open Sync to run diagnostics." }
         return nil
     }
@@ -269,18 +269,18 @@ extension Presentation {
     }
 
     mutating func inbox() {
-        let label = state.running ? "Inbox online" : state.loaded ? "Restarting inbox" : "Inbox paused"
+        let label = state.running ? "Inbox running" : state.loaded ? "Restarting inbox" : "Inbox paused"
         let detail = "\(formatted(state.accepted)) accepted  ·  \(formatted(state.devices)) paired node\(state.devices == 1 ? "" : "s")"
         let last = "Last change  " + stamp(state.lastReceipt)
         let compact = room < 12 || (width < 66 && room < 14)
         let rows = width < 66 ? 5 : room >= 15 ? 6 : 4
         body += panel("Inbox status", columns: width, rows: compact ? room : rows, inset: !compact) { p in
-            p.statusLines((label, p.state.running ? .ok : .warning), detail: detail, last: last, result: "Tailscale")
+            p.statusLines((label, p.state.running ? .ok : .warning), detail: detail, last: last, result: "Private IPv4")
             if compact {
                 if p.room >= 4 { p.divider() }
                 p.field("Originals", p.formatted(p.state.originals))
                 p.field("Forks", p.formatted(max(0, p.state.accepted - p.state.originals)))
-                p.field("Network", "Tailscale")
+                p.field("Network", "Private IPv4")
             }
         }
         guard !compact else { return }

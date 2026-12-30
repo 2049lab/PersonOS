@@ -119,7 +119,7 @@ extension Presentation {
         case .service(let start):
             heading = start ? "Start service" : "Pause service"
             if ui.node { detail = [("Destination", state.host), ("Interval", duration(state.interval))] }
-            explanation = start ? (ui.node ? "Enable at login and start a scan." : "Start the Tailscale inbox and enable it at login.") :
+            explanation = start ? (ui.node ? "Enable at login and start a scan." : "Start the private inbox and enable it at login.") :
                 (ui.node ? "Stop scheduled scans and keep pending uploads." : "Pause uploads and remote reads. Device permissions stay in place.")
         case .source(let id, let enable):
             heading = enable ? "Enable source" : "Disable source"

@@ -39,7 +39,11 @@ with tempfile.TemporaryDirectory(prefix="Bundled Node ") as tmp:
     assert state["sync"] == dict(delivered=4, pending=2, failures=1, lastPass=1234)
     assert "AABBCCDD" not in str(state) and "inbox.example" not in str(state)
     assert "Parser        Ready" in run("doctor")
-    for action in ["pair", "start", "adopt", "stop", "forget"]:
+    assert "No active" in run("interfaces")
+    for address in ["10.40.0.9", "192.168.1.2", "100.80.1.2", "1.2.3.4", "0.0.0.0", "inbox.local"]:
+        run("bind", address, success=False)
+        run("accept", "--bind", address, success=False)
+    for action in ["pair", "start", "adopt", "stop", "inbox", "forget"]:
         run("manage", action, state["revision"], success=False)
     assert before == {file: file.read_bytes() for file in root.iterdir()}
     print("PASS · embedded Node signature, layout, offline status and isolated mutation refusal")

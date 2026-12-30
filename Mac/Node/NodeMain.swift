@@ -28,7 +28,9 @@ import Foundation
       Switch    personos-node new-profile  Start with an empty Node folder and a separate Keychain entry
       Pair      personos-node pair         Use ~/.config/personos/node.json
       Quick     personos-node pair <host> codex claude
-      Approve   personos-node accept       Read a two-minute request from stdin
+      Network   personos-node interfaces   Show active private IPv4 addresses
+                personos-node bind [ip]    Check or change an inbox address
+      Approve   personos-node accept [--bind <ip>]   Read a request from stdin
       Inspect   personos-node status       Show sources and delivery totals
       Check     personos-node doctor       Check local installation and permissions
       Preview   personos-node preview      Count configured files without uploading
@@ -43,7 +45,7 @@ import Foundation
       Read      personos-node library [search|get|open|save|verify]
       Settings  personos-node host <host> | name <display-name>
       Send      personos-node sync         Run one incremental pass
-      Receive   personos-node serve        Run a Tailscale-only inbox
+      Receive   personos-node serve        Run a private IPv4 inbox
       Start     personos-node start        Enable at login for this user
       Interval  personos-node every 30m    Set 5m–24h, default 5m
       Stop      personos-node stop         Pause without losing queued work
@@ -77,6 +79,7 @@ import Foundation
                 try NodeReport.read().showClips(json: argv.count == 3)
                 return
             }
+            if argv == ["interfaces"] { interfaces(); return }
             if argv == ["doctor"] { try doctor(); return }
             if argv == ["check-access"] {
                 let state = try paired()
@@ -100,8 +103,8 @@ import Foundation
                 return
             }
             if argv == ["devices"] { try devices(argv); return }
-            if argv == ["accept"] || argv.first == "devices" {
-                try await maintainInbox(argv)
+            if ["accept", "bind", "devices"].contains(argv[0]) {
+                try await inboxCommand(argv)
                 return
             }
             if argv == ["forget"] {
@@ -153,7 +156,7 @@ import Foundation
             }
             try await pair(settings)
         } else if argv == ["serve"] {
-            try await serve(approve: false)
+            try await serve()
         } else if argv == ["sync"] {
             guard let peer = try paired().upstream else { throw LinkFailure("Pair a capture node first.") }
             let settings = try NodeSettings.read()
@@ -190,7 +193,7 @@ import Foundation
         FileHandle.standardError.write(Data("  PersonOS   /   Paired for upload only.\n".utf8))
     }
 
-    private static func readRequest() throws -> String {
+    static func readRequest() throws -> String {
         guard isatty(STDIN_FILENO) == 1 else {
             guard let line = readLine() else { throw LinkFailure("Supply a request via stdin.") }
             return line
@@ -201,43 +204,16 @@ import Foundation
         return String(cString: buffer)
     }
 
-    @MainActor static func serve(approve: Bool) async throws {
-        // Validate a persisted listener before resume can start accepting connections.
-        if let bytes = try vault.read() {
-            let saved = try JSONDecoder().decode(PersonalHostConfiguration.self, from: bytes)
-            guard saved.upstream == nil, !saved.phoneAdmin, saved.peers.allSatisfy({ $0.rights == [.collect] }),
-                  !saved.hosting || saved.bindAddress.map(PersonalHostNetwork.isTailIP) == true
-            else { throw LinkFailure("Invalid receiver configuration.") }
-        }
+    @MainActor static func serve() async throws {
+        // Validate before resume. An offline address stays pinned while the gateway retries.
+        let saved = try inboxBinding(paired())
         let gateway = try PersonalHostGateway(vault: vault)
         gateway.resume()
         defer { gateway.lock(stopping: true) }
-        guard gateway.issue.isEmpty, gateway.config.upstream == nil,
-              gateway.config.peers.allSatisfy({ $0.rights == [.collect] }),
-              gateway.config.phoneAdmin == false
-        else { throw LinkFailure("Invalid receiver configuration.") }
-        if !approve { try NodeActivity.devices(gateway.config.peers) }
-        if approve {
-            let address = try await PersonalHostNetwork.discover().address
-            let input = try readRequest()
-            let request = try ComputerRequest.parse(input)
-            try gateway.host(enabled: true, background: false, phone: false, bindAddress: address)
-            try await gateway.approve(code: input, rights: [.collect])
-            while request.expires > Date() {
-                if gateway.seen[request.id] != nil {
-                    try NodeActivity.devices(gateway.config.peers)
-                    try NodeReport.Role(mode: "inbox", devices: gateway.config.peers.count).save()
-                    try await Task.sleep(for: .milliseconds(500))
-                    print("  PersonOS   /   Approved · upload only · Tailscale")
-                    return
-                }
-                try await Task.sleep(for: .milliseconds(150))
-            }
-            throw LinkFailure("No confirmation from node.")
+        guard gateway.issue.isEmpty, try inboxBinding(gateway.config) == saved else {
+            throw LinkFailure("Invalid receiver configuration.")
         }
-        guard let address = gateway.config.bindAddress, PersonalHostNetwork.isTailIP(address) else {
-            throw LinkFailure("This receiver requires a Tailscale address.")
-        }
+        try NodeActivity.devices(gateway.config.peers)
         do { try await gateway.startLocalLibrary() }
         catch { FileHandle.standardError.write(Data("Local reader unavailable. Direct access remains enabled.\n".utf8)) }
         if gateway.config.peers.contains(where: { $0.readsLibrary == true }) {

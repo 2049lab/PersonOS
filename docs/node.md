@@ -24,10 +24,28 @@ For [manual browser clips](#manual-browser-clips), grant access on the host and 
 Move PersonOS to Applications. Open **授权 → AI 与设备 → 个人主机 → 后台同步**. The signed helper is included. Opening this section checks the local job and previous scan without reading the login Keychain, collecting data or contacting another Mac.
 
 - **New sender.** Enter a private host address, choose sources and create a separate two-minute request. On the receiving desktop approve only **同步 AI 会话**. After pairing, confirm **开启**. Every five minutes the worker looks for new conversations from those sources, including while the app is closed. The ordinary desktop connection can still browse. Keep each upload source enabled in one place.
+- **New inbox.** Choose **将这台 Mac 设为后台接收端**, select a local private IPv4 address, paste the sender’s private request and confirm. Then enable the worker. Use **接收地址与设备** for later changes. Each sender receives upload permission only.
 - **Existing Node or Inbox.** Choose **接管** to switch the login item. PersonOS validates the pairing and current job first. An ambiguous, customized or mismatched job is left alone. A failed registration restores the original plist and tries to reload a previously loaded job. If macOS blocks it, check **System Settings → General → Login Items & Extensions**, then refresh. The standalone binaries are left in place.
 - **Pause or upgrade.** Pause removes only this copy's login item. The pairing, profile identity, configuration, encrypted queue and archive remain in place. Install updates at the same path. Scheduled scans use the new worker on their next launch. An opted-in resident inbox restarts after the first unlock of the newer app. A stopped service stays stopped. A moved app requires confirmation again.
 
 The helper keeps the `com.personos.node` signing identifier and uses the existing Node login Keychain account. macOS may request permission when switching from a differently signed standalone build. Denying access cancels the switch. The desktop cannot reset the Node profile or discard a queue through this management interface.
+
+## Choose a private network
+
+No cloud account is needed for local sync. Connect both Macs to the same LAN or a reachable private network. Under **使用这台 Mac 托管 → Mac 接入范围**, select the receiver’s local address and interface. On the other Mac enter that private IPv4 address. ZeroTier and Tailscale interfaces appear when macOS has an active private IPv4 address. PersonOS does not configure the network or need VPN administrator credentials.
+
+The inbox always requires a specific private address. Only the desktop host can explicitly listen on all interfaces. Pairing and the regular per-device listeners use the same IP. If the saved IP goes offline, the receiver waits for that address. It never changes to a wildcard or a different address. The displayed interface name can change across restarts. An address assigned to more than one active interface is rejected. Network membership gives no access without a separate device pairing.
+
+With the optional terminal, use the following commands on the receiver. Replace the example IP with one listed by `interfaces`. Paste the private request only when prompted.
+
+```sh
+personos interfaces
+personos accept --bind 192.168.8.21
+personos start
+personos bind
+```
+
+The first plain `personos accept` retains Tailscale auto-discovery. Later approvals reuse the saved address. To change an existing binding use `personos bind 10.80.4.5`, then update the destination on each sender with `personos host 10.80.4.5`. The binding stays with the pairing in the login Keychain. Reading it explicitly can request permission. Passive status and `doctor` do not open the Keychain. A running job alone does not establish network reachability.
 
 ## Install and pair the optional terminal tools
 
@@ -40,9 +58,9 @@ Scripts/build-node.sh --inbox    # Receiver in .build/Inbox
 
 Keep the entire output directory together at a stable path. Run `./personos` there or add that directory to your PATH. Update the worker, terminal and resources together. Development builds use ad hoc signing by default. Use `PERSONOS_SIGN_IDENTITY` for consistent signing. Check for pending work before an upgrade and verify Keychain access afterwards.
 
-1. Put both Macs on the same tailnet. The inbox listens on its Tailscale IPv4 address. Keep it awake and signed in. FileVault is recommended for local data protection. Pairing and receiving work even when FileVault is off or its status is unknown. Run `personos doctor` to check the status.
+1. Make both Macs reachable on the [selected private network](#choose-a-private-network). Keep it awake and signed in. FileVault is recommended for local data protection. Pairing and receiving work even when FileVault is off or its status is unknown. Run `personos doctor` to check the status.
 2. Run `personos` on the collector and press Enter. Enter the inbox's private address or full [MagicDNS name](https://tailscale.com/docs/features/magicdns). Use Space to select agents, **t** to choose history per agent, then choose the interval and confirm.
-3. On the receiving Mac run `personos`, press **a** and paste the private request within two minutes. Keep it out of shell arguments, logs and issues. The dashboard starts the new login services. Check the destination and last scan on the collector.
+3. For a new LAN or ZeroTier inbox use `personos accept --bind <private-ip>`, then `personos start`. For the default Tailscale setup run `personos` and press **a**. Paste the private request within two minutes. Keep it out of shell arguments, logs and issues. The dashboard starts the new login services. Check the destination and last scan on the collector.
 
 Private network access alone cannot authorize a device. Pairing and changes to access may require the signed-in user's Terminal and login Keychain. A desktop host can also approve a session-only node by granting just conversation uploads. The standalone inbox can separately authorize read access. Model access and background memory generation are independent.
 
@@ -160,6 +178,7 @@ To revert, stop the service, save the new profile and settings separately, resto
 
 ```sh
 bash Tests/node-login.sh
+bash Tests/private-network.sh --gateway
 python3 -IB Tests/bundled-node.py .build/PersonOS.app
 bash Tests/node-config.sh .build/Node/personos
 python3 Tests/terminal.py .build/Node/personos

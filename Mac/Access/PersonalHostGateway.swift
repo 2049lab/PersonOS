@@ -100,7 +100,8 @@ struct PersonalHostConfiguration: Codable {
                 while !Task.isCancelled {
                     await self?.restoreListeners()
                     let missing = self.map { $0.active.count < $0.config.peers.count } ?? false
-                    do { try await Task.sleep(for: .seconds(missing ? 2 : 45)) } catch { return }
+                    let bound = self?.config.bindAddress != nil
+                    do { try await Task.sleep(for: .seconds(missing ? 2 : bound ? 10 : 45)) } catch { return }
                 }
             }
         }
@@ -108,6 +109,17 @@ struct PersonalHostConfiguration: Codable {
     }
 
     private func restoreListeners() async {
+        // Preserve the saved private address while offline. The loopback library is independent.
+        do { _ = try PersonalHostNetwork.listenerAddress(config.bindAddress) }
+        catch {
+            if pairing != nil { cancelPairing() }
+            for listener in listeners.values { listener.stop() }
+            listeners.removeAll()
+            active.removeAll()
+            issue = PersonalHostNetwork.offline
+            return
+        }
+        if issue == PersonalHostNetwork.offline { issue = "" }
         for peer in config.peers where serving && listeners[peer.id] == nil {
             guard !Task.isCancelled else { return }
             do { try await listen(peer) }
@@ -226,8 +238,7 @@ struct PersonalHostConfiguration: Codable {
     func host(enabled: Bool, background: Bool, phone: Bool, bindAddress: String? = nil) throws {
         guard current, config.upstream == nil, joining == nil else { throw LinkFailure() }
         var next = config
-        if let bindAddress, !PersonalHostNetwork.isTailIP(bindAddress) { throw LinkFailure("请重新选择 Tailscale 地址。") }
-        next.bindAddress = enabled ? bindAddress : nil
+        if enabled { next.bindAddress = try PersonalHostNetwork.listenerAddress(bindAddress) }
         next.hosting = enabled
         next.background = enabled && background
         next.phoneAdmin = enabled && phone
@@ -355,7 +366,7 @@ struct PersonalHostConfiguration: Codable {
               !config.peers.contains(where: { $0.id == request.id }), pairing == nil
         else { throw LinkFailure("请在已解锁的主机上检查接入权限或等待上次配对结束。") }
         let temporary = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1",
-                                                       port: request.port, key: request.secret), bindAddress: config.bindAddress)
+                                                       port: request.port, key: request.secret), bindAddress: PersonalHostNetwork.listenerAddress(config.bindAddress))
         pairing = temporary
         pairingName = request.name
         do {
@@ -410,7 +421,7 @@ struct PersonalHostConfiguration: Codable {
         let id = peer.id
         let token = generation
         let listener = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1", port: peer.port, key: peer.key),
-                                        bindAddress: config.bindAddress)
+                                        bindAddress: PersonalHostNetwork.listenerAddress(config.bindAddress))
         listeners[id] = listener
         listener.failed = { [weak listener, weak self] in
             guard let self, self.listeners[id] === listener else { return }

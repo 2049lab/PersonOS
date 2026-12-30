@@ -21,6 +21,7 @@ struct PersonalHostSettings: View {
     @State private var address = ""
     @State private var discovery: PersonalHostNetwork?
     @State private var bindAddress: String?
+    @State private var addresses = [PersonalHostNetwork.LocalAddress]()
     @State private var background = false
     @State private var phone = false
     @State private var permissions = Set<PersonalHostRight>([.browse])
@@ -96,6 +97,7 @@ struct PersonalHostSettings: View {
 
     private func load() {
         bindAddress = personalHost.config.bindAddress
+        addresses = PersonalHostNetwork.localAddresses()
         background = personalHost.config.background
         phone = personalHost.config.phoneAdmin
         mcp = upstream?.mcp ?? false
@@ -206,21 +208,30 @@ struct PersonalHostSettings: View {
             POSFormRow(title: "Mac 接入范围", icon: "network") {
                 Menu {
                     Button("所有接口") { bindAddress = nil; changed = false }
-                    Button("仅 Tailscale") {
+                    ForEach(addresses) { local in
+                        Button(local.title) { bindAddress = local.address; changed = false }
+                    }
+                    Divider()
+                    Button("刷新本机地址") { addresses = PersonalHostNetwork.localAddresses() }
+                    Button("查找本机 Tailscale 地址") {
                         perform {
-                            bindAddress = try await PersonalHostNetwork.discover().address
+                            let network = try await PersonalHostNetwork.discover()
+                            addresses = PersonalHostNetwork.localAddresses()
+                            bindAddress = try PersonalHostNetwork.requireLocal(network.address, on: addresses)
                             changed = false
                         }
                     }
-                } label: { Text(bindAddress == nil ? "所有接口" : "仅 Tailscale") }.frame(width: 174, alignment: .trailing)
+                } label: {
+                    Text(addresses.first { $0.address == bindAddress }?.title ?? bindAddress ?? "所有接口")
+                }.frame(width: 230, alignment: .trailing)
             }
             option("允许已配对的 iPhone 批准新 Mac", icon: "iphone", flag: $phone)
             option("桌面锁定后继续提供服务", icon: "lock", flag: $background)
         }
         if bindAddress != nil {
-            note("新配对和已配对 Mac 都只通过上方 Tailscale 地址接入。专网不可用时不会改用其他接口。")
+            note("新配对和已配对 Mac 都只通过所选地址接入。局域网、ZeroTier 或 Tailscale 离线时不会改用其他接口。")
         } else {
-            note("所有接口均需配对。跨网络建议选择「仅 Tailscale」。")
+            note("所有接口均需配对。也可只选本机局域网、ZeroTier 或 Tailscale 的私网 IPv4 地址。")
         }
         if background {
             note("系统锁屏时仍允许已授权的读写，并在本机整理记忆。手动锁定 PersonOS、退出、重启后首次解锁前及休眠时不可用。")

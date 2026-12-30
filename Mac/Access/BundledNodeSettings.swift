@@ -25,6 +25,12 @@ struct BundledNodeSettings: View {
                         if state.canPair { setup }
                         else { note("检测到原有设置。为保护配对和待发内容，未创建新连接。") }
                     } else { controls(state) }
+                    if (state.canPair || state.mode == "inbox") && ["none", "bundled"].contains(state.ownership),
+                       !personalHost.config.hosting, pairing == nil {
+                        BundledInboxSettings(first: state.canPair) { request in
+                            configureInbox(request, confirmed: state)
+                        }.disabled(busy)
+                    }
                 }
                 if !message.isEmpty { Text(message).foregroundStyle(POS.posTextWarning) }
                 HStack {
@@ -144,6 +150,21 @@ struct BundledNodeSettings: View {
         }
     }
 
+    private func configureInbox(_ request: BundledInboxRequest, confirmed: BundledNodeStatus) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            do {
+                try await personalHost.authenticate("允许接收端使用指定私网地址")
+                try await BundledNode.configureInbox(request, confirmed: confirmed)
+                await refresh()
+            } catch {
+                await refresh()
+                message = (error as? LinkFailure)?.reason ?? "无法更改接收端，请检查网络和配对。"
+            }
+        }
+    }
+
     private func beginPairing() {
         let selection = BundledNodePair(host: host, sources: sources.map(\.id).sorted())
         pairing = Task {
@@ -170,5 +191,58 @@ struct BundledNodeSettings: View {
     private func cancelPairing() {
         pairing?.cancel()
         clearRequest()
+    }
+}
+
+private struct BundledInboxSettings: View {
+    let first: Bool
+    let submit: (BundledInboxRequest) -> Void
+    @State private var interfaces = [PersonalHostNetwork.LocalAddress]()
+    @State private var address = ""
+    @State private var code = ""
+    @State private var confirming = false
+
+    private var request: ComputerRequest? { try? ComputerRequest.parse(code) }
+
+    var body: some View {
+        DisclosureGroup(first ? "将这台 Mac 设为后台接收端" : "接收地址与设备") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("只使用所选私网 IPv4。请在局域网、ZeroTier 或 Tailscale 已连接时选择。")
+                    .foregroundStyle(Color.hint)
+                HStack {
+                    Menu(address.isEmpty ? "选择本机地址" : address) {
+                        ForEach(interfaces) { item in
+                            Button(item.title) { address = item.address }
+                        }
+                    }.frame(width: 214)
+                    Button("刷新地址") { reload() }.buttonStyle(POSChoice())
+                }
+                if interfaces.isEmpty { Text("未找到可用的私网地址。").foregroundStyle(Color.hint) }
+                SecureField(first ? "粘贴发送端的配对请求" : "添加设备时粘贴配对请求", text: $code)
+                    .textFieldStyle(.roundedBorder)
+                if let request { Text("待批准设备 · " + request.name) }
+                Button(code.isEmpty && !first ? "更改接收地址…" : "批准设备…") { confirming = true }
+                    .buttonStyle(POSChoice())
+                    .disabled(address.isEmpty || ((first || !code.isEmpty) && request == nil))
+            }.padding(.top, 8)
+        }
+        .onAppear { reload() }
+        .onDisappear { code = "" }
+        .alert(code.isEmpty ? "更改接收地址？" : "批准这台设备上传会话？", isPresented: $confirming) {
+            Button("确认") {
+                guard !first && code.isEmpty || request != nil else { return }
+                submit(.init(address: address, code: code.isEmpty ? nil : code))
+                code = ""
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(code.isEmpty ? "已有设备将只通过 \(address) 接入。需在发送端同步修改主机地址。" :
+                    "仅授予上传会话权限，接收地址为 \(address)。首次配对后请再开启后台同步。")
+        }
+    }
+
+    private func reload() {
+        interfaces = PersonalHostNetwork.localAddresses()
+        if !interfaces.contains(where: { $0.address == address }) { address = "" }
     }
 }

@@ -30,12 +30,29 @@ enum NodeManagement {
             }
             return
         }
-        guard args.count == 2, let action = BundledNode.Action(rawValue: args[0]) else { throw LinkFailure("无效操作。") }
+        guard args.count == 2 else { throw LinkFailure("无效操作。") }
         let current = try job.snapshot()
         let state = try status(build: build, existing: current)
         guard state.ownership != "conflict", state.revision == args[1] else {
             throw LinkFailure("登录项或配置已更改，请刷新后重新确认。")
         }
+        if args[0] == "inbox" {
+            guard state.ownership != "external", state.mode == "inbox" || state.canPair,
+                  let data = try FileHandle.standardInput.read(upToCount: 4096),
+                  let input = try? JSONDecoder().decode(BundledInboxRequest.self, from: data) else {
+                throw LinkFailure("请先检查接收端和原登录项。")
+            }
+            let address = try PersonalHostNetwork.requireLocal(input.address)
+            if let code = input.code {
+                if state.canPair, try NodeMain.vault.read() != nil { throw LinkFailure("检测到原配对，请先检查原安装。") }
+                try await NodeMain.maintainInbox(.accept(code, address))
+            } else {
+                guard state.mode == "inbox" else { throw LinkFailure("请先配对接收端。") }
+                try await NodeMain.maintainInbox(.bind(address))
+            }
+            return
+        }
+        guard let action = BundledNode.Action(rawValue: args[0]) else { throw LinkFailure("无效操作。") }
         if action == .stop {
             guard state.ownership == "bundled" else { throw LinkFailure("只能暂停当前应用管理的登录项。") }
             try job.stop(expected: current)
@@ -49,9 +66,7 @@ enum NodeManagement {
             do {
                 let config = try NodeMain.paired()
                 if state.mode == "inbox" {
-                    guard config.hosting, config.upstream == nil, !config.phoneAdmin,
-                          config.peers.allSatisfy({ $0.rights == [.collect] }),
-                          config.bindAddress.map(PersonalHostNetwork.isTailIP) == true else { throw LinkFailure() }
+                    _ = try NodeMain.inboxBinding(config)
                 } else {
                     guard let peer = config.upstream, peer.rights == [.collect], !config.hosting else { throw LinkFailure() }
                     _ = try NodeSettings.read().applying(to: peer)
