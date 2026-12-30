@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import math
 from pathlib import Path
 import re
 
+from memory_conclusions import LABELS, caption, replay
 from story_sources import digest, readonly
 
 PAGE = 8000
@@ -25,6 +27,65 @@ def material(support: Path) -> list:
     return payload["topics"]
 
 
+def conclusions(topic, events, originals):
+    # Optional editorial readings refer to the numbered, hash-bound events above.
+    # A review is one question. A new decision must name the prior one.
+    changes = []
+    bounds = {}
+    for i, event in enumerate(events):
+        source = event["source"]
+        bounds[source] = max(bounds.get(source, 0), event["bound"])
+        reading = event.get("conclusion")
+        if "conclusion" not in event:
+            continue
+        if not isinstance(reading, dict):
+            return None
+        previous = reading.get("previous")
+        if previous is None and changes and reading.get("state") == "decided":
+            return None
+        if previous is not None:
+            if type(previous) is not int or not 0 <= previous < i:
+                return None
+            prior = events[previous]
+            if source == prior["source"]:
+                if event["start"] < prior["start"] + prior["length"]:
+                    return None
+            elif event["at"] == prior["at"]:
+                return None
+        changes.append((i, reading.get("state"), previous, event.get("role")))
+    if not changes:
+        return dict(topic, events=events)
+    try:
+        history = replay(changes)
+    except ValueError:
+        return None
+    # A saved excerpt can remain valid after an append without establishing
+    # that the decision still stands. Keep citations, suspend the conclusion.
+    pending = any(bound < len(originals[key]["body"]) for key, bound in bounds.items())
+    heads = []
+    for i, entry in history.items():
+        if entry["next"] is None:
+            if pending:
+                entry.update(current=False, status="insufficient")
+            heads.append(i)
+        events[i].update(conclusion=entry, label=LABELS[entry["status"]])
+    summary = "；".join(caption(history[i], events[i]["quote"]) for i in heads)
+    goals = []
+    for goal in topic["goals"]:
+        entry = history.get(goal["event"])
+        if entry and not entry["current"]:
+            goal = dict(goal, state="missing", result=LABELS[entry["status"]])
+        goals.append(goal)
+    return dict(
+        topic,
+        events=events,
+        goals=goals,
+        summary=summary,
+        current=[i for i in heads if history[i]["current"]],
+        pending=pending,
+    )
+
+
 def bind(topic, originals):
     events = []
     for e in topic["events"]:
@@ -38,6 +99,8 @@ def bind(topic, originals):
             return None
         text = source["body"][e["start"] : e["start"] + e["length"]]
         if len(text) != e["length"] or digest(text) != e["hash"]:
+            return None
+        if type(e["at"]) not in (int, float) or not math.isfinite(e["at"]):
             return None
         if events and e["at"] < events[-1]["at"]:
             return None
@@ -57,7 +120,7 @@ def bind(topic, originals):
         0 <= g["event"] < len(events) for g in topic["goals"]
     ):
         return None
-    return dict(topic, events=events)
+    return conclusions(topic, events, originals)
 
 
 def related(db, topic, offset, only_uncited):

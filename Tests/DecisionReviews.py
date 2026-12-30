@@ -107,6 +107,56 @@ class DecisionTest(unittest.TestCase):
         self.conn.commit()
         self.assertFalse(self.load()["reviews"])
 
+    def traced(self):
+        for i, state in enumerate(("proposed", "decided", "corrected")):
+            self.row["events"][i].update(
+                role="assistant" if not i else "user",
+                conclusion=dict(state=state, previous=i - 1 if i else None),
+            )
+        self.row.update(summary="旧结论", goals=[dict(event=1, state="known", result="旧结论")])
+        self.save()
+
+    def test_review_replays_owner_changes_and_keeps_originals(self):
+        self.traced()
+        row, = self.load()["reviews"]
+        self.assertEqual(row["current"], [2])
+        self.assertEqual(row["summary"], "更正后已定 · 「旧码头2」")
+        self.assertEqual(row["goals"][0]["state"], "missing")
+        events = row["events"]
+        self.assertEqual([e["quote"] for e in events], ["旧码头0", "旧码头1", "旧码头2"])
+        self.assertEqual([e["conclusion"]["next"] for e in events], [1, 2, None])
+        self.assertEqual(events[1]["conclusion"]["status"], "superseded")
+        self.row["events"][2]["conclusion"]["state"] = "withdrawn"
+        self.save()
+        row, = self.load()["reviews"]
+        self.assertEqual(row["current"], [])
+        self.assertEqual(row["summary"], "已撤回 · 「旧码头2」")
+        self.assertEqual(row["events"][1]["conclusion"]["state"], "decided")
+
+    def test_unreviewed_append_suspends_current_without_losing_citations(self):
+        self.traced()
+        self.conn.execute("update originals set body=body||'。另行通知' where id='1'")
+        self.conn.commit()
+        row, = self.load()["reviews"]
+        self.assertTrue(row["pending"])
+        self.assertEqual(row["current"], [])
+        self.assertEqual(row["summary"], "证据不足 · 「旧码头2」")
+        self.assertEqual(row["events"][1]["quote"], "旧码头1")
+
+    def test_invalid_changes_cannot_revive_old_decision(self):
+        self.traced()
+        last = self.row["events"][-1]
+        for role, state, previous in (
+            ("assistant", "withdrawn", 1), ("user", "corrected", True),
+            ("user", "corrected", 0), ("user", "corrected", 2),
+            ("user", "corrected", None), ("user", "invented", 1),
+        ):
+            with self.subTest(role=role, state=state, previous=previous):
+                last.update(role=role, conclusion=dict(state=state, previous=previous))
+                self.save()
+                self.assertEqual(self.load()["reviews"], [])
+                self.assertEqual(self.load("related")["steps"], [])
+
     def test_removed(self):
         self.conn.execute("delete from originals where id='2'")
         self.conn.commit()
