@@ -148,7 +148,7 @@ extension JournalRow {
         switch id {
         case .phone: return "手记"
         case .apple: return "iCloud"
-        case .cloud: return item.source.isEmpty ? "PersonOS 云" : item.source
+        case .cloud: return item.source.isEmpty ? "自建资料库" : item.source
         case .mac: return item.source.isEmpty ? (ItemScope(rawValue: item.kind)?.name ?? "Mac") : item.source
         }
     }

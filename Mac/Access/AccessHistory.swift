@@ -276,7 +276,7 @@ struct AccessHistoryView: View {
             let stamp = (try? Date(item.createdAt, strategy: .iso8601.time(includingFractionalSeconds: true)))
                 ?? (try? Date(item.createdAt, strategy: .iso8601))
             return LinkedAudit(id: "cloud-" + item.id, client: item.caller, purpose: item.detail, query: "",
-                scope: "云空间", device: "PersonOS 云", outcome: "已领取",
+                scope: "云空间", device: "自建资料库", outcome: "已领取",
                 created: stamp?.timeIntervalSince1970 ?? 0, titles: item.recordIds.map { cloud.record($0)?.title ?? $0 })
         }
         let outcome = filter == "云端领取" ? "已领取" : filter
@@ -368,7 +368,7 @@ struct AccessHistoryView: View {
     }
 
     private func icon(_ entry: LinkedAudit) -> String {
-        if entry.device == "PersonOS 云" { return "icloud" }
+        if entry.device == "自建资料库" { return "icloud" }
         return entry.device == "iPhone" ? "iphone" : entry.device == "系统" ? "clock" : "macbook"
     }
 

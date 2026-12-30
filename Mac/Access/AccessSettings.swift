@@ -176,15 +176,17 @@ struct AccessSettings: View {
             PersonalHostRow(personalHost: access.personalHost)
             PhoneSettings(phone: access.phone)
             RemoteSettings(phone: access.phone, relay: access.phone.relay)
-            POSFormGroup {
-                POSNavigationRow(title: "PersonOS 云", icon: "icloud",
-                                 value: cloud.signedIn ? cloud.username : "未连接") { showingCloud = true }
+            if cloud.offersHostedLibrary {
+                POSFormGroup {
+                    POSNavigationRow(title: "自建资料库", icon: "icloud",
+                                     value: cloud.signedIn ? cloud.username : "未连接") { showingCloud = true }
+                }
             }
             POSFormGroup {
                 POSNavigationRow(title: "iCloud 同步", icon: "arrow.triangle.2.circlepath.icloud",
                                  value: apple.status) { showingApple = true }
             }
-            Text("两个云空间相互独立。只有你选择的文字会上传。")
+            Text("局域网配对无需 iCloud。仅同步你主动加入的文字。")
                 .font(.posControl).foregroundStyle(Color.hint)
         }.sheet(isPresented: $showingCloud) {
             PersonCloudView(cloud: cloud).frame(width: 640, height: 620)

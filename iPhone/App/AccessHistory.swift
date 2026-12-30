@@ -120,7 +120,7 @@ struct AccessFeed<Queue: View>: View {
                     }
                 }.navigationTitle("云端领取").navigationBarTitleDisplayMode(.inline)
             } label: {
-                AccessRow(purpose: item.detail, caller: item.caller, origin: "PersonOS 云",
+                AccessRow(purpose: item.detail, caller: item.caller, origin: "自建资料库",
                           state: .receipt(outcome: "已领取", label: "已领取 \(item.recordIds.count) 条", date: event.date))
             }
         }

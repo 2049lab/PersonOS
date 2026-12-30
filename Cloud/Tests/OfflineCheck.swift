@@ -18,6 +18,7 @@ extension CloudCheck {
         let keychain = CloudKeychain()
         try keychain.persist(account)
         let local = PersonCloud()
+        precondition(!local.offersHostedLibrary)
         local.start()
         precondition(!local.signedIn && local.records.isEmpty && !local.pushEnabled)
         local.stop()

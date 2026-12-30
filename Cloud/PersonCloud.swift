@@ -64,6 +64,10 @@ enum CloudRevocation: Identifiable {
     var pending: CloudReadRequest? { requests.first }
     var pendingChanged: ((CloudReadRequest?) -> Void)?
     var signedIn: Bool { account != nil }
+    // Preserve access to existing installations and credential recovery without advertising a hosted service.
+    var offersHostedLibrary: Bool {
+        signedIn || message != nil || Bundle.main.object(forInfoDictionaryKey: "PersonOSEnableHostedLibrary") as? Bool == true
+    }
     var username: String { account?.username ?? "" }
     var server: String { account?.server ?? "" }
     var enrolled: Bool { account?.device != nil }

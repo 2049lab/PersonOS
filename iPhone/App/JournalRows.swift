@@ -16,7 +16,7 @@ enum ItemScope: String, Identifiable {
         case .phone: "仅此 iPhone"
         case .mac: "Mac"
         case .apple: "iCloud"
-        case .hosted: "PersonOS 云"
+        case .hosted: "自建资料库"
         case .note: "手记"
         case .web: "剪藏与链接"
         case .media: "图库"

@@ -147,7 +147,7 @@ enum CloudFailure: LocalizedError {
     static func describe(_ error: Error) -> String {
         if let failure = error as? Self { return failure.localizedDescription }
         if error is DecodingError { return Self.malformed.localizedDescription }
-        return "暂时无法连接 PersonOS 云，请检查网络和服务地址。"
+        return "暂时无法连接 自建资料库，请检查网络和服务地址。"
     }
 }
 

@@ -81,7 +81,7 @@ struct CloudPushSettings: View {
                 Text("请重新登录云端账号，再开启审批通知。").foregroundStyle(.secondary)
             }
         } header: {
-            PhoneSectionTitle(text: "PersonOS 云")
+            PhoneSectionTitle(text: "自建资料库")
         } footer: {
             if let host = URL(string: cloud.server)?.host() {
                 Text("开启后，会将 Apple 推送标识登记到 \(host) 的 \(cloud.username) 账号。通知不含资料正文。打开后需解锁并核对申请。")

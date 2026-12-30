@@ -121,7 +121,7 @@ struct AccessInbox: View {
             Button("重试连接", systemImage: "arrow.clockwise") { Task { await session.refresh() } }.labelStyle(.iconOnly)
         }
         if let failure = cloud.connectionIssue {
-            Label("PersonOS 云 · " + failure, systemImage: "icloud.slash")
+            Label("自建资料库 · " + failure, systemImage: "icloud.slash")
                 .font(.callout).foregroundStyle(.secondary)
             Button("重试云连接", systemImage: "arrow.clockwise") { Task { await cloud.refresh() } }.labelStyle(.iconOnly)
         }
@@ -139,7 +139,7 @@ struct AccessInbox: View {
             }
             ForEach(cloud.requests) { request in
                 Button { cloudRequest = request } label: {
-                    AccessRow(purpose: request.purpose, caller: request.caller, origin: "PersonOS 云",
+                    AccessRow(purpose: request.purpose, caller: request.caller, origin: "自建资料库",
                               state: .pending(request.recordIds.count, cloud: true))
                 }.buttonStyle(.plain).listRowBackground(Color.clear).listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))

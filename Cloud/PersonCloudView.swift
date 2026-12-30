@@ -62,7 +62,7 @@ struct PersonCloudView: View {
                 Button { access = false; reading = nil } label: { Label("返回", systemImage: "chevron.left") }
                     .labelStyle(.iconOnly)
             }
-            Text(access ? "访问管理" : "PersonOS 云").font(.headline)
+            Text(access ? "访问管理" : "自建资料库").font(.headline)
             Spacer()
             if cloud.busy || refreshing { ProgressView().controlSize(.small) }
             if cloud.signedIn {

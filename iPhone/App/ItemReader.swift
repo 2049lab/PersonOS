@@ -93,11 +93,15 @@ struct ItemReader: View {
                             if let mac = session.mac, !onMac, note.binding == nil {
                                 Button(save + "\(mac.name)", systemImage: "macbook") { send(note, to: mac) }
                             }
-                            Button(save + "iCloud…", systemImage: "icloud.and.arrow.up") {
-                                appleDraft = CloudDraft(title: note.title, text: note.text, source: "iPhone")
+                            if appleSync.enabled {
+                                Button(save + "iCloud…", systemImage: "icloud.and.arrow.up") {
+                                    appleDraft = CloudDraft(title: note.title, text: note.text, source: "iPhone")
+                                }
                             }
-                            Button(save + "PersonOS 云…", systemImage: "server.rack") {
-                                draft = CloudDraft(title: note.title, text: note.text, source: "iPhone")
+                            if cloud.signedIn {
+                                Button(save + "自建资料库…", systemImage: "server.rack") {
+                                    draft = CloudDraft(title: note.title, text: note.text, source: "iPhone")
+                                }
                             }
                         }
                         Button("移到最近删除", systemImage: "trash", role: .destructive) { deleting = true }

@@ -93,18 +93,20 @@ struct DeviceSettings: View {
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
                     }.foregroundStyle(.primary)
-                    Button { showingCloud = true } label: {
-                        HStack {
-                            Label("PersonOS 云", systemImage: "server.rack")
-                            Spacer()
-                            Text(cloud.signedIn ? cloud.username : "未登录").lineLimit(1).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }
-                    }.foregroundStyle(.primary)
+                    if cloud.offersHostedLibrary {
+                        Button { showingCloud = true } label: {
+                            HStack {
+                                Label("自建资料库", systemImage: "server.rack")
+                                Spacer()
+                                Text(cloud.signedIn ? cloud.username : "未登录").lineLimit(1).foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }.foregroundStyle(.primary)
+                    }
                 } header: {
-                    PhoneSectionTitle(text: "云空间")
+                    PhoneSectionTitle(text: "其他同步方式")
                 } footer: {
-                    Text("只同步你主动保存到云空间的资料。")
+                    Text("局域网配对无需 iCloud。仅同步你主动加入的文字。")
                         .font(.footnote)
                 }
                 .listSectionSeparator(.hidden, edges: .bottom)

@@ -215,7 +215,7 @@ struct TimelineViewPhone: View {
                         }
                     }.padding(22)
                 }
-                    .navigationTitle("PersonOS 云").navigationBarTitleDisplayMode(.inline)
+                    .navigationTitle("自建资料库").navigationBarTitleDisplayMode(.inline)
             } else { unavailable }
         case .apple(let key):
             if apple.enabled, let note = apple.records.first(where: { $0.id == key }) {
@@ -273,7 +273,7 @@ struct TimelineViewPhone: View {
                 sourceOption(.phone, ItemScope.phone.name)
                 if session.mac != nil { sourceOption(.mac, "Mac") }
                 if apple.enabled { sourceOption(.apple, appleName) }
-                if cloud.signedIn { sourceOption(.hosted, "PersonOS 云") }
+                if cloud.signedIn { sourceOption(.hosted, "自建资料库") }
             }
             if session.mac != nil || cloud.signedIn || apple.enabled || !session.notes.isEmpty {
                 Menu("按类型筛选", systemImage: "line.3.horizontal.decrease") {
@@ -368,7 +368,7 @@ struct TimelineViewPhone: View {
         }
         if filter.includesApple, apple.enabled, let issue = apple.issue { result.append(appleName + " · " + issue) }
         if filter.includesCloud, cloud.signedIn, let issue = cloud.connectionIssue {
-            result.append("PersonOS 云 · " + issue)
+            result.append("自建资料库 · " + issue)
         }
         return result
     }
@@ -381,7 +381,7 @@ struct TimelineViewPhone: View {
                                 received: visibleSearch == search ? groups.count : 0)
         }
         if filter.includesCloud, cloud.signedIn, !cloud.loaded, cloud.connectionIssue == nil {
-            return "正在同步 PersonOS 云"
+            return "正在同步 自建资料库"
         }
         if filter.includesApple, apple.enabled, apple.lastSync == nil, apple.busy {
             return "正在同步" + appleName

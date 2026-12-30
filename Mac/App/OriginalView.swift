@@ -259,13 +259,17 @@ struct OriginalView: View {
             if e.dated {
                 Button { goToDay() } label: { Label("查看当天", systemImage: "calendar") }.buttonStyle(POSChoice())
             }
-            if let capture = e.capture, !capture.text.isEmpty {
+            if let capture = e.capture, !capture.text.isEmpty, m.hosted.signedIn || m.appleSync.enabled {
                 Menu {
-                    Button("保存到 PersonOS 云…") {
-                        cloudDraft = CloudDraft(title: title, text: capture.text, source: e.source)
+                    if m.hosted.signedIn {
+                        Button("保存到 自建资料库…") {
+                            cloudDraft = CloudDraft(title: title, text: capture.text, source: e.source)
+                        }
                     }
-                    Button("加入 iCloud 同步…") {
-                        appleDraft = CloudDraft(title: title, text: capture.text, source: e.source)
+                    if m.appleSync.enabled {
+                        Button("加入 iCloud 同步…") {
+                            appleDraft = CloudDraft(title: title, text: capture.text, source: e.source)
+                        }
                     }
                 } label: { Image(systemName: "icloud.and.arrow.up").frame(width: 24, height: 24) }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
