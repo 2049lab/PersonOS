@@ -40,7 +40,7 @@ class SigningTests(unittest.TestCase):
                 "CFBundleIdentifier": "com.personos.local" + suffix, "CFBundleExecutable": name,
             }))
             self.put(bundle / "Contents/MacOS" / name)
-        for helper in ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode"):
+        for helper in ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode", "personos-node"):
             self.put(self.app / "Contents/Helpers" / helper)
         runtime = self.app / "Contents/Resources/Runtime"
         self.put(runtime / "Archive/bin/python3.11")
@@ -93,7 +93,7 @@ class SigningTests(unittest.TestCase):
 
         before = files()
         plan = self.invoke(self.app, "--dry-run")
-        self.assertIn("10 targets", plan)
+        self.assertIn("11 targets", plan)
         self.assertEqual(plan.count("allow-jit"), 2)
         self.assertEqual(plan.count("automation.apple-events"), 1)
         self.assertEqual(before, files())
@@ -109,6 +109,12 @@ class SigningTests(unittest.TestCase):
         self.put(self.widget / "Contents/Info.plist", plistlib.dumps({"CFBundleIdentifier": "wrong"}))
         with self.assertRaisesRegex(ValueError, "identifier"):
             self.invoke(self.app, "--identity", NAME)
+        self.command.assert_not_called()
+
+    def test_requires_bundled_node(self):
+        (self.app / "Contents/Helpers/personos-node").unlink()
+        with self.assertRaisesRegex(ValueError, "personos-node"):
+            signer.signing_order(self.app)
         self.command.assert_not_called()
 
     def test_rejects_links_and_missing_interpreters(self):
@@ -143,6 +149,8 @@ class SigningTests(unittest.TestCase):
                 verified.append(target)
                 return
             signed.append(target)
+            if target.name == "personos-node":
+                self.assertEqual(args[args.index("--identifier") + 1], "com.personos.node")
             self.assertNotIn("--deep", args)
             self.assertIn("--timestamp", args)
             self.assertEqual(args[args.index("--options") + 1], "runtime")
@@ -154,7 +162,7 @@ class SigningTests(unittest.TestCase):
         self.command.side_effect = command
         self.invoke(self.app, "--identity", NAME)
         self.assertEqual(signed, verified)
-        self.assertEqual(len(set(signed)), 10)
+        self.assertEqual(len(set(signed)), 11)
         self.assertEqual([path.suffix for path in signed[:2]], [".dylib", ".so"])
         self.assertEqual(signed[-2:], [self.widget, self.app])
         self.assertEqual(grants, {

@@ -40,7 +40,7 @@ extension NodeSettings {
         return result
     }
 
-    func save() throws {
+    func save(onlyIfMissing: Bool = false) throws {
         try validate()
         try FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -48,6 +48,6 @@ extension NodeSettings {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(self) + Data([10])
         guard data.count <= Self.maxBytes else { throw LinkFailure("node.json is too large.") }
-        try data.write(to: Self.file, options: .atomic)
+        try data.write(to: Self.file, options: onlyIfMissing ? .withoutOverwriting : .atomic)
     }
 }

@@ -94,5 +94,8 @@ mv "$extension" "$destination"
 for helper in pico-node opencode agentsview-reader PersonOSVision; do
     if [[ -f "$contents/Helpers/$helper" ]]; then sign "$contents/Helpers/$helper"; fi
 done
+if [[ -f "$contents/Helpers/personos-node" ]]; then
+    sign --identifier com.personos.node "$contents/Helpers/personos-node"
+fi
 sign --entitlements "$host_ent" "$1"
 codesign --verify --strict --deep "$1"

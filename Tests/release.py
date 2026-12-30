@@ -70,6 +70,8 @@ def check_bundle():
 
 
 check_bundle()
+subprocess.run([sys.executable, "-IB", Path(__file__).with_name("bundled-node.py"), contents.parent],
+               check=True, timeout=90)
 with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     home = Path(tmp)
     env = dict(HOME=tmp, CFFIXED_USER_HOME=tmp, PERSONOS_HOME=tmp, LANG="en_US.UTF-8", PATH="/usr/bin:/bin")

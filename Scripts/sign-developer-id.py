@@ -14,7 +14,7 @@ CODESIGN = "/usr/bin/codesign"
 WIDGET = Path("Contents/PlugIns/PersonOSWidget.appex")
 RUNTIME = Path("Contents/Resources/Runtime")
 PYTHON = RUNTIME / "Archive"
-HELPERS = ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode")
+HELPERS = ("PersonOSBridge", "PersonOSVision", "agentsview-reader", "pico-node", "opencode", "personos-node")
 # Thin and universal Mach-O files, in both byte orders.
 MAGIC = {bytes.fromhex(value) for value in (
     "feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
@@ -103,6 +103,8 @@ def sign(targets: list[Path], fingerprint: str) -> None:
         entitlements = Path(directory) / "entitlements.plist"
         for target in targets:
             args = [CODESIGN, "--force", "--options", "runtime", "--timestamp", "--sign", fingerprint]
+            if target.name == "personos-node":
+                args.extend(["--identifier", "com.personos.node"])
             if keys := ENTITLEMENTS.get(target.name):
                 entitlements.write_bytes(plistlib.dumps(dict.fromkeys(keys, True)))
                 args.extend(["--entitlements", str(entitlements)])

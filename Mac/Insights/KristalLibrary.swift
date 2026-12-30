@@ -71,9 +71,13 @@ enum KristalLibrary {
     }
 
     private static func run(_ input: Input) throws -> Output {
+        #if PERSONOS_NODE
+        let script: URL? = NodeInstallation.root.appendingPathComponent("Resources/Kristal/bridge.py")
+        #else
         let script = Bundle.main.url(forResource: "bridge", withExtension: "py", subdirectory: "Kristal")
             ?? Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
                 .appendingPathComponent("Resources/Kristal/bridge.py")
+        #endif
         guard let script, FileManager.default.isReadableFile(atPath: script.path) else {
             throw LocalFailure("缺少本机知识卡片组件，请重新安装 PersonOS。")
         }

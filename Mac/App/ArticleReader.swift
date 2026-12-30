@@ -23,8 +23,7 @@ struct ArticleReader: NSViewRepresentable {
         private let reader: URL? = {
             #if PERSONOS_NODE
             // Never resolve a CLI reader relative to its caller's working directory.
-            guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
-            let file = executable.deletingLastPathComponent().appendingPathComponent("Resources/Browser/reader.html")
+            let file = NodeInstallation.root.appendingPathComponent("Resources/Browser/reader.html")
             return FileManager.default.isReadableFile(atPath: file.path) ? file : nil
             #else
             return Bundle.main.url(forResource: "reader", withExtension: "html", subdirectory: "Browser")
