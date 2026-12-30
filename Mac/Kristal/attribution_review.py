@@ -10,6 +10,7 @@ from datetime import datetime
 from memory_attribution import _label, load, locked, person_name, write_locked
 from story_index import ORIGINAL_PAGE
 from story_sources import digest, readonly
+from person_profiles import describe, pair
 from person_sources import channels, fingerprint, snapshot, update_import
 
 
@@ -171,6 +172,9 @@ def _undoable(rules, accounts, events):
     previous = rules.get("undo")
     if not previous:
         return False
+    for k in set(previous.get("apart", [])) ^ set(rules.get("apart", [])):
+        if k[:64] not in accounts or k[64:] not in accounts:
+            return False
     for section, visible in (("people", accounts), ("projects", events)):
         before, after = previous.get(section, {}), rules.get(section, {})
         for key in before.keys() | after.keys():
@@ -196,6 +200,7 @@ def _edit(rules, command, accounts, events):
         raise ValueError("Invalid selection")
     value = command.get("value")
     before = {k: v for k, v in rules.items() if k != "undo"}
+    apart = set(before.get("apart", []))
     people, projects = dict(before.get("people", {})), dict(before.get("projects", {}))
     if operation in ("assign", "exclude", "automatic"):
         if not set(keys) <= events or (operation == "assign" and not _label(value)):
@@ -213,7 +218,14 @@ def _edit(rules, command, accounts, events):
         orphan = "sameAs" in rule and rule["sameAs"] not in accounts
         if orphan:
             rule = {"title": rule["title"]} if "title" in rule else {}
-        if operation == "split" and "sameAs" in rule and "title" in rule:
+        if operation == "split" and "sameAs" in rule:
+            apart.add(pair(key, rule["sameAs"]))
+        if operation == "different":
+            if (not isinstance(value, str) or value not in accounts or value == key
+                    or people.get(value, {}) is None or "sameAs" in people.get(value, {}) or "sameAs" in rule):
+                raise ValueError("Invalid separation")
+            apart.add(pair(key, value))
+        elif operation == "split" and "sameAs" in rule and "title" in rule:
             people[key] = {"title": rule["title"]}
         elif (operation == "split" and "sameAs" in rule) or (operation == "reset" and orphan):
             del people[key]
@@ -222,6 +234,7 @@ def _edit(rules, command, accounts, events):
                     or people.get(value, {}) is None or "sameAs" in people.get(value, {})
                     or "sameAs" in rule):
                 raise ValueError("Invalid merge")
+            apart.discard(pair(key, value))
             # Keep a single hop even when a previously reviewed group is joined.
             for child, link in people.items():
                 if link and link.get("sameAs") == key:
@@ -235,9 +248,10 @@ def _edit(rules, command, accounts, events):
             del people[key]
         else:
             raise ValueError("Invalid correction")
-    if people == before.get("people", {}) and projects == before.get("projects", {}):
+    if (people == before.get("people", {}) and projects == before.get("projects", {})
+            and apart == set(before.get("apart", []))):
         return rules
-    return dict(version=1, people=people, projects=projects, undo=before)
+    return dict(version=1, people=people, projects=projects, apart=sorted(apart), undo=before)
 
 
 def review(support, index, stamp, request, current):
@@ -291,12 +305,13 @@ def review(support, index, stamp, request, current):
             key = e["id"]
             label = projects.get(key)
             passages.append(dict(e, project=label, excluded=key in projects and label is None))
+    profiles = describe(_people(accounts, rules.get("people", {})), accounts, own, rules.get("apart", []))
     if snapshot(support) != state:
         return dict(status="changed")
     return dict(status="ready", stamp=stamp, attribution=dict(
         importedFeishu="FeishuImport" in state,
         revision=_revision(rules, state), canUndo=_undoable(rules, accounts, events),
-        people=_people(accounts, rules.get("people", {})), labels=sorted(labels),
+        **profiles, labels=sorted(labels),
         passages=passages[:100], more=len(passages) > 100))
 
 

@@ -119,6 +119,70 @@ class CrossPlatform(unittest.TestCase):
         self.assertNotIn("晚饭".encode(), self.index.read_bytes())
         self.assertNotIn("晚饭", (self.root / "Insights/Attribution.json").read_text())
 
+    def test_context_recognition_separation_undo_source_and_combined_profiles(self):
+        page = self.edit(self.page(), "importFeishu", value=export())
+        work = next(p for p in page["people"] if "小香" in p["aliases"])
+        other = next(p for p in page["people"] if p["aliases"] == ["天香"] and p["name"] == "Hi")
+        wx = next(p for p in page["people"] if p["name"] == "WeChat")
+        fs = next(p for p in page["people"] if p["name"] == "FeishuImport")
+        self.assertEqual(len({p["parent"] for p in page["people"]}), 4)
+
+        def proposals(view, a, b):
+            return [s for s in view["suggestions"] if {s["left"], s["right"]} == {a["id"], b["id"]}]
+
+        self.assertFalse(any(other["id"] in s["id"] for s in page["suggestions"]))
+        candidate, = proposals(page, work, wx)
+        self.assertEqual(candidate["reason"], "intro")
+        self.assertIn("白鹭岛样线复核", candidate["shared"])
+        self.assertEqual({e["name"] for e in candidate["evidence"]}, {"Hi", "WeChat"})
+        alternative, = proposals(page, work, fs)
+        self.assertEqual(alternative["reason"], "context")
+        self.assertTrue({"青岚航线", "观测浮标"} <= set(alternative["shared"]))
+        rejected = self.edit(page, "different", [wx["id"]], work["id"])
+        self.assertFalse(proposals(self.page(), work, wx))
+        page = self.edit(rejected, "undo")
+        self.assertEqual(proposals(page, work, wx), [candidate])
+        joined = self.edit(page, "merge", [wx["id"]], work["id"])
+        grouped = self.edit(joined, "merge", [fs["id"]], work["id"])
+        root = next(p for p in grouped["people"] if p["id"] == work["id"])
+        self.assertIn("青岚航线", root["combined"]["common"])
+        kinds = {row["kind"]: row["sources"] for row in root["combined"]["contexts"]}
+        self.assertEqual(kinds["decide"], ["Hi"])
+        self.assertEqual(kinds["care"], ["WeChat"])
+        self.assertEqual(kinds["deliver"], ["FeishuImport", "Hi"])
+        self.assertEqual(len(grouped["ownerProfiles"]), 3)
+        self.assertTrue(any(x["kind"] == "care" for x in grouped["ownerCombined"]["contexts"]))
+        for profile in grouped["ownerProfiles"]:
+            for facet in profile["facets"]:
+                self.assertTrue(all(e["me"] for e in facet["evidence"]))
+        split = self.edit(grouped, "split", [wx["id"]])
+        self.assertFalse(proposals(split, work, wx))
+        self.assertNotIn("care", str(next(p for p in split["people"] if p["id"] == work["id"])["combined"]))
+        self.assertEqual(self.edit(split, "undo")["people"], grouped["people"])
+        (self.root / "WeChat/enabled").unlink()
+        self.assertNotIn("晚饭", str(self.page()))
+        self.assertNotIn("care", str(self.page()))
+
+    def test_same_name_alone_and_ambiguous_shared_project(self):
+        from person_profiles import describe
+        from copy import deepcopy
+        from collections import defaultdict
+        page = self.page()
+        people = page["people"]
+        accounts = {p["id"]: deepcopy(p["evidence"]) for p in people}
+        wx = next(p for p in people if p["name"] == "WeChat")
+        work = next(p for p in people if "小香" in p["aliases"])
+        other = next(p for p in people if p["name"] == "Hi" and p is not work)
+        self.assertFalse(describe(people, accounts, defaultdict(list), [])["suggestions"])
+        accounts[wx["id"]][0]["quote"] = "「青岚航线」这次换人吗？"
+        accounts[other["id"]][0]["quote"] = "「青岚航线」这次不是我负责。"
+        result = describe(people, accounts, defaultdict(list), [])
+        self.assertEqual(len(result["suggestions"]), 1)
+        accounts[other["id"]][0]["quote"] = "「青岚航线」让我来跟进。"
+        result = describe(people, accounts, defaultdict(list), [])
+        self.assertEqual(len(result["suggestions"]), 2)
+        self.assertTrue(all(p["ambiguous"] for p in result["suggestions"]))
+
     def test_wechat_pins_two_sided_direction_and_import_are_independent(self):
         page = self.page()
         old = next(p["id"] for p in page["people"] if p["name"] == "WeChat")
