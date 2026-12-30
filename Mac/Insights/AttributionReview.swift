@@ -106,6 +106,7 @@ struct AttributionReview<Original: View>: View {
     typealias Account = AttributionPage.Account
     typealias Evidence = AttributionPage.Evidence
 
+    let stamp: String
     var showOwner = false
     let request: (String, Int, AttributionChange?) async throws -> AttributionPage
     let original: (Evidence) -> Original
@@ -182,6 +183,13 @@ struct AttributionReview<Original: View>: View {
         .interactiveDismissDisabled(submitting)
         .sheet(item: $citation) { original($0) }
         .task(id: "\(reload)/\(term)") { await load() }
+        .watchPersonSources(submitting ? nil : page?.revision, stamp: stamp) {
+            citation = nil
+            merge = nil
+            page = nil
+            refresh()
+            reload += 1
+        }
         .onChange(of: term) { selection.removeAll() }
         .onDisappear { generation = UUID() }
     }

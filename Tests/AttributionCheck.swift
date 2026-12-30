@@ -89,6 +89,13 @@ struct AttributionCheck {
             require(group.contexts.contains { $0.kind == "care" && $0.sources == ["WeChat"] })
             require(group.contexts.contains { $0.kind == "decide" && $0.sources == ["Hi"] })
             require(second.ownerProfiles.count == 3 && second.ownerCombined.contexts.contains { $0.kind == "care" })
+            let dir = try await StoryWorker.call("person_list", mode: 4, query: "香香")
+            guard let entry = dir.items?.first else { fail("Missing merged directory entry") }
+            require(dir.personRevision == reopened.revision && entry.id == "person:" + work.id.prefix(44))
+            let history = try await StoryWorker.call("person_detail", mode: 4, id: entry.id)
+            require(Set(history.steps?.map(\.name) ?? []) == ["Hi", "WeChat", "FeishuImport"])
+            let saved = try await StoryWorker.call("person_saved", id: "person:" + wechat.id.prefix(44))
+            require(saved.items?.first?.id == entry.id)
             let separated = try await read(.init(operation: "split", revision: second.revision, ids: [wechat.id], value: nil))
             require(separated.roots.count == 3 && !separated.suggestions.contains { $0.partner(work.id) == wechat.id })
             let restored = try await read(.init(operation: "undo", revision: separated.revision, ids: [], value: nil))

@@ -6,12 +6,12 @@ struct MemoryFacet {
     let mode: Int
     let hasHistory: Bool
 
-    init?(_ category: Perspective, stats: [String: Int]) {
+    init?(_ category: Perspective, stats: [String: Int], localPeople: Bool = false) {
         let formal = stats["formal"] == 1
         hasHistory = category == .goal && formal && stats["goal", default: 0] > 0
         switch category {
         case .goal: mode = 3
-        case .person where formal && stats["person", default: 0] > 0: mode = 4
+        case .person where localPeople || (formal && stats["person", default: 0] > 0): mode = 4
         default: return nil
         }
         self.category = category
@@ -105,20 +105,23 @@ struct MemoryTrailButton: View {
                     } else if let stamp = model.stamp, loaded?.stamp == stamp, let entry = loaded?.items?.first {
                         StoryTimeline(entry: entry, mode: trail.mode, stamp: stamp,
                                       open: { presented = false; open($0) },
-                                      invalidated: { failed = true; model.refresh() }).id(stamp)
+                                      invalidated: { failed = true; model.refresh() },
+                                      personRevision: loaded?.personRevision).id(stamp)
                     } else {
                         ProgressView().frame(maxHeight: .infinity)
                     }
                 }.padding(POS.posSpace24).frame(width: 720, height: 560)
+                .watchPersonSources(loaded?.personRevision, stamp: model.stamp) { loaded = nil; failed = true }
                 .task(id: model.stamp) {
                     failed = false
                     loaded = nil
                     guard let stamp = model.stamp else { model.refresh(); return }
                     do {
-                        let result = try await StoryWorker.call("saved_story", id: trail.id)
+                        let local = trail.kind == "person" && model.localPeople
+                        let result = try await StoryWorker.call(local ? "person_saved" : "saved_story", id: trail.id)
                         guard !Task.isCancelled else { return }
                         guard result.status == "ready", result.stamp == stamp,
-                              result.items?.first?.id == trail.id, result.items?.first?.kind == trail.kind else {
+                              (local || result.items?.first?.id == trail.id), result.items?.first?.kind == trail.kind else {
                             failed = true
                             model.refresh()
                             return

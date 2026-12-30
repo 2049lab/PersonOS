@@ -183,6 +183,34 @@ class CrossPlatform(unittest.TestCase):
         self.assertEqual(len(result["suggestions"]), 2)
         self.assertTrue(all(p["ambiguous"] for p in result["suggestions"]))
 
+    def test_local_directory_search_saved_redirect_and_source_withdrawal(self):
+        page = self.edit(self.page(), "importFeishu", value=export())
+        work = next(p for p in page["people"] if "小香" in p["aliases"])
+        wx = next(p for p in page["people"] if p["name"] == "WeChat")
+        fs = next(p for p in page["people"] if p["name"] == "FeishuImport")
+
+        def search(q):
+            return self.call("person_list", id=None, query=q)["items"]
+
+        self.assertEqual(len(search("天香")), 3)
+        linked = self.edit(page, "merge", [work["id"]], wx["id"])
+        self.edit(linked, "merge", [fs["id"]], wx["id"])
+        self.assertEqual(len(search("天香")), 2)
+        entry, = search("香香")
+        self.assertEqual(entry["id"], "person:" + wx["id"][:44])
+        self.assertEqual(search("小香"), [entry])
+        self.assertEqual(search("晚饭"), [entry])
+        self.assertEqual(self.call("person_saved", id="person:" + work["id"][:44])["items"][0]["id"], entry["id"])
+        steps = self.call("person_detail", id=entry["id"])["steps"]
+        self.assertEqual({s["name"] for s in steps}, {"Hi", "WeChat", "FeishuImport"})
+        self.assertNotIn("晚饭", str(self.call("list", mode=2, query="晚饭", id=None)))
+        before = self.call("person_state")["personRevision"]
+        (self.root / "WeChat/enabled").unlink()
+        self.assertNotEqual(before, self.call("person_state")["personRevision"])
+        self.assertEqual(search("晚饭"), [])
+        self.assertFalse(self.call("person_detail", id=entry["id"])["steps"])
+        self.assertNotEqual(search("小香")[0]["id"], search("香香")[0]["id"])
+
     def test_wechat_pins_two_sided_direction_and_import_are_independent(self):
         page = self.page()
         old = next(p["id"] for p in page["people"] if p["name"] == "WeChat")

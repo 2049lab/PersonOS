@@ -15,7 +15,7 @@ struct AttributionSheet: View {
     var body: some View {
         Group {
             if local, let stamp = model.stamp {
-                AttributionReview(showOwner: showOwner) { query, offset, edit in
+                AttributionReview(stamp: stamp, showOwner: showOwner) { query, offset, edit in
                     guard local, model.stamp == stamp else { throw AttributionIssue.changed }
                     let reply = try await StoryWorker.call("attribution", query: query, id: stamp,
                                                            offset: offset, attribution: edit)
@@ -29,7 +29,7 @@ struct AttributionSheet: View {
                 } original: { event in
                     Group {
                         if event.source.hasPrefix("contact:") {
-                            ContactConversation(event: event, stamp: stamp)
+                            ContactConversation(source: event.source, label: event.name, stamp: stamp)
                         } else {
                             let source = DecisionCitation(id: event.source, title: event.name, source: event.name,
                                                           at: event.at, offset: event.offset, original: event.original,

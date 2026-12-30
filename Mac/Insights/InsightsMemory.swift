@@ -308,7 +308,7 @@ struct InsightsMemoryView: View {
     /// Suggested material is a separate reading of current originals. Saving it always takes an explicit edit.
     private var facet: MemoryFacet? {
         guard case .manual(let category) = tab,
-              let facet = MemoryFacet(category, stats: timeStories.stats) else { return nil }
+              let facet = MemoryFacet(category, stats: timeStories.stats, localPeople: owner.canPresent && !owner.localAccess.personalHost.remoteView) else { return nil }
         return facet
     }
 

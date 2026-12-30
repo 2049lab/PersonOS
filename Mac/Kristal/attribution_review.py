@@ -349,7 +349,34 @@ def grouped_projects(db, events, rules, request):
     return sorted(assigned, key=lambda g: -g["end"]), remaining
 
 
-def person_index(path, stamp):
+def _local_steps(db, accounts, visible, aliases):
+    """Join ephemeral local identities only for the Mac person list, never general search."""
+    db.execute("create table redirects(id text primary key, target text)")
+    existing = set(db.execute("select story,source from main.steps"))
+    unverified = {key for key, in db.execute("select id from main.stories")}
+    db.execute("create table originals(id text primary key,name,title,original)")
+    for key, person in visible.items():
+        target = "person:" + person["parent"][:44]
+        if target in unverified:
+            continue
+        db.execute("insert into redirects values(?,?)", ("person:" + key[:44], target))
+        for event in accounts[key]:
+            source, alias = event["source"], event["alias"]
+            aliases[target][key].add(alias)
+            if event.get("previousAlias"):
+                aliases[target][key].add(event["previousAlias"])
+            if (target, source) in existing:
+                continue
+            if source.startswith("contact:"):
+                db.execute("insert into main.originals values(?,?,?,null)", (source, event["name"], alias))
+            db.execute("insert into main.steps values(?,?, '',?,?, '',null,?)",
+                       (target, event["at"], event["quote"], source, alias))
+    # A person query needs only source headers. Never copy chat bodies into the index.
+    db.execute("""insert into main.originals select o.id,o.name,o.title,o.original from
+                  (select distinct source from main.steps) p cross join snapshot.originals o on o.id=p.source""")
+
+
+def person_index(path, stamp, local=None):
     """Overlay current account decisions on the immutable formal person directory.
 
     Bind each step by its original direct conversation, so even a formerly merged
@@ -367,11 +394,11 @@ def person_index(path, stamp):
         if not db.execute("select 1 from snapshot.sqlite_master where type='table' "
                           "and name='attribution_contacts'").fetchone():
             return db
-        accounts = _accounts(db)
-        if not accounts:
+        accounts = _accounts(db, state=local)
+        if not accounts and local is None:
             return db
         # Do not migrate a legacy identity just because the editor was opened.
-        if not rules and not db.execute("""
+        if local is None and not rules and not db.execute("""
             select 1 from snapshot.stories s join attribution_contacts c
                 on s.id='person:' || substr(c.account,1,44) where s.kind='person' limit 1
         """).fetchone():
@@ -379,10 +406,14 @@ def person_index(path, stamp):
         # Keep temporary copies limited to people. All other tables, including
         # originals and state, resolve to the attached read-only edition.
         visible = {p["id"]: p for p in _people(accounts, rules)}
-        db.execute("create table stories as select * from snapshot.stories where kind='person'")
+        if any(r[1] == "kind" for r in db.execute("pragma snapshot.table_info(stories)")):
+            db.execute("create table stories as select * from snapshot.stories where kind='person'")
+            db.execute("""create table steps as select p.* from main.stories s
+                          cross join snapshot.steps p on s.id=p.story order by p.rowid""")
+        else:
+            db.execute("create table stories(id,kind,title,summary,names,at,amount,mixed)")
+            db.execute("create table steps(story,at,phase,body,source,locator,child,head)")
         db.execute("create unique index directory_people on stories(id)")
-        db.execute("""create table steps as select p.* from main.stories s
-                      cross join snapshot.steps p on s.id=p.story order by p.rowid""")
         db.execute("create index directory_steps on steps(story,at)")
         db.execute("create table bindings(source text primary key, target text)")
         db.executemany("insert into bindings values(?,?)", (
@@ -411,6 +442,8 @@ def person_index(path, stamp):
             select p.story,c.account,c.alias from main.steps p join attribution_contacts c on p.source=c.source
         """):
             aliases[key][account].add(alias)
+        if local is not None:
+            _local_steps(db, accounts, visible, aliases)
         for key, at, count in db.execute("""
             select p.story,max(p.at),count(distinct p.source) from main.steps p
             left join main.stories s on p.story=s.id where s.id is null group by p.story

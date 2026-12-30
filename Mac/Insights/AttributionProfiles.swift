@@ -158,14 +158,13 @@ struct CandidateReview: View {
 }
 
 struct ContactConversation: View {
-    let event: AttributionPage.Evidence
-    let stamp: String
+    let source, label, stamp: String
     @Environment(\.dismiss) private var dismiss
     @State private var events: [AttributionPage.Evidence]?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(AttributionText.sourceName(event.name)).font(.headline)
+                Text(AttributionText.sourceName(label)).font(.headline)
                 Spacer()
                 Button(AttributionText.value("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -179,7 +178,7 @@ struct ContactConversation: View {
                             }.font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: item.quote).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                        }.padding(10).background(item.id == event.id ? Color.accentColor.opacity(0.1) : Color.clear,
+                        }.padding(10).background(item.source == source ? Color.accentColor.opacity(0.1) : Color.clear,
                                                  in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
@@ -188,9 +187,9 @@ struct ContactConversation: View {
         }.padding(20).frame(width: 570, height: 460, alignment: .topLeading)
         .task {
             do {
-                let reply = try await StoryWorker.call("person_original", id: event.source)
+                let reply = try await StoryWorker.call("person_original", id: source)
                 guard reply.status == "ready", reply.stamp == stamp, let list = reply.conversation,
-                      list.contains(where: { $0.id == event.id && $0.quote == event.quote }) else {
+                      list.contains(where: { $0.source == source }) else {
                     events = []
                     return
                 }
@@ -210,7 +209,6 @@ struct FeishuIdentityImport: View {
 
     var body: some View {
         Menu(AttributionText.value("飞书私聊")) {
-            Button(AttributionText.value("查看导入格式")) { showingFormat = true }
             Button(imported ? AttributionText.value("替换本机导入…") : AttributionText.value("导入到本机…")) {
                 showingFormat = true
             }
@@ -252,6 +250,24 @@ struct FeishuIdentityImport: View {
         .alert(AttributionText.value("移除导入的飞书私聊片段？"), isPresented: $removing) {
             Button(AttributionText.value("取消"), role: .cancel) {}
             Button(AttributionText.value("移除"), role: .destructive) { submit("removeFeishu", nil) }
+        }
+    }
+}
+
+extension View {
+    /// External authorizations and local imports can change independently of the story stamp.
+    func watchPersonSources(_ revision: String?, stamp: String?, changed: @escaping @MainActor () -> Void) -> some View {
+        task(id: revision) {
+            guard let revision else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                let reply = try? await StoryWorker.call("person_state")
+                guard !Task.isCancelled else { return }
+                if reply?.personRevision != revision || reply?.stamp != stamp {
+                    changed()
+                    return
+                }
+            }
         }
     }
 }

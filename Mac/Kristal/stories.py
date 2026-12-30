@@ -306,6 +306,25 @@ def dispatch(support, archive, media, helper, request, *, related=None):
         from story_reflection import prune
         return prune(support, index, current, lambda: current == stamp())
 
+    if request["action"] in ("person_list", "person_detail", "person_saved"):
+        from person_sources import snapshot
+        from attribution_review import _revision
+        from memory_attribution import load
+        state = snapshot(support)
+        version = _revision(load(support) or {"version": 1}, state)
+        action = {"person_list": "list", "person_detail": "detail", "person_saved": "saved_story"}[request["action"]]
+        if request.get("excluded"):
+            return dict(status="invalid")
+        result = read_atlas(index, current, dict(request, mode=4, action=action), local=state)
+        if current != stamp() or version != _revision(load(support) or {"version": 1}, snapshot(support)):
+            return dict(status="changed")
+        return dict(result, personRevision=version) if result is not None else dict(status="waiting")
+    if request["action"] == "person_state":
+        from person_sources import snapshot
+        from attribution_review import _revision
+        from memory_attribution import load
+        return dict(status="ready", stamp=current,
+                    personRevision=_revision(load(support) or {"version": 1}, snapshot(support)))
     if request["action"] == "person_original":
         from person_sources import original
         result = original(support, request.get("id") or "", current)
