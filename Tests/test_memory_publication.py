@@ -10,7 +10,6 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 if os.environ.get("TIMEM_SRC"):
@@ -61,8 +60,7 @@ class Publication(unittest.TestCase):
             approval.write_text(encode(dict(endpoint="offline", model="fixture", snapshot=digest.hexdigest())))
             approval.chmod(0o600)
             engine = SimpleNamespace(version="fixture")
-            with patch("memory_build.Transport", return_value=SimpleNamespace(model=engine)):
-                build = open_build(root)
+            build = open_build(root, local_model=engine)
             self.addCleanup(build.store.close)
             rows, parents = Cutting(build).build_segments()
             self.assertEqual(len(rows), 3)

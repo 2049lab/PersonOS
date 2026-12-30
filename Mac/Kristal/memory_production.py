@@ -24,13 +24,18 @@ from memory_segments import Cutting
 from memory_views import group_sources, summaries
 
 
-def open_build(folder):
+def approved(folder):
     if folder.is_symlink() or folder.stat().st_mode & 0o077:
         raise PermissionError("Expected private production directory")
     for name in ("inputs.db", "approval.json"):
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
             raise PermissionError("Missing private snapshot")
+    return json.loads((folder / "approval.json").read_text())
+
+
+def open_build(folder, *, local_model=None):
+    approved(folder)
     db = SQLite(path=str(folder / "inputs.db"))
     try:
         repos = sql_repos(db)
@@ -41,7 +46,7 @@ def open_build(folder):
             r["item_id"]: json.loads(r["metadata"])
             for r in db.fetch_all("select item_id,metadata from kristal_items")
         }
-        return Build(folder, ss, meta)
+        return Build(folder, ss, meta, local_model=local_model)
     finally:
         db.close()
 
@@ -81,7 +86,7 @@ def sessions(build, workers):
     a = finish(build, rows, "session_parts", workers)
     if len(a) != len(rows):
         raise ValueError("Missing session parts")
-    from memory_refine import verify_claims
+    from memory_refine import review_conclusions, verify_claims
 
     reviewed = audit_dialogues(build, rows, a, workers)
     verify_claims(build, reviewed, workers)
@@ -92,14 +97,24 @@ def sessions(build, workers):
     groups = group_sources(build, rows, "session")
     if set(groups) != {s.observation_id for s in originals}:
         raise ValueError("Missing conversations")
+    review_conclusions(build, groups, reviewed, workers)
     rollups = summaries(build, groups, reviewed, "session", workers)
     publish(build, rows, parents, reviewed, {"session": rollups}, preview=True)
     report(build.folder / "preview.db")
     return reviewed, rollups
 
 
-def run(folder, mode, workers):
-    build = open_build(folder)
+def run(folder, mode, workers, *, local_model=None):
+    build = open_build(folder, local_model=local_model)
+    try:
+        produce(build, mode, workers)
+    finally:
+        build.store.close()
+        if build.transport:
+            build.transport.client.close()
+
+
+def produce(build, mode, workers):
     if mode == "sessions":
         sessions(build, workers)
         return
@@ -124,7 +139,7 @@ def run(folder, mode, workers):
     days = summaries(build, group_sources(build, rows, "day"), answers, "day", workers)
     views = {"session": rollups, "day": days}
     publish(build, rows, parents, answers, views)
-    report(folder / "kristal.db")
+    report(build.folder / "kristal.db")
 
 
 def main():
@@ -138,7 +153,15 @@ def main():
         raise ValueError("Worker count")
     with (folder / "producer.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(folder, mode, workers)
+        if approved(folder)["endpoint"] == "offline":
+            from local_reflection import open_model
+
+            with open_model(folder.parent.parent) as model:
+                if model is None:
+                    raise RuntimeError("Approved local model unavailable")
+                run(folder, mode, workers, local_model=model)
+        else:
+            run(folder, mode, workers)
 
 
 if __name__ == "__main__":

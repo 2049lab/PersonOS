@@ -41,22 +41,31 @@ def connect(folder):
 
 
 class Build:
-    def __init__(self, folder, ss, meta):
+    def __init__(self, folder, ss, meta, *, local_model=None):
         self.folder = folder
         self.ss = ss
         self.meta = meta
         self.key = UserKey("default", "local")
-        self.store = connect(folder)
         policy = json.loads((folder / "approval.json").read_text())
-        self.transport = Transport(
-            snapshot_path(),
-            policy["endpoint"],
-            policy["model"],
-            folder / "pace",
-        )
-        self.model = MemoryModelRegistry([SemanticModel(self.transport.model)]).get(
-            "timem"
-        )
+        if local_model is not None:
+            if (
+                policy["endpoint"] != "offline"
+                or policy["model"] != local_model.version
+            ):
+                raise PermissionError("Unexpected local model")
+            self.transport = None
+            model = local_model
+        else:
+            if policy["endpoint"] == "offline":
+                raise PermissionError("Approved local model unavailable")
+            self.transport = Transport(
+                snapshot_path(),
+                policy["endpoint"],
+                policy["model"],
+                folder / "pace",
+            )
+            model = self.transport.model
+        self.model = MemoryModelRegistry([SemanticModel(model)]).get("timem")
         self.live = {s.segment_id: self.info(s)["library"] for s in ss}
         digest = hashlib.sha256()
         for s in sorted(ss, key=lambda s: s.segment_id):
@@ -73,6 +82,7 @@ class Build:
             )
         if digest.hexdigest() != policy["snapshot"] or len(self.live) != len(ss):
             raise PermissionError("Input changed")
+        self.store = connect(folder)
 
     def info(self, s):
         return self.meta[s.sources[0]["item_id"]]
@@ -84,13 +94,20 @@ class Build:
 
     def run(self, stage, batches, fn, workers):
         start = time.monotonic()
+        network = self.transport.counts if self.transport else collections.Counter()
+        if not self.transport:
+            workers = 1  # One on-device model and one inference stream.
         counts = collections.Counter()
         batches = iter(batches)
 
         def job(rows):
             try:
                 answers = fn(rows)
-                return answers, self.transport.local.receipt, "skipped"
+                return (
+                    answers,
+                    self.transport.local.receipt if self.transport else "offline",
+                    "skipped",
+                )
             except (
                 ValueError,
                 TypeError,
@@ -144,17 +161,15 @@ class Build:
                     "elapsed": round(time.monotonic() - start),
                     "inflight": len(todo),
                     "counts": counts,
-                    "network": self.transport.counts.copy(),
+                    "network": network.copy(),
                 }
                 tmp = self.folder / (stage + ".progress.tmp")
                 tmp.write_text(encode(status))
                 tmp.replace(self.folder / (stage + ".progress"))
                 if (
-                    self.transport.counts["401"]
-                    or self.transport.counts["403"]
+                    network["401"]
+                    or network["403"]
                     or (sum(counts.values()) >= 32 and not counts["saved"])
                 ):
                     raise RuntimeError("Build paused")
-        print(
-            encode({"stage": stage, "counts": counts, "network": self.transport.counts})
-        )
+        print(encode({"stage": stage, "counts": counts, "network": network}))

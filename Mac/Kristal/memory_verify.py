@@ -9,6 +9,49 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+from memory_decisions import PERSONAL, check_dialogue, exact, overview, verify_session
+
+
+def verify_dialogue_sources(db):
+    """Compare ordered turns, including the parent of every recut message."""
+
+    def turns(schema):
+        for sid, oid, label, domain, user, raw in db.execute(f"""
+            select segment_id, observation_id, label_id, account_domain, user_id, entries
+            from {schema}.kristal_segments
+            where subtype='agent.session' and superseded=0
+            order by observation_id, json_extract(data,'$.seq'), segment_id
+        """):
+            for e in json.loads(raw):
+                yield (
+                    sid,
+                    (
+                        oid,
+                        label,
+                        domain,
+                        user,
+                        e["source"],
+                        e["at"],
+                        e["role"],
+                        e["content"],
+                    ),
+                )
+
+    edges = set()
+    for old, new in itertools.zip_longest(turns("source"), turns("main")):
+        if old is None or new is None or old[1] != new[1]:
+            raise ValueError("Dialogue changed from sealed input")
+        edges.add((new[0], old[0]))
+    actual = {
+        tuple(r)
+        for r in db.execute("""
+        select p.segment_id, p.parent from main.timem_provenance p
+        join main.kristal_segments s using(segment_id) where s.subtype='agent.session'
+    """)
+    }
+    if actual != edges:
+        raise ValueError("Incorrect dialogue provenance")
+
 
 def verify(path):
     def check(ok, reason):
@@ -24,6 +67,9 @@ def verify(path):
         db.row_factory = sqlite3.Row
         role_count = Counter()
         sessions = Counter()
+        session_rows = defaultdict(list)
+        answers = {}
+        decisions = Counter()
         leaves = set()
         quoted = 0
         assigned = 0
@@ -51,11 +97,26 @@ def verify(path):
           or s.account_domain<>o.account_domain or s.user_id<>o.user_id limit 1""").fetchone(),
             "Source changed",
         )
-        for r in db.execute("""select r.*,s.entries,s.subtype,m.data from timem_review r join main.kristal_segments s using(segment_id)
+        verify_dialogue_sources(db)
+        for r in db.execute("""select r.*,s.entries,s.subtype,m.data,m.content_template from timem_review r join main.kristal_segments s using(segment_id)
             join main.kristal_memories m using(memory_id)"""):
             check(r["segment_id"] not in leaves, "Multiple leaves")
             leaves.add(r["segment_id"])
-            a = json.loads(r["data"])["interpretation"]
+            record = json.loads(r["data"])
+            a = record["interpretation"]
+            answers[r["segment_id"]] = a
+            if "resolution" in a:
+                check(r["subtype"] == "agent.session", "Decision outside a dialogue")
+                decisions.update(x["status"] for x in a["resolution"]["events"])
+                hit = record["hits"][0]
+                check(
+                    hit["text"]
+                    == r["content_template"]
+                    == "\n".join(a[k] for k in ("title", "summary", "memory"))
+                    and hit["data"]["phase"] == a["kind"]
+                    and hit["segments"] == [r["segment_id"]],
+                    "Stale decision content",
+                )
             check(
                 a["model"] == stats["model"]
                 and a["summary"] == r["summary"]
@@ -70,7 +131,7 @@ def verify(path):
                 "Empty or unprocessed record",
             )
             check(
-                a["quote"] and r["text"][slice(*a["span"])] == a["quote"],
+                exact(r["text"], a),
                 "Incorrect quote range",
             )
             quoted += 1
@@ -84,33 +145,25 @@ def verify(path):
             if r["subtype"] == "agent.session":
                 sessions[r["observation_id"]] += 1
                 original = json.loads(r["entries"])
-                cursor = 0
-                intervals = []
-                for e in original:
-                    role_count[e["role"]] += 1
-                    body = e["content"][0]["text"]
-                    start = r["text"].index(" | ", cursor) + 3
-                    cursor = start + len(body)
-                    check(r["text"][start:cursor] == body, "Altered message")
-                    intervals.append((start, cursor, e["role"]))
-                check(
-                    {e["role"] for e in original} == {e["role"] for e in a["evidence"]},
-                    "One-sided review",
-                )
-                for e in a["evidence"]:
-                    start, end = e["span"]
-                    check(r["text"][start:end] == e["quote"], "Bad role quote")
-                    check(
-                        any(
-                            lo <= start < end <= hi and role == e["role"]
-                            for lo, hi, role in intervals
-                        ),
-                        "Bad role",
-                    )
-                    agent_evidence += 1
-                if a["kind"] in ("action", "decision", "intent"):
-                    check(a.get("support"), "Missing personal attribution")
+                check_dialogue(r["text"], original, a)
+                role_count.update(e["role"] for e in original)
+                session_rows[r["observation_id"]].append((r["seq"], r["segment_id"]))
+                agent_evidence += len(a["evidence"])
+                if a["kind"] in PERSONAL:
                     assigned += 1
+        for rows in session_rows.values():
+            verify_session([(sid, answers[sid]) for _, sid in sorted(rows)])
+        check(dict(decisions) == stats.get("decisions", {}), "Decision totals")
+        if "decisions" in stats:
+            check(
+                dict(
+                    db.execute(
+                        "select status,count(*) from timem_decisions group by status"
+                    )
+                )
+                == decisions,
+                "Missing decision citations",
+            )
         check(len(leaves) == stats["segments"], "Missing records")
         expected = Counter()
         actual = Counter()
@@ -129,7 +182,7 @@ def verify(path):
         sessions_seen = Counter()
         summary_counts = Counter()
         for r in db.execute(
-            "select memory_id,level,unit,data from main.kristal_memories where level in ('session','day')"
+            "select memory_id,level,unit,data,content_template from main.kristal_memories where level in ('session','day')"
         ):
             summary_counts[r["level"]] += 1
             content = json.loads(r["data"])
@@ -145,6 +198,19 @@ def verify(path):
                 "Unlinked overview",
             )
             a = content["interpretation"]
+            expected_view = overview(
+                content["hits"][0]["segments"], answers, stats["model"]
+            )
+            if expected_view:
+                check(a == expected_view, "Stale decision overview")
+                text = "\n".join(
+                    a[k] for k in ("title", "summary", "memory", "open") if a[k]
+                )
+                check(
+                    content["hits"][0]["text"] == r["content_template"] == text
+                    and content["overview"] == a["summary"],
+                    "Stale overview content",
+                )
             check(
                 a["model"] == stats["model"]
                 and a["evidence"]
@@ -161,9 +227,7 @@ def verify(path):
             else:
                 check(
                     {
-                        datetime.fromtimestamp(s["end_ms"] / 1000)
-                        .date()
-                        .isoformat()
+                        datetime.fromtimestamp(s["end_ms"] / 1000).date().isoformat()
                         for s in refs.values()
                     }
                     == {name},
