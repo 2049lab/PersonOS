@@ -348,7 +348,7 @@ def _window_stories(db, kind, query, off, window, bounds, limit):
     return db.execute(sql, args + [limit + 1, off]).fetchall()
 
 
-def read(path, stamp, request, *, limit=50):
+def read(path, stamp, request, *, limit=50, local=None):
     if not path.is_file() or path.is_symlink():
         return None
     mode = request.get("mode", 0)
@@ -356,7 +356,7 @@ def read(path, stamp, request, *, limit=50):
         return original_read(path, stamp, request)
     if mode == 4:
         from attribution_review import person_index
-        reader = person_index(path, stamp)
+        reader = person_index(path, stamp, local)
     else:
         reader = readonly(path)
     with closing(reader) as db:
@@ -371,6 +371,9 @@ def read(path, stamp, request, *, limit=50):
         off = max(int(request.get("offset", 0)), 0)
         window, bounds = time_range("p.at", request.get("start"), request.get("end"))
         key = request.get("id")
+        if kind == "person" and key and local is not None:
+            if redirect := db.execute("select target from redirects where id=?", (key,)).fetchone():
+                key = redirect[0]
         if kind == "person" and key and request.get("action") == "saved_story":
             rows = db.execute("select id,title,names,at,amount,kind,summary from stories where id=? and kind='person'",
                               (key,)).fetchall()

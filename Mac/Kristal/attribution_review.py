@@ -10,15 +10,17 @@ from datetime import datetime
 from memory_attribution import _label, load, locked, person_name, write_locked
 from story_index import ORIGINAL_PAGE
 from story_sources import digest, readonly
+from person_profiles import describe, pair
+from person_sources import channels, fingerprint, snapshot, update_import
 
 
 def direct_contacts(turns, owner):
-    """One representative original per name per two-sided direct conversation."""
+    """Retain bounded, separately locatable observations, including repeated exchanges."""
     peers = {t["sender"]["id"] for t in turns if t["role"] == "participant" and t.get("sender")}
     if len(peers) != 1 or digest("Hi/sender/" + owner[:32])[:32] in peers:
         return []
     account = digest("Hi/" + owner + "/" + peers.pop())
-    result = {}
+    result = []
     position = 0
     for turn in turns:
         start = position + len(turn["at"]) + len(turn["role"]) + 2
@@ -34,9 +36,15 @@ def direct_contacts(turns, owner):
         if when.tzinfo is None:
             continue
         at = when.timestamp()
-        if alias not in result or result[alias][2] < at:
-            result[alias] = (account, alias, at, start, turn["text"][:160])
-    return list(result.values())
+        result.append((account, alias, at, start, turn["text"][:240]))
+    latest = sorted(result, key=lambda x: -x[2])
+    selected = latest[:96]
+    names = {e[1] for e in selected}
+    for entry in latest[96:]:
+        if entry[1] not in names:
+            selected.append(entry)
+            names.add(entry[1])
+    return selected
 
 
 def index_contacts(db, rows):
@@ -45,24 +53,49 @@ def index_contacts(db, rows):
         primary key(account,source,position)) without rowid""")
     db.executemany("insert into attribution_contacts values(?,?,?,?,?,?)", (
         (account, alias, at, row["external"], pos, quote)
-        for row in rows if row["origin"]["library"] == "Hi"
+        for row in rows if row["origin"]["library"] in ("Hi", "Feishu")
         for account, alias, at, pos, quote in row.get("contacts", ())
         if row["text"].startswith(quote, pos)
     ))
+    db.execute("""create table attribution_owner(
+        account text, source text, at real, position integer, quote text,
+        primary key(account,source,position)) without rowid""")
+    db.executemany("insert into attribution_owner values(?,?,?,?,?)", (
+        (row["contacts"][0][0], row["external"], datetime.fromisoformat(t["at"].replace("Z", "+00:00")).timestamp(),
+         t["start"], t["text"][:240])
+        for row in rows if row.get("contacts") for t in row.get("contact_owner", ())[-96:]
+        if row["text"].startswith(t["text"], t["start"])
+    ))
 
 
-def _accounts(db, start=None, end=None):
+def _accounts(db, start=None, end=None, *, state=None, own=None):
     result = defaultdict(list)
-    for account, alias, at, source, position, quote in db.execute("""
-        select c.account,c.alias,c.at,c.source,c.position,c.quote
+    for account, alias, at, source, position, quote, name in db.execute("""
+        select c.account,c.alias,c.at,c.source,c.position,c.quote,o.name
         from attribution_contacts c join originals o on o.id=c.source
-        where o.name='Hi' and substr(o.body,c.position+1,length(c.quote))=c.quote
+        where o.name in ('Hi','飞书') and substr(o.body,c.position+1,length(c.quote))=c.quote
         order by c.at desc,c.source,c.position desc
     """):
         if (start is not None and at < start) or (end is not None and at >= end):
             continue
         result[account].append(dict(id=digest(f"{source}/{position}"), alias=alias, at=at,
-                                    name="Hi", quote=quote, source=source, offset=position // ORIGINAL_PAGE))
+                                    name=name, quote=quote, source=source, offset=position // ORIGINAL_PAGE))
+    if own is not None:
+        for key, source, at, pos, quote, name in db.execute("""
+            select c.account,c.source,c.at,c.position,c.quote,o.name from attribution_owner c
+            join originals o on o.id=c.source where substr(o.body,c.position+1,length(c.quote))=c.quote
+        """):
+            if key in result:
+                own[key].append(dict(id=digest(f"{source}/{pos}"), at=at, name=name, quote=quote,
+                                     source=source, offset=pos // ORIGINAL_PAGE, me=True))
+    for key, entries in channels(state or {}):
+        for event in entries:
+            if event["me"]:
+                if own is not None:
+                    own[key].append(event)
+            else:
+                result[key].append(event)
+        result[key].sort(key=lambda e: -e["at"])
     return result
 
 
@@ -78,7 +111,7 @@ def _people(accounts, rules):
         by_alias = {}
         for event in accounts[account]:
             by_alias.setdefault(event["alias"], event)
-        result.append(dict(id=account, title=title, parent=target,
+        result.append(dict(id=account, title=title, parent=target, name=accounts[account][0]["name"],
                            corrected=bool(rule), evidence=list(by_alias.values())))
     return sorted(result, key=lambda x: -x["evidence"][0]["at"])
 
@@ -138,14 +171,17 @@ def _encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _revision(rules):
-    return digest(_encode(rules))
+def _revision(rules, state):
+    return digest(_encode(rules) + fingerprint(state))
 
 
 def _undoable(rules, accounts, events):
     previous = rules.get("undo")
     if not previous:
         return False
+    for k in set(previous.get("apart", [])) ^ set(rules.get("apart", [])):
+        if k[:64] not in accounts or k[64:] not in accounts:
+            return False
     for section, visible in (("people", accounts), ("projects", events)):
         before, after = previous.get(section, {}), rules.get(section, {})
         for key in before.keys() | after.keys():
@@ -157,6 +193,10 @@ def _undoable(rules, accounts, events):
                 if section == "people" and item and item.get("sameAs", key) not in visible:
                     return False
     return True
+
+
+class SeparationConflict(ValueError):
+    """An indirect merge cannot silently invalidate an earlier separation."""
 
 
 def _edit(rules, command, accounts, events):
@@ -171,6 +211,7 @@ def _edit(rules, command, accounts, events):
         raise ValueError("Invalid selection")
     value = command.get("value")
     before = {k: v for k, v in rules.items() if k != "undo"}
+    apart = set(before.get("apart", []))
     people, projects = dict(before.get("people", {})), dict(before.get("projects", {}))
     if operation in ("assign", "exclude", "automatic"):
         if not set(keys) <= events or (operation == "assign" and not _label(value)):
@@ -188,7 +229,14 @@ def _edit(rules, command, accounts, events):
         orphan = "sameAs" in rule and rule["sameAs"] not in accounts
         if orphan:
             rule = {"title": rule["title"]} if "title" in rule else {}
-        if operation == "split" and "sameAs" in rule and "title" in rule:
+        if operation == "split" and "sameAs" in rule:
+            apart.add(pair(key, rule["sameAs"]))
+        if operation == "different":
+            if (not isinstance(value, str) or value not in accounts or value == key
+                    or people.get(value, {}) is None or "sameAs" in people.get(value, {}) or "sameAs" in rule):
+                raise ValueError("Invalid separation")
+            apart.add(pair(key, value))
+        elif operation == "split" and "sameAs" in rule and "title" in rule:
             people[key] = {"title": rule["title"]}
         elif (operation == "split" and "sameAs" in rule) or (operation == "reset" and orphan):
             del people[key]
@@ -197,6 +245,15 @@ def _edit(rules, command, accounts, events):
                     or people.get(value, {}) is None or "sameAs" in people.get(value, {})
                     or "sameAs" in rule):
                 raise ValueError("Invalid merge")
+            # An explicit, directly confirmed pair may reverse a prior rejection.
+            # An unrelated group operation cannot do so on behalf of either member.
+            apart.discard(pair(key, value))
+            for conflict in apart:
+                a, b = conflict[:64], conflict[64:]
+                if a in accounts and b in accounts:
+                    roots = {(people.get(person) or {}).get("sameAs", person) for person in (a, b)}
+                    if roots == {key, value}:
+                        raise SeparationConflict()
             # Keep a single hop even when a previously reviewed group is joined.
             for child, link in people.items():
                 if link and link.get("sameAs") == key:
@@ -210,9 +267,10 @@ def _edit(rules, command, accounts, events):
             del people[key]
         else:
             raise ValueError("Invalid correction")
-    if people == before.get("people", {}) and projects == before.get("projects", {}):
+    if (people == before.get("people", {}) and projects == before.get("projects", {})
+            and apart == set(before.get("apart", []))):
         return rules
-    return dict(version=1, people=people, projects=projects, undo=before)
+    return dict(version=1, people=people, projects=projects, apart=sorted(apart), undo=before)
 
 
 def review(support, index, stamp, request, current):
@@ -223,7 +281,9 @@ def review(support, index, stamp, request, current):
         db.execute("begin")
         if db.execute("select stamp from state").fetchone()[0] != stamp:
             return dict(status="changed")
-        accounts = _accounts(db)
+        state = snapshot(support)
+        own = defaultdict(list)
+        accounts = _accounts(db, state=state, own=own)
         # Validate the selected and previously edited ids, independently of
         # the requested page. Opening the editor need not load the whole archive.
         with locked(support) if command.get("operation") else nullcontext() as directory:
@@ -234,16 +294,24 @@ def review(support, index, stamp, request, current):
                 keys.update(k for k in selected if isinstance(k, str))
             events = {e["id"] for _, e in _passages(db, keys)}
             if directory is not None:
-                if command.get("revision") != _revision(rules):
+                if command.get("revision") != _revision(rules, state):
+                    return dict(status="changed")
+                if not current() or snapshot(support) != state:
                     return dict(status="changed")
                 try:
-                    updated = _edit(rules, command, accounts, events)
-                except ValueError:
+                    if command["operation"] in ("importFeishu", "removeFeishu"):
+                        update_import(directory, command["operation"], command.get("value"))
+                        state = snapshot(support)
+                        own = defaultdict(list)
+                        accounts = _accounts(db, state=state, own=own)
+                    else:
+                        updated = _edit(rules, command, accounts, events)
+                        write_locked(directory, _encode(updated).encode())
+                        rules = updated
+                except SeparationConflict:
+                    return dict(status="conflict")
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                     return dict(status="invalid")
-                if not current():
-                    return dict(status="changed")
-                write_locked(directory, _encode(updated).encode())
-                rules = updated
 
         projects = rules.get("projects", {})
         term = request.get("query", "").strip().casefold()
@@ -258,9 +326,13 @@ def review(support, index, stamp, request, current):
             key = e["id"]
             label = projects.get(key)
             passages.append(dict(e, project=label, excluded=key in projects and label is None))
+    profiles = describe(_people(accounts, rules.get("people", {})), accounts, own, rules.get("apart", []))
+    if snapshot(support) != state:
+        return dict(status="changed")
     return dict(status="ready", stamp=stamp, attribution=dict(
-        revision=_revision(rules), canUndo=_undoable(rules, accounts, events),
-        people=_people(accounts, rules.get("people", {})), labels=sorted(labels),
+        importedFeishu="FeishuImport" in state,
+        revision=_revision(rules, state), canUndo=_undoable(rules, accounts, events),
+        **profiles, labels=sorted(labels),
         passages=passages[:100], more=len(passages) > 100))
 
 
@@ -298,7 +370,34 @@ def grouped_projects(db, events, rules, request):
     return sorted(assigned, key=lambda g: -g["end"]), remaining
 
 
-def person_index(path, stamp):
+def _local_steps(db, accounts, visible, aliases):
+    """Join ephemeral local identities only for the Mac person list, never general search."""
+    db.execute("create table redirects(id text primary key, target text)")
+    existing = set(db.execute("select story,source from main.steps"))
+    unverified = {key for key, in db.execute("select id from main.stories")}
+    db.execute("create table originals(id text primary key,name,title,original)")
+    for key, person in visible.items():
+        target = "person:" + person["parent"][:44]
+        if target in unverified:
+            continue
+        db.execute("insert into redirects values(?,?)", ("person:" + key[:44], target))
+        for event in accounts[key]:
+            source, alias = event["source"], event["alias"]
+            aliases[target][key].add(alias)
+            if event.get("previousAlias"):
+                aliases[target][key].add(event["previousAlias"])
+            if (target, source) in existing:
+                continue
+            if source.startswith("contact:"):
+                db.execute("insert into main.originals values(?,?,?,null)", (source, event["name"], alias))
+            db.execute("insert into main.steps values(?,?, '',?,?, '',null,?)",
+                       (target, event["at"], event["quote"], source, alias))
+    # A person query needs only source headers. Never copy chat bodies into the index.
+    db.execute("""insert into main.originals select o.id,o.name,o.title,o.original from
+                  (select distinct source from main.steps) p cross join snapshot.originals o on o.id=p.source""")
+
+
+def person_index(path, stamp, local=None):
     """Overlay current account decisions on the immutable formal person directory.
 
     Bind each step by its original direct conversation, so even a formerly merged
@@ -316,11 +415,11 @@ def person_index(path, stamp):
         if not db.execute("select 1 from snapshot.sqlite_master where type='table' "
                           "and name='attribution_contacts'").fetchone():
             return db
-        accounts = _accounts(db)
-        if not accounts:
+        accounts = _accounts(db, state=local)
+        if not accounts and local is None:
             return db
         # Do not migrate a legacy identity just because the editor was opened.
-        if not rules and not db.execute("""
+        if local is None and not rules and not db.execute("""
             select 1 from snapshot.stories s join attribution_contacts c
                 on s.id='person:' || substr(c.account,1,44) where s.kind='person' limit 1
         """).fetchone():
@@ -328,10 +427,14 @@ def person_index(path, stamp):
         # Keep temporary copies limited to people. All other tables, including
         # originals and state, resolve to the attached read-only edition.
         visible = {p["id"]: p for p in _people(accounts, rules)}
-        db.execute("create table stories as select * from snapshot.stories where kind='person'")
+        if any(r[1] == "kind" for r in db.execute("pragma snapshot.table_info(stories)")):
+            db.execute("create table stories as select * from snapshot.stories where kind='person'")
+            db.execute("""create table steps as select p.* from main.stories s
+                          cross join snapshot.steps p on s.id=p.story order by p.rowid""")
+        else:
+            db.execute("create table stories(id,kind,title,summary,names,at,amount,mixed)")
+            db.execute("create table steps(story,at,phase,body,source,locator,child,head)")
         db.execute("create unique index directory_people on stories(id)")
-        db.execute("""create table steps as select p.* from main.stories s
-                      cross join snapshot.steps p on s.id=p.story order by p.rowid""")
         db.execute("create index directory_steps on steps(story,at)")
         db.execute("create table bindings(source text primary key, target text)")
         db.executemany("insert into bindings values(?,?)", (
@@ -360,12 +463,14 @@ def person_index(path, stamp):
             select p.story,c.account,c.alias from main.steps p join attribution_contacts c on p.source=c.source
         """):
             aliases[key][account].add(alias)
+        if local is not None:
+            _local_steps(db, accounts, visible, aliases)
         for key, at, count in db.execute("""
             select p.story,max(p.at),count(distinct p.source) from main.steps p
             left join main.stories s on p.story=s.id where s.id is null group by p.story
         """).fetchall():
             target = targets[key]
-            summary = "\n".join("Hi · " + account[:8] + " · " + "、".join(sorted(labels))
+            summary = "\n".join(accounts[account][0]["name"] + " · " + account[:8] + " · " + "、".join(sorted(labels))
                                 for account, labels in sorted(aliases[key].items()))
             db.execute("insert into main.stories values(?,?,?,?,?,?,?,?)",
                        (key, "person", visible[target]["title"], summary, "直接对话", at, count, 0))

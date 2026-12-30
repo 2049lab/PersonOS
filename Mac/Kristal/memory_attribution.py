@@ -46,7 +46,7 @@ def _parse(raw):
         raise ValueError("Oversized attribution file")
     rules = json.loads(raw, object_pairs_hook=_unique)
     if (not isinstance(rules, dict) or type(rules.get("version")) is not int
-            or rules["version"] != 1 or rules.keys() - {"version", "people", "projects", "undo"}):
+            or rules["version"] != 1 or rules.keys() - {"version", "people", "projects", "apart", "undo"}):
         raise ValueError("Unknown attribution format")
     people, projects = rules.get("people", {}), rules.get("projects", {})
     if not isinstance(people, dict) or not isinstance(projects, dict):
@@ -71,6 +71,14 @@ def _parse(raw):
             raise ValueError("Invalid account link")
         if target in people and (not isinstance(people[target], dict) or "sameAs" in people[target]):
             raise ValueError("Only direct account links are supported")
+    apart = rules.get("apart", [])
+    if (not isinstance(apart, list) or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{128}", k)
+                                          or k[:64] >= k[64:] for k in apart)):
+        raise ValueError("Invalid account separation")
+    for key in apart:
+        left, right = key[:64], key[64:]
+        if (people.get(left) or {}).get("sameAs", left) == (people.get(right) or {}).get("sameAs", right):
+            raise ValueError("Contradictory account link")
     for key, value in projects.items():
         if not re.fullmatch("[a-f0-9]{24}", key) or (value is not None and not _label(value)):
             raise ValueError("Invalid passage correction")

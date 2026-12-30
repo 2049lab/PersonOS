@@ -35,6 +35,8 @@ struct StoryReply: Decodable, Sendable {
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
     var attribution: AttributionPage? = nil
+    var conversation: [AttributionPage.Evidence]? = nil
+    var personRevision: String? = nil
 }
 
 // The reader supplies source lists and media badges as structured, delimited metadata.
@@ -258,6 +260,7 @@ final class TimeStories: ObservableObject {
     private var pending = false
     private var scheduled: Task<Void, Never>?
     private weak var model: PersonModel?
+    var localPeople: Bool { model?.canPresent == true && model?.localAccess.personalHost.remoteView == false }
     @Published private(set) var reflectionRevision = 0
     @Published private(set) var reflectionProgress: String?
     @Published private(set) var reflectionFailed = false
@@ -475,6 +478,7 @@ struct TimeStoriesView: View {
     var findFocus: Int?
     var lens = MemoryLens()
     @State private var choice: String?
+    @State private var personRevision: String?
     @State private var query = ""
     @State private var rows: [StoryReply.Entry] = []
     @State private var groups: [EvolutionGroup] = []
@@ -501,10 +505,11 @@ struct TimeStoriesView: View {
                 (String(localized: "按天回顾"), "day"), (String(localized: "跨来源主线"), "mixed"), (String(localized: "AI 会话"), "session")
             ]
         }
-        return [(String(localized: "跨来源"), "mixed"), (String(localized: "全部主线"), "stories"), (String(localized: "全部原件"), "total")]
+        return [(String(localized: "跨来源"), "mixed"), (String(localized: "全部主线"), "stories"), (String(localized: "全部原件"), "total"),
+                (String(localized: "目标"), "goal"), (String(localized: "人物"), "person")]
     }
     private var mode: Int {
-        if formal, let facet { return facet.mode }
+        if let facet, formal || facet.mode == 4 { return facet.mode }
         if let choice, let index = sections.firstIndex(where: { $0.key == choice }) { return index }
         if !formal, model.stats["mixed", default: 0] == 0, model.stats["stories", default: 0] > 0 { return 1 }
         return 0
@@ -561,7 +566,8 @@ struct TimeStoriesView: View {
                     .id(scope + "/" + group.id)
             } else if !evolution, let entry = active {
                 StoryTimeline(entry: entry, mode: mode, stamp: model.stamp ?? "", open: open,
-                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")/\(model.attributionRevision)")
+                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal,
+                              personRevision: personRevision).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")/\(model.attributionRevision)")
             } else if loading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -570,6 +576,7 @@ struct TimeStoriesView: View {
         }
         .onChange(of: model.stamp) { reset() }
         .onChange(of: model.attributionRevision) { reset() }
+        .watchPersonSources(personRevision, stamp: model.stamp) { reset(); retry += 1 }
         .onChange(of: term) { reset() }
         .onChange(of: lens.key) { reset() }
         .task(id: id) { await load(id) }
@@ -627,6 +634,7 @@ struct TimeStoriesView: View {
     }
 
     private func reset() {
+        personRevision = nil
         page = 0
         rows = []
         groups = []
@@ -659,7 +667,9 @@ struct TimeStoriesView: View {
                 updateReflections(first)
                 if groups.count > offset { return }
             }
-            let reply = try await StoryWorker.call(evolution ? "evolution" : "list", mode: intentions ? 3 : mode,
+            let local = !evolution && mode == 4 && model.localPeople
+            let action = evolution ? "evolution" : (local ? "person_list" : "list")
+            let reply = try await StoryWorker.call(action, mode: intentions ? 3 : mode,
                                                    query: term, offset: offset, interval: lens.interval)
             guard !Task.isCancelled, id == request else { return }
             guard reply.status == "ready", reply.stamp == stamp else {
@@ -684,6 +694,12 @@ struct TimeStoriesView: View {
                 groups = Array(groups.prefix(offset)) + results
                 loadedScope = scope
             } else if let items = reply.items {
+                if local && (!model.localPeople || (offset > 0 && personRevision != reply.personRevision)) {
+                    reset()
+                    retry += 1
+                    return
+                }
+                personRevision = reply.personRevision
                 rows = Array(rows.prefix(offset)) + items
             } else {
                 issue = true
@@ -890,6 +906,7 @@ struct StoryTimeline: View {
     var lens = MemoryLens()
     var formal = false
     var showsLinks = true
+    var personRevision: String? = nil
     @State private var linked = [StoryReply.Entry]()
     @State private var newest = false
     @State private var rows: [StoryReply.Step] = []
@@ -943,7 +960,9 @@ struct StoryTimeline: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $source, onDismiss: finishSheet) { row in
-            sourceSheet(row)
+            if row.id.hasPrefix("contact:"), personRevision != nil {
+                ContactConversation(source: row.id, label: row.names, stamp: stamp)
+            } else { sourceSheet(row) }
         }
         .task(id: id) { await load(id) }
     }
@@ -1099,10 +1118,12 @@ struct StoryTimeline: View {
         defer { if !Task.isCancelled, id == request { loading = false } }
         do {
             let offset = mode == 2 ? page : page * 40
-            let result = try await StoryWorker.call("detail", mode: mode, id: entry.id, offset: offset,
+            let result = try await StoryWorker.call(personRevision == nil ? "detail" : "person_detail",
+                                                    mode: mode, id: entry.id, offset: offset,
                                                     interval: mode == 2 ? nil : lens.interval, newest: newest)
             guard !Task.isCancelled, id == request else { return }
-            guard result.status == "ready", result.stamp == stamp, let steps = result.steps else {
+            guard result.status == "ready", result.stamp == stamp, result.personRevision == personRevision,
+                  let steps = result.steps else {
                 invalidate()
                 return
             }
@@ -1145,7 +1166,7 @@ struct StoryTimeline: View {
                             Text(Date(timeIntervalSince1970: row.at), format: .dateTime.year().month().day().hour().minute())
                                 .monospacedDigit().lineLimit(1).layoutPriority(1)
                         }
-                        let sourceName = DesktopLabels.source(row.name)
+                        let sourceName = DesktopLabels.source(AttributionText.sourceName(row.name))
                         Text(child != nil ? String(localized: "事项") : sourceName).lineLimit(1).help(sourceName)
                         if let label = phases[row.phase], label != edge { Text(label).lineLimit(1) }
                         Spacer(minLength: POS.posSpace4)

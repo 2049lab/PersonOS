@@ -469,7 +469,7 @@ struct InsightsMemoryView: View {
     /// Suggested material is a separate reading of current originals. Saving it always takes an explicit edit.
     private var facet: MemoryFacet? {
         guard case .manual(let category) = tab,
-              let facet = MemoryFacet(category, stats: timeStories.stats) else { return nil }
+              let facet = MemoryFacet(category, stats: timeStories.stats, localPeople: owner.canPresent && !owner.localAccess.personalHost.remoteView) else { return nil }
         return facet
     }
 
@@ -617,7 +617,7 @@ struct InsightsMemoryView: View {
             Button(String(localized: "好")) { previewError = nil }
         } message: { Text(previewError ?? "") }
         .sheet(isPresented: $reviewingAttribution) {
-            AttributionSheet(owner: owner, model: timeStories, open: open)
+            AttributionSheet(owner: owner, model: timeStories, open: open, showOwner: tab == .manual(.profile))
         }
         .sheet(isPresented: $reviewingFolder) { FolderReview() }
         .sheet(item: $editing, onDismiss: { importing = false }) { draft in
@@ -671,6 +671,11 @@ struct InsightsMemoryView: View {
                 case .knowledge:
                     KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil)
                 case .manual(let kind):
+                    if (kind == .person || kind == .profile) && !owner.localAccess.personalHost.remoteView {
+                        Button(AttributionText.value("跨平台画像"), systemImage: "person.2") {
+                            reviewingAttribution = true
+                        }
+                    }
                     if overview && !past {
                         Menu {
                             Button(String(localized: "添加项目"), systemImage: "folder") { add(.project) }
