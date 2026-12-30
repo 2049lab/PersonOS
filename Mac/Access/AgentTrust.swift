@@ -117,7 +117,7 @@ struct AgentGrant {
 
     init(identity: AgentIdentity, query: AgentQuery, selected: [LinkedItem], duration: Int) throws {
         guard query.eligibleForGrant, RepeatDuration(rawValue: duration) != nil, !selected.isEmpty, selected.count <= query.limit,
-              Set(selected.map(\.id)).count == selected.count else {
+              !selected.contains(where: { $0.localSourceTitle != nil }), Set(selected.map(\.id)).count == selected.count else {
             throw LinkFailure("请选择原件并指定搜索词或标签路径，再设置限时授权。")
         }
         owner = identity.id

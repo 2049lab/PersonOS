@@ -36,7 +36,8 @@ test('production manifest has the same public ID as the local connector and mini
   assert.equal(mf.host_permissions, undefined);
   assert.equal(mf.content_scripts, undefined);
   assert.equal(mf.externally_connectable, undefined);
-  assert.match(mf.content_security_policy.extension_pages, /connect-src 'none'/);
+  assert.match(mf.content_security_policy.extension_pages, /connect-src https:;/);
+  assert.ok(mf.optional_host_permissions.includes('https://*/*'));
 });
 
 const message = (role, text) => ({role, text});

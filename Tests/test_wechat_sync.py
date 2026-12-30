@@ -54,7 +54,7 @@ class Service:
             result = dict(items=[dict(id=self.owner, ready=True)])
         elif operation == "conversations.list":
             # Empty filtered pages may still have an opaque continuation.
-            result = dict(items=self.entries, nextCursor="") if cursor else dict(items=[], nextCursor="more")
+            result = dict(items=[], nextCursor="more") if self.paged and not cursor else dict(items=self.entries, nextCursor="")
         elif operation == "messages.list":
             key = args["conversationId"]
             if self.onread:
@@ -112,7 +112,7 @@ class TestWeChat(unittest.TestCase):
         self.root = Path(temp.name)
         self.service = Service()
         httpd = self.service.server()
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         self.port = httpd.server_port
@@ -230,29 +230,27 @@ class TestWeChat(unittest.TestCase):
     def test_weflow_pages_and_account(self):
         self.service.paged = True
         self.service.entries = [self.service.entries[1]]
-        with patch("wechat_reader.time.sleep"):
-            self.connect()
-            self.assertNotIn("messages.list", [op for op,_ in self.service.log])
-            self.enable()
+        self.connect()
+        self.assertNotIn("messages.list", [op for op,_ in self.service.log])
+        self.enable()
+        wx.sync(self.root,self.reader,"sync")
+        self.assertEqual(self.sql("SELECT checked,cursor FROM chats"),[(0,"next")])
+        wx.sync(self.root,self.reader,"sync")
+        self.assertEqual(self.sql("SELECT sender,sent FROM messages ORDER BY mid"),
+                         [("friend",1780000000123),("我",1780000000124)])
+        self.assertEqual(self.sql("SELECT cursor FROM chats"),[("",)])
+        self.sql("UPDATE chats SET checked=checked-500")
+        wx.sync(self.root,self.reader,"sync")
+        self.assertIn("startTimeUnixMs",self.service.log[-1][1])
+        self.service.invalid=True
+        wx.sync(self.root,self.reader,"sync")
+        self.assertEqual(self.sql("SELECT cursor FROM chats"),[("",)])
+        self.service.owner="different"
+        with self.assertRaises(Issue):
             wx.sync(self.root,self.reader,"sync")
-            self.assertEqual(self.sql("SELECT checked,cursor FROM chats"),[(0,"next")])
+        self.service.revoked=True
+        with self.assertRaises(Issue):
             wx.sync(self.root,self.reader,"sync")
-            self.assertEqual(self.sql("SELECT sender,sent FROM messages ORDER BY mid"),
-                             [("friend",1780000000123),("我",1780000000124)])
-            self.assertEqual(self.sql("SELECT cursor FROM chats"),[("",)])
-            self.sql("UPDATE chats SET checked=checked-500")
-            wx.sync(self.root,self.reader,"sync")
-            self.assertIn("startTimeUnixMs",self.service.log[-1][1])
-            self.service.invalid=True
-            wx.sync(self.root,self.reader,"sync")
-            self.assertEqual(self.sql("SELECT cursor FROM chats"),[("",)])
-            self.service.owner="different"
-            with self.assertRaises(Issue):
-                wx.sync(self.root,self.reader,"sync")
-            self.service.revoked=True
-            with self.assertRaises(Issue):
-                wx.sync(self.root,self.reader,"sync")
-
     def test_worker(self):
         request=json.dumps(dict(port=self.port, token=TOKEN))
         worker=MODULES/"wechat_sync.py"
@@ -270,9 +268,7 @@ class TestWeChat(unittest.TestCase):
 
 if __name__=="__main__":
     if sys.argv[1:] == ["serve"]:
-        demo = Service()
-        demo.paged = True
-        with closing(demo.server()) as httpd:
+        with closing(Service().server()) as httpd:
             print(httpd.server_port,flush=True)
             httpd.serve_forever()
     else:

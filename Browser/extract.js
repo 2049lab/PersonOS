@@ -75,6 +75,31 @@
     return { text, anchor: JSON.stringify({ type: 'TextQuoteSelector', exact: text, prefix, suffix }) };
   }
 
+  function readVideoMoment() {
+    const candidates = [];
+    for (const video of document.querySelectorAll('video')) {
+      if (!video.readyState || !Number.isFinite(video.currentTime) ||
+          !video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      const r = video.getBoundingClientRect();
+      const w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
+      const h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
+      if (w > 0 && h > 0) candidates.push({ video, area: w * h });
+    }
+    candidates.sort((a, b) => Number(a.video.paused) - Number(b.video.paused) || b.area - a.area);
+    const video = candidates[0]?.video;
+    if (!video || video.currentTime < 1 || video.loop || candidates[0].area < 40000) return null;
+    const seconds = Math.floor(Math.max(0, video.currentTime));
+    const lines = new Set();
+    for (const track of video.textTracks) {
+      if (track.mode !== 'showing' || !['subtitles', 'captions'].includes(track.kind)) continue;
+      for (const cue of track.activeCues || []) {
+        const line = cue.getCueAsHTML?.().textContent.trim();
+        if (line) lines.add(line);
+      }
+    }
+    return { seconds, caption: [...lines].join('\n') };
+  }
+
   globalThis.personOSRead = ({ source, thread, onlyTranscript = false }) => {
     const messages = thread ? transcript(source) : [];
     const page = { url: location.href, title: document.title.trim(), messages };
@@ -83,7 +108,13 @@
       page.text = messages.map(m => m.role + '\n' + m.text).join('\n\n');
     } else if (!onlyTranscript) {
       const main = [...document.querySelectorAll('article, main, [role="main"]')].find(visible);
-      page.text = renderedText(main || document.body);
+      const article = globalThis.personOSArticle?.();
+      if (article) Object.assign(page, article);
+      else {
+        page.text = renderedText(main || document.body);
+        page.degraded = !!page.text;
+      }
+      page.video = readVideoMoment();
     }
     if (!onlyTranscript) page.quote = quote();
     return page;

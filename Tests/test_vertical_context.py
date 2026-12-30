@@ -13,8 +13,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hi import hi, row
 from test_archive import archive, capture
-from story_index import question_memories
-from stories import related_questions
+from story_index import question_memories, related_page
+from stories import StoryReader
+import story_atlas
 import vertical_context as vertical
 
 
@@ -54,10 +55,12 @@ class LocalRecall(unittest.TestCase):
                 INSERT INTO originals VALUES('hidden original');
             """)
             db.close()
+            reader = vertical.SummaryReader()
+            self.addCleanup(reader.close)
 
             def search(query, stamp="v1", **opts):
                 request = dict(action="question", query=query, excluded=["Hi"], **opts)
-                return question_memories(path, stamp, request, formal=True, related=related_questions)
+                return question_memories(path, stamp, request, formal=True, related=reader.related)
 
             self.assertEqual([x["id"] for x in search("Cedar Z17")["items"]], ["a"])
             self.assertEqual([x["id"] for x in search("日出 灯塔")["items"]], ["a"])
@@ -67,6 +70,174 @@ class LocalRecall(unittest.TestCase):
                 self.assertEqual(search("hidden original")["items"], [])
                 self.assertEqual(search("Cedar Z17", id="c")["items"], [])
                 self.assertEqual(search("Lake Z17")["items"], [])
+
+    def test_scoped_context_reuses_the_ledger_and_encoder_only_on_the_host(self):
+        from kristal import Kristal
+        from kristal.domain.memory.external import ExternalMemoryModel
+
+        class Encoder:
+            installed, model_id, dim = True, "mock", 2
+
+            def __init__(self):
+                self.writes = []
+
+            def embed(self, texts, *, query, instruct):
+                if not query:
+                    self.writes.extend(texts)
+                return [[1., 0.] if "pier" in t or "ferry" in t else [0., 1.] for t in texts]
+
+        encoder = Encoder()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            worker = StoryReader(path, encoder)
+            self.addCleanup(worker.close)
+            rows = [dict(id="a", title="pier", summary="reservation", at=1700000000),
+                    dict(id="b", title="bus", summary="ticket", at=1700000001)]
+
+            def ids():
+                result = worker.call(dict(action="manual", manual=rows, query="ferry"), path, path)
+                self.assertNotIn("reservation", str(result))
+                return [r["id"] for r in result["items"]]
+
+            with (patch.object(Kristal, "context", autospec=True, side_effect=Kristal.context) as context,
+                  patch.object(ExternalMemoryModel, "recall", autospec=True,
+                               side_effect=ExternalMemoryModel.recall) as recall):
+                self.assertEqual(ids(), ["a"])
+                self.assertEqual(ids(), ["a"])
+                self.assertEqual((context.call_count, recall.call_count, len(encoder.writes)), (2, 2, 2))
+                self.assertNotIn("ferry", str(context.call_args))
+                rows[0]["title"] = "garage"
+                self.assertEqual(ids(), [])
+                self.assertEqual(len(encoder.writes), 3)
+                rows.clear()
+                self.assertEqual(ids(), [])
+            with self.assertRaises(ValueError):
+                worker.call(dict(action="sync", query="anything"), path, path)
+
+    def test_published_facets_and_connectors_use_only_their_own_projection(self):
+        reader = vertical.SummaryReader()
+        self.addCleanup(reader.close)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "atlas.sqlite3"
+            db = sqlite3.connect(path)
+            db.executescript("""
+                CREATE TABLE state(stamp, stats);
+                INSERT INTO state VALUES('v1','{}');
+                CREATE TABLE stories(id, title, names, at, amount, kind, summary, mixed);
+                INSERT INTO stories VALUES
+                    ('x','blue trail','Hi',1700000000,1,'goal','sunrise',0),
+                    ('y','blue trail','Hi',1700000000,1,'person','sunrise',0),
+                    ('z','sunrise blue','Hi',1700000000,1,'goal','literal',0);
+                CREATE TABLE steps(story,head,body);
+                CREATE TABLE originals(id,name,at,title,body,original);
+                INSERT INTO originals VALUES
+                    ('a','Hi',1700000000,'blue trail','sunrise',null),
+                    ('b','手记',1700000000,'blue trail','sunrise',null);
+            """)
+            db.close()
+
+            def search(action, mode, offset=0):
+                req = dict(action=action, mode=mode, query="sunrise blue", offset=offset)
+                result = related_page(lambda r: story_atlas.read(path, "v1", r), req, reader.related)
+                return [row["id"] for row in result["items"]]
+
+            self.assertEqual(search("facet", 3), ["z", "x"])
+            self.assertEqual(search("facet", 3, offset=1), ["x"])
+            self.assertEqual(search("facet", 4), ["y"])
+            self.assertEqual(search("library", 2), ["a"])
+
+    def test_worker_discards_a_result_if_publication_changes_before_delivery(self):
+        from original_search import DesktopSearch
+        from story_sources import digest
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            worker = DesktopSearch(path)
+            self.addCleanup(worker.close)
+            args = dict(story=dict(action="facet", mode=4, query="sunrise blue"),
+                        archive=str(path / "archive"), media=str(path / "media"))
+            stamp = digest("before" + "edition")
+            row = dict(id="a", title="blue", at=1700000000, summary="sunrise", names="Hi", amount=1)
+
+            def published(_, generation, request, *, limit=50):
+                self.assertEqual(generation, stamp)
+                self.assertEqual(request["mode"], 4)
+                return dict(status="ready", stamp=stamp, items=[] if request["query"] else [row])
+
+            with (patch("story_atlas.revision", return_value="edition"),
+                  patch("story_atlas.read", side_effect=published),
+                  patch("stories.signature", side_effect=["before", "before", "before", "after"])):
+                self.assertEqual(worker.call(args)["items"], [row])
+                self.assertEqual(worker.call(args), dict(status="changed"))
+
+    def test_uninstalled_encoder_prunes_withdrawals_and_never_embeds_queries(self):
+        from kristal.starter.passages import PassageMemory
+
+        class Encoder:
+            installed, model_id, dim = True, "local", 2
+
+            def embed(self, texts, *, query, instruct):
+                if not self.installed:
+                    raise AssertionError("Encoder is unavailable")
+                return [[1., 0.] for _ in texts]
+
+        encoder = Encoder()
+        reader = vertical.SummaryReader(encoder)
+        self.addCleanup(reader.close)
+        rows = [dict(id="a", title="pier", summary="boat", at=1700000000),
+                dict(id="b", title="library", summary="books", at=1700000001)]
+        with (patch.object(PassageMemory, "connect", autospec=True, side_effect=PassageMemory.connect) as connect,
+              patch.object(PassageMemory, "prune", autospec=True, side_effect=PassageMemory.prune) as prune,
+              patch.object(PassageMemory, "context", autospec=True, side_effect=PassageMemory.context) as context):
+            self.assertEqual(len(reader.related("harbour", rows)), 2)
+            directory = connect.call_args.args[1] / "index"
+
+            def count():
+                db = sqlite3.connect((directory / "kristal.db").as_uri() + "?mode=ro", uri=True)
+                try:
+                    return db.execute("SELECT count(*) FROM kristal_vectors").fetchone()[0]
+                finally:
+                    db.close()
+
+            self.assertEqual(count(), 2)
+            encoder.installed = False
+            self.assertEqual(reader.related("books", rows[1:]), rows[1:])
+            self.assertFalse(context.call_args.kwargs["vectors"])
+            self.assertEqual(count(), 1)
+            self.assertFalse(reader.related("boat", []))
+            self.assertEqual(prune.call_count, 2)
+            self.assertEqual(count(), 0)
+            self.assertFalse(prune.call_args.args[0].ready)
+
+    def test_published_scope_includes_older_evidence_without_rewriting_the_ledger(self):
+        from kristal import Kristal
+        from story_sources import digest
+
+        with TemporaryDirectory() as tmp:
+            support = Path(tmp)
+            folder = support / "TiMem/engine"
+            folder.mkdir(parents=True)
+            db = sqlite3.connect(folder / "atlas.sqlite3")
+            db.executescript("""
+                CREATE TABLE state(stamp, stats);
+                CREATE TABLE stories(id, title, names, at, amount, kind, summary, mixed);
+                CREATE TABLE steps(story,head,body);
+            """)
+            db.execute("INSERT INTO state VALUES(?, '{}')", (digest("beforeedition"),))
+            db.executemany("INSERT INTO stories VALUES(?, 'city', 'Hi', ?, 1, 'goal', ?, 0)",
+                           [(str(i), 1700000000 + i, "trail sunrise" if not i else "bus") for i in range(850)])
+            db.commit()
+            db.close()
+            worker = StoryReader(support, None)
+            self.addCleanup(worker.close)
+            request = dict(action="facet", mode=3, query="sunrise trail")
+            with (patch("story_atlas.revision", return_value="edition"),
+                  patch("stories.signature", return_value="before"),
+                  patch.object(Kristal, "add", autospec=True, side_effect=Kristal.add) as writes):
+                for _ in range(2):
+                    result = worker.call(request, support, support)
+                    self.assertEqual([x["id"] for x in result["items"]], ["0"])
+                self.assertEqual(writes.call_count, 1)
 
     def test_im_keeps_the_sender_message_and_thread(self):
         with vertical.open_context() as k:

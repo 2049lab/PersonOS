@@ -118,9 +118,12 @@ try {
     sw.evaluate(url => chrome.windows.create({url, type:'popup', width:380, height:790}), url)
   ]);
   const errors = [];
+  await panel.waitForURL(url);
+  await panel.waitForLoadState();
   panel.on('pageerror', e => errors.push(e.message));
   const text = key => panel.locator('#' + key).innerText();
   const click = key => panel.locator('#' + key).click();
+  const refresh = async () => { await click('more'); await click('refresh'); };
   async function wait(predicate) {
     try { await panel.waitForFunction(predicate); }
     catch (e) {
@@ -128,23 +131,30 @@ try {
       throw e;
     }
   }
-  await wait(() => document.querySelector('#status').textContent === '本机已连接');
+  await wait(() => document.querySelector('#status')?.textContent === '本机已连接' && !document.querySelector('#compose').hidden);
   assert.match(await text('preview'), /纸灯笼/);
   assert.doesNotMatch(await text('preview'), /NO /);
   assert.equal(await panel.evaluate(() => document.body.scrollWidth > innerWidth), false);
   if (process.env.PANEL_TEST_SCREEN) await panel.screenshot({path: process.env.PANEL_TEST_SCREEN});
+  assert.equal(await panel.locator('#note').isVisible(), false);
+  assert.equal(await panel.locator('#tags').isVisible(), false);
+  await click('annotate');
   await panel.fill('#note', '这是一条批注');
+  await panel.keyboard.press('Escape');
+  assert.equal(await panel.locator('#note').isVisible(), false);
+  await click('tag');
   await panel.fill('#tags', '设计, 设计 阅读');
   const save = async () => {
     await click('save');
     await wait(() => document.querySelector('#save').classList.contains('done'));
   };
   await save();
-  await wait(() => document.querySelector('#recent-list .row'));
-  await panel.locator('#recent-list .row').first().click();
+  await click('history');
+  await panel.locator('#items .row').first().click();
   await wait(() => !document.querySelector('#detail').hidden);
   assert.equal(await text('detail-note'), '这是一条批注');
   assert.equal(await text('detail-tags'), '#设计  #阅读'.replace('  ', ' '));
+  await click('back');
   await click('back');
   await sample.evaluate(() => {
     const r = document.createRange();
@@ -152,11 +162,14 @@ try {
     getSelection().removeAllRanges();
     getSelection().addRange(r);
   });
+  await refresh();
+  await wait(() => !document.querySelector('#selection').hidden);
+  assert.equal(await panel.locator('#quote').isChecked(), false);
   await click('quote');
-  await wait(() => document.querySelector('#quote').getAttribute('aria-pressed') === 'true');
   assert.equal(await text('preview'), '海边的风吹动了纸灯笼。');
   await save();
   assert.equal(await sample.evaluate(() => CSS.highlights.has('personos-quote')), true);
+  await click('more');
   await click('screen');
   await wait(() => document.querySelector('#screen-preview').naturalWidth > 0);
   await save();
@@ -164,9 +177,10 @@ try {
   await panel.fill('#query', '纸灯笼');
   await wait(() => document.querySelectorAll('#items .row').length === 2);
   await click('back');
+  await click('more');
   await click('settings');
   assert.equal(await panel.locator('#providers input').count(), 3);
-  assert.equal(await panel.locator('.option input:checked').count(), 0);
+  assert.equal(await panel.locator('#preferences .option input:checked').count(), 0);
   if (process.env.PERSONOS_GUIDE_DIR) await panel.screenshot({path: join(process.env.PERSONOS_GUIDE_DIR, 'browser-settings.png')});
   await click('back');
   for (const [source, route, user, bot] of [
@@ -176,10 +190,9 @@ try {
   ]) {
     await openFixture(route, '<main><' + user + '>提问</' + user.split(' ')[0] + '><' +
       bot + '>回答</' + bot.split(' ')[0] + '></main>');
-    await click('refresh');
+    await refresh();
     await panel.waitForFunction(source => document.querySelector('#site').textContent === source, source);
     await wait(() => document.querySelector('#count').textContent === '2 条消息');
-    await click('expand');
     assert.match(await text('preview'), /提问/);
     assert.match(await text('preview'), /回答/);
     if (source === 'ChatGPT' && process.env.PERSONOS_GUIDE_DIR)
@@ -191,6 +204,7 @@ try {
   await wait(() => document.querySelectorAll('#items .row').length === 6);
   await panel.selectOption('#filter', 'Claude');
   assert.equal(await panel.locator('#items .row').count(), 1);
+  await click('more');
   await click('log');
   await wait(() => document.querySelectorAll('#logs .record').length === 6);
   assert.equal(errors.length, 0, errors.join('\n'));
@@ -248,22 +262,22 @@ try {
   console.log('PASS bookmark metadata when enabled');
   await click('back');
   const beforeVideo = (await list()).length;
-  await click('video');
-  await wait(() => document.querySelector('#notice').textContent.includes('未找到可见视频'));
+  assert.equal(await panel.locator('#video,.switch').count(), 0);
   assert.equal((await list()).length, beforeVideo);
   // Three synthetic 16 × 16 black frames, encoded locally as WebM. No live web requests.
   const clip = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////EU2bdKtNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIG7TbuMU6uEElTDZ1OsggEI7AEAAAAAAABoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmlSrXsYMPQkBNgIRMYXZmV0GETGF2ZhZUrmvIrgEAAAAAAAA/14EBc8WIAAAAAAAAAAGcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4Q7msoA4JCwgRC6gRCagQJVsIRVuYEBElTDZ6xzc6ljwItjxYgAAAAAAAAAAWfImEWjh0VOQ09ERVJEh4tMYXZjIGxpYnZweB9DtnXC54EAo6OBAACAEAIAnQEqEAAQAABHCIWFiJmEiAICAAwNYAD+/6tQgKOYgQPoALEBAAUQrAAYADA/9AwAAAD+9rkAH0O2dZ7nggfQo5iBAAAAsQEABRCsABgAMD/0DAAAAP72uQA=';
   const videoPage = 'https://www.youtube.com/watch?v=abcDE12xy_Z';
   await openFixture(videoPage + '&token=private',
-    '<main>UNRELATED PAGE TEXT<video id="movie" width="320" height="180" src="data:video/webm;base64,' +
+    '<main>Video description<video id="movie" width="320" height="180" src="data:video/webm;base64,' +
     clip + '"></video></main>');
   await sample.waitForFunction(() => document.querySelector('video').readyState >= 2);
-  await click('refresh');
-  await wait(() => document.querySelector('#site').textContent === 'www.youtube.com');
+  await refresh();
+  await wait(() => document.querySelector('#site').title.includes('youtube.com'));
+  await click('annotate');
   await panel.fill('#note', '镜头顺序');
+  await click('tag');
   await panel.fill('#tags', '电影 电影 设计');
-  await click('video');
-  await wait(() => document.querySelector('#preview').textContent.includes('00:00:00'));
+  assert.equal(await panel.locator('#moment').isVisible(),false);
   await sample.evaluate(() => {
     const video = document.querySelector('video');
     const shown = video.addTextTrack('captions');
@@ -276,9 +290,8 @@ try {
     video.currentTime = 1.2;
   });
   await sample.waitForFunction(() => document.querySelector('video').textTracks[0].activeCues?.[0]?.startTime === 0.7);
-  assert.match(await text('preview'), /00:00:00/, 'the displayed moment stays fixed until another click');
-  await click('video');
-  await wait(() => document.querySelector('#preview').textContent.includes('不同时刻的光'));
+  await refresh();
+  await wait(() => document.querySelector('#moment').textContent.includes('不同时刻的光'));
   assert.equal((await list()).length, beforeVideo, 'preview must not save');
   await sample.evaluate(() => { document.querySelector('video').currentTime = 0; });
   await save();
@@ -286,17 +299,60 @@ try {
   assert.equal(moment.kind, 'page');
   assert.equal(moment.title, 'Paper Lanterns');
   assert.equal(moment.url, videoPage);
-  assert.equal(moment.text, '视频此刻 · 00:00:01\n不同时刻的光\n' + videoPage + '&t=1s');
+  assert.equal(moment.text, '视频此刻 · 00:00:01\n不同时刻的光\n' + videoPage + '&t=1s\n\nVideo description');
   assert.equal(moment.note, '镜头顺序');
   assert.deepEqual(moment.tags, ['电影', '设计']);
-  assert.doesNotMatch(JSON.stringify(moment), /base64|private|UNRELATED|HIDDEN|INACTIVE/);
+  assert.doesNotMatch(JSON.stringify(moment), /base64|private|HIDDEN|INACTIVE/);
   await click('history');
   await panel.selectOption('#filter', 'video');
   await panel.fill('#query', '不同时刻');
   await wait(() => document.querySelectorAll('#items .row').length === 1);
   assert.match(await text('items'), /视频此刻/);
   assert.equal(errors.length, 0, errors.join('\n'));
-  console.log('PASS manual video timestamp, visible cues, frozen preview, safe URL, metadata and search');
+  console.log('PASS automatic video timestamp, visible cues, frozen preview, safe URL, metadata and search');
+  await click('back');
+  const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const asset = 'https://assets.invalid/diagram.png';
+  await browser.route(asset, route => route.fulfill({contentType:'image/png',body:Buffer.from(pixel.split(',')[1], 'base64')}));
+  await openFixture('https://journal.invalid/paper', [
+    '<meta name="author" content="Sam"><meta property="article:published_time" content="2025-01-02">',
+    '<article><h2>Results</h2><p>Figure one</p><img alt="First chart" src="'+asset+'">',
+    '<pre><code>if a &lt; b:\n    print(a)</code></pre><img src="'+pixel+'">',
+    '<p>Missing asset</p><img src="https://assets.invalid/not-found.png"></article>'
+  ].join(''));
+  await refresh();
+  await wait(() => document.querySelector('#count').textContent.includes('3 张图'));
+  assert.equal(await panel.locator('#selection').isVisible(),false);
+  assert.match(await text('byline'), /Sam.*2025-01-02/);
+  await click('more');
+  assert.equal(await panel.locator('#offline').isChecked(), true);
+  await click('offline');
+  assert.equal(await panel.locator('#offline').isChecked(), false);
+  await click('offline');
+  await panel.keyboard.press('Escape');
+  assert.equal(await panel.locator('#preview pre').count(),1);
+  assert.equal(await panel.locator('#preview .clip-image').count(),3);
+  await panel.locator('#preview .clip-image img').first().click();
+  await panel.locator('dialog[open]').waitFor();
+  await panel.keyboard.press('Escape');
+  await panel.setViewportSize({width:320, height:420});
+  await panel.locator('main').evaluate(main => { main.scrollTop = main.scrollHeight; });
+  assert.equal(await panel.evaluate(() => document.body.scrollWidth > innerWidth), false);
+  assert.equal(await panel.evaluate(() => document.querySelector('#save').getBoundingClientRect().bottom <= innerHeight), true);
+  await panel.keyboard.press('Meta+Enter');
+  await wait(() => document.querySelector('#save').classList.contains('done'));
+  assert.match(await text('hint'), /2 张图已离线保存，1 张仅保留链接/);
+  const newest = (await list())[0];
+  if (bridge) assert.doesNotMatch(newest.text, /base64/);
+  await click('history');
+  await panel.locator('#items .row').first().click();
+  await wait(() => !document.querySelector('#detail').hidden);
+  assert.equal(await text('detail-title'), newest.title);
+  assert.equal(await panel.locator('#body img[src^="data:"]').count(), 2);
+  assert.equal(await panel.locator('#body a[href$="not-found.png"]').count(), 1);
+  assert.match(await text('body'), /    print\(a\)/);
+  assert.equal(errors.length,0,errors.join('\n'));
+  console.log('PASS one-click article, metadata, code, image zoom, offline readback and remote fallback');
   if (bridge) {
     assert.equal((await configure('Gemini', true)).ok, true);
     await browser.close();

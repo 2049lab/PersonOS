@@ -1,0 +1,39 @@
+.clip-body {
+  color: var(--ink, #202128);
+  overflow-wrap: anywhere;
+  font: 15px/1.84 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  white-space: normal;
+}
+.clip-body :is(h1,h2,h3,h4,h5,h6) {
+  line-height: 1.4; margin: 1.6em 0 .55em; font-weight: 640;
+  font-size: 1.1em; letter-spacing: -.01em;
+}
+.clip-body :is(h1,h2) { font-size: 1.28em; }
+.clip-body p { margin: 0 0 1em; color: inherit; }
+.clip-body > :first-child { margin-top: 0; }
+.clip-body > :last-child { margin-bottom: 0; }
+.clip-body :is(ol,ul) { padding-inline-start: 1.7em; }
+.clip-body blockquote {
+  margin: 1.2em 0; padding-left: 1em; border-left: 3px solid var(--line,#dcdce5); color: var(--muted,#525560);
+}
+.clip-body hr { border: 0; border-top: 1px solid var(--line,#e9e9ef); margin: 1.6em 0; }
+.clip-body a, .clip-image a { text-decoration: none; color: var(--accent,#5546a2); }
+.clip-body a:hover, .clip-image a:hover { text-decoration: underline; }
+.clip-body pre, .clip-table { overflow-x: auto; margin: 1em 0; }
+.clip-body code { font: .9em/1.6 ui-monospace, Menlo, monospace; background: var(--soft,#f7f7fa); padding: .12em .3em; border-radius: 4px; }
+.clip-body pre { padding: 14px 16px; border-radius: 10px; background: var(--soft,#f7f7fa); white-space: pre; tab-size: 4; }
+.clip-body pre code { padding: 0; }
+.clip-body table { border-collapse: collapse; font-size: .9em; min-width: 100%; }
+.clip-body :is(th,td) { padding: 6px 12px; border: 1px solid var(--line,#e9e9ef); white-space: nowrap; text-align: left; }
+.clip-body th { background: var(--soft,#f7f7fa); }
+.clip-image { display: block; margin: 1em auto; max-width: 100%; text-align: center; }
+.clip-image button, .clip-image button:hover:not(:disabled) {
+  background: transparent; padding: 0; border: 0; cursor: zoom-in; width: 100%; display: grid; place-items: center;
+}
+.clip-image img { display: block; max-width: 100%; height: auto; border-radius: 7px; }
+.photo-zoom { padding: 0; max-width: 100vw; max-height: 100vh; width: 100vw; height: 100vh; border: 0; background: #161618; overflow: auto; }
+.photo-zoom[open] { display: grid; align-items: center; }
+.photo-zoom img { width: 100vw; height: 100vh; object-fit: contain; cursor: zoom-in; }
+.photo-zoom img.actual { width: auto; height: auto; min-width: 100vw; margin: auto; cursor: zoom-out; }
+.photo-zoom button { position: fixed; top: 12px; right: 14px; font: 13px -apple-system,sans-serif; padding: 7px 12px; color: white; background: #161618e6; cursor: pointer; border-radius: 18px; border: 1px solid #ffffff60; }
+body:has(> article.clip-body) { margin: 0 auto; padding: 18px 12px 40px; max-width: 672px; }

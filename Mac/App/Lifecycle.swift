@@ -7,6 +7,11 @@ import SwiftUI
     static let names = ["⌥ 空格", "⌃ ⌥ 空格", "⌥ ⇧ 空格", "⌃ ⇧ N", "关闭"]
     private var registration: EventHotKeyRef?
     private var handler: EventHandlerRef?
+    private var regularIndex: Int?
+    private var demo: (index: Int, invoke: () -> Void)?
+    // IDs 1...4 belong to the ordinary search shortcut. Give each frontmost
+    // demonstration a distinct ID so a queued event can't open another panel.
+    private var demoID: UInt32 = 4
     var invoke: (() -> Void)?
     init() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -20,29 +25,70 @@ import SwiftUI
                     MemoryLayout<EventHotKeyID>.size, nil, &key)
                 guard status == noErr, key.signature == 0x5053_4f53 else { return OSStatus(eventNotHandledErr) }
                 let target = Unmanaged<HotKeys>.fromOpaque(ctx).takeUnretainedValue()
-                DispatchQueue.main.async { target.invoke?() }
+                let id = key.id
+                DispatchQueue.main.async {
+                    if id == target.demoID, let demo = target.demo, id > 4 {
+                        demo.invoke()
+                    } else if id <= 4, target.demo == nil {
+                        target.invoke?()
+                    }
+                }
                 return noErr
             }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
     }
     func replace(_ i: Int) -> Bool {
-        guard Self.names.indices.contains(i) else { return false }
+        guard demo == nil, Self.names.indices.contains(i) else { return false }
         if i == 4 {
+            regularIndex = nil
             release()
             return true
         }
+        guard let replacement = Self.register(i) else { return false }
+        release()
+        registration = replacement
+        regularIndex = i
+        return true
+    }
+
+    // Carbon allows a temporary exclusive registration over other processes'
+    // shared registrations, but never over this process's own registration.
+    func beginDemo(preferred: Int, invoke: @escaping () -> Void) -> Int {
+        if let demo { return demo.index }
+        guard (0..<4).contains(preferred), handler != nil else { return 4 }
+        release()
+        demoID += 1
+        for index in [preferred] + (0..<4).filter({ $0 != preferred }) {
+            if let ref = Self.register(index, exclusiveID: demoID) {
+                registration = ref
+                demo = (index, invoke)
+                return index
+            }
+        }
+        // All combinations are occupied. Only offer the clickable keycap.
+        demo = (4, invoke)
+        return 4
+    }
+
+    func endDemo() {
+        guard demo != nil else { return }
+        demo = nil
+        release()
+        if let regularIndex { registration = Self.register(regularIndex) }
+    }
+
+    private static func register(_ i: Int, exclusiveID: UInt32? = nil) -> EventHotKeyRef? {
         let mods = [optionKey, optionKey | controlKey, optionKey | shiftKey, shiftKey | controlKey]
         var replacement: EventHotKeyRef?
         guard
             RegisterEventHotKey(
                 UInt32(i == 3 ? kVK_ANSI_N : kVK_Space), UInt32(mods[i]),
-                EventHotKeyID(signature: 0x5053_4f53, id: UInt32(i + 1)), GetApplicationEventTarget(), 0,
+                EventHotKeyID(signature: 0x5053_4f53, id: exclusiveID ?? UInt32(i + 1)), GetApplicationEventTarget(),
+                exclusiveID == nil ? 0 : UInt32(kEventHotKeyExclusive),
                 &replacement) == noErr
-        else { return false }
-        release()
-        registration = replacement
-        return true
+        else { return nil }
+        return replacement
     }
-    func release() {
+    private func release() {
         if let registration { UnregisterEventHotKey(registration) }
         registration = nil
     }
@@ -71,6 +117,7 @@ private final class QuickPanel: NSPanel {
     private lazy var keys = HotKeys()
     private(set) var window: NSWindow!
     private(set) var panel: NSPanel?
+    private(set) var setupPanel: SetupPanel?
     private var panelCheck: Task<Void, Never>?
     private var status: NSStatusItem?
     private var bus: NSObjectProtocol?
@@ -109,8 +156,9 @@ private final class QuickPanel: NSPanel {
             .environment(\.locale, Locale(identifier: "zh_CN")))
         lockScreen = hosting
         lock.presentationWindow = w
-        lock.canReveal = { [weak w] in
-            NSApp.isActive && !NSApp.isHidden && w?.isVisible == true && w?.isMiniaturized == false
+        lock.canReveal = { [weak self, weak w] in
+            let active = self?.setupPanel ?? w
+            return NSApp.isActive && !NSApp.isHidden && active?.isVisible == true && active?.isMiniaturized == false
         }
         lock.didUnlock = { [weak self] in self?.revealWorkspace() }
         lock.timeout.expired = { [weak self] in self?.lockUntilReturn() }
@@ -142,7 +190,7 @@ private final class QuickPanel: NSPanel {
             if !keys.replace(old) {
                 let alt = [1, 2, 3, 4].first { keys.replace($0) } ?? 4
                 UserDefaults.standard.set(alt, forKey: "poShortcut")
-                shortcutNotice = "原快捷键已被占用，快捷浮窗已设为 " + HotKeys.names[alt]
+                shortcutNotice = "原快捷键已被占用，全局搜索已设为 " + HotKeys.names[alt]
             }
         }
         if !isTest {
@@ -177,7 +225,7 @@ private final class QuickPanel: NSPanel {
         }
         access.saved = { [weak self] in self?.markChanged() }
         access.reportFailure = { [weak self] message in self?.model?.notify(message) }
-        access.start()
+        if !Library.separateInstall { access.start() }
         journalCleanup = Task {
             while !Task.isCancelled {
                 if FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("JournalBin").path) {
@@ -187,10 +235,22 @@ private final class QuickPanel: NSPanel {
                 do { try await Task.sleep(for: .seconds(3600)) } catch { return }
             }
         }
-        if !CommandLine.arguments.contains("--personos-background") { showWindow() }
+        if !CommandLine.arguments.contains("--personos-background") {
+            if (!isTest || Library.separateInstall), pending == nil, access.waitingCount == 0,
+               !UserDefaults.standard.bool(forKey: AgentSetupStage.preference),
+               FileManager.default.isReadableFile(atPath: AgentSetup.document.path) {
+                presentSetup()
+                NSApp.activate()
+            } else {
+                showWindow()
+            }
+        }
     }
 
     private func updateApprovals() {
+        if model?.setupStage != nil, access.waitingCount > 0 || model?.hosted.pending != nil {
+            model?.setupStage = nil
+        }
         let visible = NSApp.isActive && !NSApp.isHidden && window?.isVisible == true && window?.isMiniaturized == false
         if access.reminderStyle == .island, let key = access.attention {
             approvals.conceal()
@@ -225,7 +285,6 @@ private final class QuickPanel: NSPanel {
         let m = PersonModel()
         model = m
         m.localAccess = access
-        access.studio.resolve = { [weak m] route in m?.replies.models.first { $0.historyID == route } }
         access.studio.refreshSources = { [weak m] in m?.agents.reroute() }
         m.hosted.pendingChanged = { [weak self] request in
             guard let self else { return }
@@ -234,7 +293,11 @@ private final class QuickPanel: NSPanel {
         }
         m.mainWindow = window
         m.appLock = lock
-        m.quickAction = { [weak self] in self?.togglePanel() }
+        m.analysisSettings.onCatalogChanged = { [weak m] in
+            m?.sessionOrganizer.catalogChanged()
+        }
+        m.quickAction = { [weak self] in self?.newNote() }
+        m.setupChanged = { [weak self] in self?.updateSetup() }
         m.panelChanged = { [weak self] in self?.updatePanel() }
         m.revealResult = { [weak self] in self?.showWindow() }
         m.setHotKey = { [weak self] code in self?.setShortcut(code) }
@@ -248,14 +311,11 @@ private final class QuickPanel: NSPanel {
                 m.memoryTab = .insights
             }
         }
-        if !isTest, pending == nil, !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
-            m.setupStage = .welcome
-        }
         if let shortcutNotice { m.notify(shortcutNotice) }
         let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
         hosting.sizingOptions = []
         workspace = hosting
-        m.folders.onChanged = { [weak m] in m?.reload() }
+        m.folders.onChanged = { [weak self] in self?.markChanged() }
         m.folders.start()
         m.hi.start()
         m.wechat.start()
@@ -279,20 +339,112 @@ private final class QuickPanel: NSPanel {
 
     private func revealWorkspace() {
         guard lock.unlocked else { return }
-        if model == nil { startWorkspace() }
+        let firstOpen = model == nil
+        if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
-        access.studio.resume()
-        if window.contentView !== workspace { window.contentView = workspace }
+        m.local.vectors.resume()
+        m.sessionOrganizer.resume()
+        if !Library.separateInstall { access.studio.resume() }
+        if window.contentView !== workspace {
+            window.contentView = workspace
+            // Opening the window should not put the search field into editing mode.
+            window.initialFirstResponder = workspace
+        }
         status?.button?.image = Mark.menuImage
         m.reload()
         let action = pending
         pending = nil
+        if firstOpen, !isTest || Library.separateInstall, action == nil, access.waitingCount == 0,
+           setupPanel != nil || !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
+            m.setupStage = .welcome
+        }
+        if action != nil, m.setupStage != nil { m.setupStage = nil }
         action?(m)
-        access.resume()
-        m.agents.refresh()
-        m.hosted.start()
-        m.appleSync.start()
+        updateSetup()
+        if !firstOpen { m.agents.refreshAfterWake() }
+        if !Library.separateInstall {
+            access.resume()
+            m.hosted.start()
+            m.appleSync.start()
+        }
+        m.prepareSearch()
         updateApprovals()
+    }
+
+    private func presentSetup() {
+        guard setupPanel == nil else { return }
+        let panel = SetupPanel(parentFrame: window.frame, hotKeys: keys)
+        setupPanel = panel
+        lock.presentationWindow = panel
+        panel.bridge.lock = lock
+        panel.bridge.requestUnlock = { [weak self, weak panel] method in
+            guard let self, let panel, self.setupPanel === panel else { throw CancellationError() }
+            self.promptOnEntry = false
+            self.lock.unlock(using: method, english: panel.bridge.english)
+            while self.lock.busy {
+                try await Task.sleep(for: .milliseconds(70))
+                guard self.setupPanel === panel else { throw CancellationError() }
+            }
+            guard self.lock.unlocked else {
+                let en = panel.bridge.english
+                if self.lock.requiresSetup {
+                    throw LocalFailure(en ? "App Lock is still off. Verify your identity again to turn it on."
+                                         : "尚未开启应用锁，请重新验证身份。")
+                }
+                if method == .touchID && self.lock.touchID != .ready {
+                    throw LocalFailure(en ? "Set up Touch ID in System Settings, then retry." : "请在系统设置中启用触控 ID，解锁后重试。")
+                }
+                throw LocalFailure(en ? "Still locked. Verify your identity again." : "资料库仍已锁定，请重新验证身份。")
+            }
+            panel.makeFirstResponder(panel.web)
+        }
+        panel.bridge.close = { [weak self, weak panel] in
+            guard let self, let panel, self.setupPanel === panel else { return }
+            if let m = self.model, self.lock.unlocked {
+                let showConnections = panel.bridge.continueConnections
+                let calendar = panel.bridge.continueCalendar
+                m.finishSetup()
+                if showConnections || calendar { m.route(.sources) }
+                if calendar { m.requestedConnector = .calendar }
+            } else {
+                self.lock.lock()
+                self.dismissSetup()
+                self.promptOnEntry = true
+            }
+        }
+        window.orderOut(nil)
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(panel.web)
+    }
+
+    private func dismissSetup() {
+        guard let panel = setupPanel else { return }
+        setupPanel = nil
+        lock.presentationWindow = window
+        dismissSheets(panel)
+        panel.dismiss()
+    }
+
+    private func updateSetup() {
+        guard let m = model, lock.unlocked, m.setupStage != nil, window.contentView === workspace else {
+            guard setupPanel != nil else { return }
+            dismissSetup()
+            if lock.unlocked {
+                window.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
+        presentSetup()
+        setupPanel?.bridge.connect(m)
+    }
+
+    @objc func showSetup() {
+        if setupPanel != nil { showWindow(); return }
+        enter { model in
+            guard model.mainWindow?.attachedSheet == nil, model.localAccess.waitingCount == 0,
+                  model.hosted.pending == nil else { return }
+            model.setupStage = .welcome
+        }
     }
 
     // Consume the request before LocalAuthentication can take and return focus.
@@ -304,7 +456,8 @@ private final class QuickPanel: NSPanel {
     }
 
     private func returnToWorkspace(recheck: Bool = true) {
-        guard let window, window.isVisible, !window.isMiniaturized else { return }
+        guard let visible = setupPanel ?? window, visible.isVisible, !visible.isMiniaturized else { return }
+        if setupPanel != nil && lock.phase == .locked { return }
         if lock.phase == .unlocked, lock.timeout.check() {
             if recheck { lock.recheck() }
         } else if lock.phase == .waitingForFocus {
@@ -344,15 +497,15 @@ private final class QuickPanel: NSPanel {
 
     private func concealWorkspace(forDevice: Bool) {
         promptOnEntry = false
-        if let desk = model?.desk {
-            if let question = desk.pending {
-                if desk.draft.isEmpty { desk.draft = question }
-                desk.cancel()
-            }
-            desk.resetReads()
-        }
         hideQuickPanel()
+        let showingSetup = setupPanel != nil
         lock.lock(forDevice: forDevice)
+        if model == nil, showingSetup {
+            // Before authentication only static artwork exists. Keep the introduction
+            // through a cancelled fingerprint prompt without exposing any workspace.
+            return
+        }
+        updateSetup()
         approvals.reset()
         access.lock(forDevice: forDevice)
         reminder.dismiss()
@@ -360,7 +513,7 @@ private final class QuickPanel: NSPanel {
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.timeStories.conceal()
-        model?.questionStory = nil
+        model?.suspendReads()
         pending = nil
         refreshWork?.cancel()
         guard let window, window.contentView !== lockScreen else { return }
@@ -372,7 +525,9 @@ private final class QuickPanel: NSPanel {
         dismissSheets(window)
         model?.showImport = false
         model?.detail = nil
+        window.initialFirstResponder = nil
         window.contentView = lockScreen
+        if showingSetup { window.orderFront(nil) }
         window.displayIfNeeded()
         status?.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
     }
@@ -388,8 +543,8 @@ private final class QuickPanel: NSPanel {
     @objc private func didWake(_ notification: Notification) {
         secureSession(notification)
         lock.resumeWithDevice()
-        model?.agents.refresh()
-        model?.localAccess.studio.client.flush()
+        model?.agents.refreshAfterWake()
+        if !Library.separateInstall { model?.localAccess.studio.client.flush() }
         model?.folders.refresh()
         checkConnectedSources()
     }
@@ -401,6 +556,8 @@ private final class QuickPanel: NSPanel {
     }
     func applicationWillTerminate(_ notification: Notification) {
         lock.lock()
+        model?.suspendReads()
+        updateSetup()
         approvals.reset()
         journalCleanup?.cancel()
         access.stop()
@@ -427,6 +584,7 @@ private final class QuickPanel: NSPanel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
     func applicationWillResignActive(_ notification: Notification) {
+        setupPanel?.suspendShortcut()
         if lock.phase == .locked { promptOnEntry = true }
     }
 
@@ -440,10 +598,12 @@ private final class QuickPanel: NSPanel {
     func applicationDidResignActive(_ notification: Notification) { updateApprovals() }
     func applicationDidHide(_ notification: Notification) { updateApprovals() }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
+        setupPanel?.fitScreen()
         reminder.dismiss()
         updateApprovals()
     }
     func applicationDidBecomeActive(_ notification: Notification) {
+        setupPanel?.refreshShortcut()
         returnToWorkspace()
         updateApprovals()
     }
@@ -453,9 +613,10 @@ private final class QuickPanel: NSPanel {
         return true
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.last, url.scheme == "personos" else { return }
+        guard let url = urls.last, url.scheme == "personos", let host = url.host,
+              ["record", "search", "health", "item", "timeline"].contains(host) else { return }
         if url.host == "record" {
-            if panel?.isVisible != true { togglePanel() }
+            newNote()
         } else {
             enter { $0.deepLink(url) }
         }
@@ -463,11 +624,13 @@ private final class QuickPanel: NSPanel {
 
     /// Menu, URL, widget and hotkey actions wait here without constructing a data model or a draft.
     private func enter(_ action: @escaping (PersonModel) -> Void) {
+        if setupPanel != nil && model == nil { showWindow(); return }
         if window != nil { showWindow() }
         guard lock.unlocked, let model else {
             pending = action
             return
         }
+        if model.setupStage != nil { model.setupStage = nil }
         action(model)
     }
 
@@ -475,12 +638,20 @@ private final class QuickPanel: NSPanel {
         if lock.phase == .locked { promptOnEntry = true }
         hideQuickPanel()
         if NSApp.isHidden { NSApp.unhide(nil) }
+        if let setupPanel {
+            if setupPanel.isMiniaturized { setupPanel.deminiaturize(nil) }
+            setupPanel.fitScreen()
+            setupPanel.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+            return
+        }
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         returnToWorkspace(recheck: false)
     }
     func setShortcut(_ n: Int) {
+        guard !Library.separateInstall else { return }
         guard lock.unlocked, let m = model, n != UserDefaults.standard.integer(forKey: "poShortcut") else { return }
         guard keys.replace(n) else {
             m.error = "这个快捷键已被占用，请换一个。"
@@ -496,6 +667,11 @@ private final class QuickPanel: NSPanel {
     }
 
     @objc func togglePanel() {
+        if let setupPanel {
+            showWindow()
+            setupPanel.shortcut("find")
+            return
+        }
         if panel?.isVisible == true || panelCheck != nil {
             if panel?.attachedSheet == nil { hideQuickPanel() }
             return
@@ -507,13 +683,13 @@ private final class QuickPanel: NSPanel {
                 let ready = await self.lock.checkSession()
                 guard !Task.isCancelled else { return }
                 self.panelCheck = nil
-                if ready { model.actionPanel = .record }
+                if ready { model.openSearch() }
                 else if self.lock.phase == .locked { self.togglePanel() }
             }
         } else if lock.unlocked, let model {
-            model.actionPanel = .record
+            model.openSearch()
         } else {
-            enter { $0.actionPanel = .record }
+            enter { $0.openSearch() }
         }
     }
 
@@ -527,12 +703,13 @@ private final class QuickPanel: NSPanel {
             return
         }
         guard panel?.isVisible != true, lock.unlocked else { return }
+        if m.setupStage != nil { m.setupStage = nil }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame.insetBy(dx: 18, dy: 18)
         let width = min(568, bounds.width)
-        let frame = NSRect(x: round(bounds.midX - width / 2), y: round(bounds.midY + bounds.height * 0.19 - 89),
-                           width: width, height: 89)
+        let frame = NSRect(x: round(bounds.midX - width / 2), y: round(bounds.midY + bounds.height * 0.19 - QuickSurface.compactHeight),
+                           width: width, height: QuickSurface.compactHeight)
         let p = panel ?? QuickPanel(contentRect: frame, styleMask: [.nonactivatingPanel, .borderless],
                                     backing: .buffered, defer: false)
         p.isRestorable = false
@@ -546,8 +723,8 @@ private final class QuickPanel: NSPanel {
         p.isMovableByWindowBackground = true
         p.delegate = self
         p.setFrame(frame, display: false)
-        let root = QuickSurface(m: m, desk: m.desk, availableHeight: bounds.height) { [weak p] height in
-            guard let p, height >= 60 else { return }
+        let root = QuickSurface(m: m, availableHeight: bounds.height) { [weak p] height in
+            guard let p, height >= QuickSurface.compactHeight else { return }
             let visible = p.screen?.visibleFrame.insetBy(dx: 18, dy: 18) ?? bounds
             var next = p.frame
             next.size.height = min(ceil(height), visible.height)
@@ -582,20 +759,27 @@ private final class QuickPanel: NSPanel {
     }
     @objc func newNote() { enter { $0.compose() } }
     @objc func importOriginals() { enter { $0.showImport = true } }
-    @objc func showInsights() { enter { $0.openMemoryInsights() } }
-    @objc func showChat() { enter { $0.openActions() } }
-    @objc func toggleActions() {
-        if panel?.isVisible == true { hideQuickPanel() } else { showChat() }
-    }
+    @objc func showMemory() { enter { $0.route(.memory) } }
+    @objc func showSearch() { enter { $0.openSearch() } }
     @objc func showTimeline() { enter { $0.route(.timeline) } }
     @objc func search() {
+        if setupPanel != nil { return }
+        if panel?.isVisible == true, let model {
+            if panel?.attachedSheet == nil { model.openSearch() }
+            return
+        }
         enter { m in
-            guard m.setupStage == nil else { m.quickFind(); return }
+            let studio = m.localAccess.studio
+            if studio.remoteView && (studio.browsing || studio.config.hosting)
+                && (m.page == .timeline || m.page == .memory) {
+                studio.findFocus += 1
+                return
+            }
             switch m.page {
             case .sources: m.connectorFindFocus += 1
             case .memory: m.findInMemory()
             case .audit: m.auditFindFocus += 1
-            default: m.quickFind()
+            default: m.findFocus += 1
             }
         }
     }
@@ -616,7 +800,7 @@ private final class QuickPanel: NSPanel {
     }
     private func addNavigation(to menu: NSMenu, shortcuts: Bool) {
         menu.addItem(menuEntry(SectionID.timeline.rawValue, #selector(showTimeline), shortcuts ? "1" : ""))
-        menu.addItem(menuEntry("记忆中的洞察", #selector(showInsights), shortcuts ? "2" : ""))
+        menu.addItem(menuEntry("记忆", #selector(showMemory), shortcuts ? "2" : ""))
         menu.addItem(menuEntry(SectionID.sources.rawValue, #selector(showSources)))
         menu.addItem(menuEntry(SectionID.access.rawValue, #selector(showAccess)))
         menu.addItem(menuEntry(SectionID.audit.rawValue, #selector(showAudit)))
@@ -633,6 +817,7 @@ private final class QuickPanel: NSPanel {
         let app = top("PersonOS")
         app.addItem(
             menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+        app.addItem(menuEntry("重新体验 PersonOS", #selector(showSetup)))
         app.addItem(menuEntry("设置…", #selector(settings), ","))
         app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
         app.addItem(.separator())
@@ -642,8 +827,6 @@ private final class QuickPanel: NSPanel {
         file.addItem(menuEntry("写记录", #selector(newNote), "n"))
         file.addItem(menuEntry("导入资料…", #selector(importOriginals), "i"))
         file.addItem(menuEntry("查找", #selector(search), "f"))
-        file.addItem(menuEntry("打开或收起提问", #selector(toggleActions), "k"))
-        file.addItem(menuEntry("打开提问", #selector(showChat), "j"))
         file.addItem(.separator())
         addNavigation(to: file, shortcuts: true)
         file.addItem(.separator())
@@ -663,8 +846,8 @@ private final class QuickPanel: NSPanel {
         item.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
         item.button?.toolTip = "PersonOS"
         let menu = NSMenu()
-        menu.addItem(menuEntry("记录", #selector(togglePanel)))
-        menu.addItem(menuEntry("提问", #selector(showChat)))
+        menu.addItem(menuEntry("新建手记", #selector(newNote)))
+        menu.addItem(menuEntry("搜索本机原件", #selector(showSearch)))
         menu.addItem(.separator())
         addNavigation(to: menu, shortcuts: false)
         menu.addItem(.separator())
@@ -679,8 +862,11 @@ private final class QuickPanel: NSPanel {
 @main enum PersonOSApp {
     @MainActor static func main() {
         umask(0o077)
+        #if PERSONOS_SEPARATE_LIBRARY
+        LibraryInstallation.prepare()
+        #endif
         let app = NSApplication.shared
-        let delegate = Desktop(lock: AppLock(device: MacSecurity()))
+        let delegate = Desktop(lock: AppLock(device: MacSecurity(), firstUse: AppLock.isNewLibrary()))
         app.delegate = delegate
         app.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) { app.run() }

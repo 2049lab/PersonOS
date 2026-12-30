@@ -1,8 +1,11 @@
 """Local catalog and evidence retrieval for the embedded SDK. See docs/kristal-timem.md."""
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Iterator
 
@@ -14,7 +17,7 @@ from kristal.domain.observation.kinds.common import (
 from kristal.domain.observation.kinds.conversation import MessageUnits
 from kristal.domain.observation.profiles import ObservationProfile
 
-from story_sources import APP, MEMORY_ROUTING, USER
+from story_sources import APP, MEMORY_ROUTING, USER, digest
 
 
 def ensure_im(k: Kristal) -> None:
@@ -66,23 +69,96 @@ def evidence(k: Kristal, query: str) -> list[dict]:
     return list(ranked.values())
 
 
-def related_summaries(rows: list[dict], query: str) -> list[dict]:
-    """Only project permitted titles and summaries. Reuse the published IDs for citations."""
-    summaries = {f"summary-{i}": row for i, row in enumerate(rows)}
-    items = [
-        dict(schema_version="1.0", kind_version="1", kind="document", subtype="doc", visibility="app",
-             external_id=key, occurred_at=datetime.fromtimestamp(row["at"], timezone.utc).isoformat(),
-             payload=dict(content=[dict(type="text", text=row["title"] + "\n" + row["summary"])]))
-        for key, row in summaries.items()
-    ]
-    with open_context() as k:
-        results = k.add(user_id=USER, items=items)
-        if len(results) != len(items) or any(r["status"] != "accepted" for r in results):
-            raise ValueError("Incomplete summary batch")
-        originals = {r["item_id"]: summaries[r["external_id"]] for r in results}
-        ordered = {}
-        for segment in evidence(k, query):
-            for source in segment["sources"]:
-                item_id = source["item_id"]
-                ordered[item_id] = originals[item_id]
-        return list(ordered.values())
+class _Superseded(Exception):
+    """A newer published projection replaced a background writer's input."""
+
+
+class SummaryReader:
+    """One serial reader for the current list projection. No archive or production database."""
+
+    def __init__(self, embedder=None):
+        from kristal.starter.passages import PassageMemory
+
+        self._directory = None
+        self._memory = PassageMemory()
+        self._embedder = embedder
+        self._writer = None
+        self._job = None
+        self._snapshot = None
+
+    def close(self):
+        self._snapshot = None
+        if self._writer:
+            self._writer.shutdown(wait=True, cancel_futures=True)
+        try:
+            self._memory.close()
+        finally:
+            if self._directory:
+                self._directory.cleanup()
+
+    def _refresh(self, revisions, texts, *, vectors):
+        """Use the host encoder, but never put a summary into its originals collection."""
+        memory = self._memory
+
+        def reconcile():
+            if revisions is not self._snapshot or (vectors and not self._embedder.installed):
+                raise _Superseded
+
+        if not vectors or not revisions:
+            if memory.connected:
+                memory.prune(revisions, reconcile=reconcile)
+            return
+        if not memory.connected:
+            self._directory = TemporaryDirectory(prefix="story-passages-")
+            memory.connect(Path(self._directory.name), self._embedder, model_id=self._embedder.model_id)
+            self._writer = ThreadPoolExecutor(1, thread_name_prefix="summary-index")
+        if self._job:
+            if not self._job.done():
+                return
+            job, self._job = self._job, None
+            try:
+                job.result()
+            except _Superseded:
+                pass
+
+        def load(keys):
+            return [dict(item=k, version=1, chunks=[texts[k][:480]]) for k in keys]
+
+        if not memory.needs_sync(revisions):
+            return
+        small = len(memory.changes(revisions)) <= 8
+        self._job = self._writer.submit(memory.sync_vectors, revisions, load,
+                                        reconcile=reconcile, batch_size=16, best_effort=True)
+        if small:
+            try:
+                self._job.result(timeout=0.8)
+            except (_Superseded, TimeoutError):
+                # Text remains available while the local encoder starts.
+                pass
+
+    def related(self, query, rows, *, excluding=(), limit=20):
+        """Give Kristal the current authorized projection and resolve only hits from its ledger."""
+        from kristal.starter.passages import PassageSource
+
+        sources, texts, revisions = {}, {}, {}
+        for row in rows:
+            key = digest(str(row["id"]))
+            if key in sources:
+                raise ValueError("Duplicate published summary")
+            text = ((row.get("title") or "") + "\n" + (row.get("summary") or "")).strip()
+            if not text:
+                continue
+            sources[key] = row
+            texts[key] = text
+            revisions[key] = digest(json.dumps([row["at"], text], ensure_ascii=False))
+        if self._snapshot != revisions:
+            self._snapshot = None
+            self._memory.prepare(revisions, dict.fromkeys(revisions, 1), lambda k: PassageSource(
+                at=datetime.fromtimestamp(sources[k]["at"], timezone.utc), parts=(texts[k],), order=k))
+            self._snapshot = revisions
+        vectors = bool(self._embedder and self._embedder.installed)
+        self._refresh(self._snapshot, texts, vectors=vectors)
+        visible = {k: r for k, r in revisions.items() if sources[k]["id"] not in excluding}
+        hits = self._memory.context(query, allowed=visible, limit=min(limit, 20), vectors=vectors)
+        return [sources[h.item] for h in hits if h.item in visible and h.segment and h.version == 1
+                and (h.part == 0 or h.vector and h.vector["chunk"] == 0)]

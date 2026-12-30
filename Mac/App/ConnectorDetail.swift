@@ -11,7 +11,8 @@ struct ConnectorDetail: View {
     @State private var changing = false
     @State private var confirmDisconnect = false
     @State private var copied = false
-    @State private var plugin: URL?
+    @State private var browserState = [String: Any]()
+    @State private var pluginPath = ""
     @State private var preparationError = ""
 
     private var enabled: Bool { item.enabled(permissions) }
@@ -33,6 +34,7 @@ struct ConnectorDetail: View {
             case .cloud(let app): CloudDetail(app: app, cloud: m.cloud)
             case .agent(let agent): connection(agent)
             case .health: HealthConnectorDetail(m: m, phone: m.localAccess.phone)
+            case .calendar: AppleCalendarDetail(model: m, enabled: enabled)
             case .folder: FolderConnectorView(connector: m.folders)
             case .wechat: WeChatDetail(m: m, link: m.wechat)
             case .hi: HiConnectionDetail(hi: m.hi)
@@ -54,11 +56,11 @@ struct ConnectorDetail: View {
 
     private var scope: String {
         switch item {
-        case .cloud, .folder, .health: return ""
+        case .cloud, .folder, .health, .calendar: return ""
         case .wechat:
-            return "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。原文仅在本机明文保存，不发送给模型。"
+            return "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。消息以明文保存在本机，可用本机模型搜索。只有你在 Mac 上勾选并批准的摘录才会交给 Agent。"
         case .hi:
-            return "会话同步到本机。提问时，模型可按需收到 Hi 显示名和记忆摘要。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
+            return "会话同步到本机。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。Hi 撤回的消息可能仍保留在本机。"
         case .redoc:
             return "按空间或文档所有者同步你能读取的普通文档。正文同步到本机，不含表格、评论和附件。在洞察中，勾选并确认的摘录可发给所选模型。"
         case .agent(let agent):
@@ -148,46 +150,77 @@ struct ConnectorDetail: View {
         }
     }
 
-    private func prepareBrowser() {
+    private func browserAction(_ action: String, _ target: ClipBrowser) {
         changing = true
+        copied = false
         preparationError = ""
-        let support = ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
-            ? Library.support.deletingLastPathComponent() : Library.support.appendingPathComponent("Application Support")
-        let installer = BrowserExtension(app: Bundle.main.bundleURL, applicationSupport: support)
         Task {
             defer { changing = false }
             do {
-                plugin = try await Task.detached(priority: .userInitiated) { try installer.prepare() }.value
+                let result = try await WelcomeBrowser().handle(["act": action, "id": target.rawValue])
+                if let path = result["path"] as? String { pluginPath = path }
+                browserState = result
             } catch {
                 preparationError = error.localizedDescription
             }
         }
     }
 
-    @ViewBuilder private var browser: some View {
-        POSFormGroup {
-            POSFormRow(title: "Chrome 和 Dia 本机连接器", icon: "link") {
-                if plugin != nil {
-                    Label("已准备", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
-                } else {
-                    Button(changing ? "正在准备…" : "准备扩展", action: prepareBrowser)
-                        .buttonStyle(POSChoice(primary: true)).disabled(changing)
-                }
+    private func browserRow(_ target: ClipBrowser) -> some View {
+        let status = browserState[target.rawValue] as? [String: Any] ?? [:]
+        let installed = status["installed"] as? Bool == true
+        let prepared = status["prepared"] as? Bool == true
+        let connected = status["connected"] as? Bool == true && enabled
+        let label: String = {
+            if status.isEmpty { return "正在检查…" }
+            if !installed { return "未找到浏览器" }
+            if status["conflict"] as? Bool == true { return "已有其他连接器" }
+            if !enabled || status["paused"] as? Bool == true { return "已暂停" }
+            if connected { return "已连接 · " + (status["version"] as? String ?? "") }
+            if status["needsReload"] as? Bool == true { return "请重新加载" }
+            return prepared ? "已准备，待验证" : "未准备"
+        }()
+        return POSFormRow(title: target.title, icon: "globe") {
+            Text(label).foregroundStyle(connected ? POS.posTextSuccess : Color.hint)
+            if installed {
+                Button(prepared ? "管理扩展" : "准备扩展") {
+                    browserAction(prepared ? "open" : "prepare", target)
+                }.buttonStyle(POSChoice()).disabled(changing)
             }
-            if let plugin {
+        }
+    }
+
+    @ViewBuilder private var browser: some View {
+        let ready = ClipBrowser.allCases.first {
+            (browserState[$0.rawValue] as? [String: Any])?["prepared"] as? Bool == true
+        }
+        POSFormGroup {
+            browserRow(.chrome)
+            browserRow(.dia)
+            if let ready, !pluginPath.isEmpty {
                 POSFormRow(title: "扩展目录", icon: "puzzlepiece.extension") {
                     Button(copied ? "已复制" : "复制路径") {
                         NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(plugin.path, forType: .string)
+                        copied = NSPasteboard.general.setString(pluginPath, forType: .string)
                     }.buttonStyle(POSChoice())
-                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([plugin]) }
-                        .buttonStyle(POSChoice())
+                    Button("在访达中显示") { browserAction("reveal", ready) }.buttonStyle(POSChoice())
                 }
             }
         }
-        let hint = plugin == nil
-            ? "准备扩展会为这两个浏览器注册 PersonOS 本机连接器。扩展需在浏览器中手动加载。"
-            : "复制路径后，在浏览器的扩展管理页开启开发者模式，选择「加载已解压的扩展程序」。按 ⇧⌘G 粘贴路径，选择该目录。更新后点「重新加载」。"
+        .task {
+            let manager = WelcomeBrowser()
+            while !Task.isCancelled {
+                if !changing, let result = try? await manager.handle(["act": "status"]),
+                   !Task.isCancelled, !changing {
+                    browserState = result
+                    pluginPath = result["path"] as? String ?? ""
+                }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
+        let hint = ready == nil
+            ? "先为所选浏览器准备本机连接器，再在浏览器中加载扩展。"
+            : "在扩展管理页开启开发者模式，选择「加载已解压的扩展程序」，按 ⇧⌘G 粘贴目录路径。已加载过的扩展只需重新加载。点工具栏中的 PersonOS 验证连接。若管理页未打开，请从浏览器菜单进入扩展管理页。"
         Text(preparationError.isEmpty ? hint : preparationError)
             .font(.posControl).foregroundStyle(preparationError.isEmpty ? Color.hint : POS.posTextDanger)
             .fixedSize(horizontal: false, vertical: true).lineSpacing(3)

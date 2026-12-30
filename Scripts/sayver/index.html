@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' file:;style-src 'self' file:;connect-src 'none';base-uri 'none';form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Sayver 时间线 · PersonOS</title><link rel="stylesheet" href="view.css">
+</head><body>
+<header><div class="brand">Person<span>OS</span></div><h1>Sayver 时间线</h1><button id="status"></button></header>
+<div class="tools"><nav id="tabs" aria-label="资料类型"></nav><input type="search" id="query" placeholder="搜索全部标题、正文和原话" aria-label="搜索全部资料" autocomplete="off"></div>
+<main>
+<section>
+  <div class="top"><span id="total" aria-live="polite"></span><select id="date" aria-label="按日期浏览"><option value="">全部日期</option></select><button id="reset">重置</button></div>
+  <small id="progress" role="status"></small>
+  <div id="list"></div>
+</section>
+<article id="detail"></article>
+</main>
+<template id="playback">
+  <div class="playback">
+    <div class="line">
+      <strong>原声定位</strong>
+      <div id="position" role="group" aria-label="距录音开始">
+        <label><input type="number" id="hours" min="0" value="00" inputmode="numeric" required>时</label>
+        <label><input type="number" id="minutes" min="0" max="59" value="00" inputmode="numeric" required>分</label>
+        <label><input type="number" id="seconds" min="0" max="59" value="00" inputmode="numeric" required>秒</label>
+      </div>
+      <button id="copy">复制播放命令</button>
+    </div>
+    <small>从录音开始计时。把命令粘贴到本机终端执行，才会读取原声。播放可能稍早开始，结束后删除临时音频。</small>
+    <code id="cmd" aria-live="polite"></code>
+  </div>
+</template>
+<dialog><button id="close">关闭</button><h2>同步范围</h2><div id="coverage"></div></dialog>
+<script src="data.js"></script><script src="health.js"></script><script src="view.js"></script></body></html>

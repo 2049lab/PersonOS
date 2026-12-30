@@ -3,7 +3,7 @@ import SwiftUI
 
 enum AgentSetupStage {
   static let preference = "personos.agentSetup.completed"
-  case welcome, select, result
+  case welcome
 }
 
 enum AgentPlugin {
@@ -32,7 +32,8 @@ enum AgentPlugin {
     var installLabel: String? {
       switch self {
       case .legacy: "升级插件"
-      case .missing, .failed: "重试安装"
+      case .missing: "安装插件"
+      case .failed: "重试安装"
       case .conflict, .foreign, .disabled: "重新检查"
       default: nil
       }
@@ -93,19 +94,29 @@ final class AgentSync: ObservableObject {
   @Published var connected = Set<LocalAgent>()
   @Published var progress = [LocalAgent: AgentProgress]()
   @Published var plugins = [LocalAgent: AgentPlugin.State]()
-  @Published var paused = false
+  @Published var paused = true
   @Published var issue = ""
   @Published var scanning = false
   @Published var configuring = Set<LocalAgent>()
   private weak var model: PersonModel?
   private let home: URL
+  private let readSettings: @Sendable () async throws -> (Set<LocalAgent>, Bool)
+  private var settingsRequest = UUID()
+  private var needsSettings = false
   private var timer: Task<Void, Never>?
   private var work = [LocalAgent: Task<Void, Never>]()
-  @Published private(set) var again = Set<LocalAgent>()
+  @Published private(set) var again = SyncBacklog<LocalAgent>()
+  private var lastScan: ContinuousClock.Instant?
+  private enum Route: Equatable { case local, waiting, studio(ObjectIdentifier) }
+  private var routes = [LocalAgent: Route]()
   private var lastRefresh = Date.distantPast
 
-  init() {
+  convenience init() {
+    self.init(readSettings: { try await LocalStore.shared.agentSyncSettings() })
+  }
+  init(readSettings: @escaping @Sendable () async throws -> (Set<LocalAgent>, Bool)) {
     home = Library.agentHome
+    self.readSettings = readSettings
   }
   deinit {
     timer?.cancel()
@@ -134,24 +145,35 @@ final class AgentSync: ObservableObject {
     timer = Task { [weak self, minutes] in
       while !Task.isCancelled {
         do { try await Task.sleep(for: .seconds(minutes * 60)) } catch { return }
-        self?.refresh()
+        self?.refreshAfterWake()
       }
     }
   }
   func resume() async {
-    guard let store = model?.local else { return }
+    let id = UUID()
+    settingsRequest = id
+    needsSettings = false
     do {
-      connected = try await store.activeAgents()
-      paused = try await !store.agentsAllowed()
-      if paused {
-        for job in work.values { job.cancel() }
-        return
-      }
-      for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
-        configure(agent, action: .status)
-      }
-      refresh()
-    } catch { issue = error.localizedDescription }
+      let (sources, allowed) = try await SQL.retryRead(readSettings)
+      guard settingsRequest == id else { return }
+      connected = sources
+      paused = !allowed
+      issue = ""
+    } catch {
+      guard settingsRequest == id else { return }
+      needsSettings = true
+      paused = true
+      if !Task.isCancelled { issue = error.localizedDescription }
+    }
+    if paused {
+      again = SyncBacklog()
+      for job in work.values { job.cancel() }
+      return
+    }
+    for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
+      configure(agent, action: .status)
+    }
+    refresh()
   }
   func available(_ agent: LocalAgent) -> Bool {
     discoveries[agent].map { $0.present && !$0.unreadable } ?? false
@@ -215,6 +237,7 @@ final class AgentSync: ObservableObject {
     do {
       try await store.access(agent.key, enable: false)
       connected.remove(agent)
+      routes[agent] = nil
       UserDefaults.standard.removeObject(forKey: agent.key + ".lastSuccess")
       again.remove(agent)
       work[agent]?.cancel()
@@ -244,31 +267,64 @@ final class AgentSync: ObservableObject {
     }
   }
 
-  func reroute() {
-    for job in work.values { job.cancel() }
-    for agent in connected { enqueue(agent) }
+  private func destination(_ agent: LocalAgent) -> (Route, StudioOutbox?) {
+    guard let studio = model?.localAccess.studio, studio.config.upstream?.sources.contains(agent) == true
+    else { return (.local, nil) }
+    guard let queue = studio.client.box else { return (.waiting, nil) }
+    return (.studio(ObjectIdentifier(queue)), queue)
   }
 
-  func refresh(pluginsOnly: Bool = false) {
-    if !pluginsOnly, model?.showsSessions == true, model?.checkingSessions == false { model?.refreshSessions() }
+  func reroute() {
+    for agent in connected where routes[agent] != destination(agent).0 {
+      work[agent]?.cancel()
+      enqueue(agent)
+    }
+  }
+
+  // macOS wake and application unlock can be delivered in either order.
+  // The first start always calls resume(), even if the view isn't attached yet.
+  func refreshAfterWake(now: ContinuousClock.Instant = .now) {
+    if !needsSettings, let lastScan, lastScan.duration(to: now) < .seconds(5) { return }
+    refresh(now: now)
+  }
+
+  func refresh(pluginsOnly: Bool = false, now: ContinuousClock.Instant = .now) {
+    // A failed startup read leaves no connected sources for the normal scan to visit.
+    if needsSettings {
+      needsSettings = false
+      Task { [weak self] in await self?.resume() }
+      return
+    }
+    if !pluginsOnly {
+      lastScan = now
+      if model?.showsSessions == true, model?.checkingSessions == false { model?.refreshSessions() }
+    }
     for agent in connected where !pluginsOnly || agent.hasPlugin { enqueue(agent) }
   }
   func enqueue(_ agent: LocalAgent) {
-    guard !paused, connected.contains(agent), let store = model?.local else { return }
-    guard work[agent] == nil else {
-      again.insert(agent)
-      return
+    guard !paused, connected.contains(agent), model != nil, !again.contains(agent) else { return }
+    again.insert(agent)
+    startPending()
+  }
+  private func startPending() {
+    guard !paused, let store = model?.local else { return }
+    while let agent = again.next(running: work) {
+      again.remove(agent)
+      guard connected.contains(agent) else { continue }
+      let (route, queue) = destination(agent)
+      routes[agent] = route
+      guard route != .waiting else { progress[agent] = nil; continue }
+      scan(agent, store: store, queue: queue)
     }
-    let studio = model?.localAccess.studio
-    let remote = studio?.config.upstream?.sources.contains(agent) == true
-    let queue = remote ? studio?.client.box : nil
-    if remote && queue == nil { return }
+  }
+  private func scan(_ agent: LocalAgent, store: LocalStore, queue: StudioOutbox?) {
     progress[agent] = AgentProgress(scanning: true)
     work[agent] = Task.detached(priority: .utility) { [weak self, home] in
       let found = agent.discover(home: home)
       var state = AgentProgress()
       if found.unreadable || !found.present { state.issue = "请检查来源目录与读取权限" }
       do {
+        try Task.checkCancellation()
         let candidates: [AgentFile]
         if let queue {
           candidates = try await queue.pending(found.files, agent: agent)
@@ -285,8 +341,7 @@ final class AgentSync: ObservableObject {
             if let queue {
               let permitted = try await store.allowedForSync(agent, entries: captures)
               try Task.checkCancellation()
-              try await queue.stage(permitted, file: file, agent: agent)
-              state.saved += permitted.count
+              state.saved += try await queue.stage(permitted, file: file, agent: agent)
             } else {
               state.saved += try await store.commitAgentFile(file, captures: captures, for: agent)
             }
@@ -302,7 +357,10 @@ final class AgentSync: ObservableObject {
             lastUpdate = Date()
           }
         }
-      } catch is CancellationError {} catch { state.issue = error.localizedDescription }
+      } catch is CancellationError {
+        // A revoked source can reject an otherwise live task. It did not complete a sync.
+        if !Task.isCancelled { state.issue = "同步已暂停" }
+      } catch { state.issue = error.localizedDescription }
       await self?.report(agent, state, done: true)
     }
   }
@@ -321,10 +379,21 @@ final class AgentSync: ObservableObject {
     }
     if done {
       work[agent] = nil
-      if again.remove(agent) != nil { enqueue(agent) }
+      startPending()
     }
   }
 }
 extension LocalStore {
-  func agentsAllowed() throws -> Bool { try archive().allowed("agents") }
+  func agentSyncSettings() throws -> (Set<LocalAgent>, Bool) {
+    let rows = try policyDB().run("SELECT key,value FROM policy WHERE key='agents' OR key GLOB 'sync:*'")
+    let sources = rows.compactMap { row -> LocalAgent? in
+      guard row["value"] == "on", row["key"].hasPrefix("sync:") else { return nil }
+      return LocalAgent(rawValue: String(row["key"].dropFirst(5)))
+    }
+    return (Set(sources), !rows.contains { $0["key"] == "agents" && $0["value"] == "off" })
+  }
+
+  func agentsAllowed() throws -> Bool {
+    try policyDB().run("SELECT value FROM policy WHERE key='agents'").first?["value"] != "off"
+  }
 }

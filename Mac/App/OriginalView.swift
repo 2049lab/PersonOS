@@ -11,7 +11,14 @@ struct OriginalPassage: Identifiable {
     let focused: Bool
 
     static func blocks(_ text: String, query: String) async throws -> [Self] {
-        let hit = query.isEmpty ? nil : text.range(of: query, options: .caseInsensitive)
+        var hit = query.isEmpty ? nil : text.range(of: query, options: .caseInsensitive)
+        if hit == nil {
+            for word in OriginalText.components(query) {
+                try Task.checkCancellation()
+                hit = text.range(of: word, options: .caseInsensitive)
+                if hit != nil { break }
+            }
+        }
         var result = [Self]()
         var start = text.startIndex
         while start < text.endIndex {
@@ -41,7 +48,10 @@ struct OriginalPassage: Identifiable {
 
     static func marked(_ text: String, query: String) -> AttributedString {
         var value = AttributedString(text)
-        if !query.isEmpty, let match = value.range(of: query, options: .caseInsensitive) {
+        guard !query.isEmpty else { return value }
+        let parts = value.range(of: query, options: .caseInsensitive) == nil ? OriginalText.components(query) : [query]
+        for part in parts {
+            guard let match = value.range(of: part, options: .caseInsensitive) else { continue }
             value[match].backgroundColor = Color.iris.opacity(0.14)
             value[match].foregroundColor = Color.ink
         }
@@ -87,7 +97,15 @@ struct OriginalView: View {
         VStack(alignment: .leading, spacing: 0) {
             heading.padding(.bottom, 18)
             Rule()
-            if let capture = e.capture {
+            if let capture = e.capture, let article = WebArticle.read(capture) {
+                if !capture.note.isEmpty || !capture.tags.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) { details(capture) }
+                    }.frame(maxHeight: 104).padding(.top, 8)
+                } else { details(capture).padding(.top, 12) }
+                ArticleContent(capture: capture, info: article, file: raw, query: query)
+                    .id(capture.id + String(capture.itemVersion ?? 0))
+            } else if let capture = e.capture {
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -143,7 +161,7 @@ struct OriginalView: View {
         HStack(spacing: 14) {
             POIcon(icon: e.kind.icon, fill: e.kind.fill, size: 47)
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.posSection).lineLimit(1).textSelection(.enabled)
+                Text(title).font(.posSection).lineLimit(e.kind == .web ? 2 : 1).textSelection(.enabled)
                 HStack(spacing: 11) {
                     Text(e.source).lineLimit(1)
                     Text("·")
@@ -228,7 +246,7 @@ struct OriginalView: View {
             }.scrollIndicators(.hidden)
         }
         if !c.text.isEmpty {
-            if e.kind == .web {
+            if e.kind == .web, WebArticle.read(c) == nil {
                 Text("剪藏原文").font(.posReading).foregroundStyle(Color.muted)
             }
         } else if e.path.isEmpty && c.note.isEmpty && c.url.isEmpty {
@@ -241,9 +259,6 @@ struct OriginalView: View {
             if e.dated {
                 Button { goToDay() } label: { Label("查看当天", systemImage: "calendar") }.buttonStyle(POSChoice())
             }
-            Button {
-                m.openActions(original: e.id)
-            } label: { Label("在浮窗中引用", systemImage: "paperclip") }.buttonStyle(POSChoice())
             if let capture = e.capture, !capture.text.isEmpty {
                 Menu {
                     Button("保存到 PersonOS 云…") {

@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from access import (
     MAX_BODY,
+    ORIGINAL_SEARCH,
     TOOL,
     VERSION,
     encode,
@@ -27,7 +28,7 @@ from access import (
 def card(authority: str) -> dict:
     return {
         "name": "PersonOS",
-        "description": "Ask the owner of this Mac for selected context excerpts.",
+        "description": "Search PersonOS on this Mac. A2A requests require manual approval each time.",
         "version": VERSION,
         "supportedInterfaces": [
             {"url": f"http://{authority}/a2a", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
@@ -42,9 +43,11 @@ def card(authority: str) -> dict:
                 "id": TOOL["name"],
                 "name": "Request context",
                 "description": (
-                    "Send one data part with purpose and optional query, scope (all, note, web, file, "
-                    "audio, session, memory, library, matter, goal, person, day), limit (1–20). A plain text part is a literal search query."
+                    "Send one text query or a data part with purpose and optional query, scope "
+                    "(all, note, web, file, audio, session, memory, library, matter, goal, person, day) "
+                    "and limit (1–20). " + ORIGINAL_SEARCH
                 ),
+                "examples": ["蓝鲸展 开放时间"],
                 "tags": ["context", "read", "approval"],
             }
         ],
@@ -90,7 +93,7 @@ def message_response(rpc: dict, version: str, client: str, disconnected) -> dict
         if isinstance(args, dict) and isinstance(args.get("limit"), float) and args["limit"].is_integer():
             args = {**args, "limit": int(args["limit"])}
     elif content == {"text"} and valid_text(part["text"], 256):
-        args = {"purpose": "根据 Agent 提供的关键词查找相关资料", "query": part["text"]}
+        args = {"purpose": "查找与 Agent 提供的搜索词相关的原件", "query": part["text"]}
     else:
         return error(rid, -32005, "Expected a data object or a non-empty text query")
     modes = config.get("acceptedOutputModes") or ["application/json"]

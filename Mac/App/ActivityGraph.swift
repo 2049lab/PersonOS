@@ -4,9 +4,10 @@ import SwiftUI
 struct DayActivity {
     struct Period {
         var counts: [Category: Int] = [:]
-        var total: Int { counts.values.reduce(0, +) }
+        var total = 0
     }
 
+    static let empty = DayActivity([])
     static let hours = 1
     static let slots = 24 / hours
     let periods: [Period]
@@ -18,6 +19,7 @@ struct DayActivity {
         for item in events {
             guard let index = Self.period(of: item) else { continue }
             bins[index].counts[item.kind, default: 0] += 1
+            bins[index].total += 1
         }
         periods = bins
         peak = bins.map(\.total).max() ?? 0
@@ -57,7 +59,7 @@ struct DayActivity {
 /// One bar per hour. Its full column is the target even for a single short segment.
 struct DayHistogram: View {
     let date: Date
-    let events: [Event]
+    let card: DayCardData
     let data: DayActivity
     let locate: (Int) -> Void
     let open: (String) -> Void
@@ -77,7 +79,7 @@ struct DayHistogram: View {
                 if let hovered {
                     Text(String(format: "%02d–%02d", hovered, hovered + 1)).font(.posTime).foregroundStyle(Color.hint)
                 }
-                Text("\(hovered.map { data.periods[$0].total } ?? events.count) 条")
+                Text("\(hovered.map { data.periods[$0].total } ?? card.items.count) 条")
                     .font(.posTime).foregroundStyle(Color.hint)
             }
             VStack(spacing: POS.posSpace4) {
@@ -90,7 +92,8 @@ struct DayHistogram: View {
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let point):
-                            hovered = DayActivity.period(at: point.x / max(1, geo.size.width))
+                            let slot = DayActivity.period(at: point.x / max(1, geo.size.width))
+                            if hovered != slot { hovered = slot }
                         case .ended:
                             hovered = nil
                         }
@@ -131,6 +134,7 @@ struct DayHistogram: View {
     private func bar(_ index: Int) -> some View {
         let period = data.periods[index]
         let total = period.total
+        let label = data.label(index)
         return Button { if total > 0 { locate(index) } } label: {
             VStack(spacing: 0) {
                 ForEach(data.kinds, id: \.self) { kind in
@@ -150,24 +154,23 @@ struct DayHistogram: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(POSNavigationButton())
-        .accessibilityLabel(data.label(index))
+        .accessibilityLabel(label)
         .accessibilityHidden(total == 0)
         .focusable(total > 0)
-        .help(data.label(index))
+        .help(label)
     }
 
     private var recap: some View {
-        let counts = Dictionary(grouping: events, by: \.kind)
-        return VStack(alignment: .leading, spacing: POS.posSpace12) {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
             Text("当天回顾").font(.posTitle)
             ForEach(data.kinds) { kind in
                 HStack {
                     Label(kind.rawValue, systemImage: kind.icon).foregroundStyle(kind.marker)
                     Spacer()
-                    Text("\(counts[kind]?.count ?? 0) 条").monospacedDigit()
+                    Text("\(card.counts[kind] ?? 0) 条").monospacedDigit()
                 }
             }
-            ForEach(events.filter { !$0.media }.prefix(3)) { item in
+            ForEach(Array(card.items.lazy.filter { !$0.media }.prefix(3))) { item in
                 Button {
                     review = false
                     open(item.id)

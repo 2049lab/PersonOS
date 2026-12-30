@@ -1,0 +1,172 @@
+/* The keycaps follow the illustrated search bar as it expands and docks. */
+#personos-flow .win[data-step="3"] .words{animation:none;opacity:0;transform:translateY(1.6cqw);transition:opacity .55s .25s,transform .65s .24s}
+#personos-flow .win[data-step="3"]:has(.art[data-phase="settled"]) .words{opacity:1;transform:none}
+#personos-flow .win[data-step="3"]:has(.art[data-phase="keys"]) .glow{transform:scale(1.5) translateY(4%) rotate(-9deg)}
+#personos-flow .art[data-phase]{--travel-ease:cubic-bezier(.25,.79,.21,1);--center:55%;--height:7.8cqw;--bar-top:calc(var(--center) - var(--height) / 2)}
+#personos-flow .art[data-phase="preview"]{--center:27%}
+#personos-flow .art[data-phase="settled"]{--center:86%}
+#personos-flow .key-prompt{position:absolute;top:15%;font-size:3.65cqw;line-height:1.2;font-weight:610;letter-spacing:-.046em;color:#252431;transition:opacity .36s,transform .5s}
+#personos-flow .art:not([data-phase="keys"]) .key-prompt{opacity:0;transform:translateY(4cqw);pointer-events:none}
+#personos-flow .keyboard{position:absolute;z-index:2;display:flex;width:max-content;align-items:center;gap:2.8cqw;padding:0 1cqw 1.9cqw;left:75%;top:calc(var(--bar-top) + 3.9cqw);transform:translate(-50%,-50%) scale(.195);transition:top .66s var(--travel-ease),left .64s var(--travel-ease),transform .64s var(--travel-ease),opacity .25s}
+#personos-flow .art[data-phase="keys"] .keyboard{left:50%;top:62%;transform:translate(-50%,-50%) scale(1)}
+#personos-flow .art[data-phase="settled"] .keyboard{left:73%}
+#personos-flow .art:not([data-phase="keys"]) .keyboard.wide{left:74%;transform:translate(-50%,-50%) scale(.175)}
+#personos-flow .keyboard .keycap{--depth:1.36cqw;--travel:1.13cqw;position:relative;width:17.8cqw;height:17.8cqw;border-radius:3cqw;color:#34313e;outline-offset:1.4cqw;background:linear-gradient(120deg,#dedae6,#bdb8cd 62%,#d4cee3);box-shadow:0 .25cqw .48cqw #24174321,0 1.4cqw 2.3cqw -.8cqw #33265a3b,0 2.4cqw 5.8cqw -.7cqw #6351882a;transform:translateY(var(--depth));transition:box-shadow .18s}
+#personos-flow .keycap.primary-key{width:34cqw}
+#personos-flow .keyboard.wide{gap:2cqw}
+#personos-flow .keyboard.wide .keycap{height:15.2cqw;width:15.2cqw}
+#personos-flow .keyboard.wide .primary-key{width:28cqw}
+#personos-flow .key-separator{display:grid;place-items:center;width:4cqw;font:410 5.6cqw/1 -apple-system,sans-serif;color:#837599}
+#personos-flow .key-separator .glyph{width:4.5cqw;height:4.5cqw;stroke-width:1.56}
+#personos-flow .key-face{display:flex;flex-direction:column;align-items:center;justify-content:center;position:absolute;inset:0;border-radius:inherit;transform:translateY(calc(-1 * var(--depth)));background:linear-gradient(145deg,#fff 12%,#fcfcff 50%,#f2f0fa);box-shadow:0 .25cqw .4cqw #39236a19,inset 0 .18cqw .18cqw white,inset 0 -.26cqw .58cqw #b3accc52,inset 0 0 0 .17cqw #fff;transition:transform .16s,color .18s,box-shadow .18s}
+#personos-flow .key-face strong{font-size:7.35cqw;font-weight:460;line-height:1.09}
+#personos-flow .modifier .key-face span{font-size:2.46cqw;font-weight:480;letter-spacing:-.035em;line-height:1.25;color:#726e81}
+#personos-flow .primary-key .key-face{font-weight:530;font-size:4.8cqw;letter-spacing:-.04em}
+#personos-flow .primary-key .key-face:after{content:"";position:absolute;bottom:2.9cqw;height:.3cqw;width:33%;border-radius:1cqw;background:currentColor;opacity:.16}
+#personos-flow .primary-key:only-child .glyph{width:7cqw;height:7cqw}
+#personos-flow .keycap:hover{color:#6552be;box-shadow:0 1cqw 3cqw #6552ae35,0 0 0 .45cqw #aaa0ed42}
+#personos-flow .art[data-phase="opening"] .modifier .key-face{animation:pressCue .35s ease both}
+#personos-flow .art[data-phase="opening"] .modifier+.modifier .key-face{animation-delay:.05s}
+#personos-flow .art[data-phase="opening"] .primary-key .key-face{animation:pressCue .26s ease .09s both}
+@keyframes pressCue {
+  0%,100%{transform:translateY(calc(-1 * var(--depth)))}
+  23%,71%{color:var(--iris);transform:translateY(calc(var(--travel) - var(--depth)));box-shadow:inset 0 0 0 .24cqw white,inset 0 -.7cqw 2.5cqw #cfc4ff83,0 0 3.8cqw #9981ff7d}
+}
+#personos-flow .lookup{position:absolute;top:var(--bar-top);left:17%;width:66%;height:var(--height);overflow:hidden;border-radius:2.4cqw;box-shadow:0 1.6cqw 5cqw #36325325,0 .22cqw .8cqw #4d426517,inset 0 0 0 1px white;background:#fffffff7;transition:top .66s var(--travel-ease),height .66s var(--travel-ease),width .65s var(--travel-ease),left .65s var(--travel-ease),transform .62s var(--travel-ease),opacity .38s .07s}
+#personos-flow .art[data-phase="keys"] .lookup{opacity:0;pointer-events:none;transform:translateY(2.5cqw) scale(.35,.72)}
+#personos-flow .art[data-phase="settled"] .lookup{width:62%;left:19%}
+#personos-flow .art[data-phase] .lookup-bar{display:flex;align-items:center;gap:1.4cqw;height:7.8cqw;padding:0 15.55cqw 0 2.45cqw;pointer-events:none}
+#personos-flow .lookup-bar>.glyph{color:var(--iris);width:2.9cqw;height:2.9cqw}
+#personos-flow .search-text{position:relative;min-width:0;flex:1;height:100%;font-size:2.28cqw;font-weight:470;letter-spacing:-.02em}
+#personos-flow .typewriter{display:flex;opacity:0;pointer-events:none;position:absolute;inset:0;align-items:center;transition:opacity .26s}
+#personos-flow .art:not([data-phase="keys"]) .typewriter{opacity:1}
+#personos-flow .art:is([data-phase="opening"],[data-phase="typing"],[data-phase="preview"]) .typewriter:after{content:"";width:.23cqw;height:2.75cqw;margin-left:.21cqw;border-radius:.16cqw;background:var(--iris);animation:caretBlink 1s steps(1,end) infinite}
+@keyframes caretBlink{65%{opacity:0}}
+#personos-flow .typewriter{color:#716e80;white-space:nowrap}
+#personos-flow .keyboard .keycap{cursor:pointer}
+#personos-flow .keyboard .keycap:focus-visible{outline:.48cqw solid var(--iris)}
+@media(prefers-reduced-motion:reduce){
+  #personos-flow .art[data-phase] .typewriter:after{display:none}
+}
+/* The same seven pieces emerge from the field and gather behind the lens. */
+#personos-flow .finder-art{position:absolute;inset:0;isolation:isolate;pointer-events:none}
+#personos-flow .filepiece{
+  position:absolute;width:11.4cqw;left:50%;top:50%;opacity:0;
+  transform:translate(-50%,-50%) scale(.48);
+  transition:top .76s var(--travel-ease),left .76s var(--travel-ease),opacity .28s,transform .76s var(--travel-ease)
+}
+#personos-flow .filepiece .miniature{
+  width:100%;aspect-ratio:1/1.16;display:grid;place-items:center;position:relative;overflow:hidden;
+  border:.19cqw solid #fffe;border-radius:2.1cqw;background:linear-gradient(155deg,#fff,#ffffff9c);
+  box-shadow:inset 0 .09cqw 1.4cqw #fff,0 .24cqw .47cqw #2e254609,0 1.3cqw 2.4cqw -.4cqw #433a7129
+}
+#personos-flow .filepiece>span{position:absolute;top:calc(100% + 1.6cqw);width:100%;text-align:center;left:0;opacity:0;font-weight:500;color:#524e62;font-size:1.68cqw;letter-spacing:-.01em;transition:opacity .19s}
+#personos-flow .art[data-phase="preview"] .filepiece{
+  left:calc(50% + var(--n) * 13cqw);top:68%;opacity:1;
+  transform:translate(-50%,-50%) scale(1);
+  transition-delay:calc(.09s + var(--distance) * .093s)
+}
+#personos-flow .art[data-phase="preview"] .filepiece>span{opacity:1;transition:opacity .4s calc(.42s + var(--distance) * .093s)}
+#personos-flow .art[data-phase="gathering"] .filepiece{
+  left:calc(50% + var(--n) * 6.2cqw);top:55%;opacity:1;
+  transform:translate(-50%,-50%) rotate(calc(var(--n)*3deg)) scale(.66)
+}
+#personos-flow .art[data-phase="settled"] .filepiece{
+  left:calc(50% + var(--n) * 10.6cqw);top:calc(30% + var(--distance) * 2%);opacity:1;
+  transform:translate(-50%,-50%) rotate(calc(var(--n)*5deg)) scale(calc(1.05 - var(--distance)*.095));
+  transition-delay:calc(var(--distance) * .025s)
+}
+#personos-flow .lens{
+  position:absolute;width:28.1cqw;height:28.1cqw;left:50%;top:38%;opacity:0;
+  transform:translate(-43.5%,-30%) rotate(-15deg) scale(.4);
+  filter:drop-shadow(.4cqw 1.4cqw 1.5cqw #62457126);z-index:3;
+  transition:opacity .35s,transform .8s var(--travel-ease)
+}
+#personos-flow .art[data-phase="settled"] .lens{opacity:1;transform:translate(-43.5%,-47%);transition-delay:.09s}
+#personos-flow .sheet{
+  background:linear-gradient(140deg,#b5dcff,#508def 80%);color:#fff;box-shadow:0 .38cqw .7cqw #587de438;
+  width:6.4cqw;height:8.2cqw;border-radius:.8cqw;padding:.72cqw 1cqw;transform:rotate(-8deg)
+}
+#personos-flow .sheet b{font:600 2.85cqw/1.3 Georgia,serif;letter-spacing:-.07em}
+#personos-flow .sheet i{display:block;margin-top:.45cqw;background:#fffd;width:100%;height:.28cqw;border-radius:1cqw}
+#personos-flow .sheet i:last-child{width:64%}
+#personos-flow .print{
+  position:absolute;width:7.65cqw;height:6.4cqw;border-radius:.88cqw;overflow:hidden;
+  border:.22cqw solid white;box-shadow:0 .34cqw .75cqw #43347738;
+  background:linear-gradient(140deg,#ffe2a9,#ff724a 80%);transform:translate(-7%,-14%) rotate(-13deg)
+}
+#personos-flow .print.foreground{
+  transform:translate(8%,11%) rotate(9deg);
+  background:radial-gradient(circle at 70% 29%,#fffbce 8%,transparent 9%),linear-gradient(#9391ef,#fae0f8)
+}
+#personos-flow .print.foreground:after{
+  content:"";position:absolute;inset:35% -10% -5%;
+  background:radial-gradient(ellipse 78% 100% at 95% 110%,#514192 66%,transparent 67%),radial-gradient(ellipse 95% 90% at 10% 97%,#857bd1 80%,transparent 81%)
+}
+#personos-flow .message{
+  position:absolute;width:6.75cqw;height:4.9cqw;border-radius:2.5cqw 2.5cqw 2.5cqw .55cqw;
+  background:linear-gradient(145deg,#bcf2ea,#53c8bf);transform:translate(-12%,-30%)
+}
+#personos-flow .message.reply{
+  background:linear-gradient(145deg,#4fd5b8,#079e85);border:.22cqw solid white;display:grid;place-items:center;
+  transform:translate(14%,30%);border-radius:2.5cqw 2.5cqw .55cqw 2.5cqw;box-shadow:0 .37cqw .7cqw #247c7630
+}
+#personos-flow .message i{width:.68cqw;height:.68cqw;border-radius:50%;background:white;box-shadow:-1.32cqw 0 white,1.32cqw 0 white}
+#personos-flow .film{
+  position:relative;width:8.5cqw;height:6.35cqw;border-radius:.96cqw;display:grid;place-items:center;
+  background:radial-gradient(ellipse at 24% 135%,#ff5b32 36%,transparent 37%),radial-gradient(ellipse at 112% 150%,#f64c61 55%,transparent 56%),linear-gradient(150deg,#ffd98b,#ff8b64 54%,#c74788);
+  box-shadow:0 .44cqw .86cqw #ec552938
+}
+#personos-flow .film i{border-block:1.25cqw solid transparent;border-left:1.95cqw solid white;margin-left:.44cqw;filter:drop-shadow(0 .15cqw .22cqw #542a3722)}
+#personos-flow .wave{width:8.65cqw;height:6.7cqw;display:flex;gap:.21cqw;align-items:center}
+#personos-flow .wave i{height:var(--h);flex:1;border-radius:1cqw;background:linear-gradient(#fb7676,#d95992);transform-origin:center}
+#personos-flow .art[data-phase="preview"] .wave i{animation:voicePulse .64s ease-in-out var(--beat) infinite alternate}
+@keyframes voicePulse{from{transform:scaleY(.51)}to{transform:scaleY(1.19)}}
+#personos-flow .page-window{
+  width:8.65cqw;height:7.2cqw;background:linear-gradient(#689efa 22%,#fcfdff 22%);border:1px solid #689efa7d;
+  box-shadow:0 .3cqw .7cqw #5c8de221;position:relative;display:grid;place-items:center;padding-top:1.47cqw;border-radius:.93cqw;color:#528dec
+}
+#personos-flow .page-window:before{content:"";position:absolute;top:.55cqw;left:.72cqw;width:.44cqw;height:.44cqw;border-radius:50%;background:white;box-shadow:.81cqw 0 white,1.62cqw 0 white}
+#personos-flow .page-window .glyph{width:4cqw;height:4cqw;stroke-width:1.45}
+#personos-flow .memory svg{width:79%;filter:drop-shadow(0 .18cqw .17cqw #7a66c831)}
+
+#personos-flow .providers .provider-tile:only-child{grid-column:2}
+
+#personos-flow .art:not([data-phase="keys"]) .key-face strong{font-size:9.15cqw}
+#personos-flow .art:not([data-phase="keys"]) .modifier .key-face span{opacity:0;position:absolute;bottom:2cqw}
+#personos-flow .art:not([data-phase="keys"]) .primary-key .key-face{font-size:6.45cqw}
+#personos-flow .art:not([data-phase="keys"]) .primary-key .key-face:after{opacity:0}
+#personos-flow .key-face strong,#personos-flow .key-face span,#personos-flow .primary-key .key-face,#personos-flow .primary-key .key-face:after{transition:font-size .52s,opacity .3s}
+/* The deck and the two keycaps share one projection. Animate only the moving surfaces. */
+#personos-flow .keyboard.hardware{
+  width:60cqw;height:28.5cqw;padding:0;display:block;
+  background:url(images/deck.webp) center/contain no-repeat;
+  filter:drop-shadow(0 .55cqw .6cqw #30243724) drop-shadow(0 2cqw 2.3cqw #3223412b)
+}
+#personos-flow .art[data-phase="keys"] .keyboard.hardware{transform:translate(-50%,-50%) rotate(-5deg) scale(1.04)}
+#personos-flow .keyboard.hardware .keycap{
+  position:absolute;left:2.35cqw;top:0;width:20cqw;height:100%;color:white;
+  background:none;box-shadow:none;transform:none;outline-offset:-1.6cqw
+}
+#personos-flow .keyboard.hardware .primary-key{left:20.65cqw;width:37cqw;color:#393941}
+#personos-flow .keyboard.hardware .key-face{
+  background:transparent url(images/option.webp) center/100% 100% no-repeat;
+  transform:none;box-shadow:none;border-radius:0;padding-bottom:4.7cqw;
+  filter:drop-shadow(0 .45cqw .3cqw #20182b55)
+}
+#personos-flow .hardware .modifier strong{transform:scaleY(.88);font-weight:500;line-height:1;text-shadow:0 -.1cqw .12cqw #76230050}
+#personos-flow .keyboard.hardware .primary-key .key-face{
+  background-image:url(images/space.webp);font-size:3.8cqw;letter-spacing:.015em;font-weight:520;text-shadow:0 .13cqw .12cqw #fff
+}
+#personos-flow .hardware .primary-key .key-face:after,#personos-flow .hardware .modifier .key-face span{display:none}
+#personos-flow .art[data-phase="opening"] .keyboard.hardware .key-face{animation-name:switchTravel}
+#personos-flow .art:not([data-phase="keys"]) .keyboard.hardware .primary-key .key-face{font-size:6cqw}
+@keyframes switchTravel {
+  0%,100%{transform:translateY(0);filter:drop-shadow(0 .45cqw .3cqw #20182b55)}
+  23%,73%{transform:translateY(1.06cqw);filter:drop-shadow(0 .09cqw .08cqw #20182b44) brightness(.965)}
+}
+/* The near wall of the switch wells stays in front throughout key travel. */
+#personos-flow .keyboard.hardware:after{
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:url(images/rim.webp) center/contain no-repeat
+}

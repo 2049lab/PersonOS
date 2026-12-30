@@ -1,35 +1,88 @@
 #!/bin/bash
-# Run from any working directory. No installed app, permissions or services required.
+# One suite per invocation. Every executable runs in a new synthetic library.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
+if (( $# > 1 )); then echo "Choose one suite at a time" >&2; exit 2; fi
+suite=${1:-}
+case "$suite" in
+    "") tests=(Tests/{LocalSmoke,InsightCheck,ChronologyCheck,PersonalContextCheck,SyncBusyCheck}.swift) ;;
+    --pico) tests=(Tests/PicoProviderCheck.swift) ;;
+    --cloud|--sayver) ;;  # No Swift executable.
+    --welcome) tests=(Tests/WelcomeCheck.swift) ;;
+    --welcome-probe) tests=(Tests/WelcomeProbeCheck.swift) ;;
+    --welcome-agents) tests=(Tests/WelcomeAgentsCheck.swift) ;;
+    --welcome-model) tests=(Tests/WelcomeModelCheck.swift) ;;
+    --welcome-quick) tests=(Tests/WelcomeQuickCheck.swift) ;;
+    --welcome-apps) tests=(Tests/WelcomeAppsCheck.swift) ;;
+    --apple-calendar) tests=(Tests/AppleCalendarCheck.swift) ;;
+    --lock) tests=(Tests/AppLockCheck.swift) ;;
+    --tabs) tests=(Tests/TabHitTests.swift) ;;
+    --timeline-startup) tests=(Tests/TimelineStartupCheck.swift) ;;
+    --session-readings) tests=(Tests/SessionReadingsCheck.swift) ;;
+    --session-organizer) tests=(Tests/SessionOrganizerCheck.swift) ;;
+    --session-progress) tests=(Tests/SessionProgressCheck.swift) ;;
+    --session-activity) tests=(Tests/SessionActivityCheck.swift) ;;
+    --flow-evidence) tests=(Tests/SessionFlowEvidenceCheck.swift) ;;
+    --session-flow-sources) tests=(Tests/SessionFlowSourcesCheck.swift) ;;
+    --save-session-preview) tests=(Tests/SaveSessionPreviewCheck.swift) ;;
+    --perspective-evolution) tests=(Tests/PerspectiveEvolutionCheck.swift) ;;
+    --project-resolution) tests=(Tests/ProjectResolutionCheck.swift) ;;
+    --agent-readings) tests=(Tests/AgentReadingCheck.swift) ;;
+    --project-brief) tests=(Tests/ProjectBriefCheck.swift) ;;
+    --project-decisions) tests=(Tests/ProjectDecisionCheck.swift) ;;
+    --access) tests=(Tests/AccessCheck.swift) ;;
+    --source-access) tests=(Tests/SourceEvidenceFixtures.swift Tests/SourceAccessCheck.swift) ;;
+    --source-evidence) tests=(Tests/SourceEvidenceCheck.swift Tests/SourceEvidenceFixtures.swift) ;;
+    --unified-search) tests=(Tests/UnifiedSearchCheck.swift Tests/SourceEvidenceFixtures.swift) ;;
+    --trust) tests=(Tests/TrustCheck.swift) ;;
+    --studio) tests=(Tests/StudioCheck.swift) ;;
+    --library-read) tests=(Tests/StudioLibraryCheck.swift) ;;
+    --libraries) tests=(Tests/KnowledgeLibraryCheck.swift) ;;
+    --node-folders) tests=(Tests/NodeFolderCheck.swift Mac/Node/{NodePreferences,NodeFolders}.swift) ;;
+    --tags) tests=(Tests/TagChanges.swift) ;;
+    --imports) tests=(Tests/ImportCenterCheck.swift) ;;
+    --timem) tests=(Tests/TiMemSmoke.swift) ;;
+    --search) tests=(Tests/OriginalSearchCheck.swift) ;;
+    --benchmark-search) tests=(Tests/SearchRowsBenchmark.swift) ;;
+    *) echo "Unknown test suite: $suite" >&2; exit 2 ;;
+esac
+
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/smoke.XXXXXXXX")
-trap 'if [[ "$run" == "$PWD"/.build/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
-if [[ "${1:-}" == --cloud ]]; then
+cleanup() {
+    if [[ -n "${gateway:-}" ]]; then
+        kill "$gateway" 2>/dev/null || true
+        wait "$gateway" 2>/dev/null || true
+    fi
+    /usr/bin/find "$run" -depth -delete
+}
+gateway=
+trap cleanup EXIT
+if [[ "$suite" == --pico || "$suite" == --cloud ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
-    "$run/Contents/Helpers/pico-node" Tests/CloudConnectors.mjs "$run/Contents/Resources"
-    exit
-fi
-if [[ "${1:-}" == --studio-provider ]]; then Scripts/prepare-pico.sh "$run/Contents"; fi
-if [[ "${1:-}" == --pico ]]; then
-    PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
-    "$run/Contents/Helpers/pico-node" Tests/PicoEvents.mjs
-    "$run/Contents/Helpers/pico-node" Tests/PicoLimits.mjs
-    "$run/Contents/Helpers/pico-node" Tests/Investigation.mjs
-    "$run/Contents/Helpers/pico-node" Tests/FolderAgent.mjs "$run/Contents"
-    "$run/Contents/Helpers/pico-node" Tests/HarnessModels.mjs "$run/port" &
+    node="$run/Contents/Helpers/pico-node"
+    if [[ "$suite" == --cloud ]]; then
+        "$node" Tests/CloudConnectors.mjs "$run/Contents/Resources"
+        exit
+    fi
+    "$node" Tests/PicoEvents.mjs
+    "$node" Tests/PicoLimits.mjs
+    "$node" Tests/Investigation.mjs
+    "$node" Tests/FolderAgent.mjs "$run/Contents"
+    "$node" Tests/PicoHarness.mjs "$run/Contents"
+    "$node" Tests/HarnessModels.mjs "$run/port" &
     gateway=$!
-    trap 'kill "$gateway" 2>/dev/null || true; wait "$gateway" 2>/dev/null || true; /usr/bin/find "$run" -depth -delete' EXIT
     for i in {1..100}; do [[ -s "$run/port" ]] && break; sleep 0.05; done
-    export PICO_TEST_PORT=$(cat "$run/port")
+    PICO_TEST_PORT=$(cat "$run/port")
+    export PICO_TEST_PORT
 fi
-if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
-    Scripts/prepare-chat.sh "$run"
-    # Give the standalone test bundle an identifier so AppKit loads its asset catalog.
+if [[ "$suite" == --tabs ]]; then Scripts/prepare-chat.sh "$run"; fi
+if [[ "$suite" == --tabs || "$suite" == --lock || "$suite" == --welcome ]]; then
+    mkdir -p "$run/Resources"
     plutil -create xml1 "$run/Resources/Info.plist"
     plutil -insert CFBundleIdentifier -string com.personos.tests.tabs "$run/Resources/Info.plist"
     xcrun actool --platform macosx --target-device mac --minimum-deployment-target 14.0 \
@@ -37,73 +90,93 @@ if [[ "${1:-}" == --tabs || "${1:-}" == --lock ]]; then
     test -s "$run/Resources/Assets.car"
     ditto Mac/Resources/AgentIcons "$run/Resources/AgentIcons"
     ditto Mac/Resources/HardwareIcons "$run/Resources/HardwareIcons"
-    cp Mac/Resources/Pico.png "$run/Resources/"
+    ditto Mac/Welcome "$run/Resources/Welcome"
+    cp Mac/Resources/Pico.png Mac/Resources/PersonOS.icns "$run/Resources/"
 fi
-entry=Tests/LocalSmoke.swift
-if [[ "${1:-}" == --imports ]]; then
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ImportFormat*.swift Tests/ImportFormatCheck.swift -o "$run/formats"
-    "$run/formats"
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/FolderConnector{Files,}.swift Tests/FolderConnectorCheck.swift -o "$run/folders"
-    "$run/folders"
-    xcrun swiftc -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift Mac/App/WeChatImport.swift Tests/WeChatImportCheck.swift -o "$run/wechat"
-    "$run/wechat"
-fi
-optimization=-Onone
-if [[ "${1:-}" == --benchmark-search ]]; then
-    entry=Tests/SearchRowsBenchmark.swift
-    optimization=-O
-else
+
+runtime="$HOME/Library/Application Support/PersonOS/Runtime"
+python="$runtime/kristal-0.2.3/bin/python"
+if [[ "$suite" != --benchmark-search && "$suite" != --sayver ]]; then
     python3 Scripts/prepare-agentsview.py "$run"
-    runtime="$HOME/Library/Application Support/PersonOS/Runtime"
-    mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
+    mkdir -p "$run/home/Library/Application Support/PersonOS"
     ln -s "$runtime" "$run/home/Library/Application Support/PersonOS/Runtime"
     ditto Mac/Resources/CloudApps "$run/Resources/CloudApps"
-    cp Mac/Kristal/{memory-routing.toml,vertical_context.py,stories.py,decision_reviews.py,story_atlas.py,story_evolution.py,reflect_evidence.py,story_reflection.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,timem_directions.py,timem_discovery.py,owner_terms.py,story_index.py,story_media.py,story_sources.py,bridge.py,knowledge.py,knowledge_libraries.py,knowledge_model.py,knowledge_legacy.py,archive.py,sync_defaults.json,sync_catalog.py,hi_sync.py,redoc_sync.py,wechat_reader.py,wechat_sync.py} "$run/Resources/Kristal/"
-    mkdir -p "$run/Resources/Kristal/timem_kristal"
-    cp Mac/Kristal/timem_kristal/{__init__,production}.py "$run/Resources/Kristal/timem_kristal/"
-    # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
-    if [[ -d "$run/Contents/Resources" ]]; then
-        ditto "$run/Resources/" "$run/Contents/Resources/"
+    if [[ "$suite" == --session-organizer || "$suite" == --session-flow-sources ]]; then
+        if [[ -n "${PERSONOS_TEST_RUNTIME:-}" ]]; then
+            test -x "$PERSONOS_TEST_RUNTIME/Archive/bin/python3.11"
+            ditto "$PERSONOS_TEST_RUNTIME" "$run/Resources/Runtime"
+        fi
+        bash Scripts/prepare-library.sh "$run/Resources/Kristal" "" --managed
+        cp Tests/SessionOrganizerFixture.py "$run/"
+    else
+        bash Scripts/prepare-library.sh "$run/Resources/Kristal"
     fi
+    if [[ ( "$suite" == --lock || "$suite" == --welcome* ) && -n "${PERSONOS_TEST_RUNTIME:-}" ]]; then
+        test -x "$PERSONOS_TEST_RUNTIME/Archive/bin/python3.11"
+        /bin/cp -cR "$PERSONOS_TEST_RUNTIME" "$run/Resources/Runtime"
+    fi
+    if [[ "$suite" == --lock ]]; then
+        path="$run/Resources/SessionMemory/Scripts/session_memory"
+        mkdir -p "$path"
+        cp Tests/SessionLeaseFixture.py "$path/managed.py"
+    fi
+    if [[ "$suite" == --pico ]]; then ditto "$run/Resources/" "$run/Contents/Resources/"; fi
 fi
 export HOME="$run/home" TMPDIR="$run/tmp/" CFFIXED_USER_HOME="$run/home"
 export PERSONOS_HOME="$run/library" PERSONOS_MEDIA="$run/media" TZ=Asia/Shanghai
-mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
+mkdir -p "$HOME" "$TMPDIR"
+if [[ "$suite" == --welcome-quick ]]; then
+    export PERSONOS_MEDIA="$PERSONOS_HOME/Media"
+else
+    mkdir -p "$PERSONOS_HOME" "$PERSONOS_MEDIA"
+fi
 
-# Compile the real app with only its executable entry point replaced.
-if [[ "${1:-}" == --timem ]]; then
-    python="$runtime/kristal-0.2.0rc1/bin/python"
-    for check in test_vertical_context test_memory_publication StoryMedia test_story_authorship \
-        test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
+if [[ "$suite" == --access || "$suite" == --unified-search || "$suite" == --search ]]; then
+    export PERSONOS_TEST_ENCODER=0
+    encoder=qwen3-embedding-0.6b-q8-b13800
+    if [[ -f "$runtime/$encoder/model.gguf" || -f "$runtime/$encoder/active.json" ]]; then
+        mkdir -p "$PERSONOS_HOME/Runtime"
+        # The loader refuses symlinked model roots. Clone into the synthetic
+        # library so that even an accidental write cannot touch the live model.
+        /bin/cp -cR "$runtime/$encoder" "$PERSONOS_HOME/Runtime/$encoder"
+        "$python" -ISB - "$run/Resources/Kristal" "$PERSONOS_HOME" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+import embedding_install
+if not embedding_install.verify(embedding_install.active(Path(sys.argv[2]))):
+    sys.exit("Invalid local encoder fixture")
+PY
+        export PERSONOS_TEST_ENCODER=1
+    fi
+fi
+if [[ "$suite" == --sayver ]]; then
+    "$python" -IB -m unittest discover -s Tests -p 'test_sayver_*.py'
+    exit
+fi
+if [[ "$suite" == --search ]]; then
+    python3 -IB Tests/compile-app.py "$run/chat" Tests/ChatEvidenceCheck.swift
+    PERSONOS_HOME="$run/chat-library" "$run/chat"
+    for suite_file in test_search_wechat test_search_media test_source_context test_original_search; do
+        "$python" -IB "Tests/$suite_file.py"
+    done
+    "$python" -IB Tests/test_original_search.py --fixture
+fi
+if [[ "$suite" == --timem ]]; then
+    for check in test_kristal_timem_adapter test_vertical_context test_memory_publication StoryMedia \
+        test_story_authorship test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"
     done
-    entry=Tests/TiMemSmoke.swift
 fi
-if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
-if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
-if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
-if [[ "${1:-}" == --studio || "${1:-}" == --studio-provider ]]; then entry=Tests/StudioCheck.swift; fi
-if [[ "${1:-}" == --node-folders ]]; then entry=Tests/NodeFolderCheck.swift; fi
-if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
-if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
-if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
-if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
-sources=(Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
-if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
-if [[ "$entry" == Tests/LocalSmoke.swift ]]; then sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift); fi
-for source in Mac/App/*.swift; do
-    if [[ "$source" == Mac/App/Lifecycle.swift ]]; then
-        sed 's/^@main //' "$source" > "$run/Lifecycle.swift"
-        sources+=("$run/Lifecycle.swift")
-    else
-        sources+=("$source")
-    fi
-done
-xcrun --sdk macosx swiftc "$optimization" -swift-version 5 -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library -module-cache-path "$run/modules" \
-    -target "$(uname -m)-apple-macosx26.0" "${sources[@]}" -o "$run/smoke"
-if [[ "${1:-}" == --studio-provider ]]; then
-    python3 Tests/StudioProvider.py "$run/smoke"
-else
-    "$run/smoke"
+if [[ "$suite" == --imports ]]; then
+    for check in ImportFormatCheck FolderConnectorCheck WeChatImportCheck; do
+        python3 -IB Tests/compile-app.py "$run/$check" "Tests/$check.swift"
+        "$run/$check"
+    done
+fi
+python3 -IB Tests/compile-app.py "$run/smoke" "${tests[@]}"
+"$run/smoke"
+if [[ "$suite" == --agent-readings ]]; then
+    AGENT_READING_CHECK="$run/smoke" "$python" -IB Tests/test_agent_readings.py
 fi

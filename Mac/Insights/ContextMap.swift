@@ -12,91 +12,60 @@ struct ContextDay: Decodable, Sendable {
     let count: Int
 }
 
-/// Keep an interval (a commitment), a series of observations and a point (one occurrence) distinct.
+/// The calendar chart groups the current original index by local day.
 struct ContextMap {
-    struct Mark: Identifiable {
-        enum Group: Int { case story, activity, goal }
-        let id: String
-        let name: String
-        let group: Group
-        let start: Date
-        let end: Date
-        let owner: MemoryEntry?
-        let story: ContextSpan?
-        let parents: [String]
-        let duration: Bool
-        var observations: [Date] = []
-
-        var label: String {
-            if let period = owner?.latest.horizon { return period.title + " · " + name }
-            let first = Dates.day(start), last = Dates.day(end)
-            return (first == last ? first : first + " – " + last) + " · " + name
-        }
+    struct Column {
+        let date: Date
+        let position: Double
+        let count: Int
+        let changed: Bool
     }
 
-    let marks: [Mark]
-    let days: [ContextDay]
+    let columns: [Column]
+    let changes: [Column]
+    let counts: [Date: Int]
     let interval: DateInterval
-    let focus: String?
-    let related: Set<String>
 
-    init(lens: MemoryLens, entries: [MemoryEntry], selected: UUID?, spans: [ContextSpan], days: [ContextDay]) {
-        var marks = [Mark]()
-        for span in spans {
-            let group: Mark.Group = span.kind == "goal" ? .goal : span.kind == "thread" ? .story : .activity
-            marks.append(Mark(id: span.id, name: span.title, group: group,
-                              start: Date(timeIntervalSince1970: span.start), end: Date(timeIntervalSince1970: span.end),
-                              owner: nil, story: span, parents: [span.parent].compactMap { $0 }, duration: false))
-        }
-        for item in entries {
-            let f = item.latest
-            let horizon = f.horizon
-            let declared = horizon?.lens.interval
-            let dates = [f.date] + f.links.map(\.date) + item.prior.map(\.date)
-            let activity = dates.filter(lens.includes)
-            if horizon == nil && activity.isEmpty { continue }
-            let first = declared?.start ?? activity.min() ?? f.date
-            let last = declared?.end.addingTimeInterval(-0.001) ?? activity.max() ?? f.date
-            if let range = lens.interval, horizon?.scale != .all && (last < range.start || first >= range.end) { continue }
-            let group: Mark.Group = item.category == .goal ? .goal : item.category == .project ? .story : .activity
-            let parents = (f.relations ?? []).map { $0.target.uuidString } + [f.trail?.id].compactMap { $0 }
-            marks.append(Mark(id: item.id.uuidString, name: f.name, group: group,
-                              start: first, end: last, owner: item, story: nil, parents: parents, duration: horizon != nil, observations: activity))
-        }
-        let first = [marks.map(\.start).min(), days.first.map { Date(timeIntervalSince1970: $0.at) }].compactMap { $0 }.min()
-        let last = [marks.map(\.end).max(), days.last.map { Date(timeIntervalSince1970: $0.at) }].compactMap { $0 }.max()
+    init(lens: MemoryLens, days: [ContextDay], changeDays: [Date] = []) {
+        let window = lens.viewport
         let calendar = MemoryLens.calendar
+        var daily = [Date: Int]()
+        for day in days where day.count > 0 && day.at.isFinite {
+            let date = calendar.startOfDay(for: Date(timeIntervalSince1970: day.at))
+            if let window, date < window.start || date >= window.end { continue }
+            daily[date, default: 0] += day.count
+        }
+        let changed = Set(changeDays.map { calendar.startOfDay(for: $0) })
+        let dates = changed.union(daily.keys)
+        let first = [dates.min(), lens.selection?.start].compactMap { $0 }.min()
+        let last = [dates.max(), lens.selection?.end.addingTimeInterval(-1)].compactMap { $0 }.max()
         let start = calendar.startOfDay(for: first ?? lens.anchor)
         let end = calendar.dateInterval(of: .day, for: last ?? lens.anchor)?.end ?? lens.anchor
-        interval = lens.interval ?? DateInterval(start: start, end: max(start.addingTimeInterval(1), end))
-        self.marks = marks
-        self.days = days
-        let id = selected?.uuidString
-        focus = id
-        if let id, let node = marks.first(where: { $0.id == id }) {
-            related = Set(node.parents + marks.filter { $0.parents.contains(id) }.map(\.id))
-        } else {
-            related = []
+        let range = window ?? DateInterval(start: start, end: max(start.addingTimeInterval(1), end))
+        interval = range
+        counts = daily
+        columns = dates.sorted().compactMap { day in
+            guard day >= range.start && day < range.end,
+                  let span = calendar.dateInterval(of: .day, for: day) else { return nil }
+            let center = day.timeIntervalSince(range.start) + span.duration / 2
+            return Column(date: day, position: center / range.duration,
+                          count: daily[day] ?? 0, changed: changed.contains(day))
         }
+        changes = columns.filter(\.changed)
     }
 
     func date(at fraction: Double) -> Date {
-        interval.start.addingTimeInterval(min(0.999999, max(0, fraction)) * interval.duration)
+        let offset = min(interval.duration - 0.001, max(0, fraction * interval.duration))
+        return interval.start.addingTimeInterval(offset)
     }
 
-    /// A calendar boundary may cut through a week. Partition without assuming a constant day length.
-    func subperiods(for scale: MemoryScale) -> [DateInterval] {
-        guard let component = scale.narrower.first?.component else { return [] }
-        var result = [DateInterval]()
-        var start = interval.start
-        let calendar = MemoryLens.calendar
-        while start < interval.end, let period = calendar.dateInterval(of: component, for: start) {
-            guard result.count < 120, period.end > start else { return [] }
-            let end = min(period.end, interval.end)
-            result.append(DateInterval(start: start, end: end))
-            start = end
-        }
-        return result
+    func position(_ date: Date) -> Double {
+        min(1, max(0, date.timeIntervalSince(interval.start) / interval.duration))
+    }
+
+    func center(of date: Date) -> Double {
+        guard let day = MemoryLens.calendar.dateInterval(of: .day, for: date) else { return position(date) }
+        return position(day.start.addingTimeInterval(day.duration / 2))
     }
 
     func zoom(_ lens: MemoryLens, at fraction: Double, inward: Bool) -> MemoryLens {

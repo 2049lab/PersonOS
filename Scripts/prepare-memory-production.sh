@@ -5,7 +5,7 @@ umask 077
 runtime="$HOME/Library/Application Support/PersonOS/Runtime"
 target="${1:?Pass a new staging directory under the PersonOS Runtime directory}"
 extensions="${TIMEM_SRC:?Set TIMEM_SRC to a TiMem source directory with production extensions}/timem"
-python="$runtime/kristal-0.2.0rc1/bin/python"
+python="$runtime/kristal-0.2.3/bin/python"
 [[ "$(dirname "$target")" == "$runtime" && ! -e "$target" ]]
 [[ -f "$extensions/production.py" && -f "$extensions/consolidation.py" ]]
 core=$("$python" -IB - <<'PY'
@@ -13,7 +13,7 @@ from importlib.metadata import version
 from pathlib import Path
 import timem
 
-if (version("kristal"), version("timem-core")) != ("0.2.0rc1", "0.6.1"):
+if (version("kristal"), version("timem-core")) != ("0.2.3", "0.6.1"):
     raise SystemExit("Unexpected memory runtime")
 print(Path(timem.__file__).parent)
 PY
@@ -33,7 +33,7 @@ for command in run consolidate; do
 set -eu
 umask 077
 cd "\$(dirname "\$0")"
-exec env -i HOME="\$HOME" LANG=en_US.UTF-8 PATH="/usr/bin:/bin" ../kristal-0.2.0rc1/bin/python -IBu site/$entry.py "\$@"
+exec env -i HOME="\$HOME" LANG=en_US.UTF-8 PATH="/usr/bin:/bin" ../kristal-0.2.3/bin/python -IBu site/$entry.py "\$@"
 EOF
     chmod 700 "$target/$command"
 done

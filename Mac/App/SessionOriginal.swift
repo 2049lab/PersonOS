@@ -55,8 +55,12 @@ struct SessionOriginal: View {
     let event: Event
     @Environment(\.dismiss) private var dismiss
     @State private var turns: [SessionTurn]?
+    @State private var evidence = [ChatEvidence]()
     @State private var issue = ""
     @State private var attempt = 0
+    @State private var preview: SaveSessionPreview?
+    @State private var confirming = false
+    @State private var saving = false
 
     private var current: Event {
         guard let detail = m.detail, detail.id == event.id else { return event }
@@ -92,10 +96,12 @@ struct SessionOriginal: View {
                             m.choose(event.date)
                         }
                     }
-                    POSIconButton(symbol: "paperclip", label: "在浮窗中引用") {
-                        m.openActions(original: event.id)
-                    }
                     RecordActions(m: m, event: current)
+                } else if let entry = event.session, preview != nil, turns != nil, issue.isEmpty,
+                          m.canSavePreview(entry) {
+                    Button(saving ? "正在保存…" : "仅保存这条") { confirming = true }
+                        .buttonStyle(POSChoice()).disabled(saving)
+                        .help("将当前对话保存到本机原件库，不开启持续同步。")
                 }
                 POSIconButton(symbol: "xmark", label: "关闭  Esc") { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -115,7 +121,8 @@ struct SessionOriginal: View {
                         Button("重新加载") { attempt += 1 }.buttonStyle(POSChoice())
                     }
                 } else if let turns {
-                    ConversationTranscript(turns: turns, source: event.source) {
+                    ConversationTranscript(turns: turns, source: event.source,
+                                           query: m.showingSearch ? m.searchTerm : "", evidence: evidence) {
                         issue = "暂时无法显示这段对话。"
                     }
                 } else {
@@ -124,13 +131,39 @@ struct SessionOriginal: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 808, height: 572).background(Color.white).foregroundStyle(Color.ink)
+        .alert("仅保存这条会话？", isPresented: $confirming, presenting: preview) { _ in
+            Button("取消", role: .cancel) {}
+            Button("仅保存这条") { saving = true }
+        } message: { item in
+            Text(item.explanation)
+        }
+        .task(id: saving) {
+            guard saving, let preview else { return }
+            defer { saving = false }
+            do {
+                let added = try await preview.save()
+                guard !Task.isCancelled, m.canPresent else { return }
+                m.reload()
+                dismiss()
+                m.notify(added ? "已保存这条会话" : "这条会话已在原件库中")
+            } catch {
+                if !Task.isCancelled && m.canPresent {
+                    issue = (error as? LocalFailure)?.message ?? "保存未完成，请重新加载会话。"
+                }
+            }
+        }
         .task(id: attempt) {
             issue = ""
             turns = nil
+            preview = nil
             do {
                 let messages: [SessionTurn]
                 if let entry = event.session {
-                    messages = try await SessionReader(entry).conversation()
+                    let opened = try await SaveSessionPreview.open(entry) { [weak owner = m] in
+                        owner?.canSavePreview(entry) == true
+                    }
+                    messages = opened.turns
+                    preview = opened
                 } else {
                     let saved = try await m.local.dialogue(event.id)
                     if m.showsSessions, saved.contains(where: { $0.imageCount != nil }),
@@ -144,6 +177,9 @@ struct SessionOriginal: View {
                 }
                 try Task.checkCancellation()
                 guard !messages.isEmpty else { throw LocalFailure("这段对话没有可显示的消息。") }
+                evidence = await ChatEvidence.locate(in: messages, query: m.showingSearch ? m.searchTerm : "",
+                                                     hit: current.searchMatch, reading: current.readingCitation)
+                try Task.checkCancellation()
                 turns = messages
             } catch {
                 if !Task.isCancelled { issue = error.localizedDescription }
@@ -152,16 +188,61 @@ struct SessionOriginal: View {
     }
 }
 
+private extension PersonModel {
+    func canSavePreview(_ entry: LocalSession) -> Bool {
+        guard canPresent, showsSessions, detail?.capture == nil, detail?.session == entry else { return false }
+        let id = entry.key
+        return sessionPreviews.contains { $0.id == id && $0.session?.file == entry.file }
+    }
+}
+
 /// The reading surface accepts no chat commands, including send, edit or delete.
 struct ConversationTranscript: View {
     let turns: [SessionTurn]
     let source: String
+    var query = ""
+    var evidence = [ChatEvidence]()
     let failed: () -> Void
+    @State private var selection = 0
 
     var body: some View {
-        ChatSurface(historyKey: "transcript", history: {
-            turns.map { message in
+        let index = min(selection, max(0, evidence.count - 1))
+        let cited = evidence.isEmpty ? nil : evidence[index]
+        VStack(spacing: 0) {
+            if let cited {
+                let message = turns[cited.index]
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    HStack(spacing: POS.posSpace8) {
+                        Text(message.role == "user" ? "我" : message.role == "assistant" ? source : "原文")
+                            .foregroundStyle(Color.iris)
+                        if let time = message.at {
+                            Text(Date(timeIntervalSince1970: time), format: .dateTime.year().month().day().hour().minute().second())
+                        }
+                        Spacer()
+                        if evidence.count > 1 {
+                            Text("引文 \(index + 1) / \(evidence.count)").monospacedDigit()
+                            POSIconButton(symbol: "chevron.up", label: "上一条引文") { selection = index - 1 }
+                                .disabled(index == 0)
+                            POSIconButton(symbol: "chevron.down", label: "下一条引文") { selection = index + 1 }
+                                .disabled(index + 1 == evidence.count)
+                        }
+                    }.font(.posMeta).foregroundStyle(Color.muted)
+                    Text(verbatim: cited.text).font(.posBody).lineLimit(3).textSelection(.enabled).help(cited.text)
+                }
+                .padding(.horizontal, POS.posSpace24).padding(.vertical, POS.posSpace8)
+                .background(Color.lavender)
+            }
+            let turn = cited?.index
+            // Each jump starts the renderer's bounded page at the selected evidence.
+            transcript(citedTurn: turn).id(turn)
+        }
+    }
+
+    private func transcript(citedTurn: Int?) -> some View {
+        TranscriptSurface(source: source, query: query, history: {
+            turns.enumerated().map { index, message in
                 var row: [String: Any] = ["role": message.role, "text": message.caption]
+                if citedTurn == index { row["cited"] = true }
                 if let count = message.imageCount {
                     row["imageCount"] = count
                     row["images"] = message.images ?? []
@@ -169,8 +250,6 @@ struct ConversationTranscript: View {
                 if let time = message.at { row["at"] = time }
                 return row
             }
-        }, state: ["mode": "transcript", "source": source]) { action, _ in
-            if action == "failed" { failed() }
-        }
+        }, failed: failed)
     }
 }

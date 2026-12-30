@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent))
 from access import (  # noqa: E402 - import relative to the isolated launcher
     HOSTS,
     MAX_BODY,
+    QUERY_HELP,
     SCOPES,
     TOOL,
     VERSION,
@@ -231,7 +232,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     read = commands.add_parser("read", help="Request owner-approved excerpts")
     read.add_argument("--purpose", required=True)
-    read.add_argument("--query", default="")
+    read.add_argument("--query", default="", help=QUERY_HELP)
     read.add_argument("--scope", choices=SCOPES, default="all")
     read.add_argument("--limit", type=int, default=5)
     mcp = commands.add_parser("mcp", help="Serve MCP over stdio")

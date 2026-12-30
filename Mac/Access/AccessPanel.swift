@@ -158,25 +158,33 @@ struct ApprovalBatch: Identifiable {
     }
 }
 
-/// Only an explicit action selects items. Removing the last item discards any repeat choice.
+/// A repeat choice applies only to the selection the owner reviewed.
 struct ApprovalSelection {
     private(set) var ids = Set<String>()
     var period: RepeatDuration?
 
     mutating func toggle(_ batch: Set<String>) {
         if batch.isSubset(of: ids) { ids.subtract(batch) } else { ids.formUnion(batch) }
-        if ids.isEmpty { period = nil }
+        period = nil
     }
 
     func contents(for request: LinkedRequest) -> [LinkedItem] {
-        request.items.count == 1 ? request.items : request.items.filter { ids.contains($0.id) }
+        request.preselectedSingle ? request.items : request.items.filter { ids.contains($0.id) }
     }
 }
 
 extension LinkedRequest {
+    var preselectedSingle: Bool { items.count == 1 && items[0].localSourceTitle == nil }
+
     var mayRepeat: Bool {
         guard identity != nil, let limit, !items.isEmpty else { return false }
         return AgentQuery(client: client, purpose: purpose, query: query, scope: scope, limit: limit).eligibleForGrant
+    }
+
+    func permitsRepeat(_ selected: Set<String>, oneTimeIDs: Set<String>) -> Bool {
+        guard mayRepeat else { return false }
+        let eligible = Set(items.map(\.id)).subtracting(oneTimeIDs)
+        return selected.isEmpty ? !eligible.isEmpty : selected.isSubset(of: eligible)
     }
 
     var requestedScope: String { ContextScope(rawValue: scope)?.title ?? "本机资料" }
@@ -216,9 +224,10 @@ struct AgentApprovalView: View {
     private var secondaryInk: Color { island ? .white.opacity(0.66) : .hint }
     private var accentInk: Color { island ? Color(po: 0x9DCBFF) : .iris }
     private var separator: some View { (island ? Color.white.opacity(0.16) : Color.line).frame(height: 1) }
-    private var single: Bool { ticket.items.count == 1 }
+    private var single: Bool { ticket.preselectedSingle }
     private var sending: [LinkedItem] { selection.contents(for: ticket) }
-    private var period: RepeatDuration? { ticket.mayRepeat ? selection.period : nil }
+    private var canRepeat: Bool { ticket.mayRepeat && access.canRepeat(ticket.id, selected: Set(sending.map(\.id))) }
+    private var period: RepeatDuration? { canRepeat ? selection.period : nil }
     private var totalHeight: CGFloat { head + middle + foot }
 
     var body: some View {
@@ -241,12 +250,12 @@ struct AgentApprovalView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            let verified = ticket.identity != nil
+            let verified = ticket.identity != nil || ticket.signedApplication != nil
             Image(systemName: verified ? "checkmark.shield.fill" : "person.crop.circle.badge.questionmark")
                 .font(.system(size: 16)).foregroundStyle(verified ? accentInk : secondaryInk)
             Text(verbatim: ticket.identity ?? ticket.client).font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
-            Text(verified ? "凭据已验证" : "身份未验证")
+            Text(ticket.identity != nil ? "凭据已验证" : verified ? "应用签名已验证" : "身份未验证")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(verified ? accentInk : island ? Color(po: 0xEFC48C) : POS.posTextWarning)
                 .fixedSize()
@@ -292,9 +301,17 @@ struct AgentApprovalView: View {
             }.font(.system(size: 13)).foregroundStyle(secondaryInk).padding(.top, 7)
             if details {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: "自报名称 \(ticket.client) · 本机进程 \(pid)")
+                    if let app = ticket.signedApplication {
+                        Text(verbatim: "启动应用 \(app) · 本机进程 \(pid)")
+                    } else {
+                        Text(verbatim: "自报名称 \(ticket.client) · 本机进程 \(pid)")
+                    }
                     Text(verbatim: "搜索范围 \(ticket.requestedScope) · 最多 \(ticket.limit ?? ticket.items.count) 条")
-                    Text(ticket.identity == nil ? "名称和用途由申请方填写。请核对刚刚发起的操作。" : "凭据已核对。名称和用途由申请方填写。")
+                    if ticket.signedApplication != nil {
+                        Text("已核对启动应用的签名。用途由申请方填写。")
+                    } else {
+                        Text(ticket.identity == nil ? "名称和用途由申请方填写。请核对刚刚发起的操作。" : "凭据已核对。名称和用途由申请方填写。")
+                    }
                     if !ticket.items.isEmpty { Text("每条摘录包含正文、标题、来源、时间、类型和标识。") }
                 }.font(.posControl).foregroundStyle(secondaryInk).padding(.top, 10)
             }
@@ -307,7 +324,9 @@ struct AgentApprovalView: View {
                 let groups = ApprovalBatch.group(ticket.items)
                 ForEach(groups) { group in
                     if group.id != groups.first?.id { separator }
-                    if group.items.count == 1, let item = group.items.first {
+                    if group.items.first?.localSourceTitle != nil {
+                        ForEach(group.items) { item in itemRow(item, source: item.source) }
+                    } else if group.items.count == 1, let item = group.items.first {
                         itemRow(item, source: group.title)
                     } else {
                         batchRow(group)
@@ -428,7 +447,7 @@ struct AgentApprovalView: View {
                         Text("将发送 \(sending.count) 条 · 正文 \(count) 字").monospacedDigit()
                     }
                     Spacer(minLength: 0)
-                    if ticket.mayRepeat && !sending.isEmpty {
+                    if canRepeat && !sending.isEmpty {
                         Menu {
                             Button("仅这一次") { interacted(); selection.period = nil }
                             ForEach(RepeatDuration.allCases, id: \.self) { choice in
@@ -446,7 +465,7 @@ struct AgentApprovalView: View {
                          "含标题、来源、时间、类型和标识。同一凭据按相同条件可重读这些摘录，新增或变化的内容除外。锁定即失效。")
                         .font(.system(size: 12)).foregroundStyle(secondaryInk)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 5)
-                } else if ticket.mayRepeat {
+                } else if canRepeat {
                     Text("勾选后可设置重读时长。").font(.system(size: 12)).foregroundStyle(secondaryInk).padding(.top, 5)
                 }
             }

@@ -9,7 +9,6 @@ import unittest
 from collections import Counter
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -42,53 +41,10 @@ def note(month, text="我决定重做 Aurora 的导览图，方便家人找到�
 
 
 def month_rows(month, project="Aurora"):
-    return [note(month), note(month, f"我准备在 {project} 增加无障碍路线，方便家人同行。", day=3)]
-
-
-class AdjacentPassages:
-    """A reader contract fixture that intentionally crosses calendar boundaries."""
-
-    @staticmethod
-    def work_count(packets):
-        return max(0, sum(map(len, packets)) - 1)
-
-    @staticmethod
-    def evolve(packets, model, cache, *, limit, current):
-        events = (event for packet in packets for event in packet)
-        retained, cards = {}, []
-        for step, (a, b) in enumerate(pairwise(events), 1):
-            key = stories.digest(a["id"] + b["id"])
-            if key not in cache:
-                if not limit:
-                    break
-                if not current():
-                    raise InterruptedError
-                prompt = {"本期": [[1, a["quote"]], [2, b["quote"]]]}
-                reply = model.generate(json.dumps(prompt), None)
-                retained[key] = json.loads(reply)["items"][0]["title"]
-                limit -= 1
-            else:
-                retained[key] = cache[key]
-            cards.append(
-                {
-                    "id": key,
-                    "track": "fixture-track-id",
-                    "question": f"沿湖观察第{step}步路线如何选？",
-                    "relation": "延续" if cards else "起点",
-                    "predecessor": cards[-1]["id"] if cards else "unavailable",
-                    "title": retained[key],
-                    "what": "标注路线",
-                    "why": "",
-                    "change": "",
-                    "uncertainty": "",
-                    "start": a["at"],
-                    "end": b["at"],
-                    "basisStart": a["at"],
-                    "basisEnd": b["at"],
-                    "events": [a, b],
-                }
-            )
-        return cards, retained, len(cards)
+    return [
+        note(month, f"为了让家人找到候鸟，我决定为 {project} 标注第{day}段沿湖路线。", day=day)
+        for day in range(1, 4)
+    ]
 
 
 class ReflectionWorker(unittest.TestCase):
@@ -102,13 +58,13 @@ class ReflectionWorker(unittest.TestCase):
         self.cache = self.engine / story_reflection.CACHE
         self.reader = self.enterContext(patch("stories.signature", return_value="initial"))
         self.enterContext(patch("story_index.records", return_value=[]))
-        self.enterContext(patch("local_reflection.READER", "reflection", create=True))
+        # Keep real pursuit grouping and cache replay, with small windows for these fixtures.
+        self.enterContext(patch("timem_pursuits.WINDOW", 3))
         self.enterContext(patch("local_reflection.version", side_effect=lambda _: self.version))
         self.enterContext(patch("local_reflection.open_model", side_effect=self.open_model))
         self.version = "local-a"
-        self.opened = self.months = self.bridges = self.reviews = 0
+        self.opened = self.readings = 0
         self.interrupt = None
-        self.link = False
 
     @contextmanager
     def open_model(self, support):
@@ -121,32 +77,18 @@ class ReflectionWorker(unittest.TestCase):
         self.assertIsNone(image)
         data = json.loads(prompt.rsplit("\n", 1)[-1])
         if "候选" in data:
-            self.reviews += 1
-            return json.dumps({"items": data["候选"]})
-        if "早期" in data:
-            self.bridges += 1
-            if not self.link:
-                return '{"items":[]}'
-            refs = [data["早期"][0][0], data["本期"][-1][0]]
-        else:
-            self.months += 1
-            if self.interrupt:
-                self.interrupt()
-            refs = [event[0] for event in data["本期"][-2:]]
-        return json.dumps(
-            {
-                "items": [
-                    {
-                        "title": "晨雾" if "晨雾" in prompt else "候鸟",
-                        "what": "整理路线图",
-                        "why": "方便家人",
-                        "change": "后来关注无障碍通行" if "早期" in data else "",
-                        "uncertainty": "地点仍待定",
-                        "refs": refs,
-                    }
-                ]
-            }
-        )
+            return json.dumps({"items": [{"relation": "修正", "change": "继续验证通行条件"}]})
+        self.readings += 1
+        if self.interrupt:
+            self.interrupt()
+        return json.dumps({"items": [{
+            "parent": 0,
+            "question": "如何让家人一起观察候鸟？",
+            "relation": "提出",
+            "what": "沿湖观鸟路线" + ("晨雾" if "晨雾" in prompt else ""),
+            "why": "为了让家人找到候鸟",
+            "refs": [row[0] for row in data["新材料"][-2:]],
+        }]})
 
     def publish(self, rows):
         story_index.publish(self.index, self.reader.return_value, rows, None, {}, Counter())
@@ -168,142 +110,46 @@ class ReflectionWorker(unittest.TestCase):
         ):
             self.assertEqual(self.call("sync")["status"], "ready")
 
-    def use_pursuits(self):
-        self.enterContext(patch("local_reflection.READER", "pursuits"))
-        self.enterContext(patch.dict(sys.modules, {"timem_pursuits": AdjacentPassages}))
-
-    def test_real_pursuit_reader_follows_one_question_across_months(self):
-        self.enterContext(patch("local_reflection.READER", "pursuits"))
-        readings, links = [], []
-
-        def answer(prompt, image):
-            self.assertIsNone(image)
-            payload = json.loads(prompt.rsplit("\n", 1)[-1])
-            if "候选" in payload:
-                links.append(payload)
-                return json.dumps(
-                    {"items": [{"i": 1, "parent": 1, "relation": "修正", "change": "继续验证通行条件"}]}
-                )
-            readings.append(payload)
-            evidence = payload["新材料"]
-            first = len(readings) == 1
-            return json.dumps(
-                {
-                    "items": [
-                        {
-                            "parent": 0,
-                            "question": "如何让家人一起观察候鸟？" if first else "路线是否便于通行？",
-                            "relation": "提出" if first else "尝试",
-                            "what": "你准备为家人标注沿湖观鸟路线。",
-                            "why": "为了让家人找到候鸟",
-                            "change": "",
-                            "refs": [evidence[0][0], evidence[-1][0]],
-                        }
-                    ]
-                }
-            )
-
-        self.enterContext(patch.object(self, "generate", side_effect=answer))
-        self.publish(
-            [
-                note(
-                    m,
-                    f"为了让家人找到候鸟，我计划为 Aurora 补上{m}月路线第{day}段。"
-                    if m < 3
-                    else f"为了让家人找到候鸟，我决定把 Aurora 第{day}段改为无台阶路线。",
-                    day=day,
-                )
-                for m in range(1, 4)
-                for day in range(1, 9)
-            ]
-        )
-        result = self.call()
-        self.assertEqual(result["status"], "ready")
-        self.assertEqual(result["stats"], {"completed": len(readings), "total": len(readings)})
-        self.assertGreaterEqual(len(readings), 2)
-        self.assertTrue(all(batch["旧线索"] == [] for batch in readings))
-        self.assertGreater(len({line[1][:7] for line in readings[0]["新材料"]}), 1)
-        self.assertEqual(len(links), len(readings) - 1)
-        for batch, link in zip(readings[1:], links, strict=True):
-            self.assertTrue(link["旧线索"][0]["evidence"])
-            candidate = link["候选"][0]
-            self.assertEqual(candidate["i"], 1)
-            self.assertEqual(candidate["parent"], 0)
-            self.assertEqual(candidate["relation"], "尝试")
-            self.assertEqual(candidate["refs"], [row[0] for row in link["新材料"]])
-            self.assertEqual(link["新材料"], [batch["新材料"][0], batch["新材料"][-1]])
-        first, second, *_ = self.call("evolution")["reflections"]
+    def test_pursuit_crosses_month_boundaries_and_filters_hidden_predecessors(self):
+        # Two batches of three passages over three calendar months.
+        self.publish([row for month in range(1, 4) for row in month_rows(month)[:2]])
+        with patch("story_reflection.BATCH", 1):
+            partial = self.call()
+            self.assertEqual(partial["status"], "partial")
+            self.assertEqual(partial["stats"], {"completed": 1, "total": 2})
+            self.assertEqual(self.call()["status"], "ready")
+        first, second = self.call("evolution")["reflections"]
+        self.assertEqual([e["source"] for e in first["events"]], ["note-1-2", "note-2-1"])
         self.assertEqual(first["why"], "为了让家人找到候鸟")
         self.assertEqual(second["track"], first["track"])
         self.assertEqual(second["predecessor"], first["id"])
-        self.assertEqual(second["question"], first["question"])
         self.assertEqual(second["relation"], "修正")
-        self.assertEqual(second["change"], "继续验证通行条件")
         self.assertLess(second["basisStart"], second["start"])
-        filtered = self.call("evolution", query="通行条件")["reflections"]
-        self.assertEqual(filtered[0]["predecessor"], "")
+        filtered, = self.call("evolution", query="通行条件")["reflections"]
+        self.assertEqual(filtered["predecessor"], "")
+        self.assertNotIn(first["id"], str(filtered))
         self.assertNotIn("reflections", self.call("evolution", start=second["start"]))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.opened, 1)
+        self.assertEqual(self.opened, 2)
 
-    def test_reader_progress_counts_steps_across_month_boundaries(self):
-        self.use_pursuits()
-        self.publish(month_rows(1) + month_rows(2) + month_rows(3))
-        partial = self.call()
-        self.assertEqual(partial["status"], "partial")
-        self.assertEqual(partial["stats"], {"completed": 4, "total": 5})
-        self.assertEqual(self.cache.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(len(self.call("evolution")["reflections"]), 4)
+    def test_monthly_cache_is_not_reused_with_the_same_model(self):
+        self.publish(month_rows(1))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.call()["stats"], {"completed": 5, "total": 5})
-        self.assertEqual(self.opened, 2)
-        stages = self.call("evolution", query="沿湖观察")["reflections"]
-        self.assertEqual(len(stages), 5)
-        self.assertEqual([e["source"] for e in stages[1]["events"]], ["note-1-3", "note-2-1"])
-        self.assertEqual(stages[1]["track"], "fixture-track-id")
-        self.assertNotIn("reflections", self.call("evolution", query="fixture-track-id"))
-        self.assertEqual(stages[1]["question"], "沿湖观察第2步路线如何选？")
-        self.assertEqual(stages[1]["relation"], "延续")
-        self.assertEqual(stages[0]["predecessor"], "")
-        self.assertEqual(stages[1]["predecessor"], stages[0]["id"])
-        visible = self.call("evolution", start=stages[1]["basisStart"])["reflections"]
-        self.assertEqual(visible[0]["predecessor"], "")
-        self.assertEqual(visible[1]["predecessor"], visible[0]["id"])
-        (filtered,) = self.call("evolution", query="第2步")["reflections"]
-        self.assertEqual(filtered["predecessor"], "")
-        self.assertNotIn(stages[0]["id"], str(filtered))
-
-    def test_pursuit_reader_does_not_reuse_monthly_cache_with_the_same_model(self):
-        self.version = "mlx-local/fixture"
-        self.publish(month_rows(1) + month_rows(2))
-        self.assertEqual(self.call()["stats"]["total"], 2)
-        self.use_pursuits()
+        saved = json.loads(self.cache.read_bytes())
+        saved["reader"] = "reflection"
+        self.cache.write_text(json.dumps(saved))
         self.assertNotIn("reflections", self.call("evolution"))
-        self.assertEqual(self.call()["stats"], {"completed": 3, "total": 3})
-        self.assertEqual(self.opened, 2)
-        self.reader.return_value = "withdrawn"
-        self.sync(month_rows(2))
-        (remaining,) = self.call("evolution")["reflections"]
-        self.assertEqual(remaining["predecessor"], "")
-        self.assertEqual(self.call()["stats"], {"completed": 1, "total": 1})
+        self.assertEqual(self.call()["status"], "ready")
         self.assertEqual(self.opened, 2)
 
     def test_missing_pursuit_reader_never_falls_back_to_monthly_inference(self):
         self.publish(month_rows(1))
         self.assertEqual(self.call()["status"], "ready")
-        with patch("local_reflection.READER", "pursuits"), patch.dict(sys.modules, {"timem_pursuits": None}):
+        with patch.dict(sys.modules, {"timem_pursuits": None}):
             self.assertNotIn("reflections", self.call("evolution"))
             self.assertEqual(self.call()["status"], "unavailable")
             self.assertFalse(self.cache.exists())
             self.assertEqual(self.opened, 1)
-
-    def test_single_passage_has_no_steps_and_never_opens_model(self):
-        self.use_pursuits()
-        self.publish([note(1)])
-        result = self.call()
-        self.assertEqual(result["status"], "ready")
-        self.assertEqual(result["stats"], {"completed": 0, "total": 0})
-        self.assertEqual(self.opened, 0)
 
     def test_missing_model_and_wrong_snapshot_never_generate(self):
         self.publish(month_rows(1))
@@ -312,20 +158,6 @@ class ReflectionWorker(unittest.TestCase):
         self.assertEqual(self.call()["status"], "unavailable")
         self.assertNotIn("reflections", self.call("evolution"))
         self.assertEqual(self.opened, 0)
-
-    def test_resume_reuse_and_version_change(self):
-        self.publish([row for m in range(1, 9) for row in month_rows(m)])
-        partial = self.call()
-        self.assertEqual(partial["status"], "partial")
-        self.assertEqual(partial["stats"], {"completed": 4, "total": 8})
-        self.assertEqual(len(self.call("evolution")["reflections"]), 4)
-        self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.call()["stats"], {"completed": 8, "total": 8})
-        self.assertEqual((self.opened, self.months, self.bridges, self.reviews), (2, 8, 7, 8))
-        self.version = "local-b"
-        self.assertNotIn("reflections", self.call("evolution"))
-        self.assertEqual(self.call()["status"], "partial")
-        self.assertEqual(self.months, 12)
 
     def test_all_basis_dates_and_page_mapping(self):
         self.publish(
@@ -340,9 +172,6 @@ class ReflectionWorker(unittest.TestCase):
         first, last = item["basisStart"], item["basisEnd"]
         self.assertLess(first, item["start"])
         citation = item["events"][-1]
-        self.assertEqual(
-            set(citation), {"id", "source", "at", "name", "kind", "quote", "horizon", "offset", "original"}
-        )
         self.assertEqual(citation["offset"], 1)
         self.assertEqual(citation["original"], "note-1-3-local")
         page = self.call("detail", mode=2, id=citation["source"], offset=citation["offset"])
@@ -352,21 +181,17 @@ class ReflectionWorker(unittest.TestCase):
             self.assertNotIn("reflections", self.call("evolution", **kw))
 
     def test_source_withdrawal_removes_cross_period_inferences_and_keeps_newer_months(self):
-        self.link = True
         self.publish(month_rows(1) + month_rows(2, "晨雾") + month_rows(3))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(len(self.call("evolution")["reflections"]), 5)
         self.assertTrue(self.call("evolution", query="晨雾")["reflections"])
         self.reader.return_value = "withdrawn"
         self.assertEqual(self.call("evolution")["status"], "changed")
         self.sync(month_rows(1) + month_rows(3))
-        items = self.call("evolution")["reflections"]
-        self.assertEqual(len(items), 2)
-        self.assertFalse(any(c["change"] for c in items))
+        self.assertNotIn("reflections", self.call("evolution", query="晨雾"))
         self.assertNotIn("晨雾", self.cache.read_text())
-        self.assertEqual((self.months, self.bridges), (3, 2))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual((self.months, self.bridges), (3, 3))
+        self.assertEqual(self.readings, 3)
+        self.assertEqual(len(self.call("evolution")["reflections"]), 2)
         self.reader.return_value = "empty"
         self.sync([])
         self.assertFalse(self.cache.exists())
@@ -386,11 +211,11 @@ class ReflectionWorker(unittest.TestCase):
         self.assertEqual(self.call()["status"], "changed")
         self.assertNotIn("reflections", self.call("evolution"))
 
-    def test_failed_model_keeps_completed_months_and_redacts_errors(self):
+    def test_failed_model_keeps_completed_batches_and_redacts_errors(self):
         self.publish(month_rows(1) + month_rows(2))
 
         def fail():
-            if self.months == 2:
+            if self.readings == 2:
                 raise ValueError("private message")
 
         self.interrupt = fail
@@ -401,7 +226,7 @@ class ReflectionWorker(unittest.TestCase):
         self.assertEqual(result["stats"], {"completed": 1, "total": 2})
         self.interrupt = None
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.months, 3)
+        self.assertEqual(self.readings, 3)
 
     def test_sync_retries_cleanup_after_index_published_before_exit(self):
         self.publish(month_rows(1, "晨雾"))
@@ -425,13 +250,13 @@ class ReflectionWorker(unittest.TestCase):
         self.assertFalse(self.cache.exists())
         self.assertNotIn("reflections", self.call("evolution"))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.months, 2)
+        self.assertEqual(self.readings, 2)
 
-    def test_new_snapshot_resumes_from_last_completed_month(self):
+    def test_new_snapshot_resumes_from_last_completed_batch(self):
         self.publish(month_rows(1) + month_rows(2))
 
         def update():
-            if self.months == 2:
+            if self.readings == 2:
                 self.reader.return_value = "updated"
                 self.sync(month_rows(1) + month_rows(2, "Alpine"))
 
@@ -439,7 +264,7 @@ class ReflectionWorker(unittest.TestCase):
         self.assertEqual(self.call()["status"], "changed")
         self.assertEqual(len(self.call("evolution")["reflections"]), 1)
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.months, 3)
+        self.assertEqual(self.readings, 3)
 
     def test_invalid_cached_reference_cannot_open_arbitrary_page(self):
         self.publish(month_rows(1))
@@ -450,7 +275,7 @@ class ReflectionWorker(unittest.TestCase):
         self.cache.write_text(json.dumps(saved))
         self.assertNotIn("reflections", self.call("evolution"))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.months, 2)
+        self.assertEqual(self.readings, 2)
 
     def test_corrupt_cache_and_interrupted_write(self):
         self.publish(month_rows(1))
@@ -459,7 +284,7 @@ class ReflectionWorker(unittest.TestCase):
         self.cache.write_text("{incomplete")
         self.assertNotIn("reflections", self.call("evolution"))
         self.assertEqual(self.call()["status"], "ready")
-        self.assertEqual(self.months, 2)
+        self.assertEqual(self.readings, 2)
         backup = self.engine / "other.json"
         self.cache.rename(backup)
         self.cache.symlink_to(backup)

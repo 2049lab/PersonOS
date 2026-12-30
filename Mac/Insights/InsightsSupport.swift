@@ -44,20 +44,16 @@ private typealias Palette = POInsightPalette
 
 /// Writes only on an explicit change. A failed read never replaces an existing archive.
 @MainActor
-final class POInsightFile<Value: Codable>: ObservableObject {
+final class POInsightFile<Value: Codable & Sendable>: ObservableObject {
     private(set) var revision = UUID()
     @Published private(set) var value: Value
+    @Published private(set) var loaded = false
+    private var loading: Task<Value?, Error>?
     @Published var issue: String?
-    private let file: URL?
-
-    /// A floating question lives only for the current interaction.
-    init(transient value: Value) {
-        self.value = value
-        file = nil
-    }
+    private let file: URL
     private(set) var readFailure: String?
 
-    init(_ name: String, empty: Value) {
+    init(_ name: String, empty: Value, deferred: Bool = false) {
         let manager = FileManager.default
         let root: URL
         if let custom = ProcessInfo.processInfo.environment["PERSONOS_HOME"], !custom.isEmpty {
@@ -69,22 +65,40 @@ final class POInsightFile<Value: Codable>: ObservableObject {
         let file = root.appendingPathComponent("Insights", isDirectory: true).appendingPathComponent(name)
         self.file = file
         value = empty
-        guard manager.fileExists(atPath: file.path) else { return }
+        if !deferred { finish(Result { try Self.read(file) }) }
+    }
+
+    nonisolated private static func read(_ file: URL) throws -> Value? {
         do {
-            value = try JSONDecoder().decode(Value.self, from: Data(contentsOf: file))
+            return try JSONDecoder().decode(Value.self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func loadIfNeeded() async {
+        guard !loaded else { return }
+        let task = loading ?? Task.detached(priority: .userInitiated) { [file] in try Self.read(file) }
+        loading = task
+        let result = await task.result
+        guard !loaded else { return }
+        loading = nil
+        finish(result)
+    }
+
+    private func finish(_ result: Result<Value?, Error>) {
+        do {
+            if let saved = try result.get() { value = saved }
         } catch {
-            readFailure = "无法读取 \(name)。已保留原文件，请检查本地资料后重新打开。"
+            readFailure = "无法读取 \(file.lastPathComponent)。已保留原文件，请检查本地资料后重新打开。"
             issue = readFailure
         }
+        loaded = true
     }
 
     @discardableResult
     func save(_ next: Value) -> Bool {
-        guard let file else {
-            revision = UUID()
-            value = next
-            return true
-        }
+        guard loaded else { return false }
         if let readFailure { issue = readFailure; return false }
         do {
             let manager = FileManager.default

@@ -77,7 +77,7 @@ struct FolderReport: Decodable, Sendable {
 struct FolderReview: View {
     @EnvironmentObject private var pa: PASettings
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var plans = POInsightFile<[String: FolderPlan]>("FolderPlans.json", empty: [:])
+    @StateObject private var plans = POInsightFile<[String: FolderPlan]>("FolderPlans.json", empty: [:], deferred: true)
     @State private var snapshot: FolderSnapshot?
     @State private var report: FolderReport?
     @State private var task: Task<Void, Never>?
@@ -135,6 +135,8 @@ struct FolderReview: View {
             }
         }
         .padding(22).frame(width: 820, height: 584)
+        .task { await pa.loadIfNeeded() }
+        .task { await plans.loadIfNeeded() }
         .onDisappear { stop() }
         .onChange(of: pa.revision) { _, _ in
             stop()
@@ -303,17 +305,19 @@ struct FolderReview: View {
             }
             HStack(spacing: 15) {
                 Group {
-                    if replay {
+                    if !plans.loaded || !pa.loaded {
+                        Text("正在读取整理方案和模型配置")
+                    } else if replay {
                         Text("所选资料未变，直接在本机重建目录，不调用模型。取消勾选可重新分析。")
                     } else if let model = pa.active, pa.shareExcerpts {
                         Text("分析时会向 \(model.name) 发送目录名、所选相对路径、标题和按需摘录\(plans.value[planID] != nil && usePlan ? "，以及上次方案" : "")。最多 10 次模型请求，可能产生费用。")
                     } else {
-                        Text("分析需要在「设置 → 模型与回复」选择模型供应商，并允许整理文件夹时发送所选资料摘录。本机预览不使用模型。")
+                        Text("分析需要在「设置 → 分析模型」选择模型供应商，并允许整理文件夹时发送所选资料摘录。本机预览不使用模型。")
                     }
                 }.font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button(replay ? "本机复用" : "分析所选资料", action: analyze).buttonStyle(POSChoice(primary: true))
-                    .disabled(pa.active == nil || (!replay && !pa.shareExcerpts) || active.isEmpty || task != nil)
+                    .disabled(!plans.loaded || pa.active == nil || (!replay && !pa.shareExcerpts) || active.isEmpty || task != nil)
             }
         }
     }

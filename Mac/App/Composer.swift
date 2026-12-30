@@ -8,6 +8,8 @@ struct Composer: View {
     let quick: Bool
     let close: () -> Void
 
+    static var hasDraft: Bool { DraftStore.hasNewDraft }
+
     var body: some View {
         let prior = quick ? nil : m.editor
         RecordSurface(m: m, quick: quick, prior: prior, close: close)
@@ -24,7 +26,11 @@ private struct RecordDraft: Codable {
 
 @MainActor
 private final class DraftStore: ObservableObject {
-    private let folder = Library.support.appendingPathComponent("Drafts", isDirectory: true)
+    private static var directory: URL { Library.support.appendingPathComponent("Drafts", isDirectory: true) }
+    static var hasNewDraft: Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("new.json").path)
+    }
+    private let folder = DraftStore.directory
     private let original: String
     private let url: URL
     @Published var value: RecordDraft
@@ -153,7 +159,7 @@ struct RecordSurface: View {
                 QuickField(text: draft.value.text, placeholder: "记点什么…", tagInput: tagInput,
                            enabled: !draft.saving, canSubmit: canSave, change: draft.replaceText,
                            attach: draft.attach, pasteImage: draft.pasteImage, submit: save, leave: leave,
-                           switchMode: { m.openActions() })
+                           switchMode: { m.openSearch() })
                     .contextMenu {
                         Button("选择附件…") { fileType = .item; picking = true }
                         if draft.modified { Button("舍弃草稿") { discard = true } }
@@ -173,6 +179,17 @@ struct RecordSurface: View {
             }
             if let prefix = tagInput.fragment {
                 tagChoices(prefix)
+                    .task(id: m.revision) {
+                        guard !Task.isCancelled else { return }
+                        do {
+                            let paths = try await m.local.tagDirectory().map(\.path)
+                            guard !Task.isCancelled else { return }
+                            tagInput.paths = paths
+                        } catch {
+                            if !Task.isCancelled { draft.issue = "暂时无法读取标签。" }
+                        }
+                    }
+                    .onDisappear { tagInput.paths = [] }
             }
             if draft.file != nil || previousFile {
                 attachment
@@ -199,6 +216,9 @@ struct RecordSurface: View {
                         POSIconButton(symbol: "trash", label: "舍弃草稿") { discard = true }
                     }
                     Spacer()
+                    if prior == nil {
+                        POSIconButton(symbol: "chevron.up", label: "收起  Esc", run: leave)
+                    }
                     if draft.saving { ProgressView().controlSize(.small) }
                     if prior != nil {
                         Button("保存修改", action: save).buttonStyle(POSChoice(primary: true)).disabled(!canSave)
@@ -219,10 +239,6 @@ struct RecordSurface: View {
         .modifier(RecordChrome(quick: quick, editing: editing))
         .animation(reduce ? nil : .smooth(duration: 0.2), value: editing)
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
-        .task(id: m.revision) {
-            do { tagInput.paths = try await m.local.tagDirectory().map(\.path) }
-            catch { if !Task.isCancelled { draft.issue = "暂时无法读取标签。" } }
-        }
         .onExitCommand(perform: leave)
         .fileImporter(isPresented: $picking, allowedContentTypes: [fileType]) { result in
             do { draft.attach(try result.get()) }
@@ -303,6 +319,7 @@ struct RecordSurface: View {
                     close()
                 } else {
                     m.saved(event)
+                    close()
                 }
             } catch {
                 draft.saving = false
@@ -326,26 +343,26 @@ struct QuickField: View {
     fileprivate var tagInput: TagInput? = nil
     var enabled = true
     let canSubmit: Bool
-    var stopping = false
-    var configureModel: (() -> Void)?
+    var navigate: ((Int) -> Void)?
+    var focus: Int
     let change: (String) -> Void
     var attach: (URL?) -> Void = { _ in }
     var pasteImage: (Data) -> Void = { _ in }
     let submit: () -> Void
     let leave: () -> Void
-    let switchMode: () -> Void
+    let switchMode: (() -> Void)?
     @State private var height: CGFloat = 23
 
-    init(text: String, placeholder: String, enabled: Bool = true, canSubmit: Bool, stopping: Bool = false,
-         configureModel: (() -> Void)? = nil,
+    init(text: String, placeholder: String, enabled: Bool = true, canSubmit: Bool, focus: Int = 0,
+         navigate: ((Int) -> Void)? = nil,
          change: @escaping (String) -> Void, submit: @escaping () -> Void,
-         leave: @escaping () -> Void, switchMode: @escaping () -> Void) {
+         leave: @escaping () -> Void, switchMode: (() -> Void)? = nil) {
         self.text = text
         self.placeholder = placeholder
         self.enabled = enabled
         self.canSubmit = canSubmit
-        self.stopping = stopping
-        self.configureModel = configureModel
+        self.navigate = navigate
+        self.focus = focus
         self.change = change
         self.submit = submit
         self.leave = leave
@@ -366,21 +383,18 @@ struct QuickField: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
             RecordEditor(text: text, placeholder: placeholder, enabled: enabled, tagInput: tagInput,
-                         focus: 0, autofocus: true, focusChanged: { _ in },
+                         focus: focus, autofocus: true, focusChanged: { _ in },
                          attach: attach, pasteImage: pasteImage, change: change,
-                         save: { if canSubmit && !stopping { submit() } }, leave: leave,
-                         switchMode: switchMode, resized: { height = $0 })
+                         save: { if canSubmit { submit() } }, leave: leave,
+                         switchMode: switchMode, navigate: navigate, resized: { height = $0 })
             .frame(height: height).padding(.vertical, 4)
-            if let configureModel {
-                Button("设置模型", action: configureModel).buttonStyle(POSChoice()).fixedSize()
-            } else if canSubmit || stopping {
+            if tagInput != nil && canSubmit {
                 Button(action: submit) {
-                    Image(systemName: stopping ? "stop.fill" : "arrow.up")
-                        .font(.system(size: stopping ? 11 : 14, weight: .semibold))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
                         .frame(width: 28, height: 28).foregroundStyle(.white)
-                        .background(Color.ink, in: Circle())
-                }.accessibilityLabel(stopping ? "停止回答" : tagInput == nil ? "发送" : "保存记录")
-                 .help(stopping ? "停止回答" : tagInput == nil ? "发送  ↩" : "保存记录  ⌘↩")
+                        .background(Color.iris, in: Circle())
+                }.accessibilityLabel("保存记录").help("保存记录  ⌘↩")
             }
         }
     }
@@ -456,7 +470,8 @@ final class WorkspaceWindow: NSWindow {
 
 extension Composer {
     static func endEditingOutsideText(_ event: NSEvent, in window: NSWindow) {
-        guard event.type == .leftMouseDown, let editor = window.firstResponder as? RecordTextView else { return }
+        guard event.type == .leftMouseDown, let editor = window.firstResponder as? RecordTextView,
+              editor.owner?.tagInput != nil else { return }
         guard !editor.visibleRect.contains(editor.convert(event.locationInWindow, from: nil)) else { return }
         window.makeFirstResponder(nil)
     }
@@ -520,6 +535,8 @@ private final class RecordTextView: NSTextView {
         if let owner, let switchMode = owner.switchMode, plain, !hasMarkedText(), string.isEmpty,
            event.keyCode == (owner.tagInput == nil ? 123 : 124) {
             if !event.isARepeat && owner.enabled { switchMode() }
+        } else if let navigate = owner?.navigate, plain, !hasMarkedText(), event.keyCode == 125 || event.keyCode == 126 {
+            navigate(event.keyCode == 125 ? 1 : -1)
         } else if let owner, owner.tagInput == nil, plain, !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
             owner.save()
         } else if event.keyCode == 48 && !hasMarkedText(), !event.modifierFlags.contains(.shift),
@@ -575,6 +592,7 @@ private struct RecordEditor: NSViewRepresentable {
     let save: () -> Void
     let leave: () -> Void
     var switchMode: (() -> Void)? = nil
+    var navigate: ((Int) -> Void)? = nil
     var resized: ((CGFloat) -> Void)? = nil
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -602,14 +620,14 @@ private struct RecordEditor: NSViewRepresentable {
         edit.pendingFocus = autofocus || focus > 0
         edit.owner = self
         tagInput?.editor = edit
-        edit.setAccessibilityLabel(tagInput == nil ? "提问" : "手记正文")
+        edit.setAccessibilityLabel(tagInput == nil ? "搜索本机原件" : "手记正文")
         edit.drawsBackground = false
         edit.delegate = context.coordinator
         edit.isRichText = false
         edit.allowsUndo = true
         edit.isAutomaticQuoteSubstitutionEnabled = false
         edit.isAutomaticDashSubstitutionEnabled = false
-        edit.font = .systemFont(ofSize: switchMode == nil ? POS.posFontReading : 17)
+        edit.font = .systemFont(ofSize: resized == nil ? POS.posFontReading : 17)
         edit.textColor = NSColor(Color.ink)
         edit.insertionPointColor = NSColor(Color.iris)
         edit.isVerticallyResizable = true
@@ -627,7 +645,10 @@ private struct RecordEditor: NSViewRepresentable {
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let edit = scroll.documentView as? RecordTextView else { return }
-        if focus > 0 && edit.owner?.focus != focus { edit.pendingFocus = true }
+        if focus > 0 && edit.owner?.focus != focus && !edit.hasMarkedText() {
+            edit.pendingFocus = true
+            if navigate != nil { edit.selectAll(nil) }
+        }
         edit.owner = self
         edit.focusWhenReady()
         edit.isEditable = enabled

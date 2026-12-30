@@ -13,6 +13,8 @@ enum MCPSetup {
     }
 
     static func configuration(script: URL, vscode: Bool, identity: AgentIdentity? = nil) throws -> String {
+        // An external client does not inherit the independent app's library path.
+        guard !Library.separateInstall else { throw LocalFailure("独立资料库不提供 MCP 接入。") }
         var arguments = ["-IB", script.path, "mcp"]
         if let identity { arguments += ["--credential-env", identity.variable] }
         var options: [String: Any] = ["command": python, "args": arguments]
@@ -61,6 +63,7 @@ struct AccessSettings: View {
     }
 
     private var setup: String? {
+        guard !Library.separateInstall else { return nil }
         switch protocolName {
         case 1:
             let installer = folder.deletingLastPathComponent().appendingPathComponent("AgentPlugins/plugin.py")
@@ -95,7 +98,7 @@ struct AccessSettings: View {
                         .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
                 }
             } else if protocolName == 1, pluginHost == 0, !access.identities.isEmpty {
-                Text("可向 Codex 插件单独注入 PERSONOS_CODEX_TOKEN。没有凭据时，每次读取都需审批。")
+                Text("可向 Codex 插件单独注入 PERSONOS_CODEX_TOKEN，用于限时重读已选摘录。")
                     .font(.posMeta).foregroundStyle(Color.hint).textSelection(.enabled)
             }
             HStack {
@@ -140,13 +143,20 @@ struct AccessSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            #if PERSONOS_SEPARATE_LIBRARY
+            POSFormGroup {
+                POSFormRow(title: "本机 AI 读取", icon: "lock") {
+                    Text("独立资料库不提供 MCP、插件或 A2A 接入。").foregroundStyle(Color.hint)
+                }
+            }
+            #else
             POSFormGroup {
                 POSFormRow(title: "允许本机 AI 申请读取", icon: "checkmark.shield") {
-                    Text("默认逐次审批").foregroundStyle(Color.muted)
                     Toggle("允许本机 AI 申请读取", isOn: Binding(get: { access.enabled }, set: access.setEnabled))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
                 ApprovalStyleRow(access: access)
+                AutomaticReadRow(access: access)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         POSSegments(labels: ["MCP", "插件", "A2A"], selected: protocolName, width: 92) {
@@ -173,6 +183,7 @@ struct AccessSettings: View {
                 }
             }
             AgentTrustSettings(access: access)
+            #endif
             StudioRow(studio: access.studio)
             PhoneSettings(phone: access.phone)
             RemoteSettings(phone: access.phone, relay: access.phone.relay)

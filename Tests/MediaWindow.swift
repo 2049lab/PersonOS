@@ -179,7 +179,6 @@ enum MediaWindowSmoke {
             !descendants(root).contains { ($0 as? AVPlayerView)?.player != nil }
         }
         try await verifyLivePhoto(window, root, model)
-        try await verifyCalendar(root, model)
         try await verifyHotKey()
         // Reuse the offscreen window for the original viewer without opening a system sheet.
         let original = NSHostingView(rootView: OriginalView(m: model, e: audio))
@@ -221,34 +220,6 @@ enum MediaWindowSmoke {
         try await wait("Hotkey callback dropped") {invoked}
         withExtendedLifetime(handler) {}
         print("PASS  process-local global shortcut callback")
-    }
-
-    private static func verifyCalendar(_ root: NSView, _ model: PersonModel) async throws {
-        var entries = [Event]()
-        for day in (1...31).reversed() {
-            for slot in (0..<16).reversed() {
-                entries.append(
-                    media("p\(day)-\(slot)", String(format: "2024-03-%02dT%02d:25:00", day, slot), movie: false))
-            }
-        }
-        model.timeline = TimelineWindow(entries)
-        model.selected = entries[0].date
-        try await Task.sleep(for: .milliseconds(300))
-        for day in [6, 1, 20, 15, 30, 4] {
-            if let scroll = descendants(root).compactMap({ $0 as? NSScrollView }).first,
-                let doc = scroll.documentView
-            {
-                doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - 600)))
-            }
-            try await Task.sleep(for: .milliseconds(70))
-            withAnimation(.easeInOut(duration: 0.18)) {
-                model.choose(Dates.at(model.selected, day: day))
-            }
-            try await Task.sleep(for: .milliseconds(300))
-            root.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(280))
-        }
-        print("PASS  repeated timeline date jumps after scrolling, 496 synthetic media events")
     }
 
     static func main() {

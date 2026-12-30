@@ -1,5 +1,80 @@
 import SwiftUI
 
+/// The opening is the last saved version before the first day. A save exactly at
+/// midnight belongs to that day. Keep the opening to explain the first change.
+struct MemoryPeriod {
+    let opening: InsightFact?
+    let saves: [InsightFact]
+
+    init(_ entry: MemoryEntry, during interval: DateInterval) {
+        // PersonalContext has already ordered these by save time, newest first.
+        let facts = [entry.latest] + entry.prior
+        opening = facts.first { ($0.savedAt ?? .distantFuture) < interval.start }
+        saves = facts.filter {
+            guard let date = $0.savedAt else { return false }
+            return interval.start <= date && date < interval.end
+        }
+    }
+
+    var closing: InsightFact? { saves.first ?? opening }
+    var versions: [InsightFact] { saves + [opening].compactMap { $0 } }
+    var revisionCount: Int { max(0, saves.count - (opening == nil ? 1 : 0)) }
+}
+
+extension MemoryEntry {
+    func matchesText(_ term: String, during interval: DateInterval?) -> Bool {
+        guard !term.isEmpty else { return true }
+        let facts = interval.map { MemoryPeriod(self, during: $0).versions } ?? [latest]
+        return facts.contains { fact in
+            [fact.name, fact.summary, fact.state, fact.focus, fact.context, fact.pending]
+                .contains { $0.localizedStandardContains(term) }
+                || fact.links.contains { $0.title.localizedStandardContains(term) }
+        }
+    }
+}
+
+struct MemoryPeriodSummary: View {
+    let entry: MemoryEntry
+    let interval: DateInterval
+
+    var body: some View {
+        let period = MemoryPeriod(entry, during: interval)
+        VStack(alignment: .leading, spacing: POS.posSpace8) {
+            if period.saves.isEmpty {
+                Text("区间内没有修订，沿用期初版本。")
+                    .font(.posControl).foregroundStyle(POS.posTextSecond)
+            } else {
+                boundary("期初", date: interval.start, fact: period.opening)
+                boundary("期末", date: interval.end.addingTimeInterval(-1), fact: period.closing)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(POS.posSpace12)
+        .background(POS.posSurfaceSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
+    }
+
+    private func boundary(_ label: String, date: Date, fact: InsightFact?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: POS.posSpace12) {
+            Text(label).font(.posMeta).foregroundStyle(POS.posTextMuted)
+            Text(date, format: .dateTime.year().month().day()).font(.posTime)
+                .foregroundStyle(POS.posTextSecond).frame(width: 104, alignment: .leading)
+            if let fact {
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    Text(verbatim: fact.name == entry.latest.name ? fact.state : fact.name + " · " + fact.state)
+                        .font(.posControl.weight(.medium))
+                    let excerpt = fact.focus.isEmpty ? fact.summary : fact.focus
+                    if !excerpt.isEmpty {
+                        Text(verbatim: excerpt).font(.posBody).foregroundStyle(POS.posTextSecond)
+                            .lineLimit(2).help(excerpt)
+                    }
+                }
+            } else {
+                Text("尚无可核对的版本").font(.posControl).foregroundStyle(POS.posTextMuted)
+            }
+        }
+    }
+}
+
 /// Dates can be backfilled. Compare revisions in save order before grouping by local day.
 struct MemoryTimeline {
     struct Day: Identifiable {
@@ -63,19 +138,24 @@ struct MemoryTimeline {
 
     let days: [Day]
     let originalCount: Int
+    let revisionCount: Int
 
-    init(_ entry: MemoryEntry, calendar: Calendar = .current) {
+    init(_ entry: MemoryEntry, calendar: Calendar = .current, historical: Bool = false,
+         interval: DateInterval? = nil) {
+        let period = interval.map { MemoryPeriod(entry, during: $0) }
+        let versions = period?.versions ?? ([entry.latest] + entry.prior)
+        revisionCount = period?.revisionCount ?? entry.prior.count
         var seen = Set<String>()
-        let originals = entry.latest.links.filter { seen.insert($0.id).inserted }
+        let originals = (versions.first?.links ?? []).filter { seen.insert($0.id).inserted }
         originalCount = originals.count
-        guard !entry.prior.isEmpty || !originals.isEmpty else {
+        guard versions.count > 1 || !originals.isEmpty else {
             days = []
             return
         }
         var groups = [Date: Day]()
-        let versions = [entry.latest] + entry.prior
         for (index, fact) in versions.enumerated() {
-            let day = calendar.startOfDay(for: fact.date)
+            let date = historical ? fact.savedAt ?? fact.date : fact.date
+            let day = calendar.startOfDay(for: date)
             let previous = index + 1 < versions.count ? versions[index + 1] : nil
             let next = index > 0 ? versions[index - 1] : nil
             groups[day, default: Day(id: day)].revisions.append(
@@ -94,17 +174,18 @@ struct MemoryChronology: View {
     let entry: MemoryEntry
     let open: (String) -> Void
     var historical = false
+    var interval: DateInterval?
     @Environment(\.calendar) private var calendar
 
     var body: some View {
-        let timeline = MemoryTimeline(entry, calendar: calendar)
+        let timeline = MemoryTimeline(entry, calendar: calendar, historical: historical, interval: interval)
         if !timeline.days.isEmpty {
             VStack(alignment: .leading, spacing: POS.posSpace16) {
                 Rule()
                 HStack {
-                    Text("沿时间回看").font(.posTitle).foregroundStyle(POS.posTextMain)
+                    Text(historical ? "保存记录与原件" : "沿时间回看").font(.posTitle).foregroundStyle(POS.posTextMain)
                     Spacer()
-                    if !entry.prior.isEmpty { Text("\(entry.prior.count) 次修订") }
+                    if timeline.revisionCount > 0 { Text("\(timeline.revisionCount) 次修订") }
                     if timeline.originalCount > 0 { Text("\(timeline.originalCount) 份原件") }
                 }.font(.posMeta).foregroundStyle(POS.posTextMuted)
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -123,7 +204,8 @@ struct MemoryChronology: View {
                 .frame(width: 106, alignment: .trailing).fixedSize()
             VStack(alignment: .leading, spacing: POS.posSpace12) {
                 ForEach(day.revisions) { revision in
-                    MemoryRevision(revision: revision, category: entry.category, open: open, historical: historical)
+                    MemoryRevision(revision: revision, category: entry.category, open: open, historical: historical,
+                                   interval: interval)
                 }
                 ForEach(day.originals) { original in
                     Button { open(original.id) } label: {
@@ -155,6 +237,7 @@ private struct MemoryRevision: View {
     let category: Perspective
     let open: (String) -> Void
     var historical = false
+    var interval: DateInterval?
     @State private var expanded = false
 
     var body: some View {
@@ -186,9 +269,13 @@ private struct MemoryRevision: View {
     private var heading: some View {
         HStack(spacing: POS.posSpace8) {
             if revision.position == .latest {
-                Text(historical ? "当时" : "当前").foregroundStyle(POS.posTextAccent)
+                Text(interval != nil ? "期末" : historical ? "当时" : "当前").foregroundStyle(POS.posTextAccent)
             } else if revision.position == .first {
-                Text("起点").foregroundStyle(POS.posTextMuted)
+                if let interval, let date = revision.fact.savedAt {
+                    Text(date < interval.start ? "期初" : "首次保存").foregroundStyle(POS.posTextMuted)
+                } else {
+                    Text("起点").foregroundStyle(POS.posTextMuted)
+                }
             }
             if let previous = revision.fromState {
                 Text(verbatim: previous).foregroundStyle(POS.posTextMuted)
@@ -202,7 +289,11 @@ private struct MemoryRevision: View {
     private var previousVersion: some View {
         let fact = revision.fact
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
-            Text(fact.date, format: .dateTime.year().month().day().hour().minute())
+            if historical, let saved = fact.savedAt {
+                Text("保存于 \(saved, format: .dateTime.year().month().day().hour().minute())")
+                    .font(.posTime).foregroundStyle(POS.posTextMuted)
+            }
+            Text("记录日期 \(fact.date, format: .dateTime.year().month().day().hour().minute())")
                 .font(.posTime).foregroundStyle(POS.posTextMuted)
             ForEach(MemoryTimeline.Revision.fields(fact, in: category), id: \.label) { field in
                 if !field.text.isEmpty {

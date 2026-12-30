@@ -2,13 +2,14 @@ import CryptoKit
 import Foundation
 
 /// Same provider/model identity and overrides as ThinkShaper's model-config.mjs.
-/// Credential fields never appear in picker values, user defaults or chat files.
+/// Credential fields never appear in picker values or user defaults.
 struct PAModel: Identifiable, Sendable {
   enum API: String, Decodable {
     case anthropic = "anthropic-messages"
     case google = "google-generative-ai"
     case chat = "openai-completions"
     case responses = "openai-responses"
+    case codex = "codex-subscription"
   }
 
   let provider: String
@@ -24,7 +25,42 @@ struct PAModel: Identifiable, Sendable {
   fileprivate let key: String
   fileprivate let headers: [String: String]
   var id: String { provider + "/" + model }
-  // Re-importing a model name with a different endpoint cannot forward old chats there.
+
+  static func validSessionName(_ value: String) -> Bool {
+    value.range(of: #"\A[A-Za-z0-9_.-]{1,96}\z"#, options: .regularExpression) != nil &&
+      value != "." && value != ".."
+  }
+
+  // Only the checked local subscription probe can add this route. It has no
+  // API key, HTTP endpoint or representation in the general provider catalog.
+  static func sessionCodex(_ model: String) -> PAModel? {
+    guard validSessionName(model), let base = URL(string: "codex://chatgpt") else { return nil }
+    return PAModel(provider: "personos-codex", providerName: "Codex · ChatGPT", model: model,
+                   name: model, api: .codex, base: base, contextWindow: 0, maxInputTokens: nil,
+                   limit: 0, maxField: "", key: "", headers: [:])
+  }
+
+  // The session reader uses a strict Chat Completions envelope. Never drop
+  // custom headers or silently adapt another protocol for unattended work.
+  var sessionEndpoint: URL? {
+    if api == .codex { return base }
+    guard api == .chat, base.scheme == "https", headers.isEmpty, maxField == "max_tokens",
+          Self.validSessionName(model)
+    else { return nil }
+    return base.path.hasSuffix("/chat/completions") ? base : base.appendingPathComponent("chat/completions")
+  }
+
+  var sessionCompatible: Bool { api == .codex || (sessionEndpoint != nil && sessionKey != nil) }
+
+  func usesLiteralKey(_ value: String) -> Bool { !key.hasPrefix("$") && key == value }
+
+  var sessionKey: String? {
+    guard let secret = try? credential(key), !secret.isEmpty, secret.utf8.count <= 4096,
+          secret.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+    return secret
+  }
+
+  // Keep saved folder plans scoped to the model and endpoint that created them.
   var historyID: String {
     let route = [id, api.rawValue, base.absoluteString].joined(separator: "\n")
     return Data(SHA256.hash(data: Data(route.utf8))).base64EncodedString()
@@ -69,7 +105,7 @@ struct PAModel: Identifiable, Sendable {
           !row.id.split(separator: "/", omittingEmptySubsequences: false).contains(where: {
             ["", ".", ".."].contains($0)
           }),
-          let api = row.api ?? p.api, let raw = row.baseUrl ?? p.baseUrl,
+          let api = row.api ?? p.api, api != .codex, let raw = row.baseUrl ?? p.baseUrl,
           let base = URL(string: raw), api != .google || !row.id.contains("/"),
           let host = base.host, !host.isEmpty,
           base.query == nil, base.fragment == nil, base.user == nil, base.password == nil,
@@ -121,6 +157,8 @@ struct PAModel: Identifiable, Sendable {
     }
     let secret = try credential(key)
     switch api {
+    case .codex:
+      throw LocalFailure("Codex 仅用于单独授权的会话整理。")
     case .anthropic:
       fields["anthropic-version"] = "2023-06-01"
       if !secret.isEmpty { fields["x-api-key"] = secret }

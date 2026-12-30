@@ -1,7 +1,7 @@
 {
   "name": "personos-sync",
-  "version": "2.1.1",
-  "description": "Notify PersonOS on this Mac after each turn and request approved excerpts. The hook sends no content. Read-only tools.",
+  "version": "2.1.3",
+  "description": "Read approved PersonOS excerpts on this Mac. Local originals use hybrid search at manual review. Automatic reads stay literal. The Stop hook sends no content.",
   "author": {
     "name": "PersonOS"
   }

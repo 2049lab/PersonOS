@@ -1,221 +1,192 @@
-import SwiftUI
+import AppKit
+import WebKit
 
-struct AgentSetupView: View {
-  @ObservedObject var m: PersonModel
-  @ObservedObject var sync: AgentSync
-  let stage: AgentSetupStage
-  @State private var selection = Set<LocalAgent>()
-  @State private var saving = false
-
-  private var agents: [LocalAgent] {
-    LocalAgent.allCases.filter { stage != .result || sync.connected.contains($0) }
-  }
-  private var busy: Bool { sync.scanning && stage == .select }
-  private var noSources: Bool {
-    stage == .select && !busy && sync.connected.isEmpty
-      && sync.discoveries.count == LocalAgent.allCases.count && !agents.contains { sync.available($0) }
-  }
-  private var connecting: Bool { stage == .result && !sync.configuring.isEmpty }
-  private var title: String {
-    if stage == .welcome { return "把你的记录留在这台 Mac" }
-    if busy { return "正在查找本机的 Agent…" }
-    if noSources { return "未找到可连接的 Agent" }
-    if connecting { return "正在连接 Agent…" }
-    if stage == .result { return "已连接 \(sync.connected.count) 个来源" }
-    return "连接你的 Agent"
-  }
-  private var caption: String {
-    if stage == .welcome { return "可以直接写手记，也可以连接本机 Agent，导入对话。" }
-    if busy { return "\(sync.discoveries.count) / \(LocalAgent.allCases.count)" }
-    if sync.paused { return "同步已暂停" }
-    if stage == .result {
-      let remaining = sync.progress.values.reduce(0) { $0 + $1.pending }
-      if remaining > 0 { return "\(remaining.formatted()) 份记录待导入" }
-      if sync.progress.values.contains(where: { !$0.issue.isEmpty }) { return "部分记录未导入" }
-      if sync.progress.values.contains(where: { $0.scanning }) { return "正在检查更新" }
-      return ""
+/// Only this bundle's welcome document can talk to the installation. The four
+/// introductory chapters are available before creating a private workspace.
+@MainActor final class AgentSetup: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
+    typealias Payload = [String: Any]
+    static let document = Bundle.main.resourceURL!.appendingPathComponent("Welcome/index.html")
+    private weak var model: PersonModel?
+    private var handlers = [Int: (Payload) async throws -> Payload]()
+    private var stopDiscovery: (() -> Void)?
+    private var tasks = [UUID: Task<Void, Never>]()
+    private var active = true
+    private(set) var page = 0
+    let preferredShortcut = UserDefaults.standard.integer(forKey: "poShortcut")
+    var shortcutForPage: (() -> Int)?
+    weak var lock: AppLock?
+    var requestUnlock: ((AppLock.Method) async throws -> Void)?
+    private var vaultPassed = false
+    private var verification: UUID?
+    private(set) var continueConnections = false
+    private(set) var continueCalendar = false
+    var close: (() -> Void)?
+    var english: Bool {
+        UserDefaults.standard.object(forKey: "personos.welcome.en") as? Bool
+            ?? !(Locale.preferredLanguages.first ?? "zh").hasPrefix("zh")
     }
-    if noSources { return "你可以先写手记，之后在「连接器」中添加来源。" }
-    return "历史和新增对话会同步到这台 Mac。插件读取资料需另行授权。"
-  }
 
-  private func choices(compact: Bool) -> some View {
-    VStack(spacing: 0) {
-      ForEach(agents) { agent in
-        if agent != agents.first { Rule().padding(.leading, stage == .select && !noSources ? 94 : 68) }
-        row(agent, compact: compact)
-      }
-    }.padding(.vertical, POS.posSpace4)
-  }
+    func connect(_ model: PersonModel) {
+        guard active, self.model == nil, let lock, model.appLock === lock,
+              lock.unlocked, model.setupStage == .welcome else { return }
+        self.model = model
+        let ai = WelcomeAI(model: model)
+        let agents = WelcomeAgents(model: model)
+        handlers = [5: WelcomeDevices(model: model).handle, 6: ai.handle,
+                    7: WelcomeBrowser().handle, 8: agents.handle,
+                    9: WelcomeApps(model: model).handle]
+        stopDiscovery = {
+            ai.stop()
+            agents.stop()
+        }
+        // didUnlock can connect the workspace before the verification reply.
+        // Discovery belongs to this window. Only page requests return data to JS.
+        guard (try? Library.requireWelcomeLibrary()) != nil else { return }
+        ai.prewarm()
+        agents.prewarm()
+    }
 
-  var body: some View {
-    GeometryReader { geo in
-      let small = geo.size.height < 715
-      VStack(spacing: 0) {
-        HStack(spacing: 7) {
-          Mark(size: 24)
-          PersonWord()
-          Spacer()
-          if stage == .select {
-            Button {
-              selection.removeAll()
-              Task { await sync.discover() }
-            } label: {
-              Label("重新查找", systemImage: "arrow.clockwise")
-            }.font(.posBody).foregroundStyle(Color.muted).disabled(busy || saving)
-          }
-        }.padding(.horizontal, 26).padding(.top, 36)
-        Spacer(minLength: 10)
-        VStack(spacing: 0) {
-          ZStack {
-            Circle().fill(POS.posSurfaceWash)
-            if busy || connecting {
-              ProgressView().controlSize(.small)
-            } else {
-              Image(
-                systemName: stage == .welcome
-                  ? "internaldrive" : stage == .result ? "checkmark.circle" : "brain"
-              )
-              .font(.system(size: 22, weight: .regular))
-              .foregroundStyle(stage == .result ? POS.posTextSuccess : .iris)
+    // Invalidate the outstanding system prompt before leaving this page.
+    @discardableResult func cancelVerification() -> Bool {
+        guard let id = verification else { return false }
+        verification = nil
+        tasks[id]?.cancel()
+        if let lock, lock.busy { lock.lock() }
+        return true
+    }
+
+    func stop() {
+        active = false
+        cancelVerification()
+        tasks.values.forEach { $0.cancel() }
+        stopDiscovery?()
+        stopDiscovery = nil
+        handlers.removeAll()
+        close = nil
+        shortcutForPage = nil
+        requestUnlock = nil
+        model = nil
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let local = action.request.url?.standardizedFileURL == Self.document.standardizedFileURL
+        decisionHandler(active && local && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard active else { return }
+        cancelVerification()
+        tasks.values.forEach { $0.cancel() }
+        webView.reload()
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard active, message.frameInfo.isMainFrame,
+              message.frameInfo.request.url?.standardizedFileURL == Self.document.standardizedFileURL,
+              let data = message.body as? Payload, let act = data["act"] as? String else {
+            replyHandler(nil, "Unavailable")
+            return
+        }
+        let id = UUID()
+        tasks[id] = Task { @MainActor in
+            defer { tasks[id] = nil }
+            do {
+                try Task.checkCancellation()
+                let result = try await dispatch(act, data, id)
+                try Task.checkCancellation()
+                guard active else { throw CancellationError() }
+                replyHandler(result, nil)
+            } catch is CancellationError {
+                replyHandler(nil, "Cancelled")
+            } catch {
+                // Never return arbitrary network errors or field contents to the web view.
+                let fallback = english ? "That action didn't finish. Please try again." : "操作未完成，请重试。"
+                let reason = (error as? LocalFailure)?.message ?? (error as? BrowserExtension.Failure)?.errorDescription ?? fallback
+                replyHandler(nil, english && reason.contains(where: { $0.unicodeScalars.contains(where: { $0.properties.isIdeographic }) }) ? fallback : reason)
             }
-          }.frame(width: small ? 48 : 62, height: small ? 48 : 62)
-          Text(title).font(.posPage).padding(.top, small ? 14 : 23)
-          if !caption.isEmpty {
-            Text(caption).font(.posBody).foregroundStyle(Color.muted).padding(.top, 9)
-          }
-          if stage == .welcome {
-            welcome.padding(.top, 30)
-          } else {
-            choices(compact: small).posPaper()
-              .padding(.top, small ? 20 : 30)
-          }
-          if !sync.issue.isEmpty {
-            Text(sync.issue).font(.posMeta).foregroundStyle(POS.posTextDanger).padding(.top, 8)
-          }
-          actions.padding(.top, small ? 18 : 28)
-        }.frame(width: 520)
-        Spacer(minLength: 24)
-        Color.clear.frame(height: small ? 18 : 44)
-      }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }.background { POSBackdrop() }
-      .task(id: stage) {
-        if stage == .select { await sync.discover() }
-      }
-  }
-
-  private var welcome: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "laptopcomputer").font(.posSection)
-      Text("本机原件库").font(.posControl)
-      Spacer()
-      Button("在访达中查看") { m.openOriginals() }
-        .font(.posBody).foregroundStyle(Color.iris)
-    }.padding(POS.posSpace20).posPaper()
-  }
-  private var connectTitle: String {
-    if selection.isEmpty { return sync.connected.isEmpty ? "连接" : "完成" }
-    return selection.contains(where: \.hasPlugin) ? "安装插件并同步" : "连接并同步"
-  }
-  private func finish(_ target: SectionID) {
-    if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
-      UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
+        }
     }
-    m.route(target)
-    m.reload()
-  }
-  @ViewBuilder private var actions: some View {
-    HStack(spacing: 8) {
-      if stage == .result {
-        Button("管理来源") {
-          selection = []
-          m.setupStage = .select
-        }.font(.posBody).foregroundStyle(Color.muted)
-        Spacer()
-        Button("提问") { finish(.timeline); m.openActions() }.buttonStyle(POSChoice())
-        Button("查看时间线") { finish(.timeline) }.buttonStyle(POSChoice(primary: true))
-      } else if stage == .welcome || noSources {
-        Spacer()
-        if stage == .welcome {
-          Button("连接个人主机") { m.localAccess.studio.presenting = true }.buttonStyle(POSChoice())
-          Button("查找本机 Agent") { m.setupStage = .select }.buttonStyle(POSChoice())
-        }
-        Button("进入时间线") { finish(.timeline) }.buttonStyle(POSChoice(primary: true))
-          .keyboardShortcut(.defaultAction)
-      } else {
-        Spacer()
-        Button("跳过") { finish(.timeline) }.buttonStyle(POSChoice()).disabled(saving)
-        Button(connectTitle) {
-          saving = true
-          Task {
-            await sync.connect(selection)
-            saving = false
-            guard m.setupStage == .select else { return }
-            selection.subtract(sync.connected)
-            if !sync.connected.isEmpty && sync.issue.isEmpty {
-              m.setupStage = .result
-            }
-          }
-        }.buttonStyle(POSChoice(primary: true))
-          .disabled(saving || busy || (selection.isEmpty && sync.connected.isEmpty) || sync.paused)
-      }
-    }
-  }
 
-  private func row(_ agent: LocalAgent, compact: Bool) -> some View {
-    let active = sync.connected.contains(agent)
-    let available = sync.available(agent)
-    let enabled =
-      !saving && !sync.paused && available && !active && !busy && !sync.configuring.contains(agent)
-    let selected = selection.contains(agent)
-    return HStack(spacing: 12) {
-      let contents = HStack(spacing: 14) {
-        if stage == .select && !active && !noSources {
-          Image(systemName: selected ? "checkmark.square.fill" : "square")
-            .font(.system(size: 16)).foregroundStyle(selected ? Color.iris : Color.muted)
-            .opacity(available ? 1 : 0).accessibilityHidden(true)
+    private func dispatch(_ act: String, _ data: Payload, _ id: UUID) async throws -> Payload {
+        if act == "start" {
+            let shortcut = shortcutForPage?() ?? preferredShortcut
+            return ["en": english, "isolated": Library.separateInstall,
+                    "shortcut": shortcut, "step": page]
         }
-        Connector.agent(agent).icon(size: 38).opacity(active || available ? 1 : 0.6)
-        VStack(alignment: .leading, spacing: 5) {
-          Text(agent.name).font(.posReading)
-          Text(sync.detail(agent)).font(.posMeta).foregroundStyle(Color.muted).lineLimit(2)
+        if act == "language", let en = data["en"] as? Bool {
+            cancelVerification()
+            UserDefaults.standard.set(en, forKey: "personos.welcome.en")
+            return [:]
         }
-        Spacer(minLength: 0)
-      }.contentShape(Rectangle())
-      if active {
-        contents.accessibilityElement(children: .combine).accessibilityValue("已连接")
-      } else if !available {
-        contents.accessibilityElement(children: .combine)
-      } else {
-        Button {
-          if selected { selection.remove(agent) } else { selection.insert(agent) }
-        } label: {
-          contents
+        if act == "close" || (act == "finish" && page == 9 && canConfigure) {
+            continueConnections = act == "finish" && !((model?.cloud.queued ?? []).isEmpty)
+            Task { @MainActor [weak self] in self?.close?() }
+            return [:]
         }
-        .disabled(!enabled).accessibilityValue(selected ? "已选" : "未选")
-      }
-      if active {
-        if let state = sync.progress[agent], !state.issue.isEmpty {
-          Button("重试导入") { sync.enqueue(agent) }.font(.posMeta).foregroundStyle(Color.iris)
+        if act == "page", let requested = data["step"] as? Int, (0...9).contains(requested) {
+            cancelVerification()
+            let next = requested > 4 && !canConfigure ? 4 : requested
+            for (key, task) in tasks where key != id { task.cancel() }
+            page = next
+            return ["step": next, "shortcut": shortcutForPage?() ?? preferredShortcut]
         }
-        let plugin = sync.plugins[agent]
-        if let plugin, let action = plugin.installLabel {
-          Button(action) { sync.configure(agent, action: plugin.checkOnly ? .status : .install) }
-            .font(.posMeta).foregroundStyle(Color.iris).disabled(sync.paused)
+        // Other setup steps may only follow an installation already started on the model page.
+        let following = page >= 5 && act == "semantic" && data["op"] as? String == "status"
+        guard data["step"] as? Int == page, following || Self.actions[page]?.contains(act) == true else {
+            throw CancellationError()
         }
-        Text(plugin?.label ?? "目录同步").font(.posMeta).foregroundStyle(
-          plugin?.installLabel != nil ? POS.posTextWarning : POS.posTextSuccess)
-        if stage == .select {
-          Button("断开") { Task { await sync.disconnect(agent) } }.font(.posMeta).disabled(
-            sync.configuring.contains(agent))
+        if page == 4 { return try await vault(act, data, id) }
+        guard canConfigure, let model, let handler = handlers[following ? 6 : page] else {
+            throw CancellationError()
         }
-      } else if sync.plugins[agent] == .removalFailed {
-        Button("重试卸载") { sync.configure(agent, action: .remove) }.font(.posMeta)
-      } else if sync.configuring.contains(agent) || sync.discoveries[agent] == nil {
-        ProgressView().controlSize(.small)
-      }
-    }.padding(.horizontal, 16).frame(height: compact ? 58 : 68)
-      .background(selected ? Color.lavender : .clear, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
-      .padding(.horizontal, POS.posSpace4)
-  }
+        try Library.requireWelcomeLibrary()
+        let result = try await handler(data)
+        try Task.checkCancellation()
+        guard model.canPresent, model.setupStage == .welcome else { throw CancellationError() }
+        if page == 9, act == "save", (data["ids"] as? [String])?.contains("calendar") == true {
+            continueCalendar = (result["connected"] as? [String])?.contains("calendar") == true
+        }
+        return result
+    }
+
+    private static let actions: [Int: Set<String>] = [
+        4: ["status","verify","cancelVerification"], 5: ["status","save"], 6: ["status","save","semantic"],
+        7: ["status","prepare","reveal","open","copyBrowserURL"], 8: ["status","save"], 9: ["status","save"]
+    ]
+
+    private var canConfigure: Bool {
+        vaultPassed && lock?.unlocked == true && model?.canPresent == true && model?.setupStage == .welcome
+    }
+
+    private func vault(_ act: String, _ data: Payload, _ id: UUID) async throws -> Payload {
+        if act == "cancelVerification" {
+            cancelVerification()
+            return [:]
+        }
+        guard let lock, verification == nil else { throw CancellationError() }
+        if act == "verify" { verification = id }
+        defer { if verification == id { verification = nil } }
+        let (method, available) = await lock.setupAuthentication()
+        try Task.checkCancellation()
+        guard active, page == 4 else { throw CancellationError() }
+        if act == "status" {
+            return ["verified": lock.unlocked, "requiresSetup": lock.requiresSetup,
+                    "method": method.rawValue, "available": available]
+        }
+        guard act == "verify", verification == id, method.rawValue == data["method"] as? String else {
+            throw CancellationError()
+        }
+        if !lock.unlocked {
+            guard available, lock.canReveal() else { throw CancellationError() }
+            try await requestUnlock?(method)
+        }
+        try Task.checkCancellation()
+        guard active, page == 4, lock.unlocked, model?.canPresent == true, model?.setupStage == .welcome else {
+            throw LocalFailure(english ? "Your library is still locked." : "资料库仍处于锁定状态。")
+        }
+        vaultPassed = true
+        return ["verified": true]
+    }
 }

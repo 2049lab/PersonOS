@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
+import SQLite3
 import UniformTypeIdentifiers
 
-enum ActionPanelMode { case closed, record, input, expanded }
+enum ActionPanelMode { case closed, record, search }
 
 enum SectionID: String, CaseIterable, Identifiable {
     case timeline = "时间线"
@@ -112,6 +113,17 @@ struct Event: Identifiable, Sendable {
     static func newest(_ a: Event, _ b: Event) -> Bool {
         a.stamp == b.stamp ? a.id > b.id : a.stamp > b.stamp
     }
+    var message: WeChatSearch.Hit?
+    init(_ hit: WeChatSearch.Hit) {
+        message = hit
+        id = "wc-" + hit.id
+        kind = .session
+        source = "微信"
+        stamp = Dates.sql.string(from: hit.date)
+        title = hit.title
+        subtitle = hit.sender
+        searchExcerpt = hit.sender.isEmpty ? hit.excerpt : hit.sender + " · " + hit.excerpt
+    }
     init(_ entry: LocalSession) {
         session = entry
         id = entry.key
@@ -124,25 +136,34 @@ struct Event: Identifiable, Sendable {
     }
     /// Reuse the same record identity for every day, including edit, delete, and open.
     func continuations(_ times: [Double]) -> [Event] {
-        guard dated, kind == .session else { return [] }
-        var seen = Set<String>()
-        return times.sorted().compactMap { time in
-            let date = Date(timeIntervalSince1970: time)
-            let key = Dates.day(date)
-            guard key > day, seen.insert(key).inserted else { return nil }
+        guard dated, kind == .session, !times.isEmpty else { return [] }
+        let origin = day, calendar = Dates.cal
+        var nextDay = -Double.infinity
+        var result = [Event]()
+        // Only the first turn on a later local day contributes a row. A day can be 23 or 25 hours.
+        for time in times.sorted() where time >= nextDay {
+            let instant = Date(timeIntervalSince1970: time)
+            let stamp = Dates.sql.string(from: instant)
+            nextDay = calendar.dateInterval(of: .day, for: instant)?.end.timeIntervalSince1970 ?? time
+            let key = String(stamp.prefix(10))
+            guard key > origin, result.last?.day != key else { continue }
             var activity = self
-            activity.stamp = Dates.sql.string(from: date)
+            activity.stamp = stamp
             activity.timeSource = "继续会话"
-            return activity
+            result.append(activity)
         }
+        return result
     }
     var clock: String { String(stamp.dropFirst(11).prefix(5)) }
     var day: String { String(stamp.prefix(10)) }
     var date: Date { Dates.sql.date(from: String(stamp.prefix(19))) ?? .distantPast }
-    var media: Bool { capture == nil && session == nil }
+    var media: Bool { capture == nil && session == nil && message == nil }
     var viewingAttachment = false
     var mediaNote = ""
     var searchExcerpt: String?
+    var searchMatch: OriginalVectors.Hit?
+    var mediaMatch: MediaMatch?
+    var readingCitation: SessionReadings.Reference?
     var inGallery: Bool { viewingAttachment || media || (kind == .file && (isImage || isMovie)) }
     var isVideoMoment: Bool { capture?.kind == "page" && id.hasPrefix("video-") }
     var momentLink: URL? {
@@ -237,22 +258,79 @@ struct Event: Identifiable, Sendable {
     }
 }
 
+extension SQL {
+    /// These connections are confined to LocalStore. Scope the handler to a single read so a
+    /// cancelled search releases the actor promptly without interrupting a subsequent write.
+    func cancellableRead(_ sql: String, _ parameters: [String] = []) throws -> [DBRow] {
+        try Task.checkCancellation()
+        sqlite3_progress_handler(db, 2048, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        do {
+            let rows = try run(sql, parameters)
+            try Task.checkCancellation()
+            return rows
+        } catch {
+            try Task.checkCancellation()
+            throw error
+        }
+    }
+}
+
 actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
+    let vectors = OriginalVectors()
+
+    /// A speculative warm-up must never open or rebuild an archive for itself.
+    func hasSearchSources() -> Bool {
+        guard let local, local.revision != nil, !Task.isCancelled else { return false }
+        let rows = try? local.db.run("""
+            SELECT 1 FROM originals WHERE \(Self.visibleSource) AND \(Self.sharedOriginal)
+            AND NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')
+            LIMIT 1
+            """)
+        if rows?.isEmpty == false { return true }
+        // Only the worker checks account, visibility and whether any evidence
+        // is present. Missing or disabled sources never start its encoder.
+        return [WeChatImport.database, HiSource.wechat.folder.appendingPathComponent("enabled"), Library.imported]
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
+    }
     private var photos: SQL?
     private var mediaTime: Date?
-    func archive() throws -> Archive {
-        if let local { try local.refresh(); return local }
-        let fresh = try Archive()
+    private var mediaFile: AnyHashable?
+    private var mediaGeneration = UUID()
+
+    /// Source preferences live in the durable database and do not need a refreshed search index.
+    func policyDB() throws -> SQL { try preparedArchive().db }
+
+    private func preparedArchive() throws -> Archive {
+        if let local { return local }
+        let fresh = try Archive(loadOriginals: false)
         local = fresh
         return fresh
     }
-    func mediaDB() throws -> SQL? {
+
+    nonisolated let startup = TimelineStartup()
+
+    func archive() throws -> Archive {
+        let library = try preparedArchive()
+        // Background work can build the previous revision before a window
+        // opens. Offer the current first page on any rebuild, never on cache hits.
+        var published = false
+        defer { if published { startup.finish() } }
+        try library.refresh { summaries in
+            published = true
+            self.startup.publish(summaries)
+        }
+        return library
+    }
+    func mediaDB(using library: Archive? = nil) throws -> SQL? {
         let file = Library.imported
-        guard FileManager.default.fileExists(atPath: file.path), try archive().allowed("media") else { return nil }
-        let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        if photos == nil || mediaTime != modified {
+        guard FileManager.default.fileExists(atPath: file.path), try (library ?? archive()).allowed("media") else { return nil }
+        let attributes = try file.resourceValues(forKeys: [.contentModificationDateKey, .fileResourceIdentifierKey])
+        let identity = attributes.fileResourceIdentifier as? AnyHashable
+        let modified = attributes.contentModificationDate
+        if photos == nil || mediaTime != modified || mediaFile != identity {
             // Keep the imported index read-only. Apply local edits before counting, sorting or limiting.
             let db = try SQL(file, readOnly: true)
             try db.run("ATTACH DATABASE ? AS library", [Library.database.path])
@@ -266,9 +344,26 @@ actor LocalStore {
                 """)
             photos = db
             mediaTime = modified
+            mediaFile = identity
+            mediaGeneration = UUID()
         }
         return photos
     }
+    /// SQLite's data_version only compares commits from other connections. Count our own
+    /// writes too, and never compare counters across reopened stores or replaced photo files.
+    func timelineSources(filter: TimelineFilter, sessions: UUID?) throws -> (Archive, SQL?, TimelineVersion) {
+        let library = try archive()
+        let db = library.db
+        let media = try filter.mediaPredicate == nil ? nil : mediaDB(using: library)
+        let version = TimelineVersion(
+            library: library.revision, changes: sqlite3_total_changes64(db.db),
+            external: try db.run("PRAGMA main.data_version").first?["data_version"],
+            media: media == nil ? nil : mediaGeneration,
+            mediaChanges: try media?.run("PRAGMA main.data_version").first?["data_version"],
+            store: storeID, sessions: sessions, zone: TimeZone.current)
+        return (library, media, version)
+    }
+    private let storeID = UUID()
     private let fields = "id,kind,local_time,path,live_path,width,height,duration_ms,custom_title,custom_note,po_time_source"
 
     /// Pairing shares only the visible timeline metadata, never gallery paths or media bytes.
@@ -304,6 +399,13 @@ actor LocalStore {
     /// Batch the missing pages into one query per source, including widely separated months.
     func events(months: [Date], filter: TimelineFilter) throws -> [Event] {
         guard !months.isEmpty else { return [] }
+        let library = try archive()
+        let media = try filter.mediaPredicate == nil ? nil : mediaDB(using: library)
+        return try events(months: months, filter: filter, library: library, media: media)
+    }
+
+    func events(months: [Date], filter: TimelineFilter, library: Archive, media: SQL?) throws -> [Event] {
+        guard !months.isEmpty else { return [] }
         let bounds = months.flatMap { [$0, Dates.shift($0, 1, .month)] }
         func clause(_ column: String, _ predicate: String) -> String {
             let range = "(\(column) >= ? AND \(column) < ?)"
@@ -312,14 +414,14 @@ actor LocalStore {
         }
         var result = [Event]()
         if let predicate = filter.capturePredicate {
-            let notes = try archive().db.run(
+            let notes = try library.db.cancellableRead(
                 "SELECT " + Archive.summary + " FROM originals" + clause(Archive.eventTime, predicate),
                 bounds.map { String($0.timeIntervalSince1970) })
             result = notes.map { Event(Archive.decode($0)) }
         }
         try Task.checkCancellation()
-        if let predicate = filter.mediaPredicate, let m = try mediaDB() {
-            let images = try m.run("SELECT " + fields + " FROM temp.visible_media" + clause("local_time", predicate),
+        if let predicate = filter.mediaPredicate, let m = media {
+            let images = try m.cancellableRead("SELECT " + fields + " FROM temp.visible_media" + clause("local_time", predicate),
                                    bounds.map(Dates.day))
             result += images.map { Event($0) }
         }
@@ -343,41 +445,9 @@ actor LocalStore {
         var result = [Event]()
         // Apply the same type constraint before each limit, including the web fallback in Event.init.
         let scope = TimelineFilter(category: category, liveOnly: liveOnly)
-        if let predicate = scope.capturePredicate {
-            var terms = [String]()
-            var values = [String]()
-            if let tag {
-                terms.append(Archive.tagPredicate)
-                values.append(tag.lowercased())
-            } else if !q.isEmpty {
-                terms.append("instr(lower(title||' '||source||' '||body||' '||note||' '||url||' '||tags),lower(?)) > 0")
-                values.append(q)
-            }
-            if !predicate.isEmpty { terms.append(predicate) }
-            let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
-            // Keep the normal summary intact for editing, copying and references. A timeline
-            // result can match far beyond the first 1,200 characters, including an annotation.
-            let snippet = forTimeline && !q.isEmpty && tag == nil
-            let extra = snippet ? """
-                , substr(body,max(1,instr(lower(body),lower(?))-20),200) AS body_hit,
-                  substr(note,max(1,instr(lower(note),lower(?))-20),200) AS note_hit
-                """ : ""
-            let hits = try archive().db.run(
-                "SELECT " + Archive.summary + extra + " FROM originals" + clause
-                    + " ORDER BY \(Archive.eventTime) DESC, id DESC LIMIT \(limit)",
-                (snippet ? [q, q] : []) + values)
-            try Task.checkCancellation()
-            result = hits.map { row in
-                var event = Event(Archive.decode(row))
-                if snippet {
-                    event.searchExcerpt = [row["note_hit"], row["body_hit"]].first {
-                        $0.localizedCaseInsensitiveContains(q)
-                    }
-                } else if forTimeline, tag != nil {
-                    event.searchExcerpt = event.capture?.tags.map { "#" + $0 }.joined(separator: "  ")
-                }
-                return event
-            }
+        if let predicate = forTimeline ? scope.searchCapturePredicate : scope.capturePredicate {
+            result = try matchingOriginals(q.isEmpty ? [] : [q], tag: tag, predicate: predicate, limit: limit,
+                                           excerpts: forTimeline)
         }
         if tag == nil, (forTimeline || !q.isEmpty), let predicate = scope.mediaPredicate, let m = try mediaDB() {
             var terms = predicate.isEmpty ? [] : [predicate]
@@ -386,11 +456,11 @@ actor LocalStore {
                 terms.append("kind=?")
                 values.append(q == "视频" ? "video" : "photo")
             } else if !q.isEmpty {
-                terms.append("instr(lower(path||' '||coalesce(local_time,'')||' iPhone '||custom_title||' '||custom_note),lower(?))>0")
+                terms.append(mediaTextPredicate(q))
                 values.append(q)
             }
             let clause = terms.isEmpty ? "" : " WHERE " + terms.joined(separator: " AND ")
-            result += try m.run(
+            result += try m.cancellableRead(
                 "SELECT " + fields + " FROM temp.visible_media" + clause
                     + " ORDER BY local_time DESC, id DESC LIMIT \(limit)", values
             ).map { Event($0) }
@@ -407,7 +477,7 @@ actor LocalStore {
                     return (0..<min(12, t.count - 1)).map { String(t.dropFirst($0).prefix(2)) }
                 }
                 for item in parts.filter({ $0.count >= 2 }).prefix(12) {
-                    let hits = try archive().db.run(
+                    let hits = try archive().db.cancellableRead(
                         "SELECT " + Archive.summary
                             + " FROM originals WHERE instr(lower(title||body||note||tags),lower(?))>0 ORDER BY created DESC LIMIT 8",
                         [item])
@@ -508,8 +578,8 @@ actor LocalStore {
         WidgetBridge.publish(dates: dates)
     }
     func access(_ key: String, enable: Bool) throws { try archive().setEnabled(key, enable) }
-    func hiddenSessionIDs() throws -> Set<String> {
-        let rows = try archive().db.run("""
+    func hiddenSessionIDs(using library: Archive? = nil) throws -> Set<String> {
+        let rows = try (library ?? archive()).db.run("""
             SELECT substr(key,9) AS id FROM policy WHERE key LIKE 'restore:%' AND value='off'
             UNION SELECT id FROM originals WHERE channel='agents' AND occurred IS NOT NULL
             """)
@@ -518,21 +588,16 @@ actor LocalStore {
     func sourcePermissions() throws -> [String: Bool] {
         let keys = ["browser", "media", "agents", "files", "chat"]
         let placeholders = keys.map { _ in "?" }.joined(separator: ",")
-        let paused = try archive().db.run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
+        let paused = try policyDB().run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
         var active = Dictionary(uniqueKeysWithValues: keys.map { ($0, true) })
         for row in paused { active[row["key"]] = false }
         return active
     }
 
     func accessLog() throws -> [DBRow] {
-        try archive().db.run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
+        try policyDB().run("SELECT rowid AS id, stamp, channel, action, item FROM audit ORDER BY stamp DESC LIMIT 150")
     }
 
-    func assistantSearch(_ query: String) -> [POEvidence] {
-        let hits = evidence(query)
-        try? archive().log("chat", "查询 \(hits.count) 条结果", "")
-        return hits
-    }
 }
 
 /// Calendar, hour bars and the feed use the same filtered set of originals.
@@ -560,7 +625,19 @@ final class TimelineRecords: Sendable {
 
 @MainActor
 final class PersonModel: ObservableObject {
-    @Published var setupStage: AgentSetupStage?
+    var setupChanged: (() -> Void)?
+    @Published var setupStage: AgentSetupStage? {
+        didSet {
+            if (oldValue == nil) != (setupStage == nil) { setupChanged?() }
+        }
+    }
+    func finishSetup() {
+        if Library.separateInstall || ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
+            UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
+        }
+        setupStage = nil
+        prepareSearch()
+    }
     let agents = AgentSync()
     let folders = FolderConnector()
     @Published var showImport = false
@@ -570,35 +647,34 @@ final class PersonModel: ObservableObject {
     lazy var localAccess = LocalAccess()
     let knowledge = KnowledgeShelf()
     let timeStories = TimeStories()
-    @Published var questionStory: POReference?
     let hi = HiConnector()
     let wechat = HiConnector(.wechat)
     let redoc = HiConnector(.redoc)
-    @Published var page: SectionID = .timeline
-    @Published var memoryTab: MemoryTab = .stories
-    @Published var memoryLens = MemoryLens()
+    @Published var page: SectionID = .timeline {
+        didSet {
+            if page == .timeline, timelineDeferred { refreshVisibleTimeline() }
+        }
+    }
+    private var timelineDeferred = false
+    @Published var readingLens = MemoryLens()
+    @Published var memoryTab: MemoryTab = .manual(.project)
+    @Published var timelineSource: String?
+    let timelineContext = TimelineContextStore()
+    let sessionReadingStore = TimelineReadingStore()
     @Published var memoryFindFocus = 0
-    lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [])
-    lazy var answers = POInsightFile<[Discussion]>(transient: [])
-    lazy var desk = PicoDesk()
-    lazy var replies = PASettings()
+    lazy var memory = POInsightFile<[MemoryEntry]>("Memory.json", empty: [], deferred: true)
+    lazy var analysisSettings = PASettings()
+    lazy var sessionOrganizer = SessionOrganizer(owner: self)
     var panelChanged: (() -> Void)?
     var revealResult: (() -> Void)?
     @Published var actionPanel: ActionPanelMode = .closed {
         didSet {
             guard oldValue != actionPanel else { return }
-            if actionPanel == .closed {
-                desk.endIfFinished(answers)
-            } else if actionPanel != .record {
-                desk.didOpen()
-                if oldValue == .closed || oldValue == .record, canPresent {
-                    timeStories.schedule(self, after: 0)
-                }
-            }
             panelChanged?()
+            if actionPanel == .search { prepareSearch(onFocus: true) }
         }
     }
-    @Published var askOriginal: String?
+    // The originals list follows the visible day independently of the memory reader.
     @Published var selected = Date()
     @Published private(set) var dateJump = 0
     @Published private(set) var expandedDay: String? {
@@ -612,10 +688,14 @@ final class PersonModel: ObservableObject {
     private var scan: Task<Void, Never>?
     @Published private(set) var showsSessions = UserDefaults.standard.bool(forKey: "showLocalSessionIndex")
     private(set) var previewAgents = Set<LocalAgent>()
+    private(set) var previewRevision = 0
+    private var sessionVersion = UUID()
     @Published private(set) var sessionPreviews = [Event]() {
         didSet {
+            previewRevision += 1
+            sessionVersion = UUID()
             previewAgents = Set(sessionPreviews.lazy.compactMap { $0.session?.agent })
-            if category == .all || category == .session { loadTimeline(refresh: true) }
+            if category == .all || category == .session { refreshVisibleTimeline() }
         }
     }
     @Published private(set) var unreadableSessions = 0
@@ -632,6 +712,7 @@ final class PersonModel: ObservableObject {
         sessionPreviews = []
     }
     func refreshSessions() {
+        guard appLock == nil || canPresent else { indexStarted = false; return }
         indexStarted = true
         scan?.cancel()
         checkingSessions = showsSessions
@@ -644,7 +725,7 @@ final class PersonModel: ObservableObject {
         scan = Task {
             defer { if !Task.isCancelled { checkingSessions = false } }
             do {
-                guard try await local.agentsAllowed() else {
+                guard try await SQL.retryRead({ try await local.agentsAllowed() }) else {
                     if !Task.isCancelled {
                         if !sessionPreviews.isEmpty { clearSessionPreviews() }
                         if detail?.session != nil { detail = nil }
@@ -655,13 +736,13 @@ final class PersonModel: ObservableObject {
                 for quick in [true, false] {
                     let report = try await index.scan(home: Library.agentHome, deferHistory: quick)
                     try Task.checkCancellation()
-                    let excluded = try await local.hiddenSessionIDs()
+                    let excluded = try await SQL.retryRead { try await local.hiddenSessionIDs() }
                     guard !Task.isCancelled, showsSessions else { return }
-                    let incoming = report.events.filter { !excluded.contains($0.id) }
+                    let incoming = try await index.changes(in: report, excluding: excluded, since: sessionPreviews)
+                    try Task.checkCancellation()
                     if unreadableSessions != report.unavailable { unreadableSessions = report.unavailable }
-                    if !incoming.elementsEqual(sessionPreviews, by: { $0.session == $1.session && $0.stamp == $1.stamp }) {
+                    if let incoming {
                         sessionPreviews = incoming
-                        if showingSearch { lookup() }
                     }
                     if !report.pendingHistory {
                         if report.unavailable == 0 {
@@ -671,27 +752,34 @@ final class PersonModel: ObservableObject {
                         break
                     }
                 }
-            } catch is CancellationError {} catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func browseSessions() {
-        quickFind()
+        route(.timeline)
+        endSearch()
         category = .session
-        query = ""
+        browsingCategory = true
         lookup()
     }
-    var browsingCategory: Bool { showingSearch && searchTerm.isEmpty }
+    // Only an explicit “View all” can list originals without a keyword.
+    @Published private var browsingCategory = false
     @Published var collapsed = false
     @Published var query = "" {
-        didSet { if query != oldValue { lookup() } }
+        didSet {
+            guard query != oldValue else { return }
+            browsingCategory = false
+            lookup()
+        }
     }
-    var showingSearch: Bool { findFocus > 0 || !query.isEmpty }
+    var showingSearch: Bool { browsingCategory || !searchTerm.isEmpty }
     var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     @Published private(set) var finding = false
     @Published private(set) var hasMoreSearch = false
     @Published var category: Category = .all {
         didSet {
             guard category != oldValue else { return }
+            if timelineSource != nil { timelineSource = nil }
             if category != .photo && liveOnly { liveOnly = false } else { loadTimeline(refresh: true) }
             if showingSearch { lookup() }
         }
@@ -717,6 +805,7 @@ final class PersonModel: ObservableObject {
             if oldValue.keys != timeline.keys { cachedItems = nil }
         }
     }
+    var loadingFirstWindow: Bool { fetching && timeline.version == nil }
     var timelineRecords: TimelineRecords { timeline.page(for: Dates.day(selected)) ?? .empty }
     private var cachedRows: (day: String, rows: [TimelineRow])?
     var expandedRows: [TimelineRow] {
@@ -746,6 +835,49 @@ final class PersonModel: ObservableObject {
     private var emptyAnchor: String?
     private var activeRequest: String?
     private var refreshing = false
+    private var pendingReload = false
+    private var requestedFilter: TimelineFilter?
+
+    private var searchWarmup: Task<Void, Never>?
+
+    func prepareSearch(onFocus: Bool = false) {
+        guard canPresent, setupStage == nil else { return }
+        searchWarmup?.cancel()
+        searchWarmup = Task(priority: .utility) { [weak self] in
+            do { try await Task.sleep(for: onFocus ? .milliseconds(160) : .seconds(2)) }
+            catch { return }
+            guard let self, canPresent, setupStage == nil, !finding,
+                  await local.hasSearchSources(), !Task.isCancelled, canPresent, setupStage == nil,
+                  !finding, localAccess.waitingCount == 0 else { return }
+            local.vectors.warm()
+        }
+    }
+
+    func suspendReads() {
+        sessionOrganizer.suspend()
+        wechatDetail = nil
+        searchWarmup?.cancel()
+        searchWarmup = nil
+        local.vectors.clear()
+        timelineContext.clear()
+        timelineSource = nil
+        sessionReadingStore.clear()
+        pendingReload = false
+        activeRequest = nil
+        if checkingSessions {
+            scan?.cancel()
+            checkingSessions = false
+            indexStarted = false
+        }
+        request?.cancel()
+        if timeline.version == nil { timeline = .empty }
+        detailRefresh?.cancel()
+        opening?.cancel()
+        find?.cancel()
+        stopFollowing()
+        if fetching { fetching = false }
+        if finding { finding = false }
+    }
 
     /// A new source or filter invalidates the date index. Moving between days only
     /// fills missing pages and never clears the records still on screen.
@@ -753,29 +885,72 @@ final class PersonModel: ObservableObject {
         let day = Dates.day(selected)
         let month = String(day.prefix(7))
         if !refresh, activeRequest == month || (activeRequest == nil && timeline.center == month) { return }
-        request?.cancel()
         let filter = currentFilter
+        if refresh, activeRequest == month, requestedFilter == filter {
+            // One follow-up validates everything written during an in-flight read.
+            pendingReload = true
+            return
+        }
+        request?.cancel()
+        if timeline.version == nil && !timeline.pages.isEmpty { timeline = .empty }
+        pendingReload = false
+        requestedFilter = filter
         refreshing = refresh || refreshing || timeline.center.isEmpty || timeline.index.filter != filter
-        let previous = refreshing ? nil : timeline
+        let previous = timeline
         activeRequest = month
-        if previous == nil || timeline.pages[month] == nil { fetching = true }
+        if !fetching && (refreshing || timeline.pages[month] == nil) { fetching = true }
         if refresh { emptyAnchor = day }
         let anchor = emptyAnchor
         request = Task {
+            let preview = observeStartup(filter: filter, month: month)
+            defer { preview?.cancel() }
             do {
                 try Task.checkCancellation()
-                let page = try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
-                                                    reusing: previous, expanded: expandedDay, anchor: anchor)
-                try Task.checkCancellation()
-                timeline = anchor == emptyAnchor ? page : page.anchored(at: Dates.day(selected))
-                refreshing = false
+                var candidate = previous
+                repeat {
+                    pendingReload = false
+                    let inputs = sessionVersion
+                    candidate = try await SQL.retryRead {
+                        try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
+                                                 reusing: candidate, expanded: expandedDay, anchor: anchor,
+                                                 sessionVersion: sessionVersion)
+                    }
+                    try Task.checkCancellation()
+                    // A refresh can arrive while reading. Publish each complete window
+                    // without waiting for a quiet period, unless previews were withdrawn.
+                    if pendingReload && inputs != sessionVersion { continue }
+                    let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
+                    if !timeline.sameContent(as: updated) { timeline = updated }
+                    if fetching { fetching = false }
+                    refreshing = false
+                } while pendingReload
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled else { return }
-                self.error = error.localizedDescription
+                if timeline.version == nil { timeline = .empty }
+                reportReadFailure(error)
             }
             activeRequest = nil
-            if fetching { fetching = false }
+            if pendingReload { loadTimeline(refresh: true) }
+            else if fetching { fetching = false }
+        }
+    }
+
+    private func observeStartup(filter: TimelineFilter, month: String) -> Task<Void, Never>? {
+        guard timeline.version == nil, filter == TimelineFilter(), month == String(Dates.day(Date()).prefix(7)) else {
+            return nil
+        }
+        return Task {
+            for await events in local.startup.$recent.values {
+                guard !Task.isCancelled, fetching, activeRequest == month, currentFilter == filter,
+                      timeline.version == nil, appLock == nil || canPresent else { return }
+                guard let events else { continue }
+                if events.isEmpty {
+                    if !timeline.pages.isEmpty { timeline = .empty }
+                } else if page == .timeline && timelineSource == nil {
+                    timeline = TimelineWindow(events)
+                }
+            }
         }
     }
 
@@ -818,14 +993,19 @@ final class PersonModel: ObservableObject {
         if let cachedSearchRows, cachedSearchRows.filter == filter, cachedSearchRows.columns == columns {
             return cachedSearchRows.rows
         }
-        let rows = TimelineRow.grouped(found.filter(filter.accepts), columns: columns)
+        let rows = TimelineRow.grouped(found.filter(filter.acceptsSearch), columns: columns)
         cachedSearchRows = (filter, columns, rows)
         return rows
     }
 
     private var opening: Task<Void, Never>?
+    @Published var wechatDetail: WeChatSearch.Hit?
     @Published var detail: Event? {
-        didSet { opening?.cancel(); opening = nil }
+        didSet {
+            opening?.cancel()
+            opening = nil
+            if detail != nil { wechatDetail = nil }
+        }
     }
     @Published var editor: Capture?
     @Published var composeFocus = 0
@@ -846,6 +1026,8 @@ final class PersonModel: ObservableObject {
     var quickAction: (() -> Void)?
     var setHotKey: ((Int) -> Void)?
     private var request: Task<Void, Never>?
+    private var detailRefresh: Task<Void, Never>?
+    private var widgetRefresh: Task<Void, Never>?
     private var find: Task<Void, Never>?
     private var toast: Task<Void, Never>?
     func notify(_ msg: String) {
@@ -856,23 +1038,44 @@ final class PersonModel: ObservableObject {
             if !Task.isCancelled { feedback = "" }
         }
     }
-    func reload() {
-        if canPresent { timeStories.schedule(self) }
-        if !indexStarted && showsSessions { refreshSessions() }
-        revision += 1
-        if let opened = detail, opened.kind == .journal {
-            Task {
-                do {
-                    let current = try await local.one(opened.id)
-                    if detail?.id == opened.id { detail = current }
-                } catch { self.error = error.localizedDescription }
-            }
+    private func reportReadFailure(_ failure: Error) {
+        guard !Task.isCancelled, !(failure is CancellationError) else { return }
+        if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
+            notify(failure.localizedDescription)
+        } else {
+            error = failure.localizedDescription
         }
+    }
+    private func refreshVisibleTimeline() {
+        let studio = localAccess.studio
+        timelineDeferred = page != .timeline || (studio.remoteView && (studio.browsing || studio.config.hosting))
+        guard !timelineDeferred else { return }
         loadTimeline(refresh: true)
         if showingSearch { lookup() }
-        Task {
-            do { try await local.widget() }
-            catch { self.error = error.localizedDescription }
+    }
+
+    func reload() {
+        if canPresent {
+            timeStories.schedule(self)
+            sessionOrganizer.sourcesChanged()
+        }
+        guard appLock == nil || canPresent else { return }
+        if !indexStarted && showsSessions { refreshSessions() }
+        revision += 1
+        detailRefresh?.cancel()
+        if let opened = detail, opened.kind == .journal {
+            detailRefresh = Task {
+                do {
+                    let current = try await SQL.retryRead { try await local.one(opened.id) }
+                    if !Task.isCancelled, detail?.id == opened.id { detail = current }
+                } catch { reportReadFailure(error) }
+            }
+        }
+        refreshVisibleTimeline()
+        widgetRefresh?.cancel()
+        widgetRefresh = Task {
+            do { try await SQL.retryRead { try await local.widget() } }
+            catch { reportReadFailure(error) }
         }
     }
     func lookup(more: Bool = false) {
@@ -889,14 +1092,18 @@ final class PersonModel: ObservableObject {
         find = Task {
             defer { if !Task.isCancelled { finding = false } }
             do {
-                if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
+                if !more && !term.isEmpty { try await Task.sleep(for: .milliseconds(120)) }
                 try Task.checkCancellation()
-                let rows = try await local.timelineSearch(term, filter: filter, limit: limit + 1,
-                                                          sessions: sessionPreviews)
+                let rows = try await SQL.retryRead {
+                    try await local.timelineSearch(term, filter: filter, limit: limit + 1, sessions: sessionPreviews) { [self] hits in
+                        guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
+                        found = hits
+                    }
+                }
                 guard !Task.isCancelled, searchTerm == term, currentFilter == filter else { return }
                 hasMoreSearch = rows.count > limit
                 found = Array(rows.prefix(limit))
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func toggleDay(_ date: Date) {
@@ -905,6 +1112,35 @@ final class PersonModel: ObservableObject {
         expandedDay = expandedDay == Dates.day(date) ? nil : Dates.day(date)
         jumpHour = nil
     }
+
+    func returnToTimelineList() {
+        if timelineSource != nil {
+            timelineSource = nil
+            choose(selected, expand: expandedDay == Dates.day(selected))
+        } else if expandedDay != nil {
+            choose(selected, expand: false)
+        }
+    }
+
+    func memoryDistribution() async throws -> [TimelineSeries] {
+        try await SQL.retryRead {
+            try await local.memorySeries(sessions: sessionPreviews, version: sessionVersion, previous: timeline)
+        }
+    }
+
+    func showOriginals(on date: Date) {
+        endSearch()
+        timelineSource = nil
+        choose(date)
+        // Setting category clears live-only too. Start the load at the requested date.
+        if category != .all || liveOnly {
+            timelineDeferred = false
+            if category != .all { category = .all }
+            else { liveOnly = false }
+        }
+        route(.timeline)
+    }
+
     func choose(_ date: Date, expand: Bool = true, hour: Int? = nil) {
         stopFollowing()
         selected = date
@@ -915,7 +1151,8 @@ final class PersonModel: ObservableObject {
         if !timeline.keys.contains(Dates.day(date)) || timeline.keys.count != timeline.index.days.count {
             timeline = timeline.anchored(at: Dates.day(date))
         }
-        loadTimeline()
+        if page == .timeline { loadTimeline() }
+        else { timelineDeferred = true }
     }
     func adjacentMedia(_ direction: Int) -> Event? {
         guard let current = detail, current.inGallery, direction == 1 || direction == -1 else { return nil }
@@ -924,18 +1161,26 @@ final class PersonModel: ObservableObject {
         i += direction
         while records.indices.contains(i) {
             let candidate = records[i]
-            if candidate.inGallery && accepts(candidate) { return candidate }
+            if candidate.inGallery && (showingSearch ? currentFilter.acceptsSearch(candidate) : accepts(candidate)) {
+                return candidate
+            }
             i += direction
         }
         return nil
     }
     func moveMedia(_ direction: Int) {
-        if let next = adjacentMedia(direction) { detail = next }
+        guard let next = adjacentMedia(direction) else { return }
+        if showingSearch { open(next.id, attachment: false, media: next.mediaMatch) }
+        else { detail = next }
     }
     func open(_ id: String) {
         if id.hasPrefix("knowledge:") {
-            knowledge.showCard(String(id.dropFirst("knowledge:".count)))
-            memoryLens = MemoryLens()
+            let target = String(id.dropFirst("knowledge:".count))
+            knowledge.showCard(target)
+            if let interval = readingLens.collectionInterval,
+               !KnowledgeCardWindow(interval, catalog: knowledge.catalog, library: nil).ids.contains(target) {
+                showCurrentMemory()
+            }
             memoryTab = .knowledge
             route(.memory)
         } else {
@@ -943,21 +1188,38 @@ final class PersonModel: ObservableObject {
         }
     }
 
-    func open(_ id: String, attachment: Bool) {
+    func open(_ id: String, attachment: Bool, match: OriginalVectors.Hit? = nil, media: MediaMatch? = nil,
+              citation: SessionReadings.Reference? = nil) {
+        if let message = found.first(where: { $0.id == id })?.message {
+            revealWeChat(message)
+            return
+        }
+        let origin = match ?? found.first { $0.id == id }?.searchMatch
+        let mediaOrigin = media ?? found.first { $0.id == id }?.mediaMatch
         opening?.cancel()
         opening = Task {
             do {
                 // An indexed session may have been saved or removed since the last source scan.
                 let preview = sessionPreviews.first { $0.id == id }
-                let event = try await local.original(id, fallback: preview)
+                let event = try await SQL.retryRead { try await local.original(id, fallback: preview, media: mediaOrigin) }
                 guard !Task.isCancelled, appLock == nil || canPresent else { return }
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
                     notify("原件已移除或未接入")
                     return
                 }
+                if let citation {
+                    guard citation.originalID == id, e.capture?.itemID == citation.item,
+                          e.capture?.itemVersion == citation.version else {
+                        notify("原件已更新，请重新核对引用")
+                        return
+                    }
+                    e.readingCitation = citation
+                } else if let origin, e.capture?.itemID == origin.item, e.capture?.itemVersion == origin.version {
+                    e.searchMatch = origin
+                }
                 e.viewingAttachment = attachment && e.isImage
                 detail = e
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            } catch { reportReadFailure(error) }
         }
     }
     func openOriginals() {
@@ -967,24 +1229,45 @@ final class PersonModel: ObservableObject {
         if !NSWorkspace.shared.open(Library.media) { error = "无法打开照片目录，请检查本机导入位置。" }
     }
     func route(_ p: SectionID) {
-        // Menu commands and deep links can navigate while setup covers the workspace.
+        // Menu commands and deep links can navigate while the walkthrough is open.
         if setupStage != nil { setupStage = nil }
         stopFollowing()
         detail = nil
+        wechatDetail = nil
         editor = nil
         page = p
     }
-    func openActions(original: String? = nil) {
-        if let original {
-            detail = nil
-            askOriginal = original
-        }
-        actionPanel = desk.pending == nil && answers.value.isEmpty ? .input : .expanded
+    @Published private(set) var searchFocus = 0
+    func openSearch() {
+        if actionPanel == .search { searchFocus += 1 }
+        else { actionPanel = .search }
     }
-    func toggleActions() {
-        if actionPanel == .closed { openActions() } else { actionPanel = .closed }
+
+    func revealWeChat(_ hit: WeChatSearch.Hit) {
+        guard appLock == nil || canPresent else { return }
+        actionPanel = .closed
+        revealResult?()
+        localAccess.studio.remoteView = false
+        route(.timeline)
+        endSearch()
+        wechatDetail = hit
     }
+
+    func revealSearch(_ term: String, category: Category, original: Event? = nil) {
+        guard appLock == nil || canPresent else { return }
+        actionPanel = .closed
+        revealResult?()
+        localAccess.studio.remoteView = false
+        route(.timeline)
+        endSearch()
+        liveOnly = false
+        self.category = category
+        query = term
+        if let original { open(original.id, attachment: false, match: original.searchMatch, media: original.mediaMatch) }
+    }
+
     func compose(_ prior: Capture? = nil) {
+        timelineSource = nil
         route(.timeline)
         endSearch()
         editor = prior
@@ -993,19 +1276,17 @@ final class PersonModel: ObservableObject {
     func edit(_ c: Capture) { compose(c) }
     func saved(_ e: Event) {
         stopFollowing()
+        timelineSource = nil
         endSearch()
         category = .all
         editor = nil
-        selected = e.date
-        expandedDay = e.day
-        jumpHour = nil
-        dateJump += 1
+        choose(e.date)
         page = .timeline
         reload()
         notify("已保存到这台 Mac")
     }
     func endSearch() {
-        findFocus = 0
+        browsingCategory = false
         query = ""
         find?.cancel()
         found = []
@@ -1015,13 +1296,12 @@ final class PersonModel: ObservableObject {
     func quickFind() {
         route(.timeline)
         findFocus += 1
-        if browsingCategory { lookup() }
     }
     func deepLink(_ url: URL) {
         guard url.scheme == "personos" else { return }
         switch url.host {
         case "record": quickAction?()
-        case "chat": openActions()
+        case "search": openSearch()
         case "health" where url.absoluteString == "personos://health":
             route(.sources)
             requestedConnector = .health
@@ -1032,14 +1312,16 @@ final class PersonModel: ObservableObject {
             })?.value {
                 open(id)
             }
-        default:
+        case "timeline":
             route(.timeline)
             endSearch()
+            timelineSource = nil
             category = .all
             let today = Date()
             let sameMonth = Dates.month(today) == Dates.month(selected)
             choose(today)
             if sameMonth { reload() }
+        default: return
         }
     }
 }

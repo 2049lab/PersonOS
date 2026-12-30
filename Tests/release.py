@@ -4,6 +4,7 @@ import os
 import mmap
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,48 @@ def worker(name, args, request):
         text=True, input=json.dumps(request) + "\n", stdout=subprocess.PIPE,
     )
     return json.loads(result.stdout)
+
+
+def check_session_worker(home, archive):
+    """Keep the parent pipe open exactly as the unlocked app does."""
+    script = resources / "SessionMemory/Scripts/session_memory/managed.py"
+    assert script.is_file() and not list(script.parent.glob("route.json"))
+    support = home / "Session smoke"
+    support.mkdir(mode=0o700)
+    policy = sqlite3.connect(support / "PersonOS.sqlite3")
+    try:
+        policy.executescript("""
+            create table policy(key text primary key,value text not null);
+            create table audit(stamp real,channel text,action text,item text);
+        """)
+        message = "周六我想拍一组灯塔照片。"
+        capture = dict(id="session-smoke", kind="conversation", source="Codex", title="海岸",
+                       url="", text="我\n" + message, turns=[dict(text=message, role="user", at=1780201012)],
+                       created=1780201012, occurred=1780201012, updated=1780201012,
+                       tags=[], note="", anchor="", html="", attachment="")
+        stored = worker("archive.py", [archive], dict(op="put", capture=capture, channel="agents"))
+        assert stored["rows"][0]["subtype"] == "agent.session"
+        python = resources / "Runtime/Archive/bin/python3.11"
+        with subprocess.Popen(
+            ["/usr/bin/sandbox-exec", "-p", "(version 1) (allow default) (deny network*)", python, "-IB", script],
+            cwd=script.parent, env=dict(env, HOME=str(support)), text=True,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as process:
+            process.stdin.write(json.dumps(dict(action="index", support=str(support), archive=str(archive))) + "\n")
+            process.stdin.flush()
+            try:
+                assert process.wait(timeout=90) == 0
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+            report = json.load(process.stdout)
+        assert report["state"] == "current" and report["l1_sessions"] == 1, report
+        assert report["l2_sessions"] == 0 and not report["external_enabled"]
+        assert policy.execute("select count(*) from audit").fetchone()[0] == 0
+        worker("archive.py", [archive], dict(op="remove", id=capture["id"], channel="agents"))
+    finally:
+        policy.close()
+    print("PASS  Offline bundled session worker, local statistics and no external grant")
 
 
 def check_javascript(home, env):
@@ -90,6 +133,7 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     assert not worker("archive.py", [archive], dict(op="page"))["rows"]
     assert not (home / "Library/Application Support/PersonOS/Runtime").exists()
     print("PASS  Offline archive write, reopen, knowledge, TiMem sync and deletion")
+    check_session_worker(home, archive)
 
     python = resources / "Runtime/Archive/bin/python3.11"
     subprocess.run([python, "-IB", Path(__file__).with_name("archive_host.py"), contents],

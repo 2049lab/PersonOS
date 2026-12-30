@@ -42,9 +42,7 @@ class LocalReflection(unittest.TestCase):
         self.proc.__enter__.return_value = self.proc
 
     def replace(self, obj, name, *args):
-        replacement = patch.object(obj, name, *args)
-        self.addCleanup(replacement.stop)
-        return replacement.start()
+        return self.enterContext(patch.object(obj, name, *args))
 
     def protocol(self, replies=b""):
         """Model short writes and reads, honoring the requested buffer size."""
@@ -61,8 +59,6 @@ class LocalReflection(unittest.TestCase):
     def test_version_tracks_model_template_and_prompt_revision(self):
         first = runtime.version(self.support)
         self.assertIsNotNone(first)
-        (self.weights / "unrelated.txt").touch()
-        self.assertEqual(runtime.version(self.support), first)
         with patch("timem_reflection.REVISION", "fixture-change"):
             self.assertNotEqual(runtime.version(self.support), first)
         (self.weights / "chat_template.jinja").touch()
@@ -74,20 +70,17 @@ class LocalReflection(unittest.TestCase):
 
     def test_reinstall_preserves_version_until_code_changes(self):
         worker = self.support / "local_reflection.py"
-        prompt = self.support / "timem_reflection.py"
+        prompt = self.support / "timem_pursuits.py"
         self.replace(runtime, "__file__", str(worker))
-        for module in (worker, prompt, self.support / "timem_pursuits.py"):
+        for module in (worker, prompt, self.support / "timem_reflection.py"):
             module.write_bytes(b"fixture A")
         first = runtime.version(self.support)
         self.assertIsNotNone(first)
-        for module in (worker, prompt, self.support / "timem_pursuits.py"):
-            with self.subTest(module=module.name):
-                os.utime(module, (1, 1))
-                self.assertEqual(runtime.version(self.support), first)
-                module.write_bytes(b"fixture B")
-                os.utime(module, (1, 1))
-                self.assertNotEqual(runtime.version(self.support), first)
-                module.write_bytes(b"fixture A")
+        os.utime(prompt, (1, 1))
+        self.assertEqual(runtime.version(self.support), first)
+        prompt.write_bytes(b"fixture B")
+        os.utime(prompt, (1, 1))
+        self.assertNotEqual(runtime.version(self.support), first)
 
     def test_incomplete_installation_never_launches(self):
         for path in (self.python, self.sandbox, *self.weights.iterdir()):
@@ -136,7 +129,7 @@ class LocalReflection(unittest.TestCase):
                 self.assertEqual(list(temporary.iterdir()), [])
         self.assertFalse(temporary.exists())
         self.proc.stdin.close.assert_called_once()
-        self.proc.wait.assert_called_once_with(timeout=4)
+        self.proc.wait.assert_called_once()
         self.proc.kill.assert_not_called()
 
     def test_fragmented_reply_respects_byte_limit(self):

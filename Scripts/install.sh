@@ -32,6 +32,7 @@ if [[ "${1:-}" != "--app-only" ]]; then
 mkdir -p "$support/Browser"
 cp Browser/*.js Browser/*.mjs Browser/*.css Browser/*.html Browser/manifest.json "$support/Browser/"
 ditto Browser/icons "$support/Browser/icons"
+ditto "$source_app/Contents/Resources/Browser/vendor" "$support/Browser/vendor"
 python3 - "$destination/Contents/Helpers/PersonOSBridge" <<'PY'
 from pathlib import Path
 import sys, os, json

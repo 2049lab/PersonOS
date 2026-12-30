@@ -23,7 +23,11 @@ def check_sources() -> None:
         raise SystemExit(f"Tracked files match repository ignore rules: {ignored}")
 
     private_key = re.compile(rb"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
+    # Before staging a deletion, Git still lists the old path in its index.
+    deleted = set(git_files("--deleted"))
     for name in git_files():
+        if name in deleted:
+            continue
         path = ROOT / name
         if path.is_symlink():
             continue

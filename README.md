@@ -38,13 +38,15 @@ PersonOS puts your records in time order. Find a passage, revisit the day it cam
 
 ## Try the Mac preview
 
-**Apple silicon · macOS 26 or later · FileVault on · Touch ID enrolled.** The interface is currently in Simplified Chinese.
+**Apple silicon · macOS 26 or later · Touch ID enrolled.** FileVault is optional. Setup supports English and Simplified Chinese. The main workspace is in Simplified Chinese.
+
+These instructions cover the current source build. The downloadable preview may have different controls.
 
 1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
-2. Open the app and unlock with Touch ID. Choose **进入时间线** to skip connecting an agent.
-3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then find it with **⌘ F** in the main window.
+2. Open PersonOS. Use the globe to switch languages. Try the search shortcut in the introduction. Unlock with Touch ID for a real search or to set up your library. Every connection is optional.
+3. Press **⌥ Space** to search from any app. To write a note in the main window, press **⌘ N** and save with **⌘ Return**.
 
-If another app owns the shortcut, use **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
+If another app uses the shortcut, check **设置 → 快捷键** for the active combination. To verify the disk image, run this in the folder containing both downloads.
 
 ```sh
 shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
@@ -64,13 +66,11 @@ Press **⌘ 2** to explore recurring subjects in **记忆 → 洞察**. Local di
 
 ## Choose what to connect
 
-**Before your first question**, check **设置 → 模型与回复**. Without a configured model, PersonOS may use an existing Codex CLI login. Questions and relevant excerpts can go to a remote provider without a prompt for each request.
-
 | Action | What happens |
 | --- | --- |
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). A read-only session index can point to files that remain at their source. |
-| Connect an agent | Enabling sync copies past and future conversations from the selected source. Disconnecting stops new imports. |
-| Ask a question | Press **⌘ K** to ask. A selected library limits automatic retrieval. References you attach manually are still included. [Model settings](docs/local-mac.md#浮窗与模型) |
+| Connect an agent | Sync copies past and future conversations from selected sources. During setup, installing the Codex or Claude Code plugin is optional. Disconnecting stops new imports. |
+| Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](Connectors/README.md) request access through the Mac. Select individual excerpts and review the [audit trail](docs/access-and-devices.md#一次读取). Revocation ends future access. It cannot recall copies already shared. |
 
 The app lock protects the interface. Files are accessible to processes with the same filesystem permissions. Use fictional data to try a new connector. [Security](SECURITY.md)

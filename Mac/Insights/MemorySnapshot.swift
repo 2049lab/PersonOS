@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Review data stays in this sheet and never becomes a chat excerpt or an actionable memory.
+/// Review data stays in this sheet and never becomes an actionable memory.
 struct MemorySnapshot: Decodable, Identifiable {
     enum Kind: String, CaseIterable, Decodable {
         case goal, project, cognition, person, profile, knowledge

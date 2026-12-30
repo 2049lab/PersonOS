@@ -71,7 +71,10 @@ enum KristalLibrary {
     }
 
     private static func run(_ input: Input) throws -> Output {
-        guard let script = Bundle.main.url(forResource: "bridge", withExtension: "py", subdirectory: "Kristal") else {
+        let script = Bundle.main.url(forResource: "bridge", withExtension: "py", subdirectory: "Kristal")
+            ?? Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent()
+                .appendingPathComponent("Resources/Kristal/bridge.py")
+        guard let script, FileManager.default.isReadableFile(atPath: script.path) else {
             throw LocalFailure("缺少本机知识卡片组件，请重新安装 PersonOS。")
         }
         let python = WorkerRuntime.python(for: script)
@@ -243,25 +246,13 @@ final class KnowledgeShelf: ObservableObject {
 }
 
 extension KristalLibrary {
-    static func evidence(_ question: String, in library: Choice?) async throws -> [POEvidence] {
-        let input = Input(action: "knowledge_context", query: String(question.prefix(1024)),
+    static func evidence(_ query: String, in library: Choice?) async throws -> [POEvidence] {
+        let input = Input(action: "knowledge_context", query: String(query.prefix(1024)),
                           libraryID: library?.id, name: library?.name)
         let hits = try await read(input).hits ?? []
         return hits.prefix(2).map {
             POEvidence(id: "knowledge:" + $0.id, title: $0.title, text: $0.text,
                        source: library?.name ?? "知识卡片", date: Date())
-        }
-    }
-
-    /// Read only when an active question requests a knowledge search.
-    static func excerpts(_ question: String) async -> [POEvidence] {
-        let manifest = Library.support.appendingPathComponent("Kristal/knowledge.json")
-        guard FileManager.default.fileExists(atPath: manifest.path) else { return [] }
-        do {
-            return try await evidence(question, in: nil)
-        } catch {
-            NSLog("Local knowledge retrieval unavailable: %@", error.localizedDescription)
-            return []
         }
     }
 }

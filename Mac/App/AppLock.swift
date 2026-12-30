@@ -21,41 +21,6 @@ enum MacConsole {
     }
 }
 
-enum FileVaultState: Equatable {
-    case enabled, disabled, unknown
-
-    static func parse(exit: Int32, output: String) -> Self {
-        switch (exit, output.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        case (0, "true"): return .enabled
-        case (1, "false"): return .disabled
-        default: return .unknown
-        }
-    }
-
-    static func read() -> Self {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/fdesetup")
-        process.arguments = ["isactive"]
-        process.environment = ["LC_ALL": "C"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do { try process.run() } catch { return .unknown }
-        guard finished.wait(timeout: .now() + 5) == .success else {
-            if process.isRunning { process.terminate() }
-            return .unknown
-        }
-        guard process.terminationReason == .exit,
-            let data = try? pipe.fileHandleForReading.readToEnd(),
-            let output = String(data: data, encoding: .utf8)
-        else { return .unknown }
-        return parse(exit: process.terminationStatus, output: output)
-    }
-}
-
 enum FingerprintState: Equatable {
     case ready, needsEnrollment, unavailable, lockedOut
 
@@ -72,58 +37,135 @@ enum FingerprintState: Equatable {
     }
 }
 
-struct SecurityRequirements: Equatable {
-    let fileVault: FileVaultState
-    let touchID: FingerprintState
-    var ready: Bool { fileVault == .enabled && touchID == .ready }
+struct LockPrompt {
+    let settingUp: Bool
+    let english: Bool
+
+    // macOS supplies the app name, the sentence prefix and punctuation.
+    var reason: String {
+        if settingUp { return english ? "enable App Lock" : "开启应用锁" }
+        return english ? "unlock your library" : "解锁资料库"
+    }
+
+    var title: String {
+        guard english else { return reason }
+        return settingUp ? "Enable App Lock" : "Unlock Library"
+    }
+
+    var cancel: String { english ? "Cancel" : "取消" }
 }
 
 @MainActor protocol DeviceSecurity {
-    func inspect() async -> SecurityRequirements
+    func inspect() async -> FingerprintState
     func verify(in window: NSWindow?) async throws -> Bool
+    func systemAvailable() async -> Bool
+    func verify(using method: AppLock.Method, in window: NSWindow?, prompt: LockPrompt) async throws -> Bool
     func cancel()
 }
 
-@MainActor final class MacSecurity: DeviceSecurity {
-    private var prompt: LAContext?
+extension DeviceSecurity {
+    // Existing biometric-only devices must not gain a fallback by default.
+    func systemAvailable() async -> Bool { false }
+    func verify(using method: AppLock.Method, in window: NSWindow?, prompt: LockPrompt) async throws -> Bool {
+        guard method == .touchID else { return false }
+        return try await verify(in: window)
+    }
+}
 
-    func inspect() async -> SecurityRequirements {
-        let disk = await Task.detached(priority: .userInitiated) { FileVaultState.read() }.value
-        return SecurityRequirements(fileVault: disk, touchID: FingerprintState.read(LAContext()))
+@MainActor final class MacSecurity: DeviceSecurity {
+    private var activeContext: LAContext?
+
+    func inspect() async -> FingerprintState {
+        let context = LAContext()
+        defer { context.invalidate() }
+        return FingerprintState.read(context)
+    }
+
+    func systemAvailable() async -> Bool {
+        let context = LAContext()
+        defer { context.invalidate() }
+        return context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
     }
 
     func verify(in window: NSWindow?) async throws -> Bool {
+        try await verify(using: .touchID, in: window, prompt: LockPrompt(settingUp: false, english: false))
+    }
+
+    func verify(using method: AppLock.Method, in window: NSWindow?, prompt: LockPrompt) async throws -> Bool {
         guard let host = window?.contentView else { return false }
         let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.localizedCancelTitle = prompt.cancel
+        activeContext = context
+        defer {
+            context.invalidate()
+            if activeContext === context { activeContext = nil }
+        }
+        if method == .system {
+            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+            return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: prompt.reason)
+        }
         guard FingerprintState.read(context) == .ready else { return false }
         context.localizedFallbackTitle = ""
-        context.touchIDAuthenticationAllowableReuseDuration = 0
-        let panel = TouchIDPrompt(context: context)
-        panel.present(in: host)
-        prompt = context
-        defer {
-            panel.removeFromSuperview()
-            context.invalidate()
-            if prompt === context { prompt = nil }
+        // Welcome uses the macOS prompt even for previously bound Touch ID
+        // libraries. Keep the biometric-only policy and no password fallback.
+        if window is SetupPanel {
+            return try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: prompt.reason)
         }
+        let panel = TouchIDPrompt(context: context, prompt: prompt)
+        panel.present(in: host)
+        defer { panel.removeFromSuperview() }
         guard panel.fingerprint.window === window, !panel.fingerprint.bounds.isEmpty else { return false }
         return try await context.evaluatePolicy(
-            .deviceOwnerAuthenticationWithBiometrics, localizedReason: "解锁个人资料")
+            .deviceOwnerAuthenticationWithBiometrics, localizedReason: prompt.reason)
     }
 
     func cancel() {
-        prompt?.invalidate()
-        prompt = nil
+        activeContext?.invalidate()
+        activeContext = nil
     }
 }
 
 /// No unlock token is persisted. A lock cancels both the prompt and its asynchronous result.
 @MainActor final class AppLock: ObservableObject {
     enum Phase { case locked, checking, verifying, waitingForFocus, unlocked }
+    enum Method: String { case touchID, system }
+
+    // Library paths and the app's preferences are independent for a second
+    // installation. Missing or invalid settings on a populated Mac keep Touch ID.
+    private static let preference = "security.unlockMethod." + Library.hash(Library.support.path)
+    private static func savedMethod(_ defaults: UserDefaults) -> Any? {
+        // An argument passed to the app at launch must not override a stored
+        // Touch ID selection. Read the app domain, not the argument domain.
+        if defaults === UserDefaults.standard, let bundle = Bundle.main.bundleIdentifier {
+            return defaults.persistentDomain(forName: bundle)?[preference]
+        }
+        return defaults.object(forKey: preference)
+    }
+
+    static func isNewLibrary(defaults: UserDefaults = .standard) -> Bool {
+        guard savedMethod(defaults) == nil,
+              !defaults.bool(forKey: AgentSetupStage.preference),
+              defaults.object(forKey: "security.lockAfterIdle") == nil,
+              defaults.object(forKey: "security.unlockWithMac") == nil else { return false }
+        let stores = [Library.database, Library.imported,
+                      Library.kristal.appendingPathComponent("kristal.db"),
+                      Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3")]
+        // Empty application directories are created before first launch.
+        // Treat a broken symlink or indeterminate access as existing data.
+        return stores.allSatisfy { url in
+            var info = stat()
+            return lstat(url.path, &info) != 0 && errno == ENOENT
+        }
+    }
 
     @Published private(set) var phase = Phase.locked
-    @Published private(set) var requirements: SecurityRequirements?
+    @Published private(set) var touchID: FingerprintState?
     @Published private(set) var message = ""
+    @Published private(set) var requiresSetup: Bool
+    @Published private(set) var method: Method
+    private var pendingMethod: Method?
+    private let defaults: UserDefaults
     let timeout: AutoLock
     var unlocked: Bool { phase == .unlocked && timeout.valid }
     var busy: Bool { phase != .locked && phase != .unlocked }
@@ -137,13 +179,41 @@ struct SecurityRequirements: Equatable {
     var canReveal: () -> Bool = { false }
     var didUnlock: (() -> Void)?
 
-    init(device: DeviceSecurity, timeout: AutoLock? = nil,
+    init(device: DeviceSecurity, firstUse: Bool = false, defaults: UserDefaults = .standard, timeout: AutoLock? = nil,
          now: @escaping () -> ContinuousClock.Instant = { .now },
          consoleUnlocked: @escaping () -> Bool = MacConsole.isUnlocked) {
         self.device = device
-        self.timeout = timeout ?? AutoLock()
+        self.defaults = defaults
+        let preference = Self.savedMethod(defaults)
+        method = (preference as? String).flatMap(Method.init(rawValue:)) ?? .touchID
+        requiresSetup = firstUse && preference == nil
+        self.timeout = timeout ?? AutoLock(defaults: defaults)
         self.now = now
         self.consoleUnlocked = consoleUnlocked
+    }
+
+    private var setupMethod: Method { requiresSetup ? .system : method }
+
+    func setupAuthentication() async -> (method: Method, available: Bool) {
+        let choice = setupMethod
+        let ready = await available(choice)
+        return (choice, ready && choice == setupMethod && !Task.isCancelled)
+    }
+
+    func availableMethods() async -> (touchID: Bool, system: Bool) {
+        let finger = await device.inspect()
+        let system = requiresSetup || method == .system ? await device.systemAvailable() : false
+        guard !Task.isCancelled else { return (false, false) }
+        return ((requiresSetup || method == .touchID) && finger == .ready,
+                (requiresSetup || method == .system) && system)
+    }
+
+    private func available(_ choice: Method) async -> Bool {
+        if choice == .system { return await device.systemAvailable() }
+        let finger = await device.inspect()
+        guard !Task.isCancelled else { return false }
+        touchID = finger
+        return finger == .ready
     }
 
     /// Revalidate the existing session without rebuilding the workspace or restarting its timer.
@@ -157,11 +227,11 @@ struct SecurityRequirements: Equatable {
 
     func checkSession() async -> Bool {
         guard !Task.isCancelled, phase == .unlocked, timeout.check() else { return false }
-        let current = await device.inspect()
+        let current = await available(method)
         guard !Task.isCancelled, phase == .unlocked, timeout.check() else { return false }
-        requirements = current
-        guard current.ready else {
+        guard current else {
             timeout.expired?()
+            if phase == .unlocked { lock() }
             return false
         }
         return true
@@ -179,12 +249,13 @@ struct SecurityRequirements: Equatable {
         timeout.stop()
         operation?.cancel()
         operation = nil
+        pendingMethod = nil
         device.cancel()
         phase = .locked
         message = ""
     }
 
-    /// The original Touch ID time survives a device cycle, never a manual lock or an app restart.
+    /// The original verification time survives a device cycle, never a manual lock or an app restart.
     /// A successful return does not extend the eight-hour window or restore any AI grants.
     @discardableResult func resumeWithDevice() -> Bool {
         guard phase == .locked, suspendedForDevice else { return false }
@@ -199,10 +270,9 @@ struct SecurityRequirements: Equatable {
                 do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
             }
             guard !Task.isCancelled, consoleUnlocked() else { return }
-            let current = await device.inspect()
+            let current = await available(method)
             guard !Task.isCancelled, phase == .locked, suspendedForDevice, consoleUnlocked() else { return }
-            requirements = current
-            guard current.ready, eligibleForReturn else { lock(); return }
+            guard current, eligibleForReturn else { lock(); return }
             suspendedForDevice = false
             timeout.start()
             phase = .unlocked
@@ -212,7 +282,13 @@ struct SecurityRequirements: Equatable {
     }
 
     func unlock() {
-        guard phase == .locked else { return }
+        guard !requiresSetup else { return }
+        unlock(using: method, english: defaults.bool(forKey: "personos.welcome.en"))
+    }
+
+    func unlock(using choice: Method, english: Bool) {
+        guard phase == .locked, requiresSetup || method == choice else { return }
+        guard !(presentationWindow is SetupPanel) || choice == setupMethod else { return }
         if suspendedForDevice { lock() }
         phase = .checking
         message = ""
@@ -223,33 +299,37 @@ struct SecurityRequirements: Equatable {
                     operation = nil
                 }
             }
-            let current = await device.inspect()
+            let current = await available(choice)
             guard !Task.isCancelled else { return }
-            requirements = current
-            guard current.ready, canReveal() else { return }
+            guard current, canReveal() else {
+                if !current && choice == .system {
+                    message = english ? "macOS authentication is unavailable. Try again." : "macOS 系统验证不可用，请重试。"
+                }
+                return
+            }
             phase = .verifying
             let success: Bool
             do {
-                success = try await device.verify(in: presentationWindow)
+                let prompt = LockPrompt(settingUp: requiresSetup, english: english)
+                success = try await device.verify(using: choice, in: presentationWindow, prompt: prompt)
             } catch {
                 guard !Task.isCancelled else { return }
                 success = false
                 if let error = error as? LAError, [.userCancel, .systemCancel, .appCancel].contains(error.code) {
-                    message = "已取消，PersonOS 仍处于锁定状态。"
+                    message = english ? "Cancelled. PersonOS is still locked." : "已取消，PersonOS 仍处于锁定状态。"
                 }
             }
             guard !Task.isCancelled else { return }
-            let latest = await device.inspect()
+            let latest = await available(choice)
             guard !Task.isCancelled else { return }
-            requirements = latest
-            guard latest.ready else { message = ""; return }
-            guard success else {
-                if message.isEmpty { message = "指纹验证未通过，请重试。" }
+            guard latest, success else {
+                if message.isEmpty { message = english ? "Verification failed. Try again." : "身份验证未通过，请重试。" }
                 return
             }
             // A successful response can precede AppKit activation. The idle deadline
             // already applies, and changing apps or locking still cancels this result.
             authenticatedAt = now()
+            pendingMethod = choice
             timeout.start()
             phase = .waitingForFocus
             revealIfActive()
@@ -257,7 +337,13 @@ struct SecurityRequirements: Equatable {
     }
 
     func revealIfActive() {
-        guard phase == .waitingForFocus, canReveal(), timeout.check() else { return }
+        guard phase == .waitingForFocus, let choice = pendingMethod, canReveal(), timeout.check() else { return }
+        pendingMethod = nil
+        if requiresSetup {
+            defaults.set(choice.rawValue, forKey: Self.preference)
+            method = choice
+            requiresSetup = false
+        }
         phase = .unlocked
         didUnlock?()
     }

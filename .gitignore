@@ -43,3 +43,6 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 xcuserdata/
+
+Browser/vendor/
+Scripts/browser/node_modules/

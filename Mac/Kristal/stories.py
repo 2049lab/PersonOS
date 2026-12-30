@@ -12,8 +12,9 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from story_index import insight_sources, memory_axis, publish, question_memories, read
-from story_media import evidence, scan, visible
+from story_index import (PUBLISHED_SUMMARIES, SUMMARY_LIMIT, insight_sources, memory_axis, publish,
+                         question_memories, read, related_page)
+from story_media import evidence, refresh_publication, scan, visible
 from story_sources import APP, MEMORY_ROUTING, USER, digest, inputs, owner_display_name, signature
 
 
@@ -233,18 +234,64 @@ def project(folder, rows, counts, stamp):
         shutil.rmtree(model)
 
 
-def related_questions(query, candidates):
-    """Build a temporary query context only for a multi-term miss with readable candidates."""
-    from timem.retrieval import tokens
-
-    rows = candidates(tokens(query))
-    if not rows:
-        return []
-    from vertical_context import related_summaries
-    return related_summaries(rows, query)
+_SEARCH_ACTIONS = {"list", "library", "phone_library", "facet", "threads", "phone_threads", "phone_originals"}
 
 
-def dispatch(support, archive, media, helper, request):
+class StoryReader:
+    """Read-only entry point used on the owning Mac's serialized search pipe."""
+
+    def __init__(self, support, embedder):
+        self.support = support
+        self.embedder = embedder
+        self._readers = {}
+
+    def _reader(self, manual):
+        from vertical_context import SummaryReader
+
+        # One memory lookup may need both manual entries and published threads.
+        # Keep the two projections separate so they do not withdraw one another.
+        if manual not in self._readers:
+            self._readers[manual] = SummaryReader(self.embedder)
+        return self._readers[manual]
+
+    def close(self):
+        for reader in self._readers.values():
+            reader.close()
+        self._readers.clear()
+
+    def call(self, request, archive, media):
+        action = request["action"]
+        if request.get("id") or not request.get("query", "").strip():
+            raise ValueError("Expected a scoped search")
+        if action == "manual":
+            rows = request["manual"]
+            if len(rows) > SUMMARY_LIMIT:
+                raise ValueError("Too many manual summaries")
+            matches = self._reader(True).related(request["query"], rows, excluding=set(request.get("excluded") or []))
+            # The caller owns these current versions and verifies them again at delivery.
+            return dict(status="ready", items=[dict(id=row["id"], title="", names="", at=row["at"],
+                                                    amount=1) for row in matches])
+        if action not in _SEARCH_ACTIONS and action != "question":
+            raise ValueError("Expected a published search")
+        result = dispatch(self.support, archive, media, None, request, related=self._reader(False).related)
+        if result.get("status") != "ready":
+            self._readers.pop(False).close()
+        return result
+
+
+def dispatch(support, archive, media, helper, request, *, related=None):
+    # The desktop schedules this bounded pass independently of indexing. It
+    # must also run when the story index is already current or still building.
+    if request["action"] in ("source_activity", "source_activity_sync"):
+        try:
+            import source_activity
+            return source_activity.sync(support, archive, limit=64 if request["action"] == "source_activity_sync" else 0)
+        except BlockingIOError:
+            return dict(status="busy")
+        except Exception as error:
+            # Isolate an unavailable source without printing paths or payloads.
+            return dict(status="changed" if type(error).__name__ == "RevisionChanged" else "failed",
+                        step=type(error).__name__)
     root = support / "TiMem"
     root.mkdir(mode=0o700, exist_ok=True)
     folder = root / "engine"
@@ -277,7 +324,7 @@ def dispatch(support, archive, media, helper, request):
             return dict(status="changed")
         return dict(status="ready", displayName=label)
     if request["action"] in ("question", "saved_story"):
-        result = question_memories(index, current, request, formal=bool(edition), related=related_questions)
+        result = question_memories(index, current, request, formal=bool(edition), related=related)
         if current != stamp():
             return dict(status="changed")
         return result if result is not None else dict(status="waiting")
@@ -311,13 +358,26 @@ def dispatch(support, archive, media, helper, request):
     if not edition and request["action"] == "phone_threads":
         # The legacy desktop reader orders mixed and all threads as modes 0 and 1.
         request = dict(request, mode=0 if request["mode"] == 7 else 1)
-    found = (read_atlas if edition else read)(index, current, request)
-    if request["action"] in ("list", "detail", "library", "phone_library", "facet", "threads", "phone_threads", "phone_originals") and current != stamp():
+
+    def read_page(page):
+        return (read_atlas if edition else read)(index, current, page)
+
+    def read_summaries(page):
+        return read_atlas(index, current, page, limit=PUBLISHED_SUMMARIES)
+
+    if request["action"] in _SEARCH_ACTIONS:
+        bulk = read_summaries if edition and request.get("mode") != 2 else None
+        found = related_page(read_page, request, related, read_summaries=bulk)
+    else:
+        found = read_page(request)
+    if request["action"] in _SEARCH_ACTIONS | {"detail"} and current != stamp():
         return dict(status="changed")
     if found is not None:
         # A previous sync may have stopped after publishing the index, before cleanup.
-        if request["action"] == "sync" and not prune_reflections():
-            return dict(status="changed")
+        if request["action"] == "sync":
+            refresh_publication(root, visible(support, media, videos_only=True))
+            if not prune_reflections():
+                return dict(status="changed")
         return found
     if request["action"] != "sync":
         status = json.loads(progress.read_bytes()) if progress.exists() else {}

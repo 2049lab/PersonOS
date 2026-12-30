@@ -1,6 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var posPrimaryColors = (label: POS.posTextInverse, fill: POS.posSurfaceSelected)
+}
+
 struct POSChoice: ButtonStyle {
+  @Environment(\.posPrimaryColors) private var colors
   var primary = false
   var danger = false
   @Environment(\.isEnabled) private var enabled
@@ -9,9 +14,9 @@ struct POSChoice: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
     configuration.label.font(.posControl)
-      .foregroundStyle(primary ? POS.posTextInverse : POS.posTextMain)
+      .foregroundStyle(primary && !danger ? colors.label : primary ? POS.posTextInverse : POS.posTextMain)
       .padding(.horizontal, POS.posSpace16).frame(minHeight: POS.posSizeButton)
-      .background(danger ? POS.posTextDanger : primary ? POS.posSurfaceSelected : POS.posSurfacePaper, in: shape)
+      .background(danger ? POS.posTextDanger : primary ? colors.fill : POS.posSurfacePaper, in: shape)
       .overlay(shape.strokeBorder(primary ? .clear : POS.posLineLight, lineWidth: 0.75))
       .overlay(shape.fill(POS.posTextMain.opacity(hover && !primary ? 0.04 : 0)).allowsHitTesting(false))
       .opacity(enabled ? (configuration.isPressed ? 0.68 : hover && primary ? 0.88 : 1) : 0.4)

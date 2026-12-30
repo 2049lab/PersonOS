@@ -1,5 +1,6 @@
 import { autoDecision, dialogueRequest, digest, displayKind, isThread, safeURL, sites, sourceFor } from './core.mjs';
-import { sendLocal } from './native.mjs';
+import { readArticle, sendLocal } from './native.mjs';
+import { archiveImages, imageOrigins } from './images.mjs';
 
 const panelURL = chrome.runtime.getURL('panel.html');
 
@@ -32,11 +33,16 @@ async function readPage(tab, onlyTranscript = false) {
   const target = { tabId: tab.id };
   const source = sourceFor(tab.url);
   try {
-    await chrome.scripting.executeScript({ target, files: ['extract.js'] });
+    const files = onlyTranscript ? ['extract.js'] : ['vendor/defuddle.js', 'article.js', 'extract.js'];
+    await chrome.scripting.executeScript({ target, files });
     const [{ result }] = await chrome.scripting.executeScript({
       target, func: options => globalThis.personOSRead(options),
       args: [{ source, thread: isThread(tab.url), onlyTranscript }]
     });
+    if (result?.video) {
+      result.moment = momentText(result.video, tab.url);
+      result.text = [result.moment, result.text].filter(Boolean).join('\n\n');
+    }
     if (result && result.url === tab.url) return {
       ...result, source, url: safeURL(result.url), tabId: tab.id,
       title: result.title || new URL(tab.url).hostname
@@ -54,52 +60,17 @@ async function screenshot(target) {
   return image;
 }
 
-// Injected once, in the top frame only, on an explicit click in the panel.
-function readVideoMoment() {
-  const candidates = [];
-  for (const video of document.querySelectorAll('video')) {
-    if (!video.readyState || !Number.isFinite(video.currentTime) ||
-        !video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
-    const r = video.getBoundingClientRect();
-    const w = Math.min(innerWidth, r.right) - Math.max(0, r.left);
-    const h = Math.min(innerHeight, r.bottom) - Math.max(0, r.top);
-    if (w > 0 && h > 0) candidates.push({ video, area: w * h });
-  }
-  candidates.sort((a, b) => Number(a.video.paused) - Number(b.video.paused) || b.area - a.area);
-  const video = candidates[0]?.video;
-  if (!video) return null;
-  const seconds = Math.floor(Math.max(0, video.currentTime));
-  const lines = new Set();
-  for (const track of video.textTracks) {
-    if (track.mode !== 'showing' || !['subtitles', 'captions'].includes(track.kind)) continue;
-    for (const cue of track.activeCues || []) {
-      const line = cue.getCueAsHTML?.().textContent.trim();
-      if (line) lines.add(line);
-    }
-  }
-  return { seconds, caption: [...lines].join('\n'), title: document.title.trim(), url: location.href };
-}
-
-async function videoMoment(target) {
-  const before = await activeTab(target);
-  if (safeURL(before.url) !== target.url) throw new Error('当前页已改变，请刷新后再试');
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId: before.id }, func: readVideoMoment
-  });
-  const after = await activeTab(target);
-  if (before.url !== after.url || (result && result.url !== before.url))
-    throw new Error('页面发生了变化，请刷新后再试');
-  if (!result) throw new Error('未找到可见视频。请让视频出现在当前页面，播放后再试。');
-  const { seconds, caption, title } = result;
+function momentText(result, pageURL) {
+  const { seconds, caption } = result;
   const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map(n => String(n).padStart(2, '0')).join(':');
   const lines = ['视频此刻 · ' + time];
   if (caption) lines.push(caption);
-  const url = new URL(target.url);
+  const url = new URL(pageURL);
   const id = url.searchParams.get('v');
   if (/^https:\/\/(www\.|m\.)?youtube\.com$/.test(url.origin) && url.pathname === '/watch' &&
       id && /^[\w-]{11}$/.test(id)) lines.push('https://www.youtube.com/watch?v=' + id + '&t=' + seconds + 's');
-  return { title, time, hasCaption: !!caption, text: lines.join('\n') };
+  return lines.join('\n');
 }
 
 async function markSelection(tabId, quote) {
@@ -131,9 +102,19 @@ function log(kind, source, ok, protectedHistory = false) {
   return logWrite;
 }
 
-async function save(fields) {
+async function save(fields, offline, temporary = []) {
   try {
-    const request = fields.kind === 'conversation' ? dialogueRequest(fields) : { ...fields, action: 'save' };
+    const article = fields.kind === 'page' && fields.article;
+    if (article && offline) {
+      const allowed = imageOrigins(article, fields.url);
+      const release = temporary.filter(origin => allowed.includes(origin));
+      try { await archiveImages(fields); }
+      finally {
+        if (release.length) await chrome.permissions.remove({origins:release});
+      }
+    }
+    const request = fields.kind === 'conversation' ? dialogueRequest(fields)
+      : { ...fields, action: article ? 'saveArticle' : 'save' };
     const result = await sendLocal({ ...request, url: safeURL(fields.url) });
     await log(displayKind(fields), fields.source, true).catch(() => {});
     return result;
@@ -172,8 +153,17 @@ async function restoreWatchers() {
     });
   }
 }
-chrome.runtime.onInstalled.addListener(restoreWatchers);
-chrome.runtime.onStartup.addListener(restoreWatchers);
+function pingBridge() {
+  return sendLocal({ action: 'ping', extensionVersion: chrome.runtime.getManifest().version });
+}
+
+function startBridge() {
+  // The Mac records only a successful ping, never which tab was open.
+  pingBridge().catch(() => {});
+  return restoreWatchers();
+}
+chrome.runtime.onInstalled.addListener(startBridge);
+chrome.runtime.onStartup.addListener(startBridge);
 
 async function currentSettings() {
   const settings = {};
@@ -300,18 +290,24 @@ async function handle(request, sender) {
   switch (request.op) {
     case 'read': return readPage(await activeTab(request.target));
     case 'screen': return screenshot(request.target);
-    case 'video': return videoMoment(request.target);
     case 'settings': return currentSettings();
     case 'configure': return configure(request.site, request.enabled === true);
     case 'save': {
-      const result = await save(request.fields);
+      const result = await save(request.fields, request.offline, request.temporary);
       if (request.fields.kind === 'highlight' && request.tabId)
         await markSelection(request.tabId, request.fields.text).catch(() => {});
       return result;
     }
-    case 'ping': return sendLocal({ action: 'ping' });
+    case 'ping': return pingBridge();
     case 'list': return sendLocal({ action: 'list' });
-    case 'get': return sendLocal({ action: 'get', id: request.id });
+    case 'get': {
+      const result = await sendLocal({ action: 'get', id: request.id });
+      if (result.item?.article) {
+        try { result.item.text = await readArticle(result.item); }
+        catch { result.item.attachmentError = true; }
+      }
+      return result;
+    }
     case 'open': return sendLocal({ action: 'open', id: request.id });
     default: throw new Error('未知操作');
   }

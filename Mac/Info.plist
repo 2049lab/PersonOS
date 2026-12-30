@@ -14,8 +14,7 @@
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSLocalNetworkUsageDescription</key><string>与已配对的 Mac 和 iPhone 连接，同步资料、浏览记忆和处理授权。</string>
-<key>NSMicrophoneUsageDescription</key><string>点按麦克风时，在聊天中使用语音输入消息。</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>在本机把语音转成可编辑的消息，确认发送前仅作草稿。</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>读取所选日期范围内的日程供你预览，只将你勾选的日程导入 PersonOS。不会修改日历。</string>
 <key>NSPicturesFolderUsageDescription</key><string>从这台 Mac 读取已导入的照片和视频，以便在时间线中浏览。</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>com.personos.local</string>

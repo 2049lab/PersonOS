@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 from decision_reviews import review
 from stories import MODEL_DIR, open_store, project
 from story_index import read
-from story_media import evidence, scan, visible
+from story_media import evidence, refresh_publication, scan, visible
 from story_sources import inputs, signature
 
 
@@ -51,6 +51,59 @@ def check_paused_inputs(root, index, stamp):
             app.execute("UPDATE policy SET value='on' WHERE key=?", (key,))
             app.commit()
             assert stamp() == original
+
+
+def check_passages(root, camera):
+    """An approved track can be replaced or withdrawn independently of the local OCR."""
+    production = root / "production"
+    production.mkdir()
+    publication = production / "video.json"
+    track = dict(id="movie", sha="b", duration=15,
+                 frames=[dict(time=6.25, text="后段字幕", labels=["lake"])],
+                 speech=[dict(start=8, end=10, text="途经雪山")],
+                 windows=[dict(start=0, end=15, description="一艘小船")])
+
+    def read_video():
+        with closing(sqlite3.connect(root / "vision.sqlite3")) as cache:
+            return json.loads(cache.execute("SELECT data FROM frames WHERE id='movie'").fetchone()[0])
+
+    def refresh():
+        refresh_publication(root, visible(root, camera, videos_only=True))
+        video = read_video()
+        assert video["text"] == "Cedar Trail Z17" and video["frame"] == 2.125
+        assert {"kind": "ocr", "text": "Cedar Trail Z17", "seconds": 2.125} in video["passages"]
+        return [p for p in video.get("passages", []) if "publication" in p]
+
+    publication.write_text(json.dumps({"movie": track}))
+    scan(root, list(visible(root, camera)), root / "must-not-run")
+    assert read_video()["passages"]
+    passages = refresh()
+    assert {(p["kind"], p["seconds"], p["text"]) for p in passages} == {
+        ("ocr", 6.25, "后段字幕"), ("scene", 6.25, "lake"),
+        ("speech", 8, "途经雪山"), ("description", 0, "一艘小船"),
+    }
+    s = publication.stat()
+    assert {p["publication"] for p in passages} == {
+        f"{s.st_ino}:{s.st_size}:{s.st_mtime_ns // 10**9}:{s.st_mtime_ns % 10**9}"
+    }
+    publication.write_text(json.dumps({"movie": dict(track, sha="different")}))
+    assert refresh() == []
+    publication.write_text(json.dumps({"movie": dict(track, id="wrong")}))
+    assert refresh() == []
+    publication.write_text(json.dumps({"movie": dict(track, frames=[], windows=[],
+                                                    speech=[dict(start=20, end=21, text="outside")])}))
+    assert refresh() == []
+    publication.write_text(json.dumps({"movie": track}))
+    assert refresh()
+    publication.write_text("{")
+    assert refresh() == []
+    publication.write_text(json.dumps({"movie": track}))
+    assert refresh()
+    publication.rename(production / "elsewhere")
+    publication.symlink_to("elsewhere")
+    assert refresh() == []
+    publication.unlink()
+    assert refresh() == []
 
 
 def check(root):
@@ -100,7 +153,7 @@ def check(root):
 
     with open_store(root / MODEL_DIR) as k:
         import kristal
-        assert kristal.__version__ == "0.2.0rc1"
+        assert kristal.__version__ == "0.2.3"
         models = k.runtime.pipeline.models
         for name in ("timem", "timem_stories"):
             assert models.get(name).sources == ("*/*",)
@@ -113,6 +166,7 @@ def check(root):
     assert photo["original"] == "media-image" and video["original"] == "media-movie"
     assert video["at"] - photo["at"] >= 62 and "2.12" in video["note"]
     assert len(read(path, stamp(), dict(action="list", mode=2, query="tree"))["items"]) == 3
+    check_passages(root, camera)
     with closing(sqlite3.connect(root / "PersonOS.sqlite3")) as app:
         app.execute("INSERT INTO media_edits VALUES('image','','',1)")
         app.commit()
@@ -121,6 +175,15 @@ def check(root):
     assert stats["total"] == 2 and stats["mixed"] == 0
     with closing(sqlite3.connect(root / "vision.sqlite3")) as cache:
         assert set(cache.execute("SELECT id FROM frames")) == {("movie",), ("other",)}
+    # A helper failure during replacement must not preserve the previous byte version.
+    changed = [dict(it, sha="replacement") if it["id"] == "movie" else it for it in visible(root, camera)]
+    try:
+        scan(root, changed, root / "missing-helper")
+        raise AssertionError("Expected a new scan for the changed SHA")
+    except FileNotFoundError:
+        pass
+    with closing(sqlite3.connect(root / "vision.sqlite3")) as cache:
+        assert set(cache.execute("SELECT id FROM frames")) == {("other",)}
     with closing(sqlite3.connect(root / "PersonOS.sqlite3")) as app:
         app.execute("INSERT INTO policy VALUES('media','off')")
         app.commit()

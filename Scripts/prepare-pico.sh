@@ -1,5 +1,5 @@
 #!/bin/bash
-# Share the Node runtime between chat and cloud connectors.
+# Share the Node runtime between analysis and cloud connectors.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dest="${1:?Pass the app Contents directory}"

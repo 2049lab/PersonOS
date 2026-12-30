@@ -55,6 +55,15 @@ def run(home):
     assert not (home / 'Attachments').exists() and not (home / 'Kristal/records.json').exists()
     with sqlite3.connect(home / 'PersonOS.sqlite3') as db:
         assert not db.execute("SELECT 1 FROM sqlite_master WHERE name IN ('captures','originals')").fetchall()
+        # Simulate an independent sync writer throughout a fresh host's entire index build.
+        db.execute('BEGIN IMMEDIATE')
+        db.execute("INSERT OR REPLACE INTO policy VALUES('browser', 'off')")
+        try:
+            ping, = messages(home, dict(action='ping'))
+            assert ping.get('ok') and ping['enabled'], ping
+        finally:
+            db.rollback()
+        print('PASS  existing library opens and reads committed policy while another process writes')
     archive.request(root, dict(op='remove', id='sample', channel='browser'))
     empty, = messages(home, dict(action='list'))
     assert empty['items'] == [] and not Path(browser['blobPath']).exists()

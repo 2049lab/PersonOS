@@ -1,125 +1,68 @@
-// Use the packaged binaries and a loopback model. No real provider request.
-import { createServer } from 'node:http'
-import { once } from 'node:events'
-import { spawn } from 'node:child_process'
-import { mkdtemp, rm, readdir } from 'node:fs/promises'
+// Run the packaged helper against a local Codex fixture. No account or model is used.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import assert from 'node:assert/strict'
 
 const bundle = resolve(process.argv[2] || '.build/PersonOS.app/Contents')
 const node = join(bundle, 'Helpers/pico-node')
 const root = await mkdtemp(join(tmpdir(), 'pico-test-'))
-const requests = []
-const model = createServer(async (req, res) => {
-  let data = ''
-  for await (const c of req) data += c
-  const body = JSON.parse(data)
-  assert.equal(req.headers.authorization, 'Bearer test-only')
-  assert(!data.includes('test-only'))
-  assert.equal(req.url, '/v1/chat/completions')
-  requests.push(body)
-  res.writeHead(200, { 'content-type': 'text/event-stream' })
-  const chunk = (delta, finish_reason = null) =>
-    res.write(
-      'data: ' +
-        JSON.stringify({
-          id: 'msg',
-          model: 'pico-test',
-          object: 'chat.completion.chunk',
-          created: 1,
-          choices: [{ index: 0, delta, finish_reason }],
-        }) +
-        '\n\n',
-    )
-  chunk({ role: 'assistant' })
-  chunk({ content: 'SUCCESS' })
-  chunk({}, 'stop')
-  res.end('data: [DONE]\n\n')
-})
-model.listen(0, '127.0.0.1')
-await once(model, 'listening')
-const base = 'http://127.0.0.1:' + model.address().port + '/v1'
+const home = join(root, 'analysis')
+const executable = join(root, 'fixture.mjs')
 const input = {
-  engine: 'opencode',
-  home: join(root, 'scopeA'),
-  instructions: 'You are Pico.',
-  seed: '',
-  readTools: [
-    {
-      name: 'list_connectors',
-      description: 'List authorized connectors',
-      inputSchema: { type: 'object', properties: {} },
-    },
-  ],
-  model: {
-    id: 'pico-test',
-    api: 'openai-completions',
-    limit: 4096,
-    context: 65536,
-    base,
-    headers: { 'content-type': 'application/json', authorization: 'Bearer test-only' },
-  },
+  engine: 'codex', executable, home, temporary: true,
+  instructions: 'Return a JSON observation and evidence.',
+  prompt: '[1] 2026-01-01 · A\nCoast\n\n[2] 2026-01-02 · B\nBeach',
 }
-async function ask(prompt, overrides = {}) {
-  const child = spawn(node, [join(bundle, 'Resources/Pico/run.mjs')], {
-    timeout: 22000,
-    stdio: ['pipe', 'pipe', 'inherit'],
+function run(packet, code) {
+  const result = spawnSync(node, [join(bundle, 'Resources/Pico/run.mjs')], {
+    timeout: 10000, encoding: 'utf8', input: JSON.stringify(packet) + '\n',
+    env: { PATH: root + ':/usr/bin:/bin', HOME: root },
   })
-  const finished = once(child, 'close')
-  child.stdin.end(JSON.stringify({ ...input, prompt, ...overrides }))
-  let output = ''
-  for await (const chunk of child.stdout) output += chunk
-  const [code] = await finished
-  assert.equal(code, 0, 'unexpected helper exit: ' + output)
-  const frames = output
-    .trim()
-    .split('\n')
-    .map((row) => JSON.parse(row))
-  const reply = frames.at(-1)
-  assert.equal(reply.type, 'done')
-  assert.equal(reply.text, 'SUCCESS')
-  assert(!output.includes(prompt), 'Question echoed as a response')
-  assert.equal(reply.action, undefined)
-  if (prompt === 'ORIGINAL-917')
-    assert.equal(
-      frames
-        .filter((f) => f.type === 'delta')
-        .map((f) => f.text)
-        .join(''),
-      'SUCCESS',
-      output,
-    )
-  return reply
+  assert.equal(result.status, code, result.stderr || result.stdout)
+  return result.stdout.trim().split('\n').map(line => JSON.parse(line))
 }
+
 try {
-  const first = await ask('ORIGINAL-917')
-  const offered = requests[0].tools.map((t) => t.function.name)
-  console.log('Tools offered:', offered)
-  assert(offered.includes('pico_list_connectors'))
-  assert(!offered.includes('pico_draft_memory'))
-  assert(
-    !offered.some((t) =>
-      ['read', 'bash', 'edit', 'write', 'webfetch', 'task', 'glob', 'grep'].includes(t),
-    ),
-  )
-  for (let i = 2; i <= 9; i++) {
-    const next = await ask('Turn ' + i, { resume: first.session })
-    assert.equal(next.session, first.session)
+  await symlink(node, join(root, 'node'))
+  await writeFile(executable, `#!/usr/bin/env node
+    import assert from 'node:assert/strict'
+    import { createInterface } from 'node:readline'
+    const send = frame => console.log(JSON.stringify(frame))
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line)
+      if (method === 'initialize') send({ id, result: {} })
+      if (method === 'model/list') send({ id, result: { data: [] } })
+      if (method === 'thread/start') {
+        assert.equal(params.ephemeral, true)
+        assert.equal(params.sandbox, 'read-only')
+        assert.equal(params.approvalPolicy, 'never')
+        assert.deepEqual(params.dynamicTools ?? [], [])
+        send({ id, result: { thread: { id: 'temporary-id' } } })
+      }
+      if (method === 'turn/start') {
+        assert.deepEqual(params.input, [{ type: 'text', text: ${JSON.stringify(input.prompt)} }])
+        const item = { type: 'agentMessage', id: 'result', text: JSON.stringify({ evidence: [1, 2] }) }
+        send({ method: 'item/completed', params: { threadId: 'temporary-id', item } })
+        send({ method: 'turn/completed', params: { threadId: 'temporary-id', turn: { status: 'completed' } } })
+      }
+    }
+  `, { mode: 0o700 })
+  // Reject retired routes before creating a directory, starting any CLI or sending any model request.
+  for (const patch of [
+    { engine: 'opencode' }, { engine: 'claude' }, { temporary: false }, { resume: 'stale' },
+    { seed: 'prior' }, { readTools: [{ name: 'search_personos' }] }, { engine: 'activity', studio: true },
+  ]) {
+    assert.deepEqual(run({ ...input, ...patch }, 1), [{ type: 'error', status: 0 }])
   }
-  assert(JSON.stringify(requests.at(-1).messages).includes('ORIGINAL-917'))
-  console.log('PASS nine turns with process restarts')
-  await ask('今天我主要在忙什么', { resume: first.session })
-  assert(JSON.stringify(requests.at(-1).messages.at(-1)).includes('今天我主要在忙什么'))
-  console.log('PASS questions reach the model without local actions')
-  const home = join(root, 'scopeB')
-  const fresh = await ask('NEW', { home, temporary: true })
-  assert.notEqual(fresh.session, first.session)
-  assert(!JSON.stringify(requests.at(-1)).includes('ORIGINAL-917'))
+  assert(!(await readdir(root)).includes('analysis'))
+  const result = run(input, 0).at(-1)
+  assert.equal(result.type, 'done')
+  assert.equal(result.session, 'stateless')
+  assert.deepEqual(JSON.parse(result.text), { evidence: [1, 2] })
   assert.deepEqual(await readdir(home), [])
-  console.log('PASS isolation and temporary cleanup')
+  console.log('PASS  retired routes rejected, ephemeral Codex analysis and cleanup')
 } finally {
-  model.closeAllConnections()
-  model.close()
   await rm(root, { recursive: true, force: true })
 }

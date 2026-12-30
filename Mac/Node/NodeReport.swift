@@ -10,7 +10,54 @@ struct NodeReport: Codable {
     var delivered = 0, pending = 0
     var connected: Bool?
     var failures = 0
+    var elapsedMs: Int?
+    var sessionDelivery: SessionDelivery?
     private static let url = NodeMain.root.appendingPathComponent("status.json")
+
+    /// One pass of the session queue. A reachable inbox may still reject an
+    /// upload, and a returned receipt may still fail to commit locally.
+    struct SessionDelivery: Codable {
+        var scanRejected: Int
+        var reachable: Bool?
+        var attempted = 0, receipts = 0, confirmed = 0
+        var uploadMs = 0, deadlineFailures = 0, outboxFailures = 0
+        var stoppedAfterTimeouts = false
+
+        mutating func probe(_ call: (StudioCall) async throws -> StudioReply) async throws -> Bool {
+            do {
+                _ = try await call(.status)
+                reachable = true
+                return true
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                try Task.checkCancellation()
+                reachable = false
+                return false
+            }
+        }
+
+        mutating func upload(_ request: StudioCall, now: () -> ContinuousClock.Instant,
+                             call: (StudioCall) async throws -> StudioReply) async throws
+            -> (receipt: StudioReceipt?, expired: Bool) {
+            attempted += 1
+            let start = now()
+            let receipt: StudioReceipt?
+            do { receipt = try await call(request).receipt }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                try Task.checkCancellation()
+                receipt = nil
+            }
+            let elapsed = start.duration(to: now())
+            uploadMs += Int(elapsed / .milliseconds(1))
+            // The wire collapses transport errors. Count failures that used the
+            // full RPC budget without inferring a host cause.
+            let expired = receipt == nil && elapsed >= .seconds(request.timeout)
+            if expired { deadlineFailures += 1 }
+            if receipt != nil { receipts += 1 }
+            return (receipt, expired)
+        }
+    }
 
     static func read() -> Self {
         guard let bytes = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(Self.self, from: bytes)
@@ -19,6 +66,7 @@ struct NodeReport: Codable {
     }
 
     static func sync(_ peer: StudioPeer, settings: NodeSettings) async throws {
+        let start = ContinuousClock.now
         guard peer.rights == [.collect], settings.agents.isSubset(of: peer.sources)
         else { throw LinkFailure("This pairing does not allow collection.") }
         var report = Self()
@@ -34,7 +82,7 @@ struct NodeReport: Codable {
                 report.sources[agent.id] = result
                 report.failures += result.rejected
             }
-            try await report.send(box, to: peer, sources: settings.agents)
+            try await report.send(box, sources: settings.agents, call: peer.call)
         }
         let enabled = (settings.folders ?? []).filter(\.enabled)
         if !enabled.isEmpty {
@@ -52,40 +100,60 @@ struct NodeReport: Codable {
             try await report.mirror(id, peer: peer)
         }
         report.lastPass = Date()
+        report.elapsedMs = Int(start.duration(to: .now) / .milliseconds(1))
         try JSONEncoder().encode(report).write(to: url, options: .atomic)
         NodeActivity.record(report)
         if isatty(STDOUT_FILENO) == 1 { try report.show(.init(mode: "node", devices: 0), json: false) }
         if report.failures > 0 || report.connected == false { throw LinkFailure("Delivery incomplete. Check status.") }
     }
 
-    private mutating func send(_ box: StudioOutbox, to peer: StudioPeer, sources: Set<LocalAgent>) async throws {
+    mutating func send(_ box: StudioOutbox, sources enabled: Set<LocalAgent>,
+                       now: () -> ContinuousClock.Instant = { .now },
+                       call: (StudioCall) async throws -> StudioReply) async throws {
+        var stats = SessionDelivery(scanRejected: sources.values.reduce(0) { $0 + $1.rejected })
+        let queued = try await box.count(sources: enabled)
+        var cursor = 0, consecutiveTimeouts = 0
+        var budget = NodeAgents.UploadBudget()
         // Do not contact a peer for a paused source, even if it has queued sessions.
-        if try await box.count(sources: sources) != 0 {
+        if queued > 0, try await stats.probe(call) {
             do {
-                _ = try await peer.call(.status)
-                connected = true
-                var cursor = 0
-                var budget = NodeAgents.UploadBudget()
                 for _ in 0..<256 {
                     try Task.checkCancellation()
-                    guard let item = try await box.next(sources: sources, after: cursor) else { break }
+                    guard let item = try await box.next(sources: enabled, after: cursor) else { break }
                     let request = StudioCall.upload(item.packet)
                     guard try budget.admit(request) else { break }
-                    sentBytes = budget.bytes
                     cursor = Int(item.seq) ?? cursor
+                    let result = try await stats.upload(request, now: now, call: call)
+                    guard let receipt = result.receipt else {
+                        failures += 1
+                        consecutiveTimeouts = result.expired ? consecutiveTimeouts + 1 : 0
+                        guard try await stats.probe(call) else { break }
+                        if consecutiveTimeouts >= 2 {
+                            stats.stoppedAfterTimeouts = stats.attempted < queued
+                            break
+                        }
+                        continue
+                    }
+                    consecutiveTimeouts = 0
                     do {
-                        guard let receipt = try await peer.call(request).receipt else { throw LinkFailure() }
                         try await box.confirm(item, receipt: receipt)
+                        stats.confirmed += 1
                     } catch is CancellationError { throw CancellationError() }
                     catch {
                         failures += 1
-                        _ = try await peer.call(.status)
+                        stats.outboxFailures += 1
                     }
                 }
             } catch is CancellationError { throw CancellationError() }
-            catch { connected = false }
+            catch {
+                failures += 1
+                stats.outboxFailures += 1
+            }
         }
-        pending = try await box.count(sources: sources)
+        sessionDelivery = stats
+        sentBytes = budget.bytes
+        connected = stats.reachable
+        pending = try await box.count(sources: enabled)
         delivered = try await box.confirmed()
     }
 
@@ -134,7 +202,7 @@ struct NodeReport: Codable {
         print("\n  \(strong)PersonOS\(reset)   /   \(heading)   ·   \(NodeLogin.enabled ? "At login" : "Manual")\n")
         if mode == "inbox" {
             print("  Network      Tailscale only")
-            print("  Devices      \(role.devices) upload-only")
+            print("  Devices      \(role.devices) paired")
             print("  Accepted     \(counters["accepted"] ?? 0) sessions")
         } else if let settings {
             let names = settings.agents.map(\.name).sorted()
@@ -145,9 +213,15 @@ struct NodeReport: Codable {
                 print("  Connections  " + links.joined(separator: "  ·  "))
             }
             print("  Interval     Every \(minutes) min")
-            let outcome = connected.map { $0 ? "  ·  sent" : "  ·  waiting" } ?? (lastPass == nil ? "" : "  ·  no changes")
-            print("  Last pass    " + (lastPass?.formatted() ?? "Not yet") + outcome)
+            let outcome = connected.map { $0 ? "  ·  reached host" : "  ·  unreachable" } ?? ""
+            let duration = elapsedMs.map { "  ·  \($0) ms" } ?? ""
+            print("  Last pass    " + (lastPass?.formatted() ?? "Not yet") + outcome + duration)
             print("  Items        \(delivered) confirmed   \(pending) pending   \(failures) errors")
+            if let s = sessionDelivery {
+                print("  Sessions     \(s.scanRejected) scan errors   \(s.attempted) attempted   \(s.receipts) receipts   \(s.confirmed) confirmed this pass")
+                print("  Uploads      \(s.uploadMs) ms   \(s.deadlineFailures) deadline failures   \(s.outboxFailures) local errors")
+                if s.stoppedAfterTimeouts { print("               Remaining sessions will retry next pass.") }
+            }
             if let sentBytes { print("  Session JSON \(sentBytes) bytes attempted this scan") }
         } else { print("  Run personos-node help to get started.") }
         print()

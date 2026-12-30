@@ -8,84 +8,18 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from '@assistant-ui/react'
-import { ArrowUpRight, Bookmark, ImageOff } from 'lucide-react'
+import { ImageOff } from 'lucide-react'
 import './assistant-ui/theme.css'
 import { MarkdownText } from './assistant-ui/markdown-text'
-import { post, type ChatState, type TranscriptLine, type Turn } from './host'
+import { post, type TranscriptLine } from './host'
 import './style.css'
-
-function messages(turn: Turn): ThreadMessageLike[] {
-  const metadata = { custom: { turn } }
-  return [
-    { role: 'user', id: turn.id + '-user', content: turn.question, metadata },
-    {
-      role: 'assistant',
-      id: turn.id,
-      content: turn.reply || [],
-      metadata,
-      status: turn.status ? { type: 'running' } : { type: 'complete', reason: 'stop' },
-    },
-  ]
-}
-
-function Evidence({ turn }: { turn: Turn }) {
-  const busy = useAuiState((s) => s.thread.isRunning)
-  return (
-    <>
-      {turn.memories?.map((entry) => (
-        <div className="memory" key={entry.id}>
-          <button disabled={busy} onClick={() => post('edit', entry.id)}>
-            <Bookmark size={14} />
-            {entry.name}
-          </button>
-          {entry.todo && entry.todo !== entry.name && <span>{entry.todo}</span>}
-          {entry.todo ? (
-            <button disabled={busy} onClick={() => post('finish', entry.id)}>
-              办完了
-            </button>
-          ) : (
-            entry.undo && (
-              <button disabled={busy} onClick={() => post('undo', entry.id)}>
-                撤销完成
-              </button>
-            )
-          )}
-        </div>
-      ))}
-      {turn.citations?.map((link, i) => turn.reply.includes('[' + (i + 1) + ']') && (
-        <button className="source" disabled={busy} key={link.id} onClick={() => post('source', link.id)}>
-          [{i + 1}] <span className="truncate">{link.title}</span>
-          <ArrowUpRight size={14} />
-        </button>
-      ))}
-    </>
-  )
-}
 
 function AnswerBody({ plain }: { plain?: string }) {
   if (plain !== undefined) return plain ? <div className="plain reply-bubble">{plain}</div> : null
   return <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
 }
 
-const Message = memo(function Message() {
-  const turn = useAuiState((s) => s.message.metadata.custom.turn) as Turn
-  const user = useAuiState((s) => s.message.role === 'user')
-  if (user)
-    return (
-      <MessagePrimitive.Root id={'turn-' + turn.id} className="question" aria-label="我">
-        <div className="question-bubble">{turn.question}</div>
-      </MessagePrimitive.Root>
-    )
-  return (
-    <MessagePrimitive.Root className="answer" aria-label="回答">
-      {turn.status && !turn.reply && <span className="live" role="status">{turn.status}</span>}
-      <AnswerBody plain={turn.plain ? turn.reply : undefined} />
-      {!turn.status && <Evidence turn={turn} />}
-    </MessagePrimitive.Root>
-  )
-})
-
-type ReadingLine = TranscriptLine & { stamp?: string; speaker: string }
+type ReadingLine = TranscriptLine & { stamp?: string; speaker: string; match?: string }
 function TranscriptImages({ line }: { line: TranscriptLine }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selected, setSelected] = useState('')
@@ -117,11 +51,37 @@ function TranscriptImages({ line }: { line: TranscriptLine }) {
   )
 }
 
+function revealMatch(row: HTMLElement, term: string) {
+  const viewport = row.closest('.viewport')
+  if (!viewport) return
+  // Markdown may split a match across nodes. In that case reveal the row itself.
+  row.scrollIntoView({ block: 'center' })
+  if (!term) return
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    const offset = text.toLowerCase().indexOf(term)
+    if (offset < 0 || offset + term.length > text.length) continue
+    const range = new Range()
+    range.setStart(node, offset)
+    range.setEnd(node, offset + term.length)
+    CSS.highlights.set('match', new Highlight(range))
+    viewport.scrollTop += range.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientHeight / 3
+    break
+  }
+}
+
 const TranscriptMessage = memo(function TranscriptMessage() {
   const line = useAuiState((s) => s.message.metadata.custom.line) as ReadingLine
+  const element = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (line.match === undefined || !element.current) return
+    revealMatch(element.current, line.match)
+    return () => { CSS.highlights.delete('match') }
+  }, [line.match])
   const user = line.role === 'user'
   return (
-    <MessagePrimitive.Root className={user ? 'question' : 'answer'} aria-label={line.speaker}>
+    <MessagePrimitive.Root ref={element} className={user ? 'question' : 'answer'} aria-label={line.speaker}>
       {line.stamp && <time>{line.stamp}</time>}
       {user ? (
         <div className="question-bubble">
@@ -135,7 +95,7 @@ const TranscriptMessage = memo(function TranscriptMessage() {
   )
 })
 
-function readingRows(lines: TranscriptLine[], source: string): ThreadMessageLike[] {
+function readingRows(lines: TranscriptLine[], source: string, match: number, term: string): ThreadMessageLike[] {
   let previous: Date | undefined
   const day = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
   const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
@@ -153,17 +113,24 @@ function readingRows(lines: TranscriptLine[], source: string): ThreadMessageLike
       id: 'line-' + i,
       role: user ? 'user' : 'assistant',
       content: message.text || [],
-      metadata: { custom: { line: { ...message, speaker, stamp } } },
+      metadata: { custom: { line: { ...message, speaker, stamp, match: i === match ? term : undefined } } },
     }
   })
 }
 
-// Start at the first message and append pages near the bottom without a live chat's auto-scroll.
+// Keep the initial page bounded even if the first match is thousands of turns in.
 const pageSize = 40
-function Transcript({ lines, source }: { lines: TranscriptLine[]; source: string }) {
-  const [limit, setLimit] = useState(pageSize)
-  const rows = useMemo(() => readingRows(lines, source), [lines, source])
-  const messages = useMemo(() => rows.slice(0, limit), [rows, limit])
+function Transcript({ lines, source, query }: { lines: TranscriptLine[]; source: string; query: string }) {
+  const term = query.trim().toLowerCase()
+  const match = useMemo(() => {
+    const cited = lines.findIndex(line => line.cited)
+    if (cited >= 0) return cited
+    return term ? lines.findIndex(line => line.text.toLowerCase().includes(term)) : -1
+  }, [lines, term])
+  const [start, setStart] = useState(() => Math.max(0, match - 8))
+  const [limit, setLimit] = useState(() => start + pageSize)
+  const rows = useMemo(() => readingRows(lines, source, match, term), [lines, source, match, term])
+  const messages = useMemo(() => rows.slice(start, limit), [rows, start, limit])
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     convertMessage: (row) => row,
@@ -184,6 +151,9 @@ function Transcript({ lines, source }: { lines: TranscriptLine[]; source: string
       <ThreadPrimitive.Root className="thread transcript">
         <div className="viewport" tabIndex={0} aria-label={source + ' 对话'}>
           <div className="messages">
+            {start > 0 && (
+              <button className="earlier" onClick={() => setStart(Math.max(0, start - pageSize))}>查看更早消息</button>
+            )}
             <ThreadPrimitive.Messages>{() => <TranscriptMessage />}</ThreadPrimitive.Messages>
             {limit < lines.length && (
               <button className="earlier" ref={next} onClick={() => setLimit(limit + pageSize)}>继续阅读</button>
@@ -195,57 +165,8 @@ function Transcript({ lines, source }: { lines: TranscriptLine[]; source: string
   )
 }
 
-function Chat({ state }: { state: ChatState }) {
-  const body = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) post('collapse')
-    }
-    window.addEventListener('keydown', escape)
-    const observer = new ResizeObserver(([entry]) => {
-      post('height', String(Math.ceil(entry.target.getBoundingClientRect().height)))
-    })
-    if (body.current) observer.observe(body.current)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('keydown', escape)
-    }
-  }, [])
-  const history = useMemo(() => state.history.flatMap(messages), [state.history])
-  const { pending, partial, status } = state
-  const rows = useMemo(
-    () => pending
-      ? [...history, ...messages({ id: 'active', question: pending, reply: partial, status })]
-      : history,
-    [history, pending, partial, status],
-  )
-  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
-    messages: rows,
-    convertMessage: (row) => row,
-    isRunning: !!pending,
-    onNew: async () => {},
-  })
-  return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <ThreadPrimitive.Root className="thread replies">
-        <ThreadPrimitive.Viewport className="viewport">
-          <div className="messages" ref={body}>
-            <ThreadPrimitive.Messages>{() => <Message />}</ThreadPrimitive.Messages>
-          </div>
-        </ThreadPrimitive.Viewport>
-      </ThreadPrimitive.Root>
-    </AssistantRuntimeProvider>
-  )
-}
-
 const root = createRoot(document.getElementById('root')!, { onUncaughtError: () => post('failed') })
-let history: Turn[] = []
 window.updatePico = (data) => {
-  if (data.mode === 'transcript') {
-    if (data.history) root.render(<Transcript lines={data.history} source={data.source} />)
-    return
-  }
-  if (data.history) history = data.history
-  root.render(<Chat state={{ ...data, history }} />)
+  root.render(<Transcript key={data.query} lines={data.history} source={data.source} query={data.query} />)
 }
 post('ready')

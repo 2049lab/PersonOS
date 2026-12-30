@@ -14,7 +14,7 @@ protocol PAConfigurationStore {
 struct PAKeychain: PAConfigurationStore {
   let account: String
   var service = "com.personos.local.pa.models"
-  var label = "PersonOS · 模型与回复"
+  var label = "PersonOS · 分析模型"
 
   private var query: [String: Any] {
     [
@@ -64,19 +64,20 @@ struct PAKeychain: PAConfigurationStore {
 
 @MainActor
 final class PASettings: ObservableObject {
-  private let profileFile = POInsightFile<BotProfile>("Assistant.json", empty: BotProfile())
-  @Published private(set) var profile = BotProfile()
   @Published private(set) var models: [PAModel] = []
   @Published private(set) var selected = ""
   @Published private(set) var shareExcerpts = false
   @Published private(set) var failure: String?
   @Published private(set) var checks: [String: String] = [:]
   @Published private(set) var checking = false
+  @Published private(set) var loaded = false
   private let defaults: UserDefaults
-  private let vault: any PAConfigurationStore
+  private let vault: any PAConfigurationStore & Sendable
+  private let availableAgents: [PicoAgent]?
+  private var loading: Task<Void, Never>?
+  var onCatalogChanged: (() -> Void)?
   @Published private(set) var revision = UUID()
   @Published private(set) var agents: [PicoAgent] = []
-  private(set) var epoch: UUID
   var agent: PicoAgent? { agents.first { $0.id == selected } }
   var hasSelection: Bool { active != nil || agent != nil }
   var title: String { active?.name ?? agent?.name ?? "暂无可用模型" }
@@ -93,23 +94,26 @@ final class PASettings: ObservableObject {
     if selected.isEmpty { selected = defaultID }
   }
 
-  func resetContext() {
-    Self.discardSession(epoch)
-    epoch = UUID()
-    defaults.set(epoch.uuidString, forKey: "pa.epoch")
+  var active: PAModel? { models.first { $0.id == selected } }
+
+  // This is the initial value in the consent picker, never a background grant.
+  // Codex is intentionally absent from HTTP model menus and provider exports.
+  var sessionPreferredID: String { defaults.string(forKey: "pa.session.preferred") ?? "" }
+  private var codexModels: [PAModel] {
+    (defaults.stringArray(forKey: "pa.session.codex") ?? []).compactMap(PAModel.sessionCodex)
+  }
+  var sessionModels: [PAModel] { models + codexModels }
+
+  func preferSessionCodex(_ model: PAModel) {
+    guard model.api == .codex else { return }
+    // Preserve any previously bound model when the account default changes.
+    var names = codexModels.map(\.model)
+    if !names.contains(model.model) { names.append(model.model) }
+    defaults.set(names, forKey: "pa.session.codex")
+    defaults.set(model.id, forKey: "pa.session.preferred")
     revision = UUID()
   }
 
-  static func discardSession(_ id: UUID) {
-    let expired = PicoHarness.folder(id)
-    Task.detached(priority: .utility) {
-      do { try FileManager.default.removeItem(at: expired) } catch let error as CocoaError
-        where error.code == .fileNoSuchFile
-      { return } catch { NSLog("Pico session cleanup failed (%d)", (error as NSError).code) }
-    }
-  }
-
-  var active: PAModel? { models.first { $0.id == selected } }
   var providers: [String] {
     models.map(\.provider).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
   }
@@ -122,38 +126,49 @@ final class PASettings: ObservableObject {
     return dir.appendingPathComponent("models.json")
   }
 
-  init(defaults: UserDefaults = .standard, vault: (any PAConfigurationStore)? = nil,
-       availableAgents: [PicoAgent] = PicoAgent.discover()) {
+  init(defaults: UserDefaults = .standard, vault: (any PAConfigurationStore & Sendable)? = nil,
+       availableAgents: [PicoAgent]? = nil) {
     self.defaults = defaults
-    profile = profileFile.value
-    epoch = defaults.string(forKey: "pa.epoch").flatMap(UUID.init(uuidString:)) ?? UUID()
-    defaults.set(epoch.uuidString, forKey: "pa.epoch")
     let scope =
       ProcessInfo.processInfo.environment["PERSONOS_HOME"] ?? Bundle.main.bundleIdentifier
       ?? "local"
     self.vault = vault ?? PAKeychain(account: scope)
-    agents = availableAgents
-    do {
-      if let data = try self.vault.read() { models = try PAModel.catalog(data) }
-    } catch { failure = error.localizedDescription }
-    let saved = defaults.string(forKey: "pa.model") ?? ""
-    selected = saved.isEmpty ? defaultID : saved
-    shareExcerpts = !saved.isEmpty && hasSelection && defaults.bool(forKey: "pa.excerpts")
+    self.availableAgents = availableAgents
   }
 
-  func configure(_ draft: BotProfile, selected id: String) throws {
-    let updated = try draft.normalized()
-    guard id.isEmpty || models.contains(where: { $0.id == id }) || agents.contains(where: { $0.id == id }) else {
-      throw LocalFailure("请选择可用的回答方式。")
+  // The shell provides this object on every page. Only model consumers need CLI discovery and Keychain.
+  func loadIfNeeded() async {
+    guard !loaded else { return }
+    if let loading { return await loading.value }
+    let task = Task { [vault, availableAgents] in
+      let (found, catalog) = await Task.detached(priority: .userInitiated) {
+        let found = (availableAgents ?? PicoAgent.discover()).filter { $0.kind == .codex }
+        let catalog = Result { try vault.read().map(PAModel.catalog) ?? [] }
+        return (found, catalog)
+      }.value
+      agents = found
+      do { models = try catalog.get() } catch { failure = error.localizedDescription }
+      // Access can be revoked while the Keychain is responding.
+      let saved = defaults.string(forKey: "pa.model") ?? ""
+      selected = models.contains { $0.id == saved } || agents.contains { $0.id == saved } ? saved : defaultID
+      shareExcerpts = !saved.isEmpty && saved == selected && active != nil && defaults.bool(forKey: "pa.excerpts")
+      loaded = true
+      loading = nil
     }
-    guard profileFile.save(updated) else { throw LocalFailure(profileFile.issue ?? "未能保存回复设置") }
-    let changed = profile.prompt != updated.prompt
-    let summaryChanged = profile.summarize != updated.summarize
-    profile = updated
-    let previous = epoch
-    choose(id)
-    if changed && previous == epoch { resetContext() }
-    if summaryChanged && previous == epoch { revision = UUID() }
+    loading = task
+    await task.value
+  }
+
+  /// Re-read the Keychain for each background pass without discovering agents
+  /// or falling back to credentials cached by the settings panel.
+  func sessionModel(id: String) async -> PAModel? {
+    guard !id.isEmpty, !Task.isCancelled else { return nil }
+    if let codex = codexModels.first(where: { $0.id == id }) { return codex }
+    let model = await Task.detached(priority: .utility) { [vault] () -> PAModel? in
+      guard let data = try? vault.read(), let catalog = try? PAModel.catalog(data) else { return nil }
+      return catalog.first { $0.id == id && $0.sessionCompatible }
+    }.value
+    return Task.isCancelled ? nil : model
   }
 
   func choose(_ id: String) {
@@ -169,10 +184,10 @@ final class PASettings: ObservableObject {
   }
 
   func setExcerpts(_ enabled: Bool) {
-    shareExcerpts = enabled && hasSelection
+    shareExcerpts = enabled && active != nil
     if shareExcerpts { defaults.set(selected, forKey: "pa.model") }
     defaults.set(shareExcerpts, forKey: "pa.excerpts")
-    resetContext()
+    revision = UUID()
   }
 
   func importCatalog(from url: URL?) {
@@ -207,10 +222,12 @@ final class PASettings: ObservableObject {
       if keep { setExcerpts(false) } else { choose(imported[0].id) }
       checks = [:]
       failure = nil
+      onCatalogChanged?()
     } catch { failure = error.localizedDescription }
   }
 
-  func addProvider(name: String, base: String, api: String, key: String, model: String) throws {
+  func addProvider(name: String, base: String, api: String, key: String, model: String,
+                   forSessions: Bool = false) throws {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let base = base.trimmingCharacters(in: .whitespacesAndNewlines)
     let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -220,8 +237,20 @@ final class PASettings: ObservableObject {
     typealias Object = [String: Any]
     var config = Object()
     if let data = try vault.read() {
-      guard let old = try JSONSerialization.jsonObject(with: data) as? Object else {
+      guard let old = try JSONSerialization.jsonObject(with: data) as? Object, old["providers"] is Object else {
         throw LocalFailure("无法读取已保存的配置。")
+      }
+      if forSessions {
+        let catalog = try PAModel.catalog(data)
+        if let existing = catalog.first(where: {
+          $0.providerName == name && $0.model == model && $0.base.absoluteString == base &&
+            $0.sessionCompatible && $0.usesLiteralKey(key)
+        }) {
+          models = catalog
+          defaults.set(existing.id, forKey: "pa.session.preferred")
+          revision = UUID()
+          return
+        }
       }
       config = old
     }
@@ -233,20 +262,33 @@ final class PASettings: ObservableObject {
     config["providers"] = providers
     let data = try JSONSerialization.data(withJSONObject: config)
     let next = try PAModel.catalog(data)
+    let choice = id + "/" + model
+    if forSessions && !next.contains(where: { $0.id == choice && $0.sessionCompatible }) {
+      throw LocalFailure("模型不支持会话整理。")
+    }
     try vault.replace(data)
     models = next
-    choose(id + "/" + model)
+    if forSessions {
+      defaults.set(choice, forKey: "pa.session.preferred")
+      revision = UUID()
+      if !hasSelection { choose(choice) }
+    } else { choose(choice) }
     checks = [:]
     failure = nil
+    // Adding a new, unbound model does not replace the active session route.
+    if !forSessions { onCatalogChanged?() }
   }
 
   func remove() {
     do {
       try vault.remove()
       models = []
+      defaults.removeObject(forKey: "pa.session.preferred")
+      defaults.removeObject(forKey: "pa.session.codex")
       if agent == nil { choose("") }
       checks = [:]
       failure = nil
+      onCatalogChanged?()
     } catch { failure = error.localizedDescription }
   }
 
@@ -259,9 +301,7 @@ final class PASettings: ObservableObject {
     for model in models {
       guard !Task.isCancelled else { break }
       do {
-        _ = try await PicoHarness.respond(
-          via: .provider(model), question: "Reply only OK.", excerpts: "", previous: [],
-          epoch: UUID(), temporary: true, progress: { _, _ in })
+        _ = try await PicoHarness.activity(model, instructions: "Connection test.", prompt: "Reply only OK.")
         checks[model.id] = "已连接"
       } catch { checks[model.id] = error.localizedDescription }
     }
@@ -269,8 +309,7 @@ final class PASettings: ObservableObject {
 }
 
 struct PAConfigurationView: View {
-  let desk: PicoDesk
-  @State private var editingReply = false
+  let openSessions: () -> Void
   @EnvironmentObject private var pa: PASettings
   @State private var confirmingRemove = false
   @State private var confirmingTest = false
@@ -279,14 +318,20 @@ struct PAConfigurationView: View {
   @State private var importURL: URL?
 
   var body: some View {
+    Group {
+      if pa.loaded { configuration }
+      else { ProgressView("正在读取模型配置").controlSize(.small) }
+    }.task { await pa.loadIfNeeded() }
+  }
+
+  private var configuration: some View {
     VStack(alignment: .leading, spacing: POS.posSpace20) {
       HStack(spacing: POS.posSpace12) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("模型与回复").font(.posSection)
+          Text("分析模型").font(.posSection)
           Text(pa.title).font(.posControl).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.hint)
         }
         Spacer()
-        Button("回复偏好") { editingReply = true }.buttonStyle(POSChoice())
         Menu("添加模型") {
           Button("添加供应商…") { adding = true }
           Button("从 OpenCode 导入…") {
@@ -309,6 +354,9 @@ struct PAConfigurationView: View {
         }.menuStyle(.button).buttonStyle(POSChoice(primary: true)).fixedSize().disabled(pa.checking)
       }
       if let error = pa.failure { Text(error).foregroundStyle(POS.posTextDanger).font(.posMeta) }
+      POSFormGroup {
+        POSNavigationRow(title: "会话整理", icon: "text.bubble", value: "单独选择模型并授权", action: openSessions)
+      }
       if pa.active != nil {
         POSFormGroup {
           POSFormRow(title: "允许整理文件夹时发送所选资料摘录", icon: "doc.text") {
@@ -318,7 +366,7 @@ struct PAConfigurationView: View {
         }
       }
       POSFormGroup {
-        POSFormRow(title: "本机 Agent", icon: "terminal") {
+        POSFormRow(title: "本机 Agent · 仅用于洞察", icon: "terminal") {
           Button("重新查找") { pa.refreshAgents() }.buttonStyle(POSChoice())
         }
         ForEach(pa.agents) { agent in
@@ -326,7 +374,7 @@ struct PAConfigurationView: View {
             .help("所选 Agent 使用自己的账号、工具、历史和联网设置。")
         }
         if pa.agents.isEmpty {
-          Text("未发现本机 Agent").font(.posBody).foregroundStyle(Color.muted).frame(height: POS.posSizeRow)
+          Text("未发现 Codex").font(.posBody).foregroundStyle(Color.muted).frame(height: POS.posSizeRow)
         }
       }
       ForEach(pa.providers, id: \.self) { provider in
@@ -348,7 +396,6 @@ struct PAConfigurationView: View {
         }.buttonStyle(POSChoice()).disabled(pa.checking)
       }
     }
-    .sheet(isPresented: $editingReply) { BotProfileEditor(pa: pa, desk: desk) }
     .sheet(isPresented: $adding) { ProviderForm(pa: pa) }
     .alert("向所有模型发送测试短句？", isPresented: $confirmingTest) {
       Button("取消", role: .cancel) {}
@@ -362,13 +409,13 @@ struct PAConfigurationView: View {
     } message: {
       Text(
         (importURL == nil ? "读取本机 opencode.json 和 auth.json 中对应的 API 密钥，不导入登录会话与插件。" : "")
-          + "在本机钥匙串保存模型配置，更新同一标识的供应商并保留其余配置。新消息会发给选中的服务。")
+          + "在本机钥匙串保存模型配置，更新同一标识的供应商并保留其余配置。仅在使用相应分析功能时调用。")
     }
     .alert("移除 PersonOS 的模型配置？", isPresented: $confirmingRemove) {
       Button("取消", role: .cancel) {}
       Button("移除", role: .destructive) { pa.remove() }
     } message: {
-      Text("移除全部供应商和密钥副本。保留本机 Agent、外部原配置和聊天记录。")
+      Text("移除全部供应商和密钥副本。保留本机 Agent、外部原配置和已保存的资料。")
     }
   }
 

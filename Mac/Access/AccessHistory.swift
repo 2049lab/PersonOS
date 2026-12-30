@@ -7,9 +7,11 @@ enum AccessHistory {
     private struct Proof: Codable {
         let id: String
         let digest: String
+        let reference: AgentReference?
 
-        init(_ item: LinkedItem) throws {
+        init(_ item: LinkedItem, reference: AgentReference? = nil) throws {
             id = item.id
+            self.reference = reference
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             digest = Library.hash(String(decoding: try encoder.encode(item), as: UTF8.self))
@@ -19,12 +21,13 @@ enum AccessHistory {
     private struct StoredReceipt: Codable {
         let event: LinkedAudit
         let proofs: [Proof]
+        var localOnly: Bool { proofs.contains { $0.reference?.localOnly == true } }
 
         enum Keys: String, CodingKey { case proofs }
 
-        init(_ event: LinkedAudit, items: [LinkedItem]) throws {
+        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference]) throws {
             self.event = event
-            proofs = event.canReview == true ? try items.map(Proof.init) : []
+            proofs = event.canReview == true ? try items.map { try Proof($0, reference: references[$0.id]) } : []
         }
 
         init(from decoder: Decoder) throws {
@@ -53,41 +56,76 @@ enum AccessHistory {
 
     static func digest(_ item: LinkedItem) throws -> String { try Proof(item).digest }
 
-    static func record(_ event: LinkedAudit, items: [LinkedItem]) throws {
+    static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:]) throws {
         let db = try open()
-        let receipt = try StoredReceipt(event, items: items)
+        let receipt = try StoredReceipt(event, items: items, references: references)
         let encoded = String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
         try db.run("INSERT INTO access_history VALUES(?,?,?)", [event.id, String(event.created), encoded])
     }
 
-    static func verify(receipt: String, position: Int, in store: isolated LocalStore) throws -> LinkedItem {
+    static func verify(receipt: String, position: Int, in store: isolated LocalStore,
+                       phone: Bool = false) async throws -> LinkedItem {
         let rows = try open().run("SELECT receipt FROM access_history WHERE id=?", [receipt])
         guard let row = rows.first else { throw LinkFailure("找不到这条授权记录。") }
         let saved = try JSONDecoder().decode(StoredReceipt.self, from: Data(row["receipt"].utf8))
-        guard saved.event.canReview == true, ["已允许", "自动允许"].contains(saved.event.outcome),
+        guard !phone || !saved.localOnly, saved.event.canReview == true,
+              ["已允许", "自动允许"].contains(saved.event.outcome),
               let scope = ContextScope(rawValue: saved.event.scope),
               saved.proofs.indices.contains(position) else { throw LinkFailure("这条记录无法核对。") }
         let proof = saved.proofs[position]
         let term = saved.event.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
-        guard let item = items.first, try Proof(item).digest == proof.digest else {
+        let items: [LinkedItem]
+        if let reference = proof.reference, reference.reading != nil {
+            guard !phone, saved.event.device == "Mac", saved.event.outcome == "已允许", saved.event.grantID == nil,
+                  let topic = AgentReading.topic(term, scope: scope, manualMac: true, literalOnly: false)
+            else { throw LinkFailure() }
+            let current = try await store.agentReadings(scope: scope, topic: topic, limit: 1, onlyID: proof.id) {
+                !Task.isCancelled
+            }
+            guard current.references[proof.id] == reference else {
+                throw LinkFailure("候选或依据已变化，无法核对原摘录。")
+            }
+            items = current.items
+        } else if let reference = proof.reference, let source = reference.source {
+            guard scope == .all, saved.event.device == "Mac", saved.event.outcome == "已允许",
+                  saved.event.grantID == nil, AgentQuery.hybridTopic(term, in: scope) != nil,
+                  source.isLocator(for: reference.item) else { throw LinkFailure() }
+            items = [try store.sourceItem(source, term: term, item: reference.item)]
+        } else if let reference = proof.reference {
+            guard AgentQuery.permitsTopic(term, in: scope),
+                  let row = try store.agentOriginals(scope: scope, items: [reference.item])[reference.item],
+                  row["id"] == proof.id else { throw LinkFailure() }
+            let turns = try reference.evidence == nil ? [] : store.archive().dialogue(proof.id)
+            items = [try reference.excerpt(row, topic: term, turns: turns)]
+        } else if saved.localOnly, [.memory, .matter, .goal].contains(scope) {
+            // A mixed receipt may include a manually maintained memory or a published thread.
+            items = try await store.linkedItems(scope: scope, query: term, limit: 20).filter { $0.id == proof.id }
+        } else {
+            items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
+        }
+        guard let item = items.first, item.id == proof.id, try Proof(item).digest == proof.digest else {
             throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。")
         }
         return item
     }
 
-    static func recent() throws -> [LinkedAudit] {
+    static func recent(phone: Bool = false) throws -> [LinkedAudit] {
         let db = try open()
-        return try db.run("SELECT receipt FROM access_history ORDER BY stamp DESC LIMIT 250").map {
-            try JSONDecoder().decode(LinkedAudit.self, from: Data($0["receipt"].utf8))
+        return try db.run("SELECT receipt FROM access_history ORDER BY stamp DESC LIMIT 250").compactMap {
+            let data = Data($0["receipt"].utf8)
+            if phone {
+                let receipt = try JSONDecoder().decode(StoredReceipt.self, from: data)
+                return receipt.localOnly ? nil : receipt.event
+            }
+            return try JSONDecoder().decode(LinkedAudit.self, from: data)
         }
     }
 }
 
 extension LocalStore {
-    func auditHistory() throws -> [LinkedAudit] { try AccessHistory.recent() }
-    func reviewExcerpt(receipt: String, position: Int) throws -> LinkedItem {
-        try AccessHistory.verify(receipt: receipt, position: position, in: self)
+    func auditHistory(phone: Bool = false) throws -> [LinkedAudit] { try AccessHistory.recent(phone: phone) }
+    func reviewExcerpt(receipt: String, position: Int, phone: Bool = false) async throws -> LinkedItem {
+        try await AccessHistory.verify(receipt: receipt, position: position, in: self, phone: phone)
     }
 }
 
@@ -173,7 +211,8 @@ struct AccessLogView: View {
             case "agents": channel = "本地 AI 会话"
             case "chat":
                 if action.hasPrefix("生成洞察") { channel = "洞察" }
-                else { channel = action == "开启" || action == "暂停" ? "外部资料分析" : "本机聊天" }
+                else if action.hasPrefix("文件夹整理") { channel = "文件夹整理" }
+                else { channel = "外部资料分析" }
             case "access": channel = "跨应用访问"
             default: channel = LocalAgent.allCases.first { $0.key == key }?.name ?? key
             }
@@ -317,7 +356,7 @@ struct AccessHistoryView: View {
                 }
             }.padding(.trailing, POS.posSpace36)
             if !list.isEmpty {
-                Text("最近 250 条本机决定和 30 条云端领取记录。已验证表示持有本机专用凭据，其他名称由申请方提供。")
+                Text("最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。")
                     .font(.posMeta).foregroundStyle(Color.muted)
             }
         }.task(id: access.revision) {
@@ -368,10 +407,13 @@ struct AuditReceiptDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let app = entry.signedApplication {
+                Label("应用签名已验证 · " + app, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
+            }
             if let identity = entry.identity {
                 Label(identity, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
                 Text(verbatim: "凭据已验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
-            } else if entry.candidates != nil {
+            } else if entry.candidates != nil && entry.signedApplication == nil {
                 Text(verbatim: "未验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
             }
             if let grant = entry.grantID {

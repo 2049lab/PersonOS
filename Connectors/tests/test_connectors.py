@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "plugins/personos-local/personos.py"
 PYTHON = "/usr/bin/python3" if sys.platform == "darwin" else sys.executable
 COMMAND = [PYTHON, "-IB", str(ENTRY)]
+VERSION = "2.1.3"
 ARGUMENTS = {"purpose": "核对展览时间", "query": "蓝鲸展", "scope": "note", "limit": 1}
 ITEM = {
     "id": "sample-1",
@@ -130,6 +131,23 @@ class Wires(unittest.TestCase):
                     self.assertEqual(json.loads(out), {"status": expected, "items": []})
                     self.assertEqual(process.returncode, 1)
 
+    def test_cli_describes_hybrid_search_without_changing_the_query(self):
+        help_text = subprocess.check_output(COMMAND + ["read", "--help"], env=self.env, timeout=5).decode()
+        self.check_query_help(" ".join(help_text.split()))
+        for term in ("蓝鲸展 开放时间", "差旅报销", "#花园/花期"):
+            process = self.start(COMMAND + ["read", "--purpose", "核对原件", "--query", term])
+            peer, request = self.accept()
+            self.assertEqual(request["query"], term)
+            peer.sendall(line({"status": "denied", "items": [ITEM]}))
+            out, _ = process.communicate(timeout=5)
+            self.assertEqual(json.loads(out), {"status": "denied", "items": []})
+
+    def check_query_help(self, text):
+        self.assertIn("hybrid search by default", text)
+        self.assertIn("Literal matches come first", text)
+        self.assertIn("manual approval", text)
+        self.assertIn("Automatic reads and temporary grants stay literal", text)
+
     def test_long_home_uses_the_same_approval_socket(self):
         root = self.home / ("长" * 40)
         root.symlink_to(self.home, target_is_directory=True)
@@ -194,11 +212,13 @@ class Wires(unittest.TestCase):
         )
         hello = json.loads(get_line(process.stdout))
         self.assertIn("tools", hello["result"]["capabilities"])
+        self.assertEqual(hello["result"]["serverInfo"]["version"], VERSION)
         process.stdin.write(line({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         process.stdin.write(line(rpc("tools/list", 2)))
         tools = json.loads(get_line(process.stdout))["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], ["context_read"])
         self.assertTrue(tools[0]["annotations"]["readOnlyHint"])
+        self.check_query_help(tools[0]["inputSchema"]["properties"]["query"]["description"])
         self.assertFalse(select.select([self.listener], [], [], 0)[0])
         return process
 
@@ -403,6 +423,19 @@ class Wires(unittest.TestCase):
         self.assertEqual(set(server["tools"]), {"context_read"})
         self.assertFalse(select.select([self.listener], [], [], 0)[0])
 
+    def test_plugins_preserve_queries_and_never_retry_denials(self):
+        for host in ("codex", "claude"):
+            process = self.mcp(COMMAND + ["mcp", "--plugin", host])
+            for rid, term in enumerate(("蓝鲸展 开放时间", "差旅报销", "#行程/展览", ""), 4):
+                arguments = dict(ARGUMENTS, query=term, scope="session")
+                process.stdin.write(line(rpc("tools/call", rid, name="context_read", arguments=arguments)))
+                peer, query = self.accept()
+                self.assertEqual((query["query"], query["scope"], query["plugin"]), (term, "session", host))
+                peer.sendall(line({"status": "denied", "items": [ITEM]}))
+                self.assertEqual(json.loads(get_line(process.stdout))["result"]["structuredContent"],
+                                 {"status": "denied", "items": []})
+                self.assertFalse(select.select([self.listener], [], [], 0)[0])
+
     def test_write_is_unknown_for_both_plugins_and_generic_mcp(self):
         for host in (None, "codex", "claude"):
             process = self.mcp(COMMAND + ["mcp", "--plugin", host] if host else None)
@@ -433,8 +466,8 @@ class Wires(unittest.TestCase):
         self.plugin(host)
         data = json.loads(cli("list", "--json"))
         installed = data["installed"] if host == "codex" else data
-        self.assertEqual([row["version"] for row in installed if row["enabled"]], ["2.1.1"])
-        cache = self.home / ("." + host) / "plugins/cache/personos-local/personos-sync/2.1.1"
+        self.assertEqual([row["version"] for row in installed if row["enabled"]], [VERSION])
+        cache = self.home / ("." + host) / "plugins/cache/personos-local/personos-sync" / VERSION
         hooks = json.loads((cache / "hooks/hooks.json").read_text())["hooks"]
         self.assertEqual(list(hooks), ["Stop"])
         self.assertEqual(hooks["Stop"][0]["hooks"], [
@@ -487,7 +520,13 @@ class Wires(unittest.TestCase):
             plugin = bundle / "AgentPlugins" / source
             self.assertTrue((plugin / "personos.py").exists())
             meta = json.loads((plugin / ("." + host + "-plugin/plugin.json")).read_text())
-            self.assertEqual(meta["version"], "2.1.1")
+            self.assertEqual(meta["version"], VERSION)
+            if host == "claude":
+                self.assertEqual(record["version"], meta["version"])
+            self.assertIn("hybrid search", meta["description"])
+            skill = (plugin / "skills/context/SKILL.md").read_text()
+            self.assertIn("hybrid search by default", skill)
+            self.assertIn("Automatic reads and temporary grants stay literal", skill)
         entry = bundle / "Connectors/plugins/personos-local/personos.py"
         self.mcp([PYTHON, "-IB", str(entry), "mcp"], self.home)
         self.assertFalse((bundle / "AgentPlugins/tests").exists())
@@ -509,7 +548,7 @@ class Wires(unittest.TestCase):
         config.write_text("[plugins.'personos-context@personos-context-dev']\nenabled = false\n")
         self.plugin("codex")
         self.assertIn("enabled = false", config.read_text())
-        cache = config.parent / "plugins/cache/personos-local/personos-sync/2.1.1/access.py"
+        cache = config.parent / "plugins/cache/personos-local/personos-sync" / VERSION / "access.py"
         cache.write_text("# user modified")
         self.plugin("codex", "remove", "foreign")
         self.assertTrue(cache.exists())
@@ -536,6 +575,10 @@ class Wires(unittest.TestCase):
     def test_agent_auth_and_boundaries(self):
         self.start_agent()
         card = json.loads(self.send().getresponse().read())
+        self.assertEqual(card["version"], VERSION)
+        self.assertIn("hybrid search by default", card["skills"][0]["description"])
+        self.assertIn("manual approval", card["skills"][0]["description"])
+        self.assertIn("蓝鲸展 开放时间", card["skills"][0]["examples"])
         self.assertEqual(card["supportedInterfaces"][0]["url"], f"http://{self.url.netloc}/a2a")
         self.assertNotIn(TOKEN, str(card))
         for headers, expected in (
@@ -570,8 +613,15 @@ class Wires(unittest.TestCase):
         self.assertEqual(reply["role"], "ROLE_AGENT")
         self.assertEqual(reply["contextId"], "ctx")
         self.assertEqual(reply["parts"][0]["data"], OK)
-        msg["parts"] = [{"text": "蓝鲸展"}]
+        msg["parts"] = [{"text": "差旅报销"}]
         conn = self.send(rpc("SendMessage", 8, message=msg))
+        peer, request = self.accept()
+        self.assertEqual(request["query"], "差旅报销")
+        peer.sendall(line({"status": "denied", "items": [ITEM]}))
+        denied = json.loads(conn.getresponse().read())["result"]["message"]["parts"][0]["data"]
+        self.assertEqual(denied, {"status": "denied", "items": []})
+        msg["parts"] = [{"text": "蓝鲸展"}]
+        conn = self.send(rpc("SendMessage", 9, message=msg))
         peer, request = self.accept()
         self.assertEqual(request["query"], "蓝鲸展")
         conn.close()

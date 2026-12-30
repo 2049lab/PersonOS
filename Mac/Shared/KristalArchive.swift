@@ -40,24 +40,66 @@ enum WorkerRuntime {
             return runtimes.appendingPathComponent("Archive/bin/python3.11")
         }
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-            "Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python")
+            "Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python")
     }
 }
 
+struct IndexRevisionChanged: LocalizedError {
+    var errorDescription: String? { "原件正在更新，请稍后刷新。" }
+}
+
 final class KristalArchive {
-    private struct Failure: Decodable { let error: String? }
-    private let root = Library.kristal
+    private let pipe = KristalJSONPipe(script: "archive", arguments: [Library.kristal.path], timeout: 90)
+
+    func currentRevision() throws -> String {
+        let location = Library.kristal.appendingPathComponent(".personos/revision")
+        do { return try String(contentsOf: location, encoding: .utf8) }
+        catch CocoaError.fileReadNoSuchFile { return "" }
+    }
+
+    func call(_ request: ArchiveRequest) throws -> ArchiveReply {
+        switch try pipe.send(request, as: ArchiveReply.self) {
+        case .success(let result): return result
+        case .failure(let message, let changed):
+            if request.op == "page", changed { throw IndexRevisionChanged() }
+            throw LocalFailure(message)
+        }
+    }
+}
+
+/// One private JSONL worker per owner. The caller serializes all access to its pipe.
+final class KristalJSONPipe {
+    /// Inspect errors and decode the potentially large page in one JSON pass.
+    enum Response<Reply: Decodable>: Decodable {
+        case success(Reply)
+        case failure(String, revisionChanged: Bool)
+
+        private enum CodingKeys: String, CodingKey { case error, revisionChanged }
+
+        init(from decoder: Decoder) throws {
+            if let fields = try? decoder.container(keyedBy: CodingKeys.self),
+               let message = try fields.decodeIfPresent(String.self, forKey: .error) {
+                self = .failure(message, revisionChanged: try fields.decodeIfPresent(Bool.self, forKey: .revisionChanged) == true)
+            } else {
+                self = .success(try Reply(from: decoder))
+            }
+        }
+    }
+
+    private let name: String
+    private let arguments: [String]
+    private let timeout: TimeInterval
     private var worker: Process?
     private var input: FileHandle?
     private var output: FileHandle?
 
-    deinit { disconnect() }
-
-    func currentRevision() throws -> String {
-        let location = root.appendingPathComponent(".personos/revision")
-        do { return try String(contentsOf: location, encoding: .utf8) }
-        catch CocoaError.fileReadNoSuchFile { return "" }
+    init(script: String, arguments: [String] = [], timeout: TimeInterval) {
+        self.name = script
+        self.arguments = arguments
+        self.timeout = timeout
     }
+
+    deinit { disconnect() }
 
     private func connect() throws -> Process {
         if let worker, worker.isRunning { return worker }
@@ -65,9 +107,9 @@ final class KristalArchive {
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         let resources = executable.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Resources/Kristal")
-        let bundled = executable.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/archive.py")
-        let script = Bundle.main.url(forResource: "archive", withExtension: "py", subdirectory: "Kristal")
-            ?? (FileManager.default.fileExists(atPath: bundled.path) ? bundled : resources.appendingPathComponent("archive.py"))
+        let bundled = executable.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/\(name).py")
+        let script = Bundle.main.url(forResource: name, withExtension: "py", subdirectory: "Kristal")
+            ?? (FileManager.default.fileExists(atPath: bundled.path) ? bundled : resources.appendingPathComponent("\(name).py"))
         let runtime = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               FileManager.default.isReadableFile(atPath: script.path) else {
@@ -75,8 +117,9 @@ final class KristalArchive {
         }
         let p = Process(), request = Pipe(), reply = Pipe()
         p.executableURL = runtime
-        p.arguments = ["-IB", script.path, root.path]
+        p.arguments = ["-IB", script.path] + arguments
         p.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        if name == "original_search" { p.environment?["PERSONOS_MEDIA"] = Library.media.path }
         p.currentDirectoryURL = script.deletingLastPathComponent()
         p.standardInput = request
         p.standardOutput = reply
@@ -89,25 +132,31 @@ final class KristalArchive {
         return p
     }
 
-    private func disconnect() {
+    func disconnect(alreadySignalled: Process? = nil) {
         try? input?.close()
         try? output?.close()
-        if let worker, worker.isRunning { worker.terminate() }
+        if let worker, worker !== alreadySignalled, worker.isRunning { worker.terminate() }
         input = nil
         output = nil
         worker = nil
     }
 
-    func call(_ request: ArchiveRequest) throws -> ArchiveReply {
+    func send<Request: Encodable, Reply: Decodable>(
+        _ request: Request, as: Reply.Type, connected: (Process) -> Void = { _ in },
+        shouldSend: () -> Bool = { true }
+    ) throws -> Response<Reply> {
+        guard shouldSend() else { throw CancellationError() }
+        var body = try JSONEncoder().encode(request)
+        body.append(10)
         let p = try connect()
-        let timeout = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 90, execute: timeout)
-        defer { timeout.cancel() }
+        connected(p)
+        guard shouldSend() else { throw CancellationError() }
+        let deadline = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+        defer { deadline.cancel() }
         var reply = Data()
         do {
             guard let input, let output else { throw LocalFailure("原件库未就绪") }
-            var body = try JSONEncoder().encode(request)
-            body.append(10)
             try input.write(contentsOf: body)
             // FileHandle.read(upToCount:) can wait for a full buffer on Darwin pipes.
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
@@ -119,12 +168,10 @@ final class KristalArchive {
                 }
                 reply.append(contentsOf: bytes.prefix(count))
             }
+            return try JSONDecoder().decode(Response<Reply>.self, from: reply)
         } catch {
             disconnect()
             throw error
         }
-        let decoder = JSONDecoder()
-        if let message = try decoder.decode(Failure.self, from: reply).error { throw LocalFailure(message) }
-        return try decoder.decode(ArchiveReply.self, from: reply)
     }
 }

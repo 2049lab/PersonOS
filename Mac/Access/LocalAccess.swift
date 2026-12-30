@@ -12,7 +12,23 @@ import LocalAuthentication
         let expires: Date
         let identity: AgentIdentity?
         var autoID: String?
+        var literalOnly = false
+        var signedPlugin: LocalAgent?
+        var automaticPlugin: LocalAgent?
+        var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
+        var references = [String: AgentReference]()
+        var phonePreview: LinkedRequest? {
+            guard let preview else { return nil }
+            let items = preview.items.filter { references[$0.id]?.localOnly != true }
+            if items.count == preview.items.count { return preview }
+            guard !items.isEmpty else { return nil }
+            return LinkedRequest(id: preview.id, client: preview.client, purpose: preview.purpose,
+                                 query: preview.query, scope: preview.scope, expires: preview.expires,
+                                 items: items, identity: preview.identity, limit: preview.limit,
+                                 signedApplication: preview.signedApplication)
+        }
+        var oneTimeIDs = Set<String>()
         var loading = false
         var deciding = false
         var timeout: Task<Void, Never>?
@@ -28,6 +44,10 @@ import LocalAuthentication
     typealias Authenticate = @MainActor (LAContext, String) async throws -> Bool
     private let authenticate: Authenticate
     private let vault = AgentVault()
+    private let ruleStore: (any PAConfigurationStore)?
+    private let verifyPlugin: (LocalAgent, Int32, Int32) -> Bool
+    @Published private(set) var automaticReads = [LocalAgent: Set<ContextScope>]()
+    private var ruleRevision = 0
     @Published private(set) var identities = [AgentIdentity]()
     @Published private var permissions = [AgentGrant]()
     var grants: [LinkedGrant] { enabled && sessionActive() ? permissions.filter(\.active).map(\.summary) : [] }
@@ -64,16 +84,22 @@ import LocalAuthentication
     var first: LinkedRequest? { tickets.first?.preview }
     // The inactive app can indicate a manual request without exposing any of its contents.
     var attention: (id: String, expires: Date)? {
-        guard let ticket = tickets.first, ticket.autoID == nil else { return nil }
+        guard let ticket = tickets.first, !ticket.automatic else { return nil }
         return (ticket.id, ticket.expires)
     }
     var process: Int32? { tickets.first?.pid }
-    var pending: [LinkedRequest] { tickets.compactMap(\.preview) }
+    var pending: [LinkedRequest] { tickets.compactMap(\.phonePreview) }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
+         ruleStore: (any PAConfigurationStore)? = nil,
+         verifyPlugin: @escaping (LocalAgent, Int32, Int32) -> Bool = VerifiedPlugin.matches,
          authenticate: @escaping Authenticate = { context, reason in
              try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
          }) {
+        self.verifyPlugin = verifyPlugin
+        self.ruleStore = ruleStore ?? (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
+            ? PAKeychain(account: "verified-plugin-rules-v1", service: "com.personos.local.automatic-reads",
+                         label: "PersonOS · 免确认读取") : nil)
         self.authenticate = authenticate
         self.local = local
         self.preferences = preferences
@@ -99,6 +125,8 @@ import LocalAuthentication
             phone.resume()
             try vault.load()
             identities = vault.identities
+            automaticReads.removeAll()
+            if let data = try ruleStore?.read() { automaticReads = try AutomaticReadRules.decode(data) }
             issue = ""
         } catch { issue = (error as? LinkFailure)?.reason ?? error.localizedDescription }
     }
@@ -155,7 +183,46 @@ import LocalAuthentication
         for ticket in tickets { finish(ticket, .denied, outcome: "已取消") }
     }
 
+    func automaticScopes(for plugin: LocalAgent) -> Set<ContextScope> { automaticReads[plugin] ?? [] }
+
+    func setAutomaticScopes(_ scopes: Set<ContextScope>, for plugin: LocalAgent) async throws {
+        guard sessionActive(), plugin.hasPlugin, !scopes.contains(.all) else { throw LinkFailure("请解锁后重试。") }
+        let previous = automaticScopes(for: plugin)
+        guard previous != scopes else { return }
+        let version = ruleRevision
+        if !scopes.isSubset(of: previous) {
+            try await confirm("允许 \(plugin.name) 在所选范围内免确认读取")
+            guard version == ruleRevision else { throw LinkFailure("设置已变化，请重新选择。") }
+        }
+        var next = automaticReads
+        next[plugin] = scopes.isEmpty ? nil : scopes
+        try persistRules(next)
+        cancelPlugin(plugin)
+    }
+
+    private func persistRules(_ next: [LocalAgent:Set<ContextScope>]) throws {
+        if next.isEmpty { try ruleStore?.remove() }
+        else { try ruleStore?.replace(AutomaticReadRules.encode(next)) }
+        ruleRevision += 1
+        automaticReads = next
+    }
+
     func disconnect(_ plugin: LocalAgent) {
+        ruleRevision += 1
+        if automaticReads[plugin] != nil {
+            var next = automaticReads
+            next[plugin] = nil
+            do { try persistRules(next) }
+            catch {
+                automaticReads = next
+                issue = "已暂停免确认读取，未能从钥匙串移除规则。请在重新连接前核对设置。"
+                reportFailure(issue)
+            }
+        }
+        cancelPlugin(plugin)
+    }
+
+    private func cancelPlugin(_ plugin: LocalAgent) {
         for ticket in tickets where ticket.query.plugin == plugin {
             finish(ticket, .denied, outcome: "已断开")
         }
@@ -174,6 +241,17 @@ import LocalAuthentication
         } catch { return false }
     }
 
+    private func verifiedApplication(for ticket: Ticket) -> LocalAgent? {
+        guard let plugin = ticket.query.plugin,
+              socket.verified(ticket.id, plugin: plugin, using: verifyPlugin) else { return nil }
+        return plugin
+    }
+
+    private func permitsAutomaticRead(_ ticket: Ticket, by plugin: LocalAgent) -> Bool {
+        studio.config.upstream?.mcp != true && ticket.signedPlugin == plugin &&
+            AutomaticReadRules.permits(ticket.query.scope, within: automaticScopes(for: plugin))
+    }
+
     private func receive(_ id: String, _ query: AgentQuery, _ pid: Int32, _ challenge: String?) {
         guard accepts(query.plugin) else { socket.answer(id, AgentAnswer(status: .denied)); return }
         guard tickets.count < 5 else { socket.answer(id, AgentAnswer(status: .busy)); return }
@@ -190,13 +268,22 @@ import LocalAuthentication
             permissions.removeAll { !$0.active }
             ticket.autoID = permissions.first(where: { $0.matches(query, identity: identity) })?.summary.id
         }
+        if sessionActive() {
+            ticket.signedPlugin = verifiedApplication(for: ticket)
+            if ticket.autoID == nil, let plugin = ticket.signedPlugin, permitsAutomaticRead(ticket, by: plugin) {
+                ticket.automaticPlugin = plugin
+            }
+        }
+        // Revoked or changed grants may fall back to a manual decision on this same
+        // literal page. Never add new sources to a previously approved lookup.
+        ticket.literalOnly = ticket.automatic
         tickets.append(ticket)
         waitingCount = tickets.count
         ticket.timeout = Task { [weak self, weak ticket, lifetime] in
             do { try await Task.sleep(for: .seconds(lifetime)) } catch { return }
             if let ticket { self?.finish(ticket, .expired) }
         }
-        if ticket.autoID == nil { wake() }
+        if !ticket.automatic { wake() }
         if sessionActive() { load(ticket) }
     }
 
@@ -206,16 +293,36 @@ import LocalAuthentication
         Task {
             let q = ticket.query
             do {
-                let items = try await candidates(q)
+                let items: [LinkedItem]
+                if let plugin = ticket.automaticPlugin {
+                    guard permitsAutomaticRead(ticket, by: plugin), let scope = ContextScope(rawValue: q.scope)
+                    else { finish(ticket, .denied); return }
+                    items = try await local.linkedItems(scope: scope, query: q.query, limit: q.limit, sharedOnly: true)
+                } else {
+                    let result = try await candidates(q, literalOnly: ticket.literalOnly,
+                                                      manualMac: !ticket.automatic && !ticket.literalOnly)
+                    items = result.items
+                    ticket.references = result.references
+                    ticket.oneTimeIDs = result.oneTimeIDs
+                }
                 guard valid(ticket) else { return }
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
                     scope: q.scope, expires: ticket.expires.timeIntervalSince1970, items: items,
-                    identity: ticket.identity?.label, limit: q.limit)
+                    identity: ticket.identity?.label, limit: q.limit, signedApplication: ticket.signedPlugin?.name)
                 ticket.preview = request
+                if let plugin = ticket.automaticPlugin {
+                    guard accepts(plugin), permitsAutomaticRead(ticket, by: plugin) else {
+                        finish(ticket, .denied, outcome: "已取消")
+                        return
+                    }
+                    finish(ticket, .approved, items: items, device: "Mac", outcome: "自动允许")
+                    return
+                }
                 if let id = ticket.autoID {
                     // Revocation, expiry and record visibility may have changed during lookup.
                     if let grant = permissions.first(where: { $0.summary.id == id }),
-                       let selected = try grant.verified(items) {
+                       let selected = try grant.verified(items),
+                       ticket.oneTimeIDs.isDisjoint(with: selected.map(\.id)) {
                         finish(ticket, .approved, items: selected, device: "Mac", outcome: "自动允许", grant: grant.summary)
                         return
                     }
@@ -223,24 +330,46 @@ import LocalAuthentication
                     ticket.autoID = nil
                     wake()
                 }
-                phone.notify(request)
+                if let phonePreview = ticket.phonePreview { phone.notify(phonePreview) }
                 changed()
             } catch { finish(ticket, .unavailable) }
         }
     }
 
-    private func candidates(_ query: AgentQuery) async throws -> [LinkedItem] {
+    func canRepeat(_ id: String, selected: Set<String>) -> Bool {
+        guard let ticket = tickets.first(where: { $0.id == id }), ticket.query.eligibleForGrant else { return false }
+        guard let preview = ticket.preview else { return false }
+        return preview.permitsRepeat(selected, oneTimeIDs: ticket.oneTimeIDs)
+    }
+
+    private func candidates(_ query: AgentQuery, literalOnly: Bool, manualMac: Bool) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
         if studio.config.upstream?.mcp == true {
             let reply = try await studio.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
-                                                       limit: min(24, query.limit)))
-            guard let items = reply.items else { throw LinkFailure() }
-            return items.map {
-                LinkedItem(id: "studio-" + Library.hash($0.id), kind: $0.kind, title: $0.title, text: $0.text,
-                           source: "个人主机 · " + $0.source, created: $0.created)
-            }
+                                                       limit: min(24, query.limit), literalOnly: literalOnly ? true : nil))
+            return try AgentCandidates.studio(reply, term: query.query, scope: scope)
         }
-        return try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
+        if let topic = AgentQuery.hybridTopic(query.query, in: scope) {
+            if literalOnly {
+                let direct = try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
+                return AgentCandidates(items: direct)
+            }
+            let result = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit,
+                                                          manualMac: manualMac)
+            guard studio.config.upstream?.mcp != true else { throw LinkFailure() }
+            return result
+        }
+        guard let topic = AgentReading.topic(query.query, scope: scope, manualMac: manualMac, literalOnly: literalOnly)
+        else {
+            let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit,
+                                                    sharedOnly: literalOnly)
+            return AgentCandidates(items: items)
+        }
+        let result = try await local.linkedReadingCandidates(scope: scope, topic: topic, limit: query.limit) {
+            self.enabled && self.sessionActive() && self.studio.config.upstream?.mcp != true
+        }
+        guard studio.config.upstream?.mcp != true, sessionActive() else { throw LinkFailure() }
+        return result
     }
 
     private func valid(_ ticket: Ticket) -> Bool {
@@ -270,14 +399,15 @@ import LocalAuthentication
             default: "未交付"
             }
             let original = ["all", "note", "web", "file", "audio", "session"].contains(preview.scope)
+            let hasReading = items.contains { ticket.references[$0.id]?.reading != nil }
             let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
                 query: ticket.query.query, scope: ticket.query.scope, device: device, outcome: outcome ?? label,
-                created: Date().timeIntervalSince1970, titles: items.map(\.displayTitle),
+                created: Date().timeIntervalSince1970, titles: items.map { $0.localSourceTitle ?? $0.displayTitle },
                 candidates: preview.items.count, characters: items.reduce(0) { $0 + $1.text.count },
-                canReview: original && !items.isEmpty, identity: ticket.identity?.label,
-                grantID: grant?.id, expires: grant?.expires)
+                canReview: (original || hasReading) && !items.isEmpty, identity: ticket.identity?.label,
+                grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
             do {
-                try AccessHistory.record(event, items: items)
+                try AccessHistory.record(event, items: items, references: ticket.references)
                 revision += 1
                 issue = ""
             } catch {
@@ -290,6 +420,10 @@ import LocalAuthentication
         if result == .approved {
             if ticket.expires <= Date() { result = .expired }
             else if !accepts(ticket.query.plugin) || !sessionActive() { result = .denied }
+            else if let plugin = ticket.automaticPlugin,
+                    !permitsAutomaticRead(ticket, by: plugin) || verifiedApplication(for: ticket) != plugin {
+                result = .denied
+            }
             else if let id = ticket.autoID, !permissions.contains(where: { $0.summary.id == id && $0.active }) {
                 result = .expired
             }
@@ -359,11 +493,11 @@ import LocalAuthentication
     func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0) async throws {
         if !allowed.isEmpty || reportEmpty {
             guard first?.id == id else { throw LinkFailure("申请已结束。") }
-            let recipient = first?.identity ?? "自称「\(first?.client ?? "")」的本机应用"
+            let recipient = first?.identity ?? first?.signedApplication ?? "自称「\(first?.client ?? "")」的本机应用"
             var reason = reportEmpty ? "告知\(recipient)没有匹配的资料" : "仅这一次向\(recipient)发送 \(allowed.count) 条摘录"
             if duration != 0 {
                 guard let period = RepeatDuration(rawValue: duration), !allowed.isEmpty, let identity = first?.identity,
-                      tickets.first?.query.eligibleForGrant == true else { throw LinkFailure("本次申请仅支持单次授权。") }
+                      canRepeat(id, selected: allowed) else { throw LinkFailure("本次申请仅支持单次授权。") }
                 reason = "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(allowed.count) 条摘录"
             }
             try await confirm(reason, id: id)
@@ -376,8 +510,16 @@ import LocalAuthentication
         let ended = LinkFailure("申请已过期或已在另一台设备处理。")
         guard let ticket = tickets.first(where: { $0.id == id }), valid(ticket),
               let preview = ticket.preview, !ticket.deciding else { throw ended }
+        if device != "Mac" {
+            guard let phonePreview = ticket.phonePreview,
+                  allowed.isSubset(of: phonePreview.items.map(\.id)) else { throw ended }
+        }
         let selected = preview.items.filter { allowed.contains($0.id) }
         guard selected.count == allowed.count else { throw LinkFailure("选择的资料不在本次申请内。") }
+        if selected.contains(where: { ticket.references[$0.id]?.reading != nil }) {
+            guard device == "Mac", duration == 0, !ticket.automatic, !ticket.literalOnly,
+                  studio.config.upstream?.mcp != true else { throw LinkFailure("候选仅支持本机单次授权。") }
+        }
         guard !reportEmpty || preview.items.isEmpty else { throw LinkFailure("本次申请有匹配的资料。") }
         // An earlier concurrent decision may already have granted the same
         // request. A later explicit decision supersedes that permission.
@@ -391,15 +533,18 @@ import LocalAuthentication
         ticket.deciding = true
         do {
             let generation = phone.generation
-            let latest = try await candidates(ticket.query)
+            let latest = try await candidates(ticket.query, literalOnly: ticket.literalOnly || duration != 0,
+                                              manualMac: device == "Mac" && !ticket.literalOnly && duration == 0)
             guard valid(ticket) else { throw ended }
             guard device == "Mac" || phone.generation == generation else { throw ended }
-            guard reportEmpty ? latest.isEmpty : Set(selected).isSubset(of: Set(latest)) else {
+            guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
+                  selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
                 throw LinkFailure("资料已变化，请重新申请。")
             }
             var grant: AgentGrant?
             if duration != 0 {
-                guard device == "Mac", let identity = ticket.identity else { throw LinkFailure() }
+                guard device == "Mac", let identity = ticket.identity,
+                      latest.oneTimeIDs.isDisjoint(with: allowed) else { throw LinkFailure() }
                 grant = try AgentGrant(identity: identity, query: ticket.query, selected: selected, duration: duration)
             }
             guard finish(ticket, .approved, items: selected, device: device,
@@ -426,7 +571,7 @@ import LocalAuthentication
         case .linkComputer:
             guard let raw = call.text, let scopes = call.allowed else { throw LinkFailure() }
             let rights = Set(scopes.compactMap(StudioRight.init(rawValue:)))
-            guard rights.count == scopes.count, !rights.contains(.provider) else { throw LinkFailure() }
+            guard rights.count == scopes.count, rights.isSubset(of: StudioRight.allCases) else { throw LinkFailure() }
             try await studio.approve(code: raw, rights: rights, viaPhone: true)
         case .health:
             return try await MacHealthStore.shared.receive(call.health, peer: phone.generation,
@@ -435,7 +580,7 @@ import LocalAuthentication
             let result = try await local.pairedJournals(change: call.journal, after: call.afterVersion)
             if result.changed && sessionActive() { saved() }
             return LinkReply(journals: result.rows)
-        case .history: return LinkReply(history: try await local.auditHistory())
+        case .history: return LinkReply(history: try await local.auditHistory(phone: true))
         case .grants: return LinkReply(grants: grants)
         case .revokeGrant:
             guard let id = call.id else { throw LinkFailure() }
@@ -443,7 +588,7 @@ import LocalAuthentication
         case .requestIDs: return LinkReply(requestIDs: pending.filter { $0.expires > Date().timeIntervalSince1970 }.map(\.id))
         case .review:
             guard let id = call.id, let position = call.position else { throw LinkFailure() }
-            let item = try await local.reviewExcerpt(receipt: id, position: position)
+            let item = try await local.reviewExcerpt(receipt: id, position: position, phone: true)
             try await local.logDeviceAccess("iPhone · 核对授权摘录")
             revision += 1
             return LinkReply(items: [item])

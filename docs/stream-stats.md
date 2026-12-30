@@ -51,7 +51,7 @@ v4.4 导出的 samples 按来源组织。im_all、ai_all 保存同类输入的�
 在 PersonOS 仓库根目录使用包含 Kristal 的 Python 3.11 环境，并指定含 feature_stats.py 的 TiMem 源码目录。当前使用本地源码的 Scripts/context_stats.py 和 TiMem 的独立统计模块。
 
 ~~~sh
-runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
+runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 "$runtime" -IB Scripts/stream_stats/run.py --timem-src ../timem/src \
   --documents --wechat --media --out "$HOME/Downloads/stream-report.html"
 "$runtime" -IB -m unittest discover -s Scripts/stream_stats

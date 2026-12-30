@@ -20,7 +20,7 @@ from mcp.client.stdio import stdio_client
 ENTRY = Path(__file__).resolve().parents[1] / "plugins/personos-local/personos.py"
 PYTHON = "/usr/bin/python3"
 ARGS = ["-IB", str(ENTRY)]
-QUERY = {"purpose": "核对参观日期", "scope": "note", "query": "蓝鲸展", "limit": 1}
+QUERY = {"purpose": "核对参观日期", "scope": "note", "query": "蓝鲸展 开放时间", "limit": 1}
 RESULT = {
     "status": "approved",
     "items": [
@@ -45,6 +45,7 @@ async def mcp(env):
         hello = await session.initialize()
         listed = await session.list_tools()
         assert [tool.name for tool in listed.tools] == ["context_read"]
+        assert "hybrid search by default" in listed.tools[0].inputSchema["properties"]["query"]["description"]
         message = await session.call_tool("context_read", QUERY)
         assert not message.isError and message.structuredContent == RESULT
         print("MCP", hello.protocolVersion, "OK")
@@ -66,6 +67,7 @@ async def a2a(env):
         assert url.hostname == "127.0.0.1"
         async with httpx.AsyncClient(trust_env=False, headers={"Authorization": "Bearer " + token}) as http:
             card = await A2ACardResolver(http, f"http://{url.netloc}").get_agent_card()
+            assert "hybrid search by default" in card.skills[0].description
             client = ClientFactory(ClientConfig(streaming=False, httpx_client=http)).create(card)
             message = {"role": "ROLE_USER", "messageId": "fixture", "parts": [{"data": QUERY}]}
             request = ParseDict({"message": message}, SendMessageRequest())

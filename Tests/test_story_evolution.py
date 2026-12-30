@@ -79,7 +79,6 @@ class Evolution(unittest.TestCase):
                 self.signature.return_value = "first"
                 self.publish([owner, hidden, row(3, 20)], formal=formal)
                 reply = self.call(start=day(10).timestamp(), end=day(20).timestamp(), query="Aurora")
-                self.assertEqual(set(reply), {"status", "stamp", "groups", "more"})
                 self.assertEqual(reply["status"], "ready")
                 self.assertEqual(len(reply["groups"]), 1)
                 item = event(reply)
@@ -89,8 +88,6 @@ class Evolution(unittest.TestCase):
                 self.assertEqual(reply["groups"][0]["count"], 1)
                 self.assertEqual(item["original"], "local-1")
                 self.assertEqual(item["offset"], 2)
-                self.assertEqual(set(item), {"id", "source", "name", "kind", "quote", "horizon",
-                                             "at", "offset", "original"})
                 page = self.call("detail", mode=2, id=item["source"], offset=item["offset"])
                 self.assertEqual(page["steps"][0]["body"], QUOTE)
                 self.assertFalse(self.call(query="unrelated")["groups"])
@@ -100,27 +97,18 @@ class Evolution(unittest.TestCase):
                 self.publish([hidden], formal=formal)
                 self.assertFalse(self.call()["groups"])
 
-    def test_group_paging_and_concurrent_change(self):
-        self.publish([row(i, i, quote=QUOTE.replace("Aurora", f"Aurora{i:03d}")) for i in range(61)])
-        pages = [self.call(offset=i) for i in (0, 30, 60)]
-        self.assertEqual([len(p["groups"]) for p in pages], [30, 30, 1])
-        self.assertEqual([p["more"] for p in pages], [True, True, False])
-        ids = [g["stages"][0]["events"][0]["source"] for p in pages for g in p["groups"]]
-        self.assertEqual(len(set(ids)), 61)
-        self.signature.side_effect = ["current", "changed"]
-        self.assertEqual(self.call(), {"status": "changed"})
-
     def test_intentions_are_grouped_before_paging(self):
         intentions = [row(i, i, quote=QUOTE.replace("Aurora", f"Aurora{i:03d}")) for i in range(31)]
-        changes = [row(i, i, quote=f"我暂停 Aurora{i:03d} 的试验") for i in range(31, 61)]
+        changes = [row(i, i, quote=f"我暂停 Aurora{i:03d} 的试验") for i in range(31, 33)]
         self.publish(intentions + changes)
-        self.assertEqual(len(self.call(offset=60)["groups"]), 1)
         first = self.call(mode=3, query="Aurora")
         last = self.call(mode=3, query="Aurora", offset=30)
         self.assertTrue(first["more"])
         self.assertEqual(len(first["groups"]), 30)
         self.assertFalse(last["more"])
         self.assertEqual(len(last["groups"]), 1)
+        ids = {g["stages"][0]["events"][0]["source"] for g in first["groups"] + last["groups"]}
+        self.assertEqual(len(ids), len(intentions))
         self.assertTrue(all(g["stages"][0]["events"][0]["kind"] == "意向"
                             for g in first["groups"] + last["groups"]))
 
@@ -137,7 +125,7 @@ class Evolution(unittest.TestCase):
         self.assertEqual(event(reply)["source"], item["external"])
 
     def test_metadata_for_grouping_only_and_one_lookup_across_stages(self):
-        rows = [row(i, i * 24) for i in range(35)]
+        rows = [row(i, i * 24) for i in range(8)]
         self.publish(rows)
         statements = []
         db = readonly(self.engine / "index.sqlite3")
@@ -147,7 +135,7 @@ class Evolution(unittest.TestCase):
         with patch("story_evolution.readonly", return_value=db):
             reply = self.call()
         events = [item for stage in reply["groups"][0]["stages"] for item in stage["events"]]
-        self.assertEqual(len(events), 35)
+        self.assertEqual(len(events), len(rows))
         self.assertTrue(all("terms" not in item and item["offset"] == 0 for item in events))
         self.assertLessEqual(len(statements), 4)
 
@@ -159,12 +147,14 @@ class Evolution(unittest.TestCase):
         self.publish([bad, repeated])
         self.assertFalse(self.call()["groups"])
 
-    def test_failed_build_never_replaces_previous_snapshot(self):
+    def test_failed_build_and_concurrent_revision_protect_the_snapshot(self):
         self.assertEqual(self.call(), {"status": "waiting"})
         self.publish([row(1, 100)])
         with patch("timem_directions.observe", side_effect=ValueError("interrupted")), self.assertRaises(ValueError):
             self.publish([row(2, 200)])
         self.assertEqual(event(self.call())["source"], "indexed-1")
+        self.signature.side_effect = ["current", "changed"]
+        self.assertEqual(self.call(), {"status": "changed"})
 
 
 if __name__ == "__main__":

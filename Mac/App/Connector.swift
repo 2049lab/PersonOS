@@ -41,7 +41,7 @@ enum AppCategory: String, CaseIterable, Decodable {
 
 /// Only active integrations can open a detail sheet. Upcoming devices are display-only.
 enum Connector: Hashable, Identifiable {
-    case agent(LocalAgent), cloud(CloudApp), hi, wechat, redoc, browser, folder, health
+    case agent(LocalAgent), cloud(CloudApp), hi, wechat, redoc, browser, folder, health, calendar
 
     enum Filter: String, CaseIterable {
         case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
@@ -69,13 +69,14 @@ enum Connector: Hashable, Identifiable {
     }
 
     static let all: [Connector] = LocalAgent.allCases.map(Connector.agent)
-        + [.hi, .wechat, .redoc, .browser, .folder, .health] + CloudApp.catalog.map(Connector.cloud)
+        + [.hi, .wechat, .redoc, .browser, .folder, .health, .calendar] + CloudApp.catalog.map(Connector.cloud)
 
     var id: Self { self }
     var category: AppCategory? {
         switch self {
         case .agent: nil
         case .health: .lifestyle
+        case .calendar: .planning
         case .cloud(let app): app.category
         case .hi, .wechat: .communication
         case .redoc, .browser, .folder: .documents
@@ -92,6 +93,7 @@ enum Connector: Hashable, Identifiable {
         case .browser: "浏览器剪藏"
         case .folder: "本地文件夹"
         case .health: "Apple 健康"
+        case .calendar: "Apple 日历"
         }
     }
 
@@ -99,7 +101,7 @@ enum Connector: Hashable, Identifiable {
         switch self {
         case .agent: "agents"
         case .browser: "browser"
-        case .folder: "files"
+        case .folder, .calendar: "files"
         case .hi, .wechat, .redoc, .cloud, .health: nil
         }
     }
@@ -112,12 +114,16 @@ enum Connector: Hashable, Identifiable {
         case .browser: "globe"
         case .folder: "folder"
         case .health: "heart.fill"
+        case .calendar: "calendar"
         }
     }
 
     var logo: NSImage? {
         let path: String
         switch self {
+        case .calendar:
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") else { return nil }
+            return NSWorkspace.shared.icon(forFile: url.path)
         case .hi, .wechat:
             let bundle = self == .wechat ? "com.weflow.lite" : "com.electron.redcity"
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
@@ -133,6 +139,7 @@ enum Connector: Hashable, Identifiable {
         switch self {
         case .wechat: .green
         case .health: .pink
+        case .calendar: .red
         case .redoc, .folder: .indigo
         case .hi, .browser: .teal
         case .agent, .cloud: .ink
@@ -156,6 +163,7 @@ enum Connector: Hashable, Identifiable {
         case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步"
         case .redoc: "本机 Hi 文档 笔记 空间 同步 REDoc"
         case .health: "HealthKit Apple Health 睡眠 心率 活动 步数 运动 手机 自动同步"
+        case .calendar: "Apple Calendar 日历 日程 活动 本机 系统 预览 导入"
         case .folder: "本机 目录 文件夹 资料 自动同步 监控 folder local"
         case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini"
         }

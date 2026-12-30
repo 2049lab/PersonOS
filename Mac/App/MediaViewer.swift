@@ -65,8 +65,9 @@ private struct GalleryPresentation: View {
                     .background(event.isMovie ? Color.black : POS.posSurfacePaper)
                     .clipShape(RoundedRectangle(cornerRadius: POS.posRadiusCard, style: .continuous))
                     .shadow(color: .black.opacity(0.16), radius: 18, y: 6)
-                GalleryInspector(event: event, model: m, properties: metadata.rows)
+                GalleryInspector(event: event, model: m, session: session, properties: metadata.rows)
                     .frame(width: panelWidth, height: min(height, CGFloat(262 + metadata.rows.count * 34)
+                        + (event.mediaMatch == nil ? 0 : 104)
                         + (event.live.isEmpty ? 0 : 34) + (event.mediaNote.isEmpty && event.capture == nil ? 0 : 88)))
                     .background(POS.posSurfacePaper)
                     .contentShape(Rectangle()).posCanvas()
@@ -191,6 +192,11 @@ private struct GalleryContent: View {
                 return
             }
             let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            if let seconds = event.mediaMatch?.seconds {
+                await p.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                             toleranceBefore: .zero, toleranceAfter: .zero)
+                guard !Task.isCancelled else { return }
+            }
             session.player = p
             player = p
             ready = true
@@ -585,6 +591,7 @@ private struct GalleryDetails: Sendable {
 private struct GalleryInspector: View {
     let event: Event
     let model: PersonModel
+    let session: GallerySession
     let properties: [GalleryDatum]
     @State private var copied = false
 
@@ -599,6 +606,24 @@ private struct GalleryInspector: View {
             Rule()
             ScrollView {
                 VStack(alignment: .leading, spacing: POS.posSpace16) {
+                    if let match = event.mediaMatch {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let seconds = match.seconds {
+                                Button {
+                                    session.player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                                                         toleranceBefore: .zero, toleranceAfter: .zero)
+                                    session.player?.play()
+                                } label: {
+                                    Label(match.heading, systemImage: "play.circle").foregroundStyle(Color.iris)
+                                }.help("从匹配处播放")
+                            } else {
+                                Text(match.heading).foregroundStyle(POS.posTextMuted)
+                            }
+                            Text(OriginalPassage.marked(match.excerpt, query: model.searchTerm))
+                                .textSelection(.enabled)
+                        }
+                        Rule()
+                    }
                     row(event.timeSource.isEmpty ? "时间" : event.timeSource, event.dated ? event.day + "  " + event.clock : "—")
                     row("来源", event.source)
                     if !event.live.isEmpty { row("类型", "实况照片") }

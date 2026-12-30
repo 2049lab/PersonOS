@@ -157,7 +157,8 @@ class SigningTests(unittest.TestCase):
         self.assertEqual([path.suffix for path in signed[:2]], [".dylib", ".so"])
         self.assertEqual(signed[-2:], [self.widget, self.app])
         self.assertEqual(grants, {
-            "PersonOS.app": {"com.apple.security.device.audio-input": True},
+            "PersonOS.app": {"com.apple.security.device.audio-input": True,
+                             "com.apple.security.personal-information.calendars": True},
             "PersonOSWidget.appex": {"com.apple.security.app-sandbox": True},
             "opencode": {"com.apple.security.cs.allow-jit": True},
             "pico-node": {"com.apple.security.cs.allow-jit": True},

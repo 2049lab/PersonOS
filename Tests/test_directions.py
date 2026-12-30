@@ -1,8 +1,10 @@
 """Offline TiMem replay and the optional Mac lexical helper."""
 
+import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Mac/Kristal"))
@@ -41,15 +43,14 @@ class Directions(unittest.TestCase):
                 turn = dict(id="m", at="2024-01-02T03:04:05Z", text=text)
                 self.assertFalse(directions(observe("source", "Notes", turn)))
 
-    def test_tokenizer(self):
-        helper = ROOT / ".build/PersonOS.app/Contents/Helpers/PersonOSVision"
-        turn = dict(id="a", text="我希望学习摄影，记录家乡的变化。", at="2025-01-05T12:00:00Z")
-        annotate([dict(owner_turns=[turn])], None)
-        self.assertNotIn("terms", turn)
-        if helper.is_file() and b"--terms" in helper.read_bytes():
-            annotate([dict(owner_turns=[turn])], helper)
-            self.assertTrue(turn["terms"])
-            self.assertTrue(all(word in turn["text"] for word in turn["terms"]))
+    def test_tokenizer_only_receives_owner_text(self):
+        turn = dict(text="我希望学习摄影，记录家乡的变化。")
+        rows = [dict(owner_turns=[turn], text="其他人的消息")]
+        with patch("owner_terms.subprocess.run") as run:
+            run.return_value.stdout = '["摄影"]\n'.encode()
+            annotate(rows, Path(__file__))
+            self.assertEqual(json.loads(run.call_args.kwargs["input"]), turn["text"])
+            self.assertEqual(turn["terms"], ["摄影"])
 
 
 if __name__ == "__main__":

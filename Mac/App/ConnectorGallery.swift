@@ -15,6 +15,7 @@ struct ConnectorGallery: View {
     @State private var purpose: AppCategory?
     @State private var selected: Connector?
     @State private var health = MacHealthStore.Summary()
+    @State private var calendarAccess = "unknown"
     @State private var logout = false
     @State private var directOnly = false
     @FocusState private var searching: Bool
@@ -61,11 +62,15 @@ struct ConnectorGallery: View {
         }
         .onChange(of: m.requestedConnector, initial: true) { _, target in
             guard let target else { return }
-            browse(.apps, search: target.name)
+            browse(.apps, search: target == .calendar ? "" : target.name)
             selected = target
             m.requestedConnector = nil
         }
         .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
+        .onChange(of: selected, initial: true) { _, _ in calendarAccess = AppleCalendarAccess.status() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            calendarAccess = AppleCalendarAccess.status()
+        }
         .task(id: permissions["agents"]) {
             if permissions["agents"] == true { await sync.discover() }
         }
@@ -196,9 +201,12 @@ struct ConnectorGallery: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
     private func directory(_ visible: [Connector], devices: [SmartHardware]) -> some View {
-        let sections = Dictionary(grouping: visible, by: \.category)
+        let waiting = queuedApps(in: visible)
+        let pinned = Set(waiting.map(Connector.cloud))
+        let sections = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: \.category)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: POS.posSpace32) {
+                if !waiting.isEmpty { continueSetup(waiting) }
                 if let agents = sections[nil] {
                     group(.agents, items: agents)
                 }
@@ -227,6 +235,33 @@ struct ConnectorGallery: View {
         .scrollPosition($position)
         .onChange(of: directOnly) { _, _ in position.scrollTo(edge: .top) }
         .onChange(of: query) { _, _ in position.scrollTo(edge: .top) }
+    }
+
+    private func queuedApps(in visible: [Connector]) -> [CloudApp] {
+        guard !cloud.queued.isEmpty, query.isEmpty, purpose == nil, !directOnly,
+              filter == .all || filter == .apps else { return [] }
+        let apps = visible.compactMap { item -> CloudApp? in
+            if case .cloud(let app) = item { return app }
+            return nil
+        }
+        return cloud.queued.compactMap { id in apps.first { $0.slug == id } }
+    }
+
+    private func continueSetup(_ apps: [CloudApp]) -> some View {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
+            Text("继续授权").font(.posSection.weight(.semibold))
+                .padding(.leading, POS.posSpace8).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: POS.posSpace12) {
+                ForEach(apps) { app in
+                    HStack(spacing: POS.posSpace4) {
+                        tile(.cloud(app))
+                        POSIconButton(symbol: "xmark", label: "移除 \(app.name) 的授权提醒") {
+                            cloud.dismissQueued(app.slug)
+                        }.disabled(cloud.busy == app.slug)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private func sectionTitle(_ tab: Connector.Filter, category: AppCategory? = nil, canOpen: Bool) -> some View {
@@ -300,6 +335,7 @@ struct ConnectorGallery: View {
         } else if case .cloud(let app) = item {
             !cloud.connected.contains(app.slug) && !cloud.pending.contains(app.slug)
         } else if item == .health { health.lastContact == nil && health.lastReceived == nil }
+        else if item == .calendar { active && calendarAccess != "fullAccess" }
         else if item == .folder { folders.folders.isEmpty && active }
         else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
         return Button { cloud.clearIssue(); selected = item } label: {
@@ -336,8 +372,11 @@ struct ConnectorGallery: View {
         }
         switch item {
         case .cloud(let app):
-            if cloud.busy == app.slug { return (cloud.chatReading ? "聊天正在读取" : "正在连接", nil) }
+            if cloud.busy == app.slug { return ("正在连接", nil) }
             if cloud.pending.contains(app.slug) { return ("等待授权", POS.posTextWarning) }
+            if cloud.queued.contains(app.slug) {
+                return (app.direct == nil ? "待授权 · Composio" : "待授权 · 直连", nil)
+            }
             if app.slug == "sayver" {
                 return cloud.connected.contains(app.slug) ? ("已直连 SIT", POS.posTextSuccess) : ("直连 SIT · 事件与待办", nil)
             }
@@ -375,6 +414,8 @@ struct ConnectorGallery: View {
             return (health.lastContact == nil ? "从 iPhone 同步" : "等待健康记录", nil)
         case .folder: return (folders.status, folders.folders.isEmpty ? nil : (folders.issue.isEmpty ? POS.posTextSuccess : POS.posTextWarning))
         case .browser: return ("Chrome、Dia 扩展", nil)
+        case .calendar:
+            return (AppleCalendarAccess.label(calendarAccess), calendarAccess == "fullAccess" ? POS.posTextSuccess : nil)
         }
     }
 }

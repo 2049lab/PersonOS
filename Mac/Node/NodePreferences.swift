@@ -77,4 +77,5 @@ struct NodePeerInfo: Codable, Equatable {
     var name: String
     var allowFiles: Bool
     var allowConnections = false
+    var readsLibrary: Bool?
 }

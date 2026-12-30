@@ -36,7 +36,7 @@ if args == ["status", "--json"]:
     print('{"mode":"node","delegated":true}')
 elif args == ["status"]:
     print("fixture status")
-elif args[:1] in (["source"], ["history"], ["setup"], ["devices"], ["folder"], ["name"], ["start"], ["stop"]):
+elif args[:1] in (["source"], ["history"], ["setup"], ["devices"], ["folder"], ["name"], ["start"], ["stop"], ["library"]):
     pass
 elif args == ["sync"] or (len(args) == 2 and args[0] == "every"):
     # Action output belongs to the helper and may contain confidential diagnostics.
@@ -215,6 +215,19 @@ class TerminalTests(unittest.TestCase):
         screen.finish()
         self.assertEqual(self.calls(), [])
 
+    def test_library_requires_explicit_open(self):
+        for mode in ("node", "inbox"):
+            self.write("role", {"mode": mode, "devices": 0})
+            screen = self.screen()
+            screen.expect("o Library")
+            screen.press(b"?", "Open library")
+            screen.press(b"\x1b", "Overview")
+            screen.press(b"o", "Library closed")
+            screen.finish()
+        args = ["library", "search", "Paper lanterns", "--scope", "web", "--json"]
+        subprocess.run([self.exe, *args], env=self.env, timeout=5, check=True)
+        self.assertEqual(self.calls(), [["library"], ["library"], args])
+
     def test_quiet_overview_and_keyboard_menus(self):
         screen = self.screen()
         screen.expect("Quit")
@@ -380,6 +393,46 @@ class TerminalTests(unittest.TestCase):
         screen.press(b"\r", "Connections allowed")
         screen.finish()
         self.assertEqual(self.calls(), [["devices","files",peer,"on"], ["devices","connections",peer,"on"]])
+
+    def test_library_read_grant_and_revocation(self):
+        peer = {"name": "Guest Mac", "id": "11111111-1111-1111-1111-111111111111",
+                "allowFiles": False, "allowConnections": False}
+        self.write("role", {"mode": "inbox", "devices": 1})
+        # An old snapshot has no read flag. The host must explicitly grant it.
+        self.write("devices", [peer])
+        screen = self.screen()
+        screen.press(b"2", "Archive reads")
+        self.assertRegex(CSI.sub(b"", screen.output), rb"Archive reads\s+Denied")
+        screen.press(b"\r", "Allow library reads")
+        screen.press(b"v", "signed-in user")
+        screen.press(b"\x1b", "Archive reads")
+        self.assertEqual(self.calls(), [])
+        screen.press(b"v", "Allow library reads")
+        screen.press(b"\r", "Library reads allowed")
+        screen.finish()
+
+        self.write("devices", [dict(peer, readsLibrary=True)])
+        screen = self.screen()
+        screen.resize(41, 12, "Library")
+        screen.press(b"2", "Archive reads")
+        self.assertRegex(CSI.sub(b"", screen.output), rb"Archive reads\s+Allowed")
+        screen.press(b"v", "Revoke library reads")
+        screen.press(b"\r", "Library reads revoked")
+        screen.finish()
+        self.assertEqual(self.calls(), [["devices", "read", peer["id"], flag] for flag in ("on", "off")])
+
+    def test_read_grant_rechecks_device(self):
+        peer = {"name": "Guest Mac", "id": "11111111-1111-1111-1111-111111111111",
+                "allowFiles": False, "allowConnections": False}
+        self.write("role", {"mode": "inbox", "devices": 1})
+        self.write("devices", [peer])
+        screen = self.screen()
+        screen.press(b"2", "Archive reads")
+        screen.press(b"v", "Allow library reads")
+        self.write("devices", [dict(peer, id="22222222-2222-2222-2222-222222222222")])
+        screen.press(b"\r", "Settings changed")
+        screen.finish()
+        self.assertEqual(self.calls(), [])
 
     def test_hidden_confirm_cannot_submit(self):
         screen = self.screen()

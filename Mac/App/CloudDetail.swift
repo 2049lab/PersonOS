@@ -5,6 +5,7 @@ struct CloudDetail: View {
     @ObservedObject var cloud: CloudConnections
     @State private var lines: [String]?
     @State private var remove = false
+    @State private var showSayverSync = false
     @State private var options: [CloudOption] = []
     @State private var selected: String?
 
@@ -39,7 +40,7 @@ struct CloudDetail: View {
 
     private var linked: Bool { cloud.connected.contains(app.slug) }
     private var waiting: Bool { cloud.pending.contains(app.slug) }
-    private var working: Bool { cloud.busy == app.slug && !cloud.chatReading }
+    private var working: Bool { cloud.busy == app.slug }
 
     private var guidance: String {
         if !linked {
@@ -47,15 +48,20 @@ struct CloudDetail: View {
             return app.direct != nil ? "请在浏览器中完成授权。" : "首次连接需先登录 Composio，再授权应用。完成后请回到这里。"
         }
         guard app.preview != nil else { return "已授权。此应用暂不提供预览。" }
-        let scope = switch app.slug {
-        case "sayver": "聊天可搜索录音事件、读取摘要和待办。"
-        case "gmail": "聊天可搜索邮件、读取正文。"
-        default: "聊天可按需查询上述内容。"
-        }
-        return scope + "首次读取前会请你确认，预览不会自动发给模型。"
+        return "打开预览查看所选内容。预览不会自动保存到时间线。"
     }
 
     var body: some View {
+        if app.slug == "sayver", SayverSyncSettings.installed {
+            POSFormGroup {
+                POSFormRow(title: "正式环境 · 本机同步", icon: "arrow.triangle.2.circlepath") {
+                    Button("同步设置") { showSayverSync = true }.buttonStyle(POSChoice())
+                }
+            }.sheet(isPresented: $showSayverSync) {
+                SayverSyncSettings { showSayverSync = false }
+            }
+            Text("云端预览 · 测试环境").font(.posControl).foregroundStyle(Color.muted)
+        }
         Text(scope).font(.posReading).foregroundStyle(Color.hint)
             .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
         POSFormGroup {

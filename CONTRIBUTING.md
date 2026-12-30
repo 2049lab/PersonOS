@@ -22,12 +22,21 @@ Pull requests and pushes to main run these checks and parse each Swift source on
 
 For Mac changes, follow the [build instructions](README.md), then run the checks relevant to your change. [iPhone tests](iPhone/README.md) use a clean simulator.
 
+The Mac checks reuse one compiled app module in `.build/tests` until its Swift sources, compiler, SDK or build script change. Each run builds its test entry point and starts with an isolated library. Keep repeated inputs and edge cases in the owning suite. Use the default smoke test for a representative path through the app.
+
 | Area | Command on macOS |
 | --- | --- |
 | Local sync and conflict resolution | `bash AppleSync/Tests/run.sh` |
 | App and library | `bash Tests/run.sh` |
 | App lock | `bash Tests/run.sh --lock` |
 | Window controls and navigation | `bash Tests/run.sh --tabs` |
+| Access requests and device trust | `bash Tests/run.sh --access` and `bash Tests/run.sh --trust` |
+| Media playback | `bash Tests/playback.sh` |
+| Local provider and folder tools | `bash Tests/run.sh --pico` |
+| Memory, citations and withdrawal | `bash Tests/run.sh --timem` |
+| Sayver collection, permissions and playback | `bash Tests/run.sh --sayver` |
+
+Run both `--timem` and `--sayver` for changes to their shared archive. Use `PERSONOS_STUDIO_BENCH=1 bash Tests/run.sh --studio` for latency measurements.
 
 ## Build a Mac release
 

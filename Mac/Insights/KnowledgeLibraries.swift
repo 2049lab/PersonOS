@@ -10,6 +10,8 @@ extension KristalLibrary.CardSummary {
 struct KnowledgeLibraryBar: View {
     @ObservedObject var shelf: KnowledgeShelf
     var window: KnowledgeCardWindow? = nil
+    var methodCount: Int?
+    var showingMethods: Binding<Bool> = .constant(false)
     @State private var removing: KristalLibrary.Book?
     @State private var exporting: KristalLibrary.Book?
     @State private var browsing = false
@@ -22,6 +24,9 @@ struct KnowledgeLibraryBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: POS.posSpace4) {
                         tab(nil, "全部卡片", window?.ids.count ?? shelf.catalog.count).id("")
+                        if let methodCount {
+                            tab(nil, "研究方法", methodCount, methods: true)
+                        }
                         ForEach(shelf.libraries) { book in
                             let count = window.map { $0.ids.intersection(book.cardIDs).count } ?? book.cardIDs.count
                             tab(book.id, book.name, count).id(book.id)
@@ -30,34 +35,10 @@ struct KnowledgeLibraryBar: View {
                 }
                 .onChange(of: shelf.libraryID, initial: true) { proxy.scrollTo(shelf.libraryID ?? "") }
             }
-            Button { browsing = true } label: {
-                Label("目录", systemImage: "list.bullet")
-            }.fixedSize().disabled(shelf.cardsJSON == nil || window?.visible == 0).help("浏览并搜索卡片目录")
-            .popover(isPresented: $browsing, arrowEdge: .bottom) {
-                BookContents(shelf: shelf, visibleIDs: window?.ids) { id in
-                    browsing = false
-                    shelf.showCard(id)
-                }
-            }
-            Button { shelf.outline = KnowledgeOutline(shelf: shelf, original: nil) } label: {
-                Label("新建知识库", systemImage: "plus")
-            }.fixedSize().disabled(shelf.catalog.isEmpty)
-            if let book = shelf.library {
-                Menu {
-                    Button(window == nil ? "编辑名称与卡片…" : "编辑完整知识库…") {
-                        shelf.outline = KnowledgeOutline(shelf: shelf, original: book)
-                    }
-                    Button(window == nil ? "导出原卡…" : "导出整库原卡…") { exporting = book }.disabled(book.missing > 0)
-                    Divider()
-                    Button("删除知识库…", role: .destructive) { removing = book }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("知识库操作").help("编辑、导出或删除知识库")
-            }
+            if !showingMethods.wrappedValue { cardActions }
         }
         .font(.posControl).buttonStyle(.plain).foregroundStyle(POS.posTextSecond)
         .padding(.horizontal, POS.posSpace8).frame(height: POS.posSizeButton)
-        .disabled(shelf.cardsLoading)
         .onChange(of: browsing) { onBrowse(browsing) }
         .alert("删除知识库？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { book in
@@ -84,10 +65,42 @@ struct KnowledgeLibraryBar: View {
         }
     }
 
-    private func tab(_ id: String?, _ name: String, _ count: Int) -> some View {
-        let active = id == shelf.libraryID
+    private var cardActions: some View {
+        Group {
+            Button { browsing = true } label: {
+                Label("目录", systemImage: "list.bullet")
+            }.fixedSize().disabled(shelf.cardsJSON == nil || window?.visible == 0).help("浏览并搜索卡片目录")
+            .popover(isPresented: $browsing, arrowEdge: .bottom) {
+                BookContents(shelf: shelf, visibleIDs: window?.ids) { id in
+                    browsing = false
+                    shelf.showCard(id)
+                }
+            }
+            Button { shelf.outline = KnowledgeOutline(shelf: shelf, original: nil) } label: {
+                Label("新建知识库", systemImage: "plus")
+            }.fixedSize().disabled(shelf.catalog.isEmpty)
+            if let book = shelf.library {
+                Menu {
+                    Button(window == nil ? "编辑名称与卡片…" : "编辑完整知识库…") {
+                        shelf.outline = KnowledgeOutline(shelf: shelf, original: book)
+                    }
+                    Button(window == nil ? "导出原卡…" : "导出整库原卡…") { exporting = book }.disabled(book.missing > 0)
+                    Divider()
+                    Button("删除知识库…", role: .destructive) { removing = book }
+                } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("知识库操作").help("编辑、导出或删除知识库")
+            }
+        }
+        .disabled(shelf.cardsLoading)
+    }
+
+    private func tab(_ id: String?, _ name: String, _ count: Int, methods: Bool = false) -> some View {
+        let active = methods ? showingMethods.wrappedValue : !showingMethods.wrappedValue && id == shelf.libraryID
         return Button {
-            if !active { shelf.targetCard = nil; Task { await shelf.select(id) } }
+            guard !active else { return }
+            showingMethods.wrappedValue = methods
+            if !methods && id != shelf.libraryID { shelf.targetCard = nil; Task { await shelf.select(id) } }
         } label: {
             HStack(spacing: 5) {
                 Text(verbatim: name).fontWeight(active ? .medium : .regular).lineLimit(1)
@@ -97,7 +110,8 @@ struct KnowledgeLibraryBar: View {
             .foregroundStyle(active ? POS.posTextAccent : POS.posTextSecond)
             .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeButton).posSelection(active)
         }
-        .help(name).accessibilityLabel(name).accessibilityValue("\(count) 张卡片")
+        .disabled(!methods && shelf.cardsLoading)
+        .help(name).accessibilityLabel(name).accessibilityValue(methods ? "\(count) 种方法" : "\(count) 张卡片")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

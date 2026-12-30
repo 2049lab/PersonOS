@@ -269,7 +269,7 @@ extension Presentation {
     }
 
     mutating func inbox() {
-        let label = state.running ? "Ready for uploads" : state.loaded ? "Restarting inbox" : "Inbox paused"
+        let label = state.running ? "Inbox online" : state.loaded ? "Restarting inbox" : "Inbox paused"
         let detail = "\(formatted(state.accepted)) accepted  ·  \(formatted(state.devices)) paired node\(state.devices == 1 ? "" : "s")"
         let last = "Last change  " + stamp(state.lastReceipt)
         let compact = room < 12 || (width < 66 && room < 14)
@@ -325,7 +325,7 @@ extension Presentation {
                 }
             }
             if p.room >= 5 { p.line(); p.divider(); p.line() }
-            p.field("Archive reads", "Denied")
+            p.field("Archive reads", p.ui.peer.map { $0.readsLibrary == true ? "Allowed" : "Denied" } ?? "—")
             p.field("Model requests", "Denied")
         }
     }

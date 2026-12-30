@@ -335,7 +335,7 @@ struct ImportPlan: Sendable {
 }
 
 extension ImportChoice {
-    fileprivate static let stores = [Library.support, Library.media, Library.kristal].map {
+    fileprivate static let stores = Library.protectedStores.map {
         FolderFiles.diskURL($0.standardizedFileURL).path.lowercased()
     }
 

@@ -58,6 +58,7 @@ sign() {
 host_ent="$workspace/host.plist"
 widget_ent="$workspace/widget.plist"
 plutil -create xml1 "$host_ent"
+plutil -insert 'com\.apple\.security\.personal-information\.calendars' -bool true "$host_ent"
 plutil -create xml1 "$widget_ent"
 plutil -insert 'com\.apple\.security\.app-sandbox' -bool true "$widget_ent"
 if [[ "$identity" != "-" ]]; then

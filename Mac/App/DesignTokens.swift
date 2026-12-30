@@ -79,12 +79,15 @@ enum POS {
     static let posSurfaceBase = Color(po: 0xF2F2F4)
     static let posSizeColumn: CGFloat = 780
     static let posSizeTile: CGFloat = 36
+    static let posSizeSearch: CGFloat = 400
+    static let posSizeSearchPreview: CGFloat = 560
     static let posSizeTitlebar: CGFloat = 32
     static let posRadiusGroup: CGFloat = 18
     static let posDurationPress: CGFloat = 0.12
     static let posDurationSlide: CGFloat = 0.24
     static let posDurationChange: CGFloat = 0.26
     static let posOpacityPaper: CGFloat = 0.93
+    static let posOpacityFrost: CGFloat = 0.5
     static let posOpacityFocus: CGFloat = 0.36
     static let posSizeDirectory: CGFloat = 268
     static let posSizeRow: CGFloat = 52

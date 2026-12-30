@@ -12,10 +12,9 @@ struct FeedItem: Identifiable, Equatable {
     var row: Int?
 }
 
-/// A date is a destination in one reverse-chronological feed, not a separate reading mode.
+/// Expanding a day leaves the reader in the same reverse-chronological list.
 struct TimelineFeed: View {
     @ObservedObject var m: PersonModel
-    let records: TimelineRecords
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var scrolling = false
     @State private var visible: FeedItem.ID?
@@ -29,23 +28,13 @@ struct TimelineFeed: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            HStack(alignment: .top, spacing: POS.posSpace20) {
-                VStack(spacing: 0) {
-                    Composer(m: m, quick: false) { m.editor = nil }
-                        .onChange(of: m.composeFocus, initial: true) { _, request in
-                            if request > 0 { m.composeFocus = 0 }
-                        }
-                    list(proxy)
-                }.frame(maxWidth: .infinity)
-                VStack(spacing: POS.posSpace12) {
-                    MonthCalendar(m: m, records: records)
-                    DayHistogram(date: m.selected, events: records.byDay[focus] ?? [],
-                                 data: records.activity[focus] ?? DayActivity([])) { hour in
-                        m.choose(m.selected, hour: hour)
-                    } open: { m.open($0) }
-                }
-                .frame(width: POS.posSizeDirectory)
-            }
+            VStack(spacing: POS.posSpace12) {
+                Composer(m: m, quick: false) { m.editor = nil }
+                    .onChange(of: m.composeFocus, initial: true) { _, request in
+                        if request > 0 { m.composeFocus = 0 }
+                    }
+                list(proxy)
+            }.frame(maxWidth: .infinity)
         }
         .onDisappear {
             clearHighlight?.cancel()
@@ -77,12 +66,11 @@ struct TimelineFeed: View {
                     .accessibilityLabel("正在读取时间线").allowsHitTesting(false)
             }
         }
-        .padding(.top, POS.posSpace12)
         .padding(.horizontal, -POS.posSpace4)
         .scrollIndicators(.never)
         .scrollPosition(id: $visible, anchor: .top)
-        .onChange(of: visible) { _, key in
-            if scrolling { follow(key) }
+        .onChange(of: day(for: visible)) { _, day in
+            if scrolling, let day { m.track(day) }
         }
         .onScrollPhaseChange { _, phase, context in
             // After scrollTo the bound target can still be nil when the next wheel
@@ -90,13 +78,13 @@ struct TimelineFeed: View {
             // the actual viewport, including any inset or elastic overscroll.
             let geometry = context.geometry
             let top = geometry.contentOffset.y + geometry.contentInsets.top <= 1
-            if scrolling && phase == .idle {
-                follow(top ? m.feedItems.first?.id : visible)
+            if scrolling && phase == .idle, let day = top ? m.feedItems.first?.day : self.day(for: visible) {
+                m.track(day)
             }
             scrolling = phase == .interacting || phase == .decelerating
             if scrolling {
                 pendingJump = false
-                if top { follow(m.feedItems.first?.id) }
+                if top, let first = m.feedItems.first { m.track(first.day) }
             }
         }
         .onChange(of: m.dateJump, initial: true) { old, new in
@@ -113,9 +101,7 @@ struct TimelineFeed: View {
     }
 
     private func locate(_ proxy: ScrollViewProxy, animated: Bool) {
-        let target = m.jumpHour.flatMap { hour in
-            m.expandedRows.first { DayActivity.period(of: $0.first) == hour }
-        }
+        let target = m.jumpHour.flatMap { IntradayHour.firstRow(at: $0, in: m.expandedRows) }
         let id = target.map { FeedItem.ID.record($0.id) } ?? .day(focus)
         // scrollTo moves the viewport without updating the bound ID. Otherwise a refresh
         // can restore the last day reached by hand, even years away from this target.
@@ -124,12 +110,12 @@ struct TimelineFeed: View {
         if let target { flash(target.id) }
     }
 
-    /// Following user scroll must not dispatch another programmatic jump.
-    private func follow(_ id: FeedItem.ID?) {
+    /// Crossing another row in the same expanded day should not restart the calendar's follow task.
+    private func day(for id: FeedItem.ID?) -> String? {
         switch id {
-        case .day(let day): m.track(day)
-        case .record: if let day = m.expandedDay { m.track(day) }
-        case nil: break
+        case .day(let day): day
+        case .record: m.expandedDay
+        case nil: nil
         }
     }
 
@@ -161,15 +147,16 @@ private struct FeedCell: View, Equatable {
     var body: some View {
         VStack(spacing: 0) {
             if let i = item.row {
-                if m.expandedRows.indices.contains(i) {
-                    record(m.expandedRows[i], first: i == 0, last: i == m.expandedRows.count - 1)
+                let rows = m.expandedRows
+                if m.expandedDay == item.day, rows.indices.contains(i), item.id == .record(rows[i].id) {
+                    record(rows[i], first: i == 0, last: i == rows.count - 1)
                 }
             } else {
                 let card = page?.cards[item.day] ?? .empty
                 let date = card.items.first?.date ?? Dates.sql.date(from: item.day + "T12:00:00") ?? m.selected
                 DaySummary(date: date, card: card, selected: selected,
-                           expanded: expanded, monthBoundary: item.monthBoundary,
-                           emptyLabel: page == nil ? "" : (m.category == .all ? "暂无记录" : "没有匹配的记录")) {
+                           expanded: expanded, monthBoundary: item.monthBoundary, partial: m.loadingFirstWindow,
+                           emptyLabel: page == nil || m.loadingFirstWindow ? "" : (m.category == .all ? "暂无记录" : "没有匹配的记录")) {
                     toggle(date)
                 }
                 .padding(.bottom, POS.posSpace12)
@@ -233,15 +220,19 @@ private struct TimelineMarker: View {
 }
 
 private struct RecordCard: View {
-    @ObservedObject var m: PersonModel
+    let m: PersonModel
     let row: TimelineRow
     @State private var hover = false
     private var e: Event { row.first }
 
+    private var source: String {
+        row.displayLabel.isEmpty ? e.kind.rawValue : row.displayLabel
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             HStack(spacing: POS.posSpace8) {
-                Text(row.displayLabel).lineLimit(1)
+                Text(verbatim: source).lineLimit(1).help(source)
                 if e.kind == .audio, let url = e.url { AudioTrace(file: url, mime: e.capture?.mimeType) }
                 Spacer(minLength: 0)
                 if row.items.count == 1 && e.session == nil {
@@ -268,19 +259,19 @@ private struct RecordCard: View {
                 article
                 if e.isImage { RecordImage(m: m, event: e) }
             }
-        }
-        .padding(.vertical, POS.posSpace16).padding(.horizontal, POS.posSpace20)
-        .posPaper()
+        }.padding(.vertical, POS.posSpace16).padding(.horizontal, POS.posSpace20).posPaper()
     }
 
     private var article: some View {
         let snippet = Self.excerpt(e)
         return Button { m.open(e.id) } label: {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
-                Text(e.title).font(.posTitle).lineLimit(2)
+                Text(verbatim: e.title.isEmpty ? e.kind.rawValue : e.title)
+                    .font(.posTitle).lineLimit(2)
                     .foregroundStyle(hover ? Color.iris : Color.ink)
                 if !snippet.isEmpty && snippet != e.title {
-                    Text(snippet).font(.posReading).lineSpacing(5).lineLimit(3)
+                    Text(verbatim: snippet).font(.posReading)
+                        .lineSpacing(5).lineLimit(3)
                         .foregroundStyle(Color.hint)
                 }
             }

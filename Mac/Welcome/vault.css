@@ -1,0 +1,55 @@
+#personos-flow .art[data-vault] {
+  position:fixed;
+  animation:poVaultFade .38s ease-out;
+  pointer-events:none;
+}
+@keyframes poVaultFade { from { opacity:0 } to { opacity:1 } }
+#personos-flow .vault-art {
+  position:absolute;
+  top:38%;
+  width:48cqw;
+  aspect-ratio:4/3;
+  transform:translateY(-50%);
+  mask-image:linear-gradient(to right,transparent,#000 8%,#000 92%,transparent),
+             linear-gradient(to bottom,transparent,#000 10%,#000 82%,transparent 99%);
+  mask-composite:intersect;
+}
+#personos-flow .vault-art img { width:100%; height:100%; display:block }
+#personos-flow .vault-message {
+  position:absolute;
+  top:64%;
+  text-align:center;
+  width:82%;
+}
+#personos-flow .win .vault-message h2 {font-size:3.38cqw; margin:0 0 .93cqw}
+#personos-flow .win .vault-message p {
+  max-width:67cqw;
+  font-size:1.75cqw;
+  line-height:1.48;
+  margin:0 auto;
+}
+#personos-flow .vault-action {
+  position:absolute;
+  top:88.3%;
+  translate:0 -50%;
+  height:5.56cqw;
+  border-radius:4cqw;
+  min-width:16cqw;
+  padding:0 2.8cqw;
+  color:white;
+  font:550 1.87cqw/1.2 -apple-system,BlinkMacSystemFont,sans-serif;
+  background:#202029;
+  box-shadow:0 .25cqw .55cqw #15152b12,inset 0 .12cqw .1cqw #ffffff36;
+  pointer-events:auto;
+  white-space:nowrap;
+}
+#personos-flow .vault-action:hover {background:#34343d}
+#personos-flow .vault-action:active {transform:scale(.98)}
+#personos-flow .vault-action:disabled {opacity:.6;cursor:default}
+#personos-flow [data-vault="open"] .vault-action {opacity:0;pointer-events:none}
+@media(prefers-reduced-motion:reduce) {
+  #personos-flow .art[data-vault] {animation:none}
+}
+/* The centered action shares the footer baseline, above its empty text slot. */
+#personos-flow .win[data-step="4"] .foot {pointer-events:none}
+#personos-flow .win[data-step="4"] .arrows {pointer-events:auto}

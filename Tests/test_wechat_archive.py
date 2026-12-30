@@ -81,7 +81,7 @@ class ArchiveTest(unittest.TestCase):
                 self.wfile.write(json.dumps(body).encode())
 
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+        worker = threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True)
         worker.start()
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)

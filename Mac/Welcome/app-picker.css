@@ -1,0 +1,76 @@
+#personos-flow .win.arrange:has(.app-picker) .glow {
+  left: 54%;
+}
+#personos-flow .win.arrange:has(.app-picker) .haze {
+  background: linear-gradient(90deg, #fff 51%, #ffffffed 55%, transparent 75%),
+    linear-gradient(0deg, #ffffffe8, transparent 23%, transparent 76%, #ffffffa8);
+}
+#personos-flow .app-picker {
+  grid-template-columns: 55% 45%;
+  grid-template-rows: minmax(0, 1fr);
+}
+#personos-flow .app-picker .choose {
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+}
+
+/* Long permission messages can grow their row without moving the heading or footer. */
+#personos-flow .win .app-picker .choose .app-list {
+  --inset: .6cqw;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  gap: .85cqw 1.2cqw;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--inset));
+  padding: var(--inset);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--inset);
+  scrollbar-width: thin;
+  scrollbar-color: #bfb8d6 transparent;
+}
+#personos-flow .win .app-picker .choose .app-list .option {
+  min-width: 0;
+  min-height: 6.4cqw;
+  height: auto;
+  gap: .8cqw;
+  padding-block: .65cqw;
+  padding-left: .8cqw;
+}
+#personos-flow .app-list .labeltext {
+  min-width: 0;
+  font-size: var(--detail);
+  overflow-wrap: anywhere;
+}
+#personos-flow .app-list .labeltext small {
+  font-size: max(10.5px, 1.36cqw);
+}
+/* An existing connection is checked but isn't part of this selection. */
+#personos-flow .app-list .option:has(:checked:disabled) {
+  background: #f7f7fa;
+  border-color: #ecebf1;
+  box-shadow: none;
+  transform: none;
+}
+#personos-flow .win .app-list .option:has(:checked:disabled) .labeltext {
+  color: var(--faint);
+}
+#personos-flow .app-list .option input:checked:disabled {
+  background: #908f9f;
+  border-color: #908f9f;
+}
+#personos-flow .app-preview .proofline {
+  gap: 1.1cqw;
+  font-size: var(--note);
+}
+#personos-flow .app-preview .proofline .glyph {
+  flex: none;
+}
+#personos-flow .app-preview .app-more {
+  --w: 6.2cqw;
+  color: var(--indigo);
+  font-size: 1.9cqw;
+  font-weight: 610;
+  font-variant-numeric: tabular-nums;
+}

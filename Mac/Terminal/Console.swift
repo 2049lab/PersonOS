@@ -14,13 +14,24 @@ import Foundation
       personos every 30m       Set the scan interval (5m to 24h)
       personos doctor          Check local configuration and permissions
       personos preview         Count candidates without uploading
+      personos memory status   Check L1 statistics and L2 readings on the primary Mac
+      personos memory l1 | l2  Read the current AI report or cited readings
+      personos memory search   Read a search term from stdin and return local evidence
+      personos memory show <id> | features [source] | days
+
+      personos library         Open the library window on this Mac
+      personos library search [query] [--scope web] [--limit 20] [--offset 0] [--json]
+      personos library get <id> [--json]    Read the text and metadata
+      personos library open <id>            Open an original in the reader
+      personos library verify <id>          Check attachment size and SHA-256
+      personos library save <id> <new-file> Export the archived attachment
 
       personos source enable|disable <agent>
       personos history <agent> all|new
       personos folder add <path> [--exclude <glob>] [--yes]
       personos folder list | enable|disable|remove <id>
       personos connection enable|disable hi|redoc|wechat
-      personos devices [files|connections <id> on|off]
+      personos devices [read|files|connections <id> on|off]
       personos host <host> | name <display-name>
 
     Agents   codex · claude · dsh · hermes · openclaw
@@ -29,6 +40,7 @@ import Foundation
       personos accept          Read a private request from stdin
       personos start | stop    Enable at login or pause this service
       personos serve           Run a Tailscale inbox in the foreground
+      personos new-profile     Start a separate pairing in an empty Node folder
       personos forget          Remove pairing and access to queued data
 
     With no terminal, personos prints status. Use ? in the dashboard for keys.
@@ -42,6 +54,18 @@ import Foundation
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if args == ["help"] || args == ["--help"] || args == ["-h"] { print(help); return }
+        if args.first == "memory" {
+            let request = args.count == 1 ? ["status"] : Array(args.dropFirst())
+            guard let action = request.first,
+                  ["status", "l1", "l2", "days", "features", "search", "show"].contains(action) else {
+                fail("Use personos memory status, l1, l2, days, features, search or show.")
+            }
+            let reader = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/PersonOS/Runtime/session-memory/current/personos-memory").path
+            var argv = ([reader] + request).map { strdup($0) } + [nil]
+            execv(reader, &argv)
+            fail("Session memory is only available on a primary Mac with the reader installed.")
+        }
         if args == ["tui"] || (args.isEmpty && Terminal.interactive) {
             guard Terminal.interactive else { fail("An interactive terminal is required. Use ssh -t or personos status.") }
             do { try run() }
@@ -184,11 +208,13 @@ private final class Worker {
             return change(["connection", "disable", id], "Connection disabled")
         case .grantConnections(let id, let allowed):
             return change(["devices", "connections", id, allowed ? "on" : "off"], allowed ? "Connections allowed" : "Connections revoked")
+        case .grantReads(let id, let allowed):
+            return change(["devices", "read", id, allowed ? "on" : "off"], allowed ? "Library reads allowed" : "Library reads revoked")
         case .files(let id, let allowed):
             return change(["devices", "files", id, allowed ? "on" : "off"], allowed ? "File uploads allowed" : "File uploads revoked")
         case .host(let value): return change(["host", value], "Destination saved")
         case .rename(let value): return change(["name", value], "Node name saved")
-        case .diagnostics, .pair, .accept, .addFolder, .connection(_, true), .refresh, .quit:
+        case .diagnostics, .library, .pair, .accept, .addFolder, .connection(_, true), .refresh, .quit:
             return Result(message: "Open this command in an interactive terminal.", error: true)
         }
     }
@@ -208,6 +234,7 @@ private final class Worker {
     static func interactive(_ action: Dashboard.Action) -> [String]? {
         switch action {
         case .diagnostics: return ["doctor"]
+        case .library: return ["library"]
         case .connection(let id, true): return ["connection", "enable", id]
         case .pair(let host, let ids, let minutes, let newOnly):
             return ["setup", host, "\(minutes)m"] + ids.map { newOnly.contains($0) ? $0 + "=new" : $0 }
@@ -238,6 +265,7 @@ private final class Worker {
             _ = readLine()
         }
         if success {
+            if args == ["library"] { return Result(message: "Library closed") }
             if args.first == "setup" { return Result(message: "Paired · schedule enabled") }
             if args.first == "accept" {
                 if previous.mode == "unpaired" {

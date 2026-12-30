@@ -32,6 +32,7 @@ struct LinkedRequest: Codable, Identifiable, Sendable {
     let items: [LinkedItem]
     var identity: String?
     var limit: Int?
+    var signedApplication: String?
 
     func selectionSummary(_ ids: Set<String>) -> String {
         guard !ids.isEmpty else { return "共 \(items.count) 条，勾选后仅允许本次读取" }
@@ -51,6 +52,7 @@ struct LinkedAudit: Codable, Identifiable, Sendable {
     var identity: String?
     var grantID: String?
     var expires: Double?
+    var signedApplication: String?
 
     var resultLabel: String {
         if (outcome == "已允许" || outcome == "自动允许"), let candidates {
@@ -399,7 +401,7 @@ enum LinkWire {
         }
     }
 
-    static func send<T: Encodable>(_ value: T, over connection: NWConnection) async throws {
+    static func send<T: Encodable>(_ value: T, over connection: NWConnection, isReply: Bool = false) async throws {
         let body = try JSONEncoder().encode(value)
         guard body.count <= maxReply else { throw LinkFailure("内容过长，请缩小范围。") }
         var length = UInt32(body.count).bigEndian
@@ -410,16 +412,49 @@ enum LinkWire {
                 else { continuation.resume() }
             })
         }
+        // contentProcessed only means the local stack accepted the bytes. For large replies
+        // let the reader close this one-request connection once it has the complete frame.
+        guard isReply, body.count > maxRequest else { return }
+        let timeout = DispatchWorkItem { [weak connection] in connection?.cancel() }
+        queue.asyncAfter(deadline: .now() + 8, execute: timeout)
+        defer { timeout.cancel() }
+        await withCheckedContinuation { done in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in done.resume() }
+        }
+    }
+
+    private struct IncompleteFrame: Error {}
+
+    static func isInterruption(_ error: Error) -> Bool {
+        if error is IncompleteFrame { return true }
+        guard let error = error as? NWError else { return false }
+        switch error {
+        case .posix(let code):
+            return [.ECONNRESET, .ECONNABORTED, .EPIPE, .ENOTCONN, .ETIMEDOUT, .ENETDOWN, .ENETRESET].contains(code)
+        case .tls(let status): return status == errSSLClosedAbort || status == errSSLClosedGraceful
+        default: return false
+        }
     }
 
     static func receive<T: Decodable>(over connection: NWConnection, limit: Int) async throws -> T {
         func read(_ count: Int) async throws -> Data {
-            try await withCheckedThrowingContinuation { continuation in
-                connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, _ in
-                    if let data, data.count == count { continuation.resume(returning: data) }
-                    else { continuation.resume(throwing: LinkFailure()) }
+            var result = Data()
+            result.reserveCapacity(count)
+            while result.count < count {
+                try Task.checkCancellation()
+                let remaining = count - result.count
+                let chunk: Data = try await withCheckedThrowingContinuation { continuation in
+                    connection.receive(minimumIncompleteLength: min(remaining, 64 * 1024), maximumLength: remaining) {
+                        data, _, complete, error in
+                        if let data, !data.isEmpty, data.count == remaining || (!complete && error == nil) {
+                            continuation.resume(returning: data)
+                        } else if let error { continuation.resume(throwing: error) }
+                        else { continuation.resume(throwing: IncompleteFrame()) }
+                    }
                 }
+                result.append(chunk)
             }
+            return result
         }
         let length = try await read(4).reduce(0) { $0 * 256 + Int($1) }
         guard (1...limit).contains(length) else { throw LinkFailure() }

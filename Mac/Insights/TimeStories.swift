@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import os
 
 struct StoryReply: Decodable, Sendable {
     struct Entry: Decodable, Identifiable, Sendable {
@@ -36,7 +37,12 @@ struct StoryReply: Decodable, Sendable {
 }
 
 enum StoryWorker {
-    private struct Request: Encodable {
+    struct Manual: Encodable, Sendable, Equatable {
+        let id, title, summary: String
+        let at: Double
+    }
+
+    struct Request: Encodable, Sendable {
         let action: String
         let mode: Int
         let query: String
@@ -45,41 +51,95 @@ enum StoryWorker {
         let excluded: [String]?
         let start, end: Double?
         let newest: Bool
+        var manual: [Manual]? = nil
     }
+    // Publishing, direct reads and literal-only checks use independent short-lived workers.
+    private static let readers: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.personos.local.story-readers"
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
-                     newest: Bool = false) async throws -> StoryReply {
-        let background = action == "sync" || action == "reflect"
-        return try await Task.detached(priority: background ? .background : .userInitiated) {
-            let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
-            let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
-            let script = Bundle.main.url(forResource: "stories", withExtension: "py", subdirectory: "Kristal")
-                ?? (FileManager.default.fileExists(atPath: fixture.path) ? fixture :
-                    binary.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/stories.py"))
-            let helper = binary.deletingLastPathComponent().appendingPathComponent("Helpers/PersonOSVision")
-            let job = Process(), input = Pipe(), output = Pipe()
-            job.executableURL = WorkerRuntime.python(for: script)
-            job.arguments = ["-IB", script.path, Library.support.path, Library.kristal.path, Library.media.path, helper.path]
-            job.currentDirectoryURL = script.deletingLastPathComponent()
-            job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
-            job.standardInput = input
-            job.standardOutput = output
-            job.standardError = FileHandle.nullDevice
-            job.qualityOfService = background ? .utility : .userInitiated
-            let data = try JSONEncoder().encode(Request(action: action, mode: mode, query: query,
-                                                        id: id, offset: offset, excluded: excluded,
-                                                        start: interval?.start.timeIntervalSince1970,
-                                                        end: interval?.end.timeIntervalSince1970, newest: newest))
-            try job.run()
-            let writer = input.fileHandleForWriting
-            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            try writer.write(contentsOf: data)
-            try writer.close()
-            let result = try output.fileHandleForReading.readToEnd() ?? Data()
-            job.waitUntilExit()
-            guard job.terminationStatus == 0 else { throw LocalFailure("本机建模组件未能完成操作") }
-            return try JSONDecoder().decode(StoryReply.self, from: result)
-        }.value
+                     newest: Bool = false, literalOnly: Bool = false,
+                     manual: [Manual]? = nil) async throws -> StoryReply {
+        try Task.checkCancellation()
+        let writer = action == "sync" || action == "reflect"
+        let request = Request(action: action, mode: mode, query: query, id: id, offset: offset,
+                              excluded: excluded, start: interval?.start.timeIntervalSince1970,
+                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual)
+        if !literalOnly, id == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           ["question", "list", "library", "phone_library", "facet", "threads", "phone_threads",
+            "phone_originals", "manual"].contains(action) {
+            do {
+                return try await LocalStore.shared.vectors.story(request: request)
+            } catch is LocalFailure {
+                try Task.checkCancellation()
+                // A missing optional reader must not prevent the ordinary scoped list from opening.
+                if action == "manual" { throw LocalFailure("本机记忆检索暂时不可用。") }
+            }
+        }
+        let job = Process()
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let execute: @Sendable () -> Void = {
+                    continuation.resume(with: Result {
+                        try run(request, job: job, cancelled: cancelled)
+                    })
+                }
+                if writer {
+                    DispatchQueue.global(qos: .utility).async(execute: execute)
+                } else {
+                    readers.addOperation(execute)
+                }
+            }
+        } onCancel: {
+            // Allow an in-flight index or reflection write to reach its checkpoint.
+            guard !writer else { return }
+            cancelled.withLock { $0 = true }
+            if job.isRunning { job.terminate() }
+        }
+    }
+
+    private static func run(_ request: Request, job: Process,
+                            cancelled: OSAllocatedUnfairLock<Bool>) throws -> StoryReply {
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        let background = ["sync", "reflect", "status", "source_activity_sync"].contains(request.action)
+        let binary = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
+        let fixture = binary.appendingPathComponent("Resources/Kristal/stories.py")
+        let script = Bundle.main.url(forResource: "stories", withExtension: "py", subdirectory: "Kristal")
+            ?? (FileManager.default.fileExists(atPath: fixture.path) ? fixture :
+                binary.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/stories.py"))
+        let helper = binary.deletingLastPathComponent().appendingPathComponent("Helpers/PersonOSVision")
+        let input = Pipe(), output = Pipe()
+        job.executableURL = WorkerRuntime.python(for: script)
+        job.arguments = ["-IB", script.path, Library.support.path, Library.kristal.path, Library.media.path, helper.path]
+        job.currentDirectoryURL = script.deletingLastPathComponent()
+        job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        job.standardInput = input
+        job.standardOutput = output
+        job.standardError = FileHandle.nullDevice
+        job.qualityOfService = background ? .utility : .userInitiated
+        let data = try JSONEncoder().encode(request)
+        try job.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            if job.isRunning { job.terminate() }
+        }
+        // A queued request may also have been cancelled during Process.run().
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        let writer = input.fileHandleForWriting
+        _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+        try writer.write(contentsOf: data)
+        try writer.close()
+        let result = try output.fileHandleForReading.readToEnd() ?? Data()
+        job.waitUntilExit()
+        guard !cancelled.withLock({ $0 }) else { throw CancellationError() }
+        guard job.terminationStatus == 0 else { throw LocalFailure("本机建模组件未能完成操作") }
+        return try JSONDecoder().decode(StoryReply.self, from: result)
     }
 }
 
@@ -93,7 +153,7 @@ final class TimeStories: ObservableObject {
     @Published var reviewSelection = ""
     @Published var reviewFindFocus = 0
     @Published var findFocus = 0
-    private var running = false
+    private var refreshing: Task<Void, Never>?
     private var pending = false
     private var scheduled: Task<Void, Never>?
     private weak var model: PersonModel?
@@ -102,6 +162,51 @@ final class TimeStories: ObservableObject {
     @Published private(set) var reflectionFailed = false
     private var reflecting: Task<Void, Never>?
     private var reflectionStamp: String?
+
+    @Published private(set) var sourceActivity: StoryReply?
+    @Published private(set) var sourceActivityFailed = false
+    private var activityTask: Task<Void, Never>?
+
+    private func clearSourceActivity() {
+        activityTask?.cancel()
+        activityTask = nil
+        sourceActivity = nil
+        sourceActivityFailed = false
+    }
+
+    func retrySourceActivity() {
+        clearSourceActivity()
+        refreshSourceActivity()
+    }
+
+    fileprivate func refreshSourceActivity() {
+        guard activityTask == nil, let model, model.canPresent,
+              !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else { return }
+        activityTask = Task { [weak self, weak model] in
+            defer { if !Task.isCancelled { self?.activityTask = nil } }
+            var attempts = 0
+            while !Task.isCancelled, model?.canPresent == true {
+                let result = try? await StoryWorker.call("source_activity_sync")
+                guard !Task.isCancelled, let model, model.canPresent else { return }
+                guard !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else {
+                    self?.sourceActivity = nil
+                    return
+                }
+                self?.sourceActivity = result
+                self?.sourceActivityFailed = result == nil || result?.status == "failed"
+                if result?.status == "partial" {
+                    attempts = 0
+                } else if result?.status == "busy" || result?.status == "changed" {
+                    attempts += 1
+                    if attempts >= 3 {
+                        self?.sourceActivityFailed = true
+                        return
+                    }
+                } else { return }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
 
     private func clearReflection() {
         reflecting?.cancel()
@@ -185,17 +290,35 @@ final class TimeStories: ObservableObject {
     }
 
     func schedule(_ owner: PersonModel, after seconds: Int = 2) {
-        if owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing { return }
+        if owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing {
+            clearSourceActivity()
+            return
+        }
+        if seconds < 90 { sourceActivity = nil }
         model = owner
+        if refreshing != nil { pending = true; return }
         scheduled?.cancel()
         scheduled = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
+            self?.scheduled = nil
             self?.refresh()
         }
     }
+
+    // Child tabs already verify the current source revision on every read.
+    func opened(_ owner: PersonModel) {
+        model = owner
+        if refreshing == nil { refresh() }
+    }
+
     func conceal() {
+        clearSourceActivity()
         scheduled?.cancel()
+        scheduled = nil
+        refreshing?.cancel()
+        refreshing = nil
+        pending = false
         clearReflection()
         stamp = nil
         reviewSelection = ""
@@ -204,33 +327,74 @@ final class TimeStories: ObservableObject {
     }
     func refresh() {
         guard let model, model.canPresent, !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else { return }
-        if running { pending = true; return }
-        running = true
+        refreshSourceActivity()
+        if refreshing != nil { pending = true; return }
+        scheduled?.cancel()
+        scheduled = nil
         pending = false
-        Task {
+        refreshing = Task {
             defer {
-                running = false
-                if model.canPresent { schedule(model, after: pending ? 2 : 90) }
+                if !Task.isCancelled {
+                    refreshing = nil
+                    if model.canPresent { schedule(model, after: pending ? 2 : 90) }
+                }
             }
             do {
                 let state = try await StoryWorker.call("status")
-                guard model.canPresent else { return }
+                guard !Task.isCancelled, model.canPresent else { return }
                 if state.status != "ready" {
                     clearReflection()
                     stamp = nil
-                    failed = false
+                    if failed { failed = false }
                 }
                 let reply = state.status == "ready" ? state : try await StoryWorker.call("sync")
-                guard model.canPresent else { return }
+                guard !Task.isCancelled, model.canPresent else { return }
                 if reply.status == "ready" {
                     if stamp != reply.stamp { stats = reply.stats ?? [:]; stamp = reply.stamp }
                     startReflection()
-                    failed = false
+                    if failed { failed = false }
                 } else if reply.status == "changed" || reply.status == "waiting" {
                     pending = true
                 } else { failed = true }
-            } catch { clearReflection(); stamp = nil; failed = true }
+            } catch {
+                guard !Task.isCancelled, model.canPresent else { return }
+                clearReflection()
+                stamp = nil
+                failed = true
+            }
         }
+    }
+}
+
+/// These are counts of source records and partitions, not counts of personal statements.
+struct SourceActivityStatus: View {
+    @ObservedObject var stories: TimeStories
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: POS.posSpace8) {
+            VStack(alignment: .leading, spacing: 4) {
+                if stories.sourceActivityFailed {
+                    Text("暂时无法核对其他来源")
+                } else if stories.sourceActivity?.status == "paused" {
+                    Text("其他来源的本机统计已暂停")
+                } else if let stats = stories.sourceActivity?.stats {
+                    let completed = stats["completed", default: 0]
+                    let pending = stats["pending", default: 0]
+                    Text(pending > 0
+                         ? "本机已统计 \(completed.formatted()) 份资料，待处理 \(pending.formatted()) 份"
+                         : "本机已统计 \(completed.formatted()) 份资料")
+                    Text("聊天 \(stats["chat", default: 0].formatted()) · 语音 \(stats["voice", default: 0].formatted()) · 文档 \(stats["document", default: 0].formatted())")
+                        .foregroundStyle(Color.hint)
+                } else {
+                    Text("正在核对本机资料范围")
+                }
+            }.font(.posMeta).foregroundStyle(Color.muted)
+            Spacer(minLength: 0)
+            if stories.sourceActivityFailed {
+                Button("重试") { stories.retrySourceActivity() }.controlSize(.small)
+            }
+        }
+        .onAppear { stories.refreshSourceActivity() }
     }
 }
 
@@ -372,7 +536,6 @@ struct TimeStoriesView: View {
                 emptyState
             }
         }
-        .onAppear { model.refresh() }
         .onChange(of: model.stamp) { reset() }
         .onChange(of: term) { reset() }
         .onChange(of: lens.key) { reset() }
@@ -406,7 +569,7 @@ struct TimeStoriesView: View {
                 Button("查看主线") { choose(formal ? 0 : 1) }.buttonStyle(POSChoice())
                 Button("查看全部原件") { choose(2) }.buttonStyle(POSChoice())
             }
-        } else if lens.scale != .all {
+        } else if lens.interval != nil {
             ContentUnavailableView("这段时间没有" + sections[mode].title,
                                    systemImage: "calendar", description: Text("切换时间范围，或放大到更长的一段。"))
         } else if mode != 2, model.stats["total", default: 0] > 0 {
@@ -618,8 +781,8 @@ struct TimeStoriesView: View {
                     } else if evolution && (!issue || !currentGroups.isEmpty) {
                         Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
                     } else if !issue || !rows.isEmpty {
-                        let count = term.isEmpty && lens.scale == .all ? model.stats[section.key, default: 0] : rows.count
-                        Text("\(count.formatted())\((!term.isEmpty || lens.scale != .all) && more ? "+" : "") 条").font(.posTime)
+                        let count = term.isEmpty && lens.interval == nil ? model.stats[section.key, default: 0] : rows.count
+                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil) && more ? "+" : "") 条").font(.posTime)
                     }
                     Spacer(minLength: POS.posSpace4)
                     Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")
@@ -668,40 +831,6 @@ struct TimeStoriesView: View {
 }
 
 /// Resolve a cited memory again when opened. Its sources may have changed since the answer.
-struct QuestionStoryView: View {
-    let reference: POReference
-    let model: PersonModel
-    @State private var result: QuestionStories?
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack {
-            HStack {
-                Text(reference.source).foregroundStyle(Palette.muted)
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            if let result {
-                if let reply = result.reply, reply.status == "ready", let stamp = reply.stamp,
-                   let entry = reply.items?.first, "story:" + entry.id == reference.id {
-                    StoryTimeline(entry: entry, mode: 0, stamp: stamp,
-                                  open: { model.questionStory = nil; model.open($0) },
-                                  invalidated: { self.result = QuestionStories(reply: nil) })
-                } else {
-                    Text("这条记忆已变化或暂时不可用。").frame(maxHeight: .infinity)
-                }
-            } else {
-                ProgressView().frame(maxHeight: .infinity)
-            }
-        }
-        .padding(24).frame(width: 720, height: 560)
-        .task(id: reference.id) {
-            result = await model.local.questionStories(id: String(reference.id.dropFirst("story:".count)))
-        }
-    }
-}
-
-@MainActor
 struct StoryTimeline: View {
     let entry: StoryReply.Entry
     let mode: Int

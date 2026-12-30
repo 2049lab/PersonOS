@@ -70,7 +70,7 @@ checked before returning. No name, speakerprint or conversation text is part
 of the output. Use a trusted TiMem source checkout for the pinned runtime.
 
 ~~~sh
-runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.0rc1/bin/python"
+runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 "$runtime" -IB Scripts/context_stats.py --timem-src ../timem/src --term telescope
 TIMEM_SRC="$PWD/../timem/src" "$runtime" -IB Tests/test_context_stats.py
 ~~~

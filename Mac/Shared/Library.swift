@@ -3,6 +3,11 @@ import Foundation
 import SQLite3
 
 enum Library {
+    #if PERSONOS_SEPARATE_LIBRARY
+    static let separateInstall = true
+    #else
+    static let separateInstall = false
+    #endif
     static let support =
         ProcessInfo.processInfo.environment["PERSONOS_HOME"].map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -15,12 +20,19 @@ enum Library {
     // An isolated app home must never read or write the user's default Kristal library.
     static let kristal = (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
         ? FileManager.default.homeDirectoryForCurrentUser : support).appendingPathComponent(".kristal")
-    static let agentHome = (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
+    static let agentHome = (separateInstall || ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
         ? FileManager.default.homeDirectoryForCurrentUser : support.appendingPathComponent("fixture")).resolvingSymlinksInPath()
+    static var protectedStores: [URL] {
+        let current = [support, media, kristal]
+        guard separateInstall else { return current }
+        return current + ["Library/Application Support/PersonOS", "Pictures/PersonOS", ".kristal",
+                          "Library/Application Support/PersonOS Libraries"].map { agentHome.appendingPathComponent($0) }
+    }
     static let database = support.appendingPathComponent("PersonOS.sqlite3")
     static let imported = media.appendingPathComponent("Photos.sqlite3")
     static let attachments = support.appendingPathComponent("Attachments")
-    static let bus = NSNotification.Name("com.personos.local.didChange")
+    static let bus = NSNotification.Name(separateInstall ? (Bundle.main.bundleIdentifier ?? "") + ".didChange"
+                                         : "com.personos.local.didChange")
     static func prepare() throws {
         try FileManager.default.createDirectory(
             at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -32,14 +44,27 @@ enum Library {
         let u = root.appendingPathComponent(relative).standardizedFileURL.resolvingSymlinksInPath()
         return u.path.hasPrefix(root.standardizedFileURL.resolvingSymlinksInPath().path + "/") ? u : nil
     }
+    private static let hexadecimal = Array("0123456789abcdef".utf8)
     static func hash(_ string: String) -> String {
-        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Session and file scans derive an ID for every candidate, including unchanged files.
+        let digest = SHA256.hash(data: Data(string.utf8))
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(SHA256.Digest.byteCount * 2)
+        for byte in digest {
+            bytes.append(hexadecimal[Int(byte >> 4)])
+            bytes.append(hexadecimal[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 }
 
 struct LocalFailure: LocalizedError {
     let message: String
-    init(_ message: String) { self.message = message }
+    let databaseBusy: Bool
+    init(_ message: String, databaseBusy: Bool = false) {
+        self.message = message
+        self.databaseBusy = databaseBusy
+    }
     var errorDescription: String? { message }
 }
 
@@ -50,9 +75,18 @@ struct DBRow {
 
 final class SQL {
     let db: OpaquePointer
-    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false) throws {
+    init(_ file: URL, readOnly: Bool = false, immutable: Bool = false, inMemory: Bool = false,
+         existingQueryOnly: Bool = false) throws {
         var ptr: OpaquePointer?
-        let flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE
+        // The system SQLite may need to create empty WAL sidecars to query
+        // an existing, checkpointed database. Never create the database itself.
+        let flags: Int32
+        if existingQueryOnly {
+            guard !readOnly, !immutable, !inMemory else { throw LocalFailure("本地资料打开方式不兼容。") }
+            flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW
+        } else {
+            flags = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE
+        }
         let frozen = immutable && readOnly
         let path = inMemory ? ":memory:" : frozen ? file.absoluteString + "?immutable=1" : file.path
         guard sqlite3_open_v2(path, &ptr, flags | SQLITE_OPEN_FULLMUTEX | (frozen ? SQLITE_OPEN_URI : 0), nil) == SQLITE_OK, let ptr else {
@@ -61,6 +95,7 @@ final class SQL {
         }
         db = ptr
         sqlite3_busy_timeout(db, 4000)
+        if existingQueryOnly { try run("PRAGMA query_only=ON") }
     }
     deinit { sqlite3_close(db) }
     @discardableResult func run(_ sql: String, _ args: [String] = []) throws -> [DBRow] {
@@ -88,9 +123,35 @@ final class SQL {
             out.append(DBRow(values: values))
         }
     }
-    private func failure() -> LocalFailure { LocalFailure("本地数据库错误（\(sqlite3_errcode(db))）") }
+    private func failure() -> LocalFailure {
+        let code = sqlite3_errcode(db)
+        if code == SQLITE_BUSY { return LocalFailure("本机资料库正忙，请稍后重试。", databaseBusy: true) }
+        return LocalFailure("本地数据库错误（\(code)）")
+    }
+    /// Only for repeatable reads. Never replay a capture, deletion, or access receipt.
+    static func retryRead<T>(isolation: isolated (any Actor)? = #isolation, _ read: () async throws -> T) async throws -> T {
+        for delay in [150, 450] {
+            try Task.checkCancellation()
+            do { return try await read() }
+            catch let failure as LocalFailure where failure.databaseBusy {
+                try await Task.sleep(for: .milliseconds(delay))
+            }
+        }
+        try Task.checkCancellation()
+        return try await read()
+    }
+
     func write<T>(_ block: () throws -> T) throws -> T {
-        try run("BEGIN IMMEDIATE")
+        try transaction("BEGIN IMMEDIATE", block)
+    }
+
+    /// A TEMP-only write must not reserve the writer on every attached database.
+    func updateProjection<T>(_ block: () throws -> T) throws -> T {
+        try transaction("BEGIN DEFERRED", block)
+    }
+
+    private func transaction<T>(_ begin: String, _ block: () throws -> T) throws -> T {
+        try run(begin)
         do {
             let v = try block()
             try run("COMMIT")
@@ -156,7 +217,7 @@ final class Archive {
     private let originals = KristalArchive()
     private(set) var revision: String?
     private let browserOnly: Bool
-    init(browserOnly: Bool = false) throws {
+    init(browserOnly: Bool = false, loadOriginals: Bool = true) throws {
         self.browserOnly = browserOnly
         try Library.prepare()
         db = try SQL(Library.database)
@@ -173,7 +234,7 @@ final class Archive {
         try db.run("CREATE TEMP TABLE original_tags(item TEXT, path TEXT, folded TEXT, PRIMARY KEY(item,folded))")
         try db.run("CREATE INDEX temp.tag_match ON original_tags(folded,item)")
         try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
-        try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ")")
+        try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ",id)")
         try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
         try db.run("""
             CREATE TABLE IF NOT EXISTS media_edits (
@@ -204,7 +265,7 @@ final class Archive {
             """)
         try db.run("CREATE TABLE IF NOT EXISTS journal_bin(item TEXT PRIMARY KEY, deleted TEXT NOT NULL, folder TEXT NOT NULL)")
         try migrate()
-        try refresh()
+        if loadOriginals { try refresh() }
     }
     func allowed(_ key: String) throws -> Bool {
         try db.run("SELECT value FROM policy WHERE key=?", [key]).first?["value"] != "off"
@@ -222,8 +283,11 @@ final class Archive {
     // Only the original release had a durable captures table. Keep it untouched for rollback.
     // The marker commits after verified SDK readbacks. Interrupted attempts reuse each external ID.
     private func migrate() throws {
+        // Most opens are readers. Only the first migration needs to serialize with writers.
+        let marker = "SELECT value FROM policy WHERE key='archive-v1'"
+        guard try db.run(marker).isEmpty else { return }
         try db.write {
-            guard try db.run("SELECT value FROM policy WHERE key='archive-v1'").isEmpty else { return }
+            guard try db.run(marker).isEmpty else { return }
             if try !db.run("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captures'").isEmpty {
                 var cursor = ""
                 while true {
@@ -249,10 +313,25 @@ final class Archive {
         }
     }
 
-    func refresh() throws {
+    // Only a first screen can use a partial page. All other readers wait for the
+    // complete transaction. Withdraw the preview before a retry or a failed read.
+    func refresh(firstPage: (([Capture]) -> Void)? = nil) throws {
         guard try originals.currentRevision() != revision else { return }
-        var readRevision: String?
-        try db.write {
+        for attempt in 0...1 {
+            do {
+                revision = try rebuildIndex(firstPage)
+                return
+            } catch {
+                firstPage?([])
+                guard error is IndexRevisionChanged, attempt == 0 else { throw error }
+                try Task.checkCancellation()
+            }
+        }
+    }
+
+    private func rebuildIndex(_ firstPage: (([Capture]) -> Void)?) throws -> String {
+        try db.updateProjection {
+            var readRevision: String?
             try db.run("DELETE FROM originals")
             var page = 1, count = 0
             while true {
@@ -261,15 +340,22 @@ final class Archive {
                 readRevision = result.revision
                 for entry in result.rows { try index(entry) }
                 count += result.rows.count
+                if page == 1, result.more == true, let firstPage {
+                    // Reuse the same cleaned, path-checked summaries as the final feed.
+                    let summaries = try db.run("SELECT " + Self.summary + " FROM originals WHERE " +
+                        Self.eventTime + " IS NOT NULL ORDER BY " + Self.eventTime + " DESC,id DESC")
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
+                    firstPage(summaries.map(Self.decode))
+                }
                 if result.more != true {
                     guard result.total == count else { throw LocalFailure("原件索引不完整，请重试。") }
-                    break
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
+                    return result.revision
                 }
                 guard let next = result.nextPage, next > page else { throw LocalFailure("原件分页异常，请重新安装 PersonOS。") }
                 page = next
             }
         }
-        revision = readRevision
     }
 
     private func index(_ entry: StoredOriginal) throws {
@@ -283,10 +369,14 @@ final class Archive {
         }
         // Reproject older notes without altering their saved versions. Never interpret
         // code, imported transcripts or page bodies as owner-authored tags.
-        let inline = ContextTags.paths(in: (c.kind == "journal" ? c.text : "") + "\n" + c.note)
-        var seen = Set<String>()
-        c.tags = (c.tags + inline).filter { seen.insert($0.lowercased()).inserted }
-        let tags = String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
+        if c.kind == "journal" || !c.note.isEmpty {
+            c.tags += ContextTags.paths(in: (c.kind == "journal" ? c.text : "") + "\n" + c.note)
+        }
+        if c.tags.count > 1 {
+            var seen = Set<String>()
+            c.tags = c.tags.filter { seen.insert($0.lowercased()).inserted }
+        }
+        let tags = c.tags.isEmpty ? "[]" : String(decoding: try JSONEncoder().encode(c.tags), as: UTF8.self)
         var relative = ""
         if let path = entry.blobPath {
             let root = Library.kristal.standardizedFileURL.resolvingSymlinksInPath().path + "/"
@@ -398,9 +488,10 @@ final class Archive {
         revision = next
     }
     static func decode(_ r: DBRow) -> Capture {
-        Capture(
+        let tags = r["tags"]
+        return Capture(
             id: r["id"], kind: r["kind"], url: r["url"], title: r["title"], text: r["body"], source: r["source"],
-            note: r["note"], tags: (try? JSONDecoder().decode([String].self, from: Data(r["tags"].utf8))) ?? [],
+            note: r["note"], tags: tags == "[]" ? [] : (try? JSONDecoder().decode([String].self, from: Data(tags.utf8))) ?? [],
             anchor: r["anchor"], html: r["html"], attachment: r["attachment"], created: Double(r["created"]) ?? 0,
             updated: Double(r["updated"]) ?? 0, occurred: Double(r["occurred"]),
             timeSource: r["time_source"].isEmpty ? (["files","agents"].contains(r["channel"]) ? "时间待定" : nil) : r["time_source"],

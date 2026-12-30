@@ -57,40 +57,58 @@ struct POShell: View {
   @AppStorage("compactSidebar") private var compact = true
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var hoverBrand = false
-  @ObservedObject private var pa: PASettings
+  private let pa: PASettings
   @ObservedObject private var studio: StudioGateway
-  private var desk: PicoDesk { m.desk }
   private var remote: Bool { studio.remoteView && (studio.browsing || studio.config.hosting) && (m.page == .timeline || m.page == .memory) }
 
   init(m: PersonModel) {
     self.m = m
-    self.pa = m.replies
+    self.pa = m.analysisSettings
     self.studio = m.localAccess.studio
   }
 
   var body: some View {
-    Group {
-      if let stage = m.setupStage {
-        AgentSetupView(m: m, sync: m.agents, stage: stage)
-      } else {
-        workspace
+    workspace
+      .disabled(m.setupStage != nil)
+      .accessibilityHidden(m.setupStage != nil)
+      .overlay {
+        if m.setupStage != nil {
+          Rectangle().fill(.regularMaterial).ignoresSafeArea()
+        }
       }
-    }.scrollIndicators(.never).task { m.agents.start(m) }
+      .scrollIndicators(.never).task { m.agents.start(m) }
+      .task(id: readingScope) {
+        guard !Task.isCancelled else { return }
+        guard readingScope != nil else { m.sessionReadingStore.clear(); return }
+        await m.sessionReadingStore.observe(m)
+      }
+      .task(id: connectorScope) {
+        guard !Task.isCancelled else { return }
+        guard connectorScope != nil else { m.timelineContext.clear(); return }
+        await m.timelineContext.observe(m)
+      }
       .onChange(of: studio.remoteView) { _, remote in
         if remote && studio.browsing { m.timeStories.conceal() }
         else if !remote && m.canPresent { m.reload() }
       }
       .sheet(isPresented: $studio.presenting) {
-        StudioSettings(studio: studio, pa: pa, sync: m.agents) {
-          if m.setupStage != nil {
-            UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
-          }
+        StudioSettings(studio: studio, sync: m.agents) {
           m.route(.timeline)
         }
       }
       .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
       .preferredColorScheme(.light).ignoresSafeArea(.container, edges: .top)
   }
+  private var readingScope: Int? {
+    !remote && m.page == .memory ? m.revision : nil
+  }
+  // Keep the same observation when the chart opens a connector day.
+  private var connectorScope: Int? {
+    if !remote, m.page == .timeline, m.timelineSource != nil { return m.revision }
+    return readingScope
+  }
+  private var localTimeline: Bool { m.page == .timeline && !remote }
+
   private var workspace: some View {
     HStack(spacing: POS.posSpace16) {
       if m.collapsed {
@@ -114,22 +132,17 @@ struct POShell: View {
           page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
       }
-      .overlay(alignment: .bottomTrailing) {
-        if !remote { WorkspaceActions(m: m) }
-      }
+      .padding(.top, localTimeline ? 0 : POS.posSpace20)
       .padding(.bottom, POS.posSpace16)
     }
     .padding(.top, POS.posSizeTitlebar)
     .padding(.leading, POS.posSpace12).padding(.trailing, POS.posSpace20)
+    .workspaceSearch(m, localTimeline: localTimeline) {
+      if m.canPresent && m.setupStage == nil && !(m.page == .memory && m.memoryTab == .flow) {
+        SessionActivityIndicator(owner: m, organizer: m.sessionOrganizer)
+      }
+    }
     .environmentObject(pa)
-    .onReceive(m.cloud.$sessionID.dropFirst()) { _ in
-      guard pa.active != nil else { return }
-      desk.resetReads()
-    }
-    .onChange(of: pa.revision) { _, _ in
-      desk.resetReads()
-      if desk.pending != nil { desk.cancel() }
-    }
     .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
     .background { POSBackdrop() }
     .ignoresSafeArea(.container, edges: .top)
@@ -163,10 +176,10 @@ struct POShell: View {
       if e.kind == .session { SessionOriginal(m: m, event: e).preferredColorScheme(.light) }
       else { OriginalView(m: m, e: e).preferredColorScheme(.light) }
     }
-    .sheet(isPresented: $m.showImport) { ImportCenter(m: m).preferredColorScheme(.light) }
-    .sheet(item: $m.questionStory) { ref in
-      QuestionStoryView(reference: ref, model: m)
+    .sheet(item: $m.wechatDetail) { hit in
+      WeChatSearchDetail(hit: hit, link: m.wechat).preferredColorScheme(.light)
     }
+    .sheet(isPresented: $m.showImport) { ImportCenter(m: m).preferredColorScheme(.light) }
     .alert(
       "PersonOS", isPresented: Binding(get: { !m.error.isEmpty }, set: { if !$0 { m.error = "" } })
     ) {
@@ -216,12 +229,12 @@ struct POShell: View {
         }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
           .onHover { hoverBrand = $0 }
         nav(.timeline, help: "时间线  ⌘ 1")
-        nav(.memory, help: "记忆  ⌘ 2 打开洞察")
+        nav(.memory, help: "记忆  ⌘ 2")
         if studio.browsing || studio.config.hosting {
           SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
             if remote { studio.presenting = true }
             else { studio.remoteView = true; m.route(.timeline) }
-          }.help(remote ? "管理个人主机" : "查看主机资料与模型")
+          }.help(remote ? "管理个人主机" : "查看主机资料")
         }
         nav(.sources)
         nav(.access)

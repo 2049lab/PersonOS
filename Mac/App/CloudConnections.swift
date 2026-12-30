@@ -15,12 +15,6 @@ struct CloudApp: Hashable, Identifiable, Decodable {
     let oauthHost: String?
     let hosted: Hosted?
     var id: String { slug }
-    var chatScope: String {
-        if slug == "gmail", preview != nil { return "搜索邮件、按需读取正文" }
-        if slug == "sayver" { return "SIT 的录音事件、事件摘要和待办，不含音频和逐字稿" }
-        return preview ?? "仅连接状态"
-    }
-
     static let catalog: [CloudApp] = {
         guard let url = Bundle.main.url(forResource: "catalog", withExtension: "json", subdirectory: "CloudApps"),
               let data = try? Data(contentsOf: url),
@@ -60,30 +54,20 @@ struct CloudReply {
     var pending = false
     var lines: [String]?
     var options: [CloudOption]?
-    var messages: [[String: String]]?
-    var sayver: [String: Any]?
 }
 
 enum CloudAction: Equatable {
     case connect, check, preview
-    case gmailSearch(String, Int)
-    case gmailRead(String)
-    case sayver(SayverRead)
 
     var request: [String: Any] {
         switch self {
         case .connect: return ["action": "connect"]
         case .check: return ["action": "check"]
         case .preview: return ["action": "preview"]
-        case .gmailSearch(let query, let limit):
-            return ["action": "gmail_search", "query": query, "limit": limit]
-        case .gmailRead(let id): return ["action": "gmail_read", "message_id": id]
-        case .sayver(let read): return read.request
         }
     }
 }
 
-/// Chat and the detail view use the same credential store. Only the detail view can start OAuth.
 enum CloudWorker {
     private static func vault(_ host: String?) -> PAKeychain {
         PAKeychain(account: Library.hash(Library.support.path + "/" + (host ?? "composio")),
@@ -147,9 +131,7 @@ enum CloudWorker {
                         guard let id = item["id"], let name = item["name"] else { return nil }
                         return CloudOption(id: id, name: name)
                     }
-                    return CloudReply(connected: active, lines: row["lines"] as? [String], options: options,
-                                      messages: row["messages"] as? [[String: String]],
-                                      sayver: row["sayver"] as? [String: Any])
+                    return CloudReply(connected: active, lines: row["lines"] as? [String], options: options)
                 }
                 if row["failure"] as? String == "DECLINED" {
                     throw LocalFailure("未获得授权。需要时可重新连接。")
@@ -180,46 +162,61 @@ enum CloudWorker {
 @MainActor
 final class CloudConnections: ObservableObject {
     @Published private(set) var connected: Set<String>
+    /// Local reminders only. Browser handoffs and granted accounts have
+    /// independent lifetimes and are never inferred from this list.
+    @Published private(set) var queued = [String]()
     @Published private(set) var pending = Set<String>()
     @Published private(set) var busy: String?
     @Published private(set) var logins: Set<String>
     @Published private(set) var issue = ""
     @Published private(set) var legacy = Set<String>()
-    @Published private(set) var sessionID: UUID
-    var chatReading: Bool { busy != nil && task == nil }
     private(set) var authorizing = false
     private var task: Task<Void, Never>?
     private let defaults: UserDefaults
+    private let catalog: [CloudApp]
     private let key = "cloud." + Library.hash(Library.support.path)
     typealias Perform = (CloudApp, CloudAction, String?, @MainActor @Sendable () -> Void) async throws -> CloudReply
     private let perform: Perform
 
     private let removeLogin: (String?) throws -> Void
 
-    init(defaults: UserDefaults = .standard,
+    init(defaults: UserDefaults = .standard, catalog: [CloudApp] = CloudApp.catalog,
          removeLogin: @escaping (String?) throws -> Void = CloudWorker.signOut,
          perform: @escaping Perform = CloudWorker.perform) {
         self.defaults = defaults
+        self.catalog = catalog
         self.perform = perform
         self.removeLogin = removeLogin
-        let session = defaults.string(forKey: key + ".session").flatMap(UUID.init(uuidString:)) ?? UUID()
-        sessionID = session
-        defaults.set(session.uuidString, forKey: key + ".session")
         // The previous format persisted only slugs. An existing hosted account remains on that route
         // until the user explicitly switches, even if another app shares its new direct host.
         let stored = Set(defaults.stringArray(forKey: key) ?? [])
         connected = Set(stored.map { $0.hasPrefix("direct/") ? String($0.dropFirst(7)) : $0 })
-        legacy = Set(CloudApp.catalog.filter { $0.hosted != nil && stored.contains($0.slug) }.map(\.slug))
+        legacy = Set(catalog.filter { $0.hosted != nil && stored.contains($0.slug) }.map(\.slug))
         logins = Set(defaults.stringArray(forKey: key + ".logins") ?? [])
+        queued = unconnected(defaults.stringArray(forKey: key + ".queue") ?? [])
     }
 
-    private func persist(reconnected: Bool = false) {
-        let entries = CloudApp.catalog.filter { connected.contains($0.slug) }.map { app in
+    private func unconnected(_ ids: [String]) -> [String] {
+        var available = Set(catalog.map(\.slug)).subtracting(connected)
+        return ids.filter { available.remove($0) != nil }
+    }
+
+    func queue(_ ids: [String]) {
+        let next = unconnected(queued + ids)
+        guard next != queued else { return }
+        queued = next
+        defaults.set(next, forKey: key + ".queue")
+    }
+
+    func dismissQueued(_ id: String) {
+        guard queued.contains(id) else { return }
+        queued.removeAll { $0 == id }
+        defaults.set(queued, forKey: key + ".queue")
+    }
+
+    private func persist() {
+        let entries = catalog.filter { connected.contains($0.slug) }.map { app in
             app.direct != nil && !legacy.contains(app.slug) ? "direct/" + app.slug : app.slug
-        }
-        if reconnected || Set(entries) != Set(defaults.stringArray(forKey: key) ?? []) {
-            sessionID = UUID()
-            defaults.set(sessionID.uuidString, forKey: key + ".session")
         }
         defaults.set(entries, forKey: key)
     }
@@ -234,7 +231,7 @@ final class CloudConnections: ObservableObject {
 
     func sharesLogin(_ app: CloudApp) -> Bool {
         guard let host = app.direct else { return false }
-        return CloudApp.catalog.contains {
+        return catalog.contains {
             $0.slug != app.slug && connected.contains($0.slug) && route($0).direct == host
         }
     }
@@ -245,33 +242,6 @@ final class CloudConnections: ObservableObject {
             logins.insert(app.direct ?? "composio")
             defaults.set(Array(logins), forKey: key + ".logins")
         }
-    }
-
-    func readForChat(_ app: CloudApp, action: CloudAction, selection: String?) async throws -> CloudReply {
-        guard busy == nil else { throw LocalFailure("连接器正在处理另一项请求，请稍后再试。") }
-        guard connected.contains(app.slug), app.preview != nil,
-              let source = CloudApp.catalog.first(where: { $0.slug == app.slug }), route(source) == app
-        else { throw LocalFailure("此连接器不可用，请在连接器中检查授权。") }
-        switch action {
-        case .preview: break
-        case .gmailSearch, .gmailRead:
-            guard app.slug == "gmail" else { throw LocalFailure("邮件查询仅适用于 Gmail。") }
-        case .sayver:
-            guard app.slug == "sayver", app.direct != nil else { throw LocalFailure("请先连接 Sayver。") }
-        case .connect, .check: throw LocalFailure("聊天不能发起授权。")
-        }
-        busy = app.slug
-        defer { busy = nil }
-        try Task.checkCancellation()
-        let response = try await execute(app, action, selection)
-        try Task.checkCancellation()
-        guard response.connected else {
-            connected.remove(app.slug)
-            legacy.remove(app.slug)
-            persist()
-            throw LocalFailure("此应用已断开，请在连接器中重新授权。")
-        }
-        return response
     }
 
     func request(_ source: CloudApp, _ action: CloudAction, selection: String? = nil,
@@ -300,7 +270,8 @@ final class CloudConnections: ObservableObject {
                     legacy.remove(app.slug)
                     issue = "尚未确认授权，请在浏览器完成后再检查。"
                 }
-                persist(reconnected: action == .connect && reply.connected)
+                persist()
+                if reply.connected && !reply.pending { dismissQueued(app.slug) }
             } catch {
                 if !Task.isCancelled { issue = (error as? LocalFailure)?.message ?? "连接失败，请重试。" }
             }
@@ -322,6 +293,7 @@ final class CloudConnections: ObservableObject {
         connected.remove(app.slug)
         legacy.remove(app.slug)
         pending.remove(app.slug)
+        dismissQueued(app.slug)
         persist()
         issue = ""
     }
@@ -332,7 +304,7 @@ final class CloudConnections: ObservableObject {
             try removeLogin(nil)
             logins.remove("composio")
             pending.removeAll()
-            let direct = CloudApp.catalog.filter { route($0).direct != nil }.map(\.slug)
+            let direct = catalog.filter { route($0).direct != nil }.map(\.slug)
             connected.formIntersection(direct)
             legacy.removeAll()
             persist()

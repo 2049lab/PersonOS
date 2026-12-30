@@ -9,15 +9,18 @@ import mimetypes
 import os
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from kristal import Kristal, KristalError
 from kristal.api.common import Caller
 from kristal.domain.capture.file_formats import CODE_EXTENSION_LANG, DOCUMENT_EXTENSIONS, ext_of
 from kristal.domain.errors import DomainError
+from kristal.domain.timeutil import ts_key
 
 USER = "local"
 APP = "personos"
@@ -25,6 +28,8 @@ BROWSER_ORIGIN = "x.personos.browser"
 PAGE = 32
 BATCH_PAGES = 4
 BATCH_CHARS = 512 * 1024
+CONTINUATION_BYTES = 8 * 1024 * 1024
+CONTINUATION_SECONDS = 0.25
 ORIGINS = {"ChatGPT": "x.personos.chatgpt", "Codex": "codex", "Claude Code": "claude_code", "Hermes": "x.personos.hermes",
            "OpenClaw": "x.personos.openclaw", "DeepSeek Harness": "x.personos.dsh"}
 Record = dict[str, Any]
@@ -32,6 +37,10 @@ Record = dict[str, Any]
 
 class ArchiveError(Exception):
     pass
+
+
+class RevisionChanged(ArchiveError):
+    """The caller's projection was superseded by a different writer."""
 
 
 def key(identifier: str) -> str:
@@ -280,16 +289,66 @@ def read_turns(item: Record) -> list[Record]:
     return result
 
 
-def index_batch(k: Kristal, data: Record) -> Record:
-    """Amortize SDK startup for short records, yielding the lease between bounded batches."""
+@dataclass
+class IndexScan:
+    """A single worker's disposable pagination cursor. Never retain payloads or a database lease."""
+    revision: str | None = None
+    ids: list[str] | None = None
+
+    def page(self, k: Kristal, number: int, scope: Record) -> Record:
+        purpose = "重建本机原件查询索引"
+        offset = (number - 1) * PAGE
+        if self.ids is None:
+            result = k.items(USER, owner_app_ids=[APP], **scope, page=number, page_size=PAGE, purpose=purpose)
+            # Kristal 0.2.3 loads and sorts the whole catalog on every items() page.
+            # Only use its payload-free owner index to plan a full-library scan. Browser
+            # reads and permission-filtered catalogs keep the SDK's scoped pagination.
+            if number == 1 and not scope and result["complete"] and result["total"] > 2 * PAGE:
+                rows = k.services.ctx.items.list_light(k.account_domain, USER, owner_app_ids=[APP])
+                if len(rows) == result["total"]:
+                    rows.sort(key=lambda row: (ts_key(row.occurred_at), row.item_id), reverse=True)
+                    ids = [row.item_id for row in rows]
+                    if ids[:PAGE] == [item["item_id"] for item in result["items"]]:
+                        self.ids = ids
+            return result
+
+        # All contents still pass through the SDK's authorization, withholding and audit.
+        ids = self.ids[offset:offset + PAGE]
+        if not ids:
+            raise ArchiveError("原件分页异常。")
+        batch = k.get_items(USER, ids, purpose=purpose)
+        if (not batch["complete"] or batch["not_found"]
+                or any(item["owner_app_id"] != APP for item in batch["items"])
+                or [item["item_id"] for item in batch["items"]] != ids):
+            raise ArchiveError("原件读取不完整。")
+        return dict(items=batch["items"], complete=True, has_more=offset + PAGE < len(self.ids), total=len(self.ids))
+
+
+def _projected_text_bytes(capture: Record) -> int:
+    # Legacy dialogues carry both a display transcript and the original turns.
+    size = sum(len(value.encode("utf-8")) for value in capture.values() if isinstance(value, str))
+    return size + sum(len(turn["text"].encode("utf-8")) for turn in capture.get("turns") or ())
+
+
+def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Record:
+    """Amortize SDK startup across pages while yielding the lease between batches."""
     browser = data.get("channel") == "browser"
     scope = dict(kinds=["document"], subtypes=["doc"], origins=[BROWSER_ORIGIN]) if browser else {}
     page = data.get("page", 1)
+    if not isinstance(page, int) or page < 1:
+        raise ArchiveError("原件分页异常。")
+    scan = scan or IndexScan()
+    if browser or page == 1 or scan.revision != data.get("revision"):
+        scan.ids = None
+    scan.revision = data.get("revision")
+    # Keep the first response and scoped reads small. Only a validated owner
+    # cursor can amortize the SDK lease over several transcript-heavy pages.
+    continuation = scan.ids is not None
+    budget = CONTINUATION_BYTES if continuation else BATCH_CHARS
+    deadline = monotonic() + CONTINUATION_SECONDS
     rows = []
-    chars = 0
     for _ in range(BATCH_PAGES):
-        result = k.items(USER, owner_app_ids=[APP], **scope, page=page, page_size=PAGE,
-                         purpose="重建本机原件查询索引")
+        result = scan.page(k, page, scope)
         if not result["complete"] or (result["has_more"] and not result["items"]):
             raise ArchiveError("原件读取不完整。")
         for item in result["items"]:
@@ -297,17 +356,23 @@ def index_batch(k: Kristal, data: Record) -> Record:
                 raise ArchiveError("剪藏来源与原件通道不符。")
             row = project(k, item)
             rows.append(row)
-            chars += sum(len(value) for value in row["capture"].values() if isinstance(value, str))
+            if continuation:
+                budget -= _projected_text_bytes(row["capture"])
+            else:
+                budget -= sum(len(value) for value in row["capture"].values() if isinstance(value, str))
         page += 1
-        if not result["has_more"] or chars >= BATCH_CHARS:
+        # Yield between complete SDK pages so the cursor never loses a row.
+        if not result["has_more"] or budget <= 0 or (continuation and monotonic() >= deadline):
             break
+    if not result["has_more"]:
+        scan.ids = None
     return dict(rows=rows, more=result["has_more"], nextPage=page, total=result["total"])
 
 
-def operate(k: Kristal, data: Record) -> Record:
+def operate(k: Kristal, data: Record, scan: IndexScan | None = None) -> Record:
     op = data["op"]
     if op == "page":
-        return index_batch(k, data)
+        return index_batch(k, data, scan)
     if op == "dialogue":
         item = existing(k, data["id"])
         check_identity(item, data["id"], data["channel"])
@@ -321,7 +386,7 @@ def operate(k: Kristal, data: Record) -> Record:
     check_identity(old, identifier, data["channel"])
     if op == "remove":
         if old:
-            # 0.2.0rc1 exposes single-item deletion at the service boundary only.
+            # Remove the individual item through the capture service.
             caller = Caller(k.app_id, k.account_domain, USER, None, "aksk")
             k.services.items.delete(caller, old["item_id"])
             if existing(k, identifier):
@@ -352,7 +417,7 @@ def operate(k: Kristal, data: Record) -> Record:
     return dict(rows=[entry])
 
 
-def request(root: Path, data: Record) -> Record:
+def request(root: Path, data: Record, scan: IndexScan | None = None) -> Record:
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     coordination = root / ".personos"
     coordination.mkdir(mode=0o700, exist_ok=True)
@@ -360,8 +425,10 @@ def request(root: Path, data: Record) -> Record:
     with (coordination / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         revision = generation.read_text() if generation.exists() else ""
+        if scan and (data["op"] != "page" or scan.revision != revision):
+            scan.ids = None
         if "revision" in data and data["revision"] != revision:
-            raise ArchiveError("另一个窗口刚更新了资料，请重新载入。")
+            raise RevisionChanged("另一个窗口刚更新了资料，请重新载入。")
         if data["op"] not in {"page", "dialogue"}:
             # Invalidate readers even if this process exits between the SDK commit and reply.
             revision = uuid.uuid4().hex
@@ -370,15 +437,18 @@ def request(root: Path, data: Record) -> Record:
             tmp.replace(generation)
         with Kristal(app=APP, data_dir=root, storage="sqlite", pipeline="off",
                      llm_provider="mock", log_level="ERROR") as k:
-            return dict(operate(k, data), revision=revision)
+            return dict(operate(k, dict(data, revision=revision), scan), revision=revision)
 
 
 def serve(root: Path) -> None:
     from loguru import logger
 
+    scan = IndexScan()
     for line in sys.stdin.buffer:
         try:
-            result = request(root, json.loads(line))
+            result = request(root, json.loads(line), scan)
+        except RevisionChanged as error:
+            result = dict(error=str(error), revisionChanged=True)
         except ArchiveError as error:
             result = dict(error=str(error))
         except (KristalError, DomainError) as error:
@@ -398,6 +468,6 @@ def serve(root: Path) -> None:
 if __name__ == "__main__":
     os.umask(0o077)
     os.chdir(Path(__file__).resolve().parent)
-    if version("kristal") != "0.2.0rc1":
+    if version("kristal") != "0.2.3":
         sys.exit(1)
     serve(Path(sys.argv[1]).resolve())

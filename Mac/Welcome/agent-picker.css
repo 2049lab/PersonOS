@@ -1,0 +1,61 @@
+#personos-flow .agent-picker {
+  grid-template-rows: minmax(0, 1fr);
+}
+#personos-flow .agent-picker .choose {
+  min-width: 0;
+  max-height: 100%;
+  min-height: 0;
+}
+#personos-flow .agent-heading {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6cqw;
+}
+#personos-flow .agent-count {
+  color: var(--faint);
+  font-size: var(--note);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Keep the title and navigation still. The list viewport fits five full rows. */
+#personos-flow .win .agent-picker .choose .agent-list {
+  --row: 6cqw;
+  --gap: 1cqw;
+  --inset: .6cqw;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: var(--row);
+  gap: var(--gap);
+  max-height: calc(5 * var(--row) + 4 * var(--gap) + 2 * var(--inset));
+  min-height: 0;
+  margin-inline: calc(-1 * var(--inset));
+  padding: var(--inset);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--inset);
+  scrollbar-width: thin;
+  scrollbar-color: #bfb8d6 transparent;
+}
+#personos-flow .win .agent-picker .agent-list .option {
+  min-width: 0;
+  height: var(--row);
+}
+#personos-flow .agent-list .labeltext,
+#personos-flow .agent-list .labeltext small {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#personos-flow .agent-preview .agent-more {
+  --w: 6.7cqw;
+  width: auto;
+  min-width: var(--w);
+  padding-inline: 1cqw;
+  font-size: 1.95cqw;
+  font-weight: 610;
+  color: var(--indigo);
+  font-variant-numeric: tabular-nums;
+}

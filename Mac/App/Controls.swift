@@ -3,11 +3,38 @@ import ServiceManagement
 import SwiftUI
 
 private let controls: [(String, String)] = [
-    ("通用", "gearshape"), ("快捷键", "command"), ("数据与存储", "internaldrive"), ("隐私", "lock"), ("模型与回复", "slider.horizontal.3"), ("关于", "info.circle"),
+    ("通用", "gearshape"), ("快捷键", "command"), ("数据与存储", "internaldrive"), ("隐私", "lock"),
+    ("分析模型", "slider.horizontal.3"), ("会话整理", "text.bubble"), ("关于", "info.circle"),
 ]
+
+private struct FileVaultStatus: View {
+    @Environment(\.appearsActive) private var active
+    @State private var state: FileVaultState?
+
+    var body: some View {
+        Group {
+            switch state {
+            case .enabled:
+                Label("已开启", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
+            case .disabled:
+                Text("未开启 · 可选").foregroundStyle(Color.hint)
+            case .unknown:
+                Text("状态未知 · 可选").foregroundStyle(Color.hint)
+            case nil:
+                Text("正在检查…").foregroundStyle(Color.hint)
+            }
+        }
+        .task(id: active) {
+            guard active || state == nil else { return }
+            let result = await Task.detached(priority: .utility) { FileVaultState.read() }.value
+            if !Task.isCancelled { state = result }
+        }
+    }
+}
 
 struct ControlCenterView: View {
     static let assistantIndex = 4
+    static let sessionIndexKey = 5
     static let accessTabs = ["AI 与设备", "访问权限"]
     static let auditTabs = ["授权记录", "访问记录"]
     static let tabWidth: CGFloat = 88
@@ -18,6 +45,7 @@ struct ControlCenterView: View {
     @State private var selectedTab = 0
     @State private var login = SMAppService.mainApp.status == .enabled
     @AppStorage("poShortcut") private var hot = 0
+    @AppStorage("personos.search.showQuickNote") private var showQuickNote = false
 
     private func refresh() async {
         guard m.page != .audit else { return }
@@ -31,6 +59,9 @@ struct ControlCenterView: View {
 
     private func allow(_ key: String, _ value: Bool) {
         Task {
+            let changesSessions = key == "agents" || key == "chat"
+            if changesSessions { m.sessionOrganizer.pauseForChange() }
+            defer { if changesSessions { m.sessionOrganizer.retry() } }
             do {
                 try await m.local.access(key, enable: value)
                 permissions[key] = value
@@ -120,7 +151,7 @@ struct ControlCenterView: View {
     private var sourceControls: some View {
         POSFormGroup {
             sourceToggle("browser", "浏览器插件", "globe", "允许浏览器保存和读取剪藏。")
-            sourceToggle("chat", "外部资料分析", "bubble.left", "允许读取云端应用、分析文件夹和查询指定知识库。经你确认后，可将勾选的摘录发给外部模型生成洞察。关闭后仍可在 PersonOS 内提问。")
+            sourceToggle("chat", "外部资料分析", "doc.text.magnifyingglass", "允许文件夹分析、洞察和已单独授权的会话整理。重新开启会恢复此前授权的会话发送。本机搜索可独立使用。")
             sourceToggle("media", "本地照片与视频", "photo.on.rectangle", "读取已导入这台 Mac 的照片与视频。")
             sourceToggle("files", "文件与录音", "folder", "将手动选择的文件和录音复制到本机原件库。")
             sourceToggle("agents", "本地 AI 会话", "bubble.left.and.bubble.right", "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。")
@@ -162,31 +193,35 @@ struct ControlCenterView: View {
             POSFormGroup {
                 POSFormRow(title: "登录时启动", icon: "power") {
                     Toggle("登录时启动", isOn: Binding(get: { login }, set: setLogin))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(Library.separateInstall)
                 }
                 ApprovalStyleRow(access: m.localAccess)
+                AutomaticReadRow(access: m.localAccess)
             }
             POSFormGroup {
-                POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
+                POSNavigationRow(title: "全局搜索", icon: "command", value: Library.separateInstall ? "关闭" : HotKeys.names[hot]) { m.settingsKey = 1 }
                 POSNavigationRow(title: "桌面小组件", icon: "rectangle.grid.2x2", value: "隐私选项") { m.settingsKey = 3 }
                 POSNavigationRow(title: SectionID.sources.rawValue, icon: SectionID.sources.icon) { m.route(.sources) }
                 accessLinks
             }
         case 1:
             POSFormGroup {
-                POSFormRow(title: "全局记录与提问", icon: "command") {
-                    POSValueMenu(label: "全局记录与提问", choices: HotKeys.names, current: HotKeys.names[hot]) {
+                POSFormRow(title: "全局搜索", icon: "command") {
+                    POSValueMenu(label: "全局搜索", choices: HotKeys.names, current: Library.separateInstall ? "关闭" : HotKeys.names[hot]) {
                         m.setHotKey?($0)
-                    }
+                    }.disabled(Library.separateInstall)
+                }
+                POSFormRow(title: "在全局搜索中显示随手记", icon: "square.and.pencil") {
+                    Toggle("在全局搜索中显示随手记", isOn: $showQuickNote)
+                        .toggleStyle(.switch).labelsHidden()
                 }
             }
             POSFormGroup {
                 shortcut("立即锁定", "lock", "⌘ L")
                 shortcut("新建手记", "square.and.pencil", "⌘ N")
                 shortcut("时间线", "clock", "⌘ 1")
-                shortcut("记忆中的洞察", SectionID.memory.icon, "⌘ 2")
-                shortcut("查找", "magnifyingglass", "⌘ F")
-                shortcut("打开或收起提问", "command", "⌘ K")
+                shortcut("记忆", SectionID.memory.icon, "⌘ 2")
+                shortcut("搜索", "magnifyingglass", "⌘ F")
                 shortcut("保存记录", "checkmark", "⌘ Return")
                 shortcut("时间线缩放", "plus.magnifyingglass", "⌘ + / −")
             }
@@ -197,7 +232,7 @@ struct ControlCenterView: View {
                 }.help("Kristal 保管手记、剪藏、导入会话与文件。请在应用内管理原件。")
                 POSFormRow(title: "应用数据", icon: "folder") {
                     Button("在访达中显示") { NSWorkspace.shared.open(Library.support) }.buttonStyle(POSChoice())
-                }.help("草稿、手动整理的记忆、聊天记录、本机偏好和操作日志。")
+                }.help("草稿、手动整理的记忆、本机偏好和操作日志。")
                 POSFormRow(title: "已导入的照片与视频", icon: "photo.on.rectangle") {
                     Button("重新读取") {
                         m.reload()
@@ -218,12 +253,12 @@ struct ControlCenterView: View {
                 POSFormRow(title: "应用锁", icon: "lock") {
                     Button("立即锁定") { m.lockNow?() }.buttonStyle(POSChoice())
                 }
-                POSFormRow(title: "触控 ID", icon: "touchid") {
+                POSFormRow(title: m.appLock?.method == .system ? "macOS 系统验证" : "触控 ID",
+                           icon: m.appLock?.method == .system ? "lock.shield" : "touchid") {
                     Text("首次打开及手动锁定后验证").foregroundStyle(Color.hint)
                 }
                 POSFormRow(title: "文件保险箱 (FileVault)", icon: "internaldrive") {
-                    Label("本次解锁时已开启", systemImage: "checkmark.circle")
-                        .foregroundStyle(POS.posTextSuccess)
+                    FileVaultStatus()
                 }
             }
             POSFormGroup {
@@ -233,7 +268,10 @@ struct ControlCenterView: View {
                 accessLinks
             }
         case Self.assistantIndex:
-            PAConfigurationView(desk: m.desk)
+            PAConfigurationView { m.settingsKey = Self.sessionIndexKey }
+        case Self.sessionIndexKey:
+            SessionOrganizerSettings(owner: m, organizer: m.sessionOrganizer, permissions: permissions)
+            SourceActivityStatus(stories: m.timeStories)
         default:
             POSFormGroup {
                 POSFormRow(title: "PersonOS", icon: "app") {
@@ -303,7 +341,7 @@ struct MacLockSettings: View {
                 POSValueMenu(label: "随 Mac 解锁", choices: choices.map(\.title), current: timeout.policy.device.title) {
                     update(.init(device: choices[$0], idle: timeout.interval))
                 }
-            }.help("8 小时从上次使用触控 ID 解锁 PersonOS 时开始计算。")
+            }.help("8 小时从上次验证身份并解锁 PersonOS 时开始计算。")
             POSFormRow(title: "Mac 闲置后锁定", icon: "timer") {
                 let choices = LockInterval.allCases
                 POSValueMenu(label: "Mac 闲置后锁定", choices: choices.map(\.title), current: timeout.interval.title) {
@@ -398,7 +436,7 @@ struct LockPolicyEditor: View {
         switch device {
         case .always: "始终随 Mac 解锁"
         case .eightHours: "8 小时内随 Mac 解锁"
-        case .off: "每次用触控 ID 解锁"
+        case .off: "每次验证身份后解锁"
         }
     }
 

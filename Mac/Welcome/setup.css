@@ -1,0 +1,55 @@
+html,body,#personos-flow,.posstage{width:100%;height:100%;margin:0;overflow:hidden}
+#personos-flow .posstage{padding:0}
+#personos-flow .win{width:100%;height:100%;aspect-ratio:auto;box-shadow:none;border-radius:0}
+#personos-flow .top img{-webkit-user-drag:none}
+#personos-flow .win[aria-busy=true]{pointer-events:none}
+#personos-flow .win[aria-busy=true] .next:before{content:"";position:absolute;width:100%;height:100%;border-radius:100%;border:3px solid transparent;border-top-color:var(--iris);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#personos-flow :is(button,label,input[type=radio],input[type=checkbox]){cursor:pointer}
+#personos-flow label:has(:disabled),#personos-flow label:has(:disabled) input{cursor:default}
+#personos-flow label:has(:disabled):not(:has(:checked)){opacity:.58;box-shadow:none;transform:none}
+#personos-flow .option:has(:disabled):not(:has(:checked)){border-color:#dfdbe8}
+#personos-flow .option .labeltext small{font-size:1.33cqw;margin-top:.14cqw}
+#personos-flow .notice{position:absolute;top:11.7%;left:50%;transform:translateX(-50%);font-size:1.55cqw;line-height:1.42;text-align:center;max-width:79%;width:max-content;padding:.82cqw 1.6cqw;border-radius:1.7cqw;background:#252333f5;color:#fff;z-index:9;box-shadow:0 .4cqw 2.4cqw #2c235823;pointer-events:none}
+#personos-flow .notice.error{background:#813128}
+#personos-flow .form-card{display:flex;flex-direction:column;gap:1.55cqw;padding:2.9cqw;width:78%;position:relative}
+#personos-flow .form-card label{font-size:1.42cqw;font-weight:550;color:#575263;cursor:text}
+#personos-flow .form-card input{display:block;width:100%;height:4.4cqw;border-radius:1cqw;padding:0 1.2cqw;margin-top:.45cqw;border:1px solid #dfdce7;background:#faf9fd;color:var(--deep);font:400 1.58cqw -apple-system,sans-serif}
+#personos-flow .form-card p,#personos-flow .win[lang=en] .form-card p{font-size:1.38cqw;line-height:1.45;letter-spacing:0;text-wrap:pretty}
+#personos-flow .form-card h3{margin:0;line-height:1.25;font-size:2.5cqw}
+#personos-flow .request{display:flex;gap:1cqw;align-items:center;font-size:1.55cqw}
+#personos-flow .words button,#personos-flow .request button{width:3.8cqw;height:3.8cqw;background:#f2f0f8;color:var(--iris)}
+#personos-flow .words button:hover,#personos-flow .request button:hover{background:#e2dcfa}
+#personos-flow .words button.omit{margin-left:.4cqw}
+#personos-flow :focus-visible,#personos-flow label:has(input:focus-visible){outline:2px solid #7163bd;outline-offset:.22cqw}
+#personos-flow .option input:focus-visible{outline:none}
+@media(prefers-reduced-motion:reduce){#personos-flow *,#personos-flow *:before,#personos-flow *:after{animation-duration:.001s!important;animation-delay:0s!important;animation-iteration-count:1!important;transition:none!important}}
+
+#personos-flow .semantic:not([hidden]){display:flex;align-items:center;gap:1cqw;color:#5b508d;font-weight:500}
+#personos-flow .semantic>svg{color:#328363}
+#personos-flow .semantic button{flex-shrink:0}
+#personos-flow .aux .semantic-indicator[hidden]{display:none}
+#personos-flow .aux .semantic-indicator{color:var(--iris);background:#ffffffaf}
+#personos-flow .semantic-indicator:after{content:'';position:absolute;inset:0;border-radius:50%;border:.22cqw solid transparent;border-top-color:var(--iris);animation:spin 1.5s linear infinite}
+
+#personos-flow .semantic.available{cursor:pointer}
+#personos-flow .semantic.available:hover button{background:#e2dcfa}
+
+#personos-flow .win[data-step="4"] .glow{transform:scale(1.26) translateY(-10%)}
+#personos-flow .circuit.subscription .die{background:linear-gradient(160deg,#fff,#f4f3f8)}
+#personos-flow .circuit.subscription .die img{width:65%;height:65%;object-fit:contain;filter:brightness(0);opacity:.88}
+
+/* Keep navigation stationary even when the setup chapters change grid rows. */
+#personos-flow .arrows {
+  position:fixed;
+  right:4.7cqw;
+  bottom:calc(11.7% - 3.25cqw);
+  min-height:6.5cqw;
+}
+#personos-flow .win[data-step="4"] .next:disabled {
+  background:#fff9;
+  color:#bbb9c6;
+  box-shadow:inset 0 0 0 .12cqw #ffffffc9;
+  pointer-events:none;
+}
+#personos-flow .win[data-step="4"] .next:before{display:none}

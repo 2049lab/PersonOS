@@ -209,6 +209,7 @@ struct Presentation {
             if ui.node { keys.append(("Enter", "Sources")) }
             else if ui.inbox { keys.append(("Enter", "Devices")) }
             else { keys = [("Enter", "Pair"), ("a", "Receive")] }
+            if ui.paired { keys.append(("o", "Library")) }
         }
         return keys + [("?", "Help"), ("q", "Quit")]
     }

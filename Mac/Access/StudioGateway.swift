@@ -7,9 +7,10 @@ struct StudioConfiguration: Codable {
     var owner = UUID()
     var hosting = false
     var bindAddress: String?
+    // Private to the inbox login Keychain. Never returned in a pairing reply.
+    var localLibrary: LinkedMac?
     var background = false
     var phoneAdmin = false
-    var localRoute: String?
     var peers = [StudioPeer]()
     var upstream: StudioPeer?
     var consumed = [UUID: Date]()
@@ -27,14 +28,13 @@ struct StudioConfiguration: Codable {
     @Published var presenting = false
     @Published var remoteView = false
     @Published private(set) var unlocked = false
-    let models = StudioModels()
+    @Published var findFocus = 0
     let client = StudioClient()
     let local: LocalStore
     let name: String
     var changed: () -> Void = {}
     var refreshSources: () -> Void = {}
     var resetGrants: () -> Void = {}
-    var resolve: (String) -> PAModel? = { _ in nil }
     var available: () -> Bool = { true }
     var current: Bool { unlocked && available() }
     var serving: Bool { config.hosting && (current || servingLocked) }
@@ -46,6 +46,7 @@ struct StudioConfiguration: Codable {
     }
     private let vault: any PAConfigurationStore
     private var listeners = [UUID: LinkListener]()
+    private var localReader: LinkListener?
     private var generation = UUID()
     private var loaded = false
     private var pairing: LinkListener?
@@ -61,15 +62,7 @@ struct StudioConfiguration: Codable {
         self.local = local
         self.name = String((name ?? Host.current().localizedName ?? "Mac").prefix(30))
         client.gateway = self
-        models.localModel = { [weak self] in
-            guard let self, let key = self.config.localRoute, let model = self.resolve(key) else { return nil }
-            return StudioModel(device: self.config.owner, computer: self.name, route: key, name: model.name)
-        }
-        models.localRun = { [weak self] request in
-            guard let self, self.config.localRoute == request.route, let model = self.resolve(request.route),
-                  await self.local.allowsExternalAnalysis(), self.serving else { throw LinkFailure("主机未允许模型请求。") }
-            return try await PicoHarness.studio(model, request: request)
-        }
+
     }
 
     func resume() {
@@ -152,12 +145,46 @@ struct StudioConfiguration: Codable {
         indexing?.cancel()
         indexing = nil
         generation = UUID()
+        localReader?.stop()
+        localReader = nil
         maintenance?.cancel()
         maintenance = nil
-        models.cancel()
         for listener in listeners.values { listener.stop() }
         listeners.removeAll()
         active.removeAll()
+    }
+
+    /// Only a standalone inbox starts this listener. Bind explicitly: the name
+    /// passed to serve() is descriptive and does not restrict the socket.
+    func startLocalLibrary() async throws {
+        guard current, serving, config.upstream == nil, localReader == nil else { throw LinkFailure() }
+        let listener = try LinkListener(bindAddress: "127.0.0.1")
+        let session = generation
+        do {
+            let link = try await listener.serve(host: "127.0.0.1", name: "PersonOS", limit: 32_768, lifetime: 105) {
+                [weak self] (call: StudioCall) -> StudioReply in
+                guard let self, self.generation == session, self.current, self.serving else { throw LinkFailure() }
+                switch call {
+                case .status: return StudioReply(name: self.name)
+                case let .library(request):
+                    do {
+                        let result = try await self.local.readLibrary(request, reader: "local")
+                        guard self.generation == session, self.current, self.serving else { throw LinkFailure() }
+                        return StudioReply(library: result)
+                    } catch let error as LinkFailure { return StudioReply(error: error.reason) }
+                    catch { return StudioReply(error: "本机未能完成读取，请检查资料库状态。") }
+                default: return StudioReply(error: "此连接只用于读取本机资料库。")
+                }
+            }
+            guard generation == session, current, serving, localReader == nil else { throw LinkFailure() }
+            var next = config
+            next.localLibrary = link
+            try persist(next)
+            localReader = listener
+        } catch {
+            listener.stop()
+            throw error
+        }
     }
 
     func authenticate(_ reason: String) async throws {
@@ -176,7 +203,7 @@ struct StudioConfiguration: Codable {
         config = next
     }
 
-    func host(enabled: Bool, background: Bool, phone: Bool, route: String?, bindAddress: String? = nil) throws {
+    func host(enabled: Bool, background: Bool, phone: Bool, bindAddress: String? = nil) throws {
         guard current, config.upstream == nil, joining == nil else { throw LinkFailure() }
         var next = config
         if let bindAddress, !StudioNetwork.isTailIP(bindAddress) { throw LinkFailure("请重新选择 Tailscale 地址。") }
@@ -184,13 +211,10 @@ struct StudioConfiguration: Codable {
         next.hosting = enabled
         next.background = enabled && background
         next.phoneAdmin = enabled && phone
-        next.localRoute = route
         let restart = !enabled || next.bindAddress != config.bindAddress
-        let modelChanged = next.localRoute != config.localRoute
         try persist(next)
         cancelPairing()
         if restart { stopServing() }
-        else if modelChanged { models.cancelLocal() }
         startServices()
     }
 
@@ -198,7 +222,6 @@ struct StudioConfiguration: Codable {
         guard current, peer.id == config.upstream?.id, peer.key == config.upstream?.key,
               StudioWire.accepts(peer.address), peer.rights == config.upstream?.rights,
               peer.sources.isEmpty || peer.rights.contains(.collect),
-              peer.offer == nil || peer.rights.contains(.provider),
               !peer.mcp || peer.rights.contains(.browse) else { throw LinkFailure() }
         try setUpstream(peer)
     }
@@ -224,7 +247,6 @@ struct StudioConfiguration: Codable {
         var next = config
         next.peers.removeAll { $0.id == id }
         try persist(next)
-        models.cancel(id)
         let listener = listeners.removeValue(forKey: id)
         if graceful { listener?.retire() } else { listener?.stop() }
         active.remove(id)
@@ -262,10 +284,10 @@ struct StudioConfiguration: Codable {
                     peer.sources = []
                     peer.folderApprovals = nil
                     peer.newSessionsOnly = nil
+                    peer.readsLibrary = nil
                     peer.acceptsFiles = nil
                     peer.connectionApprovals = nil
                     peer.acceptsConnections = nil
-                    peer.offer = nil
                     peer.mcp = false
                     self.joining = nil
                     do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }
@@ -283,7 +305,7 @@ struct StudioConfiguration: Codable {
 
     func approve(code: String, rights: Set<StudioRight>, viaPhone: Bool = false) async throws {
         let request = try ComputerRequest.parse(code)
-        guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty,
+        guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty, rights.isSubset(of: StudioRight.allCases),
               config.peers.count < 12, config.consumed[request.id] == nil,
               !config.peers.contains(where: { $0.id == request.id }), pairing == nil
         else { throw LinkFailure("请在已解锁的主机上检查接入权限或等待上次配对结束。") }
@@ -349,7 +371,6 @@ struct StudioConfiguration: Codable {
             guard let self, self.listeners[id] === listener else { return }
             self.active.remove(id)
             self.listeners[id] = nil
-            self.models.cancel(id)
         }
         do {
             let port = try await listener.startStudio { [weak self, weak listener] call in

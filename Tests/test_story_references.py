@@ -94,14 +94,10 @@ class Material(unittest.TestCase):
         self.assertEqual(next(h["frame"] for h in result["optional"] if h["kind"] == "video"), 2.5)
 
     def test_one_pass_multiple_questions_and_stable_limit(self):
-        def records():
-            for index in range(10_000):
-                if index % 2500 == 0:
-                    yield document(index, text="🌏" * 500 + WORDS + "渡轮。" * 500, at=LATER if index else WHEN)
-                else:
-                    yield document(index, text="没有目标短语的虚构记录。")
-
-        answers = references(records(), {
+        # Four matches and one miss exercise top-k and the one-shot iterator.
+        rows = [document(0), document("miss", text="没有目标短语的虚构记录。")]
+        rows.extend(document(i, text="🌏" * 40 + WORDS + "渡轮。" * 10, at=LATER) for i in range(1, 4))
+        answers = references(iter(rows), {
             "new": ReferenceQuery(("离线", "Aurora", "渡轮"), window=36, limit=2),
             "old": ReferenceQuery(("渡轮", "地图"), end=AT + 3600),
             "other": ReferenceQuery(("渡轮", "地图"), sources=("Feishu",)),

@@ -1,19 +1,24 @@
 import AppKit
 import LocalAuthentication
-import SwiftUI
 import WebKit
 
 @MainActor private final class TestDevice: DeviceSecurity {
-    var disk = FileVaultState.enabled
     var finger = FingerprintState.ready
     var success = true
     var cancelled = false
     var prompts = 0
+    var supportsSystem = false
+    var requested: [(AppLock.Method, Bool)] = []
+    var lastReason: String?
     var completion: CheckedContinuation<Bool, Never>?
     var delay = false
 
-    func inspect() async -> SecurityRequirements {
-        SecurityRequirements(fileVault: disk, touchID: finger)
+    func inspect() async -> FingerprintState { finger }
+    func systemAvailable() async -> Bool { supportsSystem }
+    func verify(using method: AppLock.Method, in window: NSWindow?, prompt: LockPrompt) async throws -> Bool {
+        requested.append((method, prompt.english))
+        lastReason = prompt.reason
+        return try await verify(in: window)
     }
     weak var promptWindow: NSWindow?
     func verify(in window: NSWindow?) async throws -> Bool {
@@ -39,14 +44,17 @@ import WebKit
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         precondition(root.lastPathComponent.hasPrefix("smoke.") &&
                      Library.support.path == root.appendingPathComponent("library").path)
+        precondition(LockPrompt(settingUp: true, english: false).reason == "开启应用锁")
+        precondition(LockPrompt(settingUp: false, english: false).reason == "解锁资料库")
+        precondition(LockPrompt(settingUp: true, english: true).reason == "enable App Lock")
+        precondition(LockPrompt(settingUp: false, english: true).reason == "unlock your library")
+        try await verifyFirstUse()
         NSApplication.shared.setActivationPolicy(.prohibited)
         precondition(FileVaultState.parse(exit: 0, output: "true\n") == .enabled)
         precondition(FileVaultState.parse(exit: 1, output: "false\n") == .disabled)
         for (code, output) in [(1, "true"), (0, "false"), (0, ""), (0, "not true"), (2, "false")] {
             precondition(FileVaultState.parse(exit: Int32(code), output: output) == .unknown)
         }
-        let actual = await MacSecurity().inspect()
-        print("Read-only system check:", actual.fileVault, actual.touchID, "unlocked console", MacConsole.isUnlocked())
         let device = TestDevice()
         var time: TimeInterval = 10
         let suite = "AppLockCheck." + UUID().uuidString
@@ -67,13 +75,6 @@ import WebKit
         var reveals = 0
         lock.canReveal = { true }
         lock.didUnlock = { reveals += 1 }
-        for disk in [FileVaultState.disabled, .unknown] {
-            device.disk = disk
-            lock.unlock()
-            try await wait { !lock.busy }
-            precondition(!lock.unlocked && device.prompts == 0 && reveals == 0)
-        }
-        device.disk = .enabled
         for finger in [FingerprintState.unavailable, .needsEnrollment, .lockedOut] {
             device.finger = finger
             lock.unlock()
@@ -88,7 +89,7 @@ import WebKit
         device.cancelled = true
         lock.unlock()
         try await wait { !lock.busy }
-        precondition(!lock.unlocked && lock.message.contains("取消") && reveals == 0)
+        precondition(!lock.unlocked && !lock.message.isEmpty && reveals == 0)
         device.cancelled = false
         device.success = true
         device.delay = true
@@ -96,18 +97,18 @@ import WebKit
         lock.unlock()
         try await wait { device.completion != nil }
         precondition(device.prompts == 3)
-        device.disk = .disabled
+        device.finger = .lockedOut
         device.completion?.resume(returning: true)
         device.completion = nil
         try await wait { !lock.busy }
         precondition(!lock.unlocked && reveals == 0)
-        device.disk = .enabled
+        device.finger = .ready
         lock.unlock()
         try await wait { device.completion != nil }
         lock.lock()
         device.completion?.resume(returning: true)
         device.completion = nil
-        try await Task.sleep(for: .milliseconds(50))
+        await Task.yield()
         precondition(!lock.unlocked && reveals == 0)
         device.delay = false
         lock.canReveal = { false }
@@ -134,7 +135,7 @@ import WebKit
         desktop.windowDidBecomeKey(becameKey)
         desktop.applicationDidBecomeActive(notification)
         try await wait { !lock.busy }
-        guard device.promptWindow === window, device.prompts == beforeLaunch + 1, lock.message.contains("取消") else {
+        guard device.promptWindow === window, device.prompts == beforeLaunch + 1, !lock.message.isEmpty else {
             throw LocalFailure("Expected one automatic unlock prompt on launch")
         }
         desktop.windowDidBecomeKey(becameKey)
@@ -143,39 +144,22 @@ import WebKit
         precondition(device.prompts == beforeLaunch + 1)
         precondition(desktop.model == nil && desktop.panel == nil)
         device.cancelled = false
-        device.disk = .disabled
+        device.finger = .needsEnrollment
         desktop.showTimeline()
         desktop.newNote()
         desktop.search()
         desktop.settings()
-        desktop.application(NSApp, open: [URL(string: "personos://chat")!])
+        desktop.application(NSApp, open: [URL(string: "personos://search")!])
         try await wait { !lock.busy }
         precondition(desktop.model == nil && desktop.panel == nil && window.contentView === screen)
         precondition(!FileManager.default.fileExists(atPath: Library.database.path))
-        precondition(device.prompts == beforeLaunch + 1 && lock.requirements?.fileVault == .disabled)
-        try await capture(screen, name: "setup")
-        device.disk = .enabled
+        precondition(device.prompts == beforeLaunch + 1 && lock.touchID == .needsEnrollment)
+        device.finger = .ready
         device.delay = true
         desktop.applicationWillResignActive(notification)
         desktop.applicationDidBecomeActive(notification)
         try await wait { device.completion != nil }
         precondition(desktop.model == nil)
-        let panel = TouchIDPrompt(context: LAContext())
-        panel.present(in: screen)
-        for size in [NSSize(width: 1000, height: 660), NSSize(width: 1115, height: 730)] {
-            window.setContentSize(size)
-            screen.layoutSubtreeIfNeeded()
-            let sensor = panel.fingerprint
-            let frame = sensor.convert(sensor.bounds, to: screen)
-            print("Prompt size", screen.bounds.size, "sensor", frame)
-            guard sensor.window === window, !frame.isEmpty, abs(frame.midX - screen.bounds.midX) <= 1,
-                  abs(panel.frame.midY - screen.bounds.midY) <= 1 else {
-                throw LocalFailure("Misaligned Touch ID prompt: \(frame), \(screen.bounds)")
-            }
-        }
-        try await capture(screen, name: "ready")
-        panel.removeFromSuperview()
-        window.setContentSize(NSSize(width: 1000, height: 660))
         desktop.applicationWillResignActive(notification)
         desktop.applicationDidBecomeActive(notification)
         precondition(device.prompts == beforeLaunch + 2)
@@ -190,7 +174,10 @@ import WebKit
         precondition(lock.unlocked && device.prompts == beforeLaunch + 2)
         UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
         let shell = window.contentView!
-        precondition(shell !== screen && desktop.model?.page == .timeline && desktop.model?.actionPanel == .input)
+        precondition(shell !== screen && desktop.model?.page == .timeline && desktop.model?.actionPanel == .search)
+        guard window.initialFirstResponder === shell else {
+            throw LocalFailure("Opening the workspace should leave search inactive")
+        }
         precondition(!shell.isHidden)
         print("PASS  one automatic prompt on entry, cancellation, configuration changes and focus during verification")
         desktop.showTimeline()
@@ -207,7 +194,6 @@ import WebKit
         desktop.togglePanel()
         precondition(desktop.panel?.isVisible == false && desktop.panel?.contentView == nil)
         print("PASS  switching apps keeps the workspace visible and the global shortcut usable")
-        try await capture(shell, name: "away")
         // Remain in other apps well beyond 15 minutes, with continuing Mac input.
         for _ in 0..<35 {
             time += 30
@@ -218,39 +204,38 @@ import WebKit
         try await wait { lock.unlocked }
         precondition(device.prompts == firstCount && window.contentView === shell && !shell.isHidden)
         guard let model = desktop.model else { throw LocalFailure("Missing workspace") }
+        model.sessionOrganizer.retry()
+        try await wait { model.sessionOrganizer.running &&
+            FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("lease-running").path) }
+        let permissions = try await model.local.sourcePermissions()
+        let connected = model.cloud.connected
+        desktop.showSetup()
+        guard let welcome = desktop.setupPanel, welcome.parent == nil, welcome.level == .normal, !window.isVisible, window.contentView === shell else {
+            throw LocalFailure("Missing onboarding panel")
+        }
+        desktop.settings()
+        precondition(model.setupStage == nil && model.page == .settings && welcome.contentView == nil)
+        desktop.showSetup()
+        guard let reopened = desktop.setupPanel else { throw LocalFailure("Cannot reopen onboarding") }
+        reopened.cancelOperation(nil)
+        precondition(desktop.setupPanel == nil && model.setupStage == nil)
         model.setupStage = .welcome
-        try await capture(shell, name: "welcome")
-        desktop.settings()
-        guard model.setupStage == nil, model.page == .settings else {
-            throw LocalFailure("Settings remained hidden behind the welcome screen")
-        }
-        model.setupStage = .select
-        try await wait { !model.agents.scanning && model.agents.discoveries.count == LocalAgent.allCases.count }
-        precondition(model.agents.connected.isEmpty)
-        try await capture(shell, name: "agent-selection")
-        desktop.search()
-        guard model.setupStage == nil, model.page == .timeline, model.showingSearch else {
-            throw LocalFailure("Search remained hidden behind agent setup")
-        }
-        model.endSearch()
-        print("PASS  first-run navigation opens settings and search without connecting any agent")
-        desktop.settings()
-        desktop.model?.settingsKey = 3
-        try await capture(shell, name: "privacy")
-        if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
-            let preview = NSHostingView(rootView: LockPolicyEditor(current: timeout.policy, selection: .convenient) { _ in
-                preconditionFailure("A preview must not change the policy")
-            }.environment(\.locale, Locale(identifier: "zh_CN")))
-            let offscreen = NSWindow(contentRect: NSRect(origin: .init(x: -9000, y: -9000), size: preview.fittingSize),
-                                     styleMask: .borderless, backing: .buffered, defer: false)
-            offscreen.contentView = preview
-            offscreen.orderBack(nil)
-            try await capture(preview, name: "lock-policy")
-            offscreen.orderOut(nil)
-            precondition(timeout.interval == .fifteenMinutes)
-        }
+        desktop.showSearch()
+        precondition(model.setupStage == nil && model.actionPanel == .search)
+        model.actionPanel = .closed
+        let after = try await model.local.sourcePermissions()
+        precondition(after == permissions && model.cloud.connected == connected && model.agents.connected.isEmpty)
+        print("PASS  onboarding dismissal, settings and search without changing permissions")
+
         timeout.set(.minute)
         precondition(AutoLock(defaults: prefs).interval == .minute)
+        desktop.showSetup()
+        let privatePanel = desktop.setupPanel
+        precondition(privatePanel?.contentView != nil)
+        let setupSheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 240, height: 120),
+                                 styleMask: .titled, backing: .buffered, defer: false)
+        privatePanel?.beginSheet(setupSheet, completionHandler: nil)
+        try await wait { setupSheet.isVisible }
         // 2 seconds have already elapsed. Neither returning, leaving nor hiding resets the clock.
         time += 28
         desktop.applicationWillResignActive(notification)
@@ -260,15 +245,18 @@ import WebKit
         device.cancelled = true
         desktop.applicationDidBecomeActive(notification)
         precondition(window.contentView === screen && shell.window == nil)
+        precondition(desktop.setupPanel == nil && privatePanel?.contentView == nil)
+        try await wait { !setupSheet.isVisible }
         precondition(desktop.model?.canPresent == false)
         try await wait { !lock.busy }
         precondition(device.prompts == firstCount + 1)
-        try await capture(screen, name: "locked")
         device.cancelled = false
         desktop.togglePanel()
         precondition(desktop.panel?.isVisible == false)
         try await wait { lock.unlocked }
         precondition(window.contentView === shell && desktop.panel?.isVisible == true)
+        try await wait { desktop.panel?.firstResponder is NSTextView }
+        precondition(model.actionPanel == .search && (desktop.panel?.firstResponder as? NSTextView)?.string == "")
         desktop.showWindow()
         let sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 240, height: 120),
                             styleMask: .titled, backing: .buffered, defer: false)
@@ -287,6 +275,12 @@ import WebKit
         desktop.applicationWillResignActive(notification)
         desktop.applicationDidBecomeActive(notification)
         try await wait { lock.unlocked }
+        desktop.search()
+        try await wait { window.firstResponder is NSTextView }
+        let titlebar = window.firstResponder as! NSTextView
+        precondition(model.actionPanel == .closed && model.page == .settings)
+        titlebar.insertText("回到海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { titlebar.string == "回到海岸" }
         time += 50
         lastHardwareInput = time
         precondition(timeout.check())
@@ -296,15 +290,22 @@ import WebKit
         lastHardwareInput = time
         precondition(!timeout.check())
         precondition(!lock.unlocked && window.contentView === screen)
+        try await wait { !model.sessionOrganizer.running && !model.sessionOrganizer.loaded &&
+            FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("lease-stopped").path) }
+        print("PASS  locking interrupts an active local session worker and clears its state")
         try await wait { !lock.busy }
         lock.unlock()
         try await wait { lock.unlocked }
+        desktop.search()
+        try await wait { (window.firstResponder as? NSTextView)?.string == "" }
+        precondition(!model.showingSearch && model.actionPanel == .closed)
+        print("PASS  workspace shortcut focuses the titlebar and locking discards its preview")
         desktop.applicationWillResignActive(notification)
-        device.disk = .disabled
+        device.finger = .lockedOut
         desktop.applicationDidBecomeActive(notification)
         try await wait { lock.phase == .locked }
         precondition(window.contentView === screen)
-        device.disk = .enabled
+        device.finger = .ready
         lock.unlock()
         try await wait { lock.unlocked }
         desktop.applicationWillResignActive(notification)
@@ -359,6 +360,139 @@ import WebKit
         print("PASS  deferred model, menu, URL, hotkey, panel, sheet, deactivation, minimize, close and hide")
     }
 
+    private static func verifyFirstUse() async throws {
+        let suite = "FirstUseLock." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let device = TestDevice()
+        device.finger = .unavailable
+        device.supportsSystem = true
+        let files = FileManager.default
+        try files.createDirectory(at: Library.support, withIntermediateDirectories: true)
+        precondition(AppLock.isNewLibrary(defaults: prefs))
+        // The old onboarding flag alone is not evidence of an empty library.
+        try Data("existing".utf8).write(to: Library.database, options: .withoutOverwriting)
+        precondition(!AppLock.isNewLibrary(defaults: prefs))
+        try files.removeItem(at: Library.database)
+        prefs.set(true, forKey: AgentSetupStage.preference)
+        precondition(!AppLock.isNewLibrary(defaults: prefs))
+        prefs.removeObject(forKey: AgentSetupStage.preference)
+        func make(_ first: Bool) -> AppLock {
+            let timer = AutoLock(defaults: prefs, now: { 0 }, idleTime: { 0 })
+            let lock = AppLock(device: device, firstUse: first, defaults: prefs, timeout: timer, consoleUnlocked: { true })
+            timer.expired = { [weak lock] in lock?.lock() }
+            lock.canReveal = { true }
+            return lock
+        }
+        let legacy = make(false)
+        let oldSetup = await legacy.setupAuthentication()
+        precondition(oldSetup.method == .touchID && !oldSetup.available)
+        let choices = await legacy.availableMethods()
+        precondition(!choices.system && !legacy.requiresSetup && legacy.method == .touchID)
+        legacy.unlock(using: .system, english: true)
+        legacy.unlock()
+        try await wait { !legacy.busy }
+        precondition(!legacy.unlocked && device.prompts == 0)
+
+        let fresh = make(true)
+        device.finger = .ready
+        let firstSetup = await fresh.setupAuthentication()
+        precondition(firstSetup.method == .system && firstSetup.available)
+        device.supportsSystem = false
+        let blocked = await fresh.setupAuthentication()
+        precondition(blocked.method == .system && !blocked.available)
+        device.finger = .unavailable
+        fresh.unlock(using: .system, english: true)
+        try await wait { !fresh.busy }
+        precondition(fresh.requiresSetup && !fresh.unlocked && device.prompts == 0)
+        device.supportsSystem = true
+        let available = await fresh.availableMethods()
+        precondition(fresh.requiresSetup && !available.touchID && available.system)
+        fresh.unlock()
+        precondition(!fresh.unlocked && !fresh.busy && device.prompts == 0)
+        device.cancelled = true
+        fresh.unlock(using: .system, english: true)
+        try await wait { !fresh.busy }
+        precondition(fresh.requiresSetup && !fresh.unlocked && make(true).requiresSetup)
+        precondition(device.requested.last?.0 == .system && device.requested.last?.1 == true)
+        precondition(device.lastReason == "enable App Lock")
+        device.cancelled = false
+        device.delay = true
+        fresh.unlock(using: .system, english: true)
+        try await wait { device.completion != nil }
+        fresh.lock()
+        device.completion?.resume(returning: true)
+        device.completion = nil
+        await Task.yield()
+        precondition(!fresh.unlocked && make(true).requiresSetup)
+        fresh.unlock(using: .system, english: true)
+        try await wait { device.completion != nil }
+        device.supportsSystem = false
+        device.completion?.resume(returning: true)
+        device.completion = nil
+        try await wait { !fresh.busy }
+        precondition(!fresh.unlocked && make(true).requiresSetup)
+        device.supportsSystem = true
+        fresh.unlock(using: .system, english: false)
+        try await wait { device.completion != nil }
+        precondition(device.lastReason == "开启应用锁")
+        fresh.canReveal = { false }
+        device.completion?.resume(returning: true)
+        device.completion = nil
+        try await wait { fresh.phase == .waitingForFocus }
+        precondition(make(true).requiresSetup)
+        fresh.canReveal = { true }
+        fresh.revealIfActive()
+        precondition(fresh.unlocked && !fresh.requiresSetup && fresh.method == .system)
+        fresh.lock()
+        device.delay = false
+        let reopened = make(false)
+        let savedSetup = await reopened.setupAuthentication()
+        precondition(savedSetup.method == .system && savedSetup.available)
+        precondition(!reopened.requiresSetup && reopened.method == .system)
+        reopened.unlock()
+        try await wait { reopened.unlocked }
+        let valid = await reopened.checkSession()
+        precondition(valid && device.requested.last?.0 == .system)
+        precondition(device.lastReason == "解锁资料库")
+        print("PASS  macOS lock prompt wording for setup and return")
+        reopened.timeout.apply(.balanced)
+        reopened.lock(forDevice: true)
+        precondition(reopened.resumeWithDevice())
+        try await wait { reopened.unlocked }
+        device.supportsSystem = false
+        reopened.recheck()
+        try await wait { !reopened.unlocked }
+        precondition(!reopened.resumeWithDevice())
+        device.supportsSystem = true
+        reopened.unlock()
+        try await wait { reopened.unlocked }
+        reopened.lock(forDevice: true)
+        device.supportsSystem = false
+        precondition(reopened.resumeWithDevice())
+        try await wait { !reopened.suspendedForDevice }
+        precondition(!reopened.unlocked && !reopened.resumeWithDevice())
+
+        prefs.removePersistentDomain(forName: suite)
+        device.finger = .ready
+        device.supportsSystem = true
+        let fingerprint = make(true)
+        fingerprint.unlock(using: .touchID, english: true)
+        try await wait { fingerprint.unlocked }
+        precondition(device.requested.last?.0 == .touchID && device.requested.last?.1 == true)
+        fingerprint.lock()
+        let committed = make(true)
+        let count = device.prompts
+        let oldFingerprint = await committed.setupAuthentication()
+        precondition(oldFingerprint.method == .touchID && oldFingerprint.available)
+        device.finger = .lockedOut
+        committed.unlock(using: .system, english: false)
+        committed.unlock()
+        try await wait { !committed.busy }
+        precondition(!committed.unlocked && !committed.requiresSetup && committed.method == .touchID && device.prompts == count)
+        print("PASS  Explicit macOS setup, stale callbacks, durable selection, return checks and no Touch ID downgrade")
+    }
+
     private static func verifyPolicies() {
         let suite = "LockPolicies." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
@@ -370,7 +504,7 @@ import WebKit
         precondition(old.interval == .hour && old.policy.device == .off)
         old.apply(.convenient)
         old.set(.twoHours)
-        precondition(old.policy.preset == "自定义" && old.policy.device == .always)
+        precondition(old.policy == MacLockPolicy(device: .always, idle: .twoHours))
         precondition(AutoLock(defaults: prefs).policy == old.policy)
         prefs.set("invalid", forKey: "security.unlockWithMac")
         precondition(AutoLock(defaults: prefs).policy.device == .off)
@@ -408,8 +542,9 @@ import WebKit
         let start = ContinuousClock.now
         var elapsed = 0
         var available = true
+        var checks = 0
         let lock = AppLock(device: device, timeout: timeout, now: { start.advanced(by: .seconds(elapsed)) },
-                           consoleUnlocked: { available })
+                           consoleUnlocked: { checks += 1; return available })
         lock.canReveal = { true }
         precondition(!lock.resumeWithDevice())
         lock.unlock()
@@ -419,7 +554,7 @@ import WebKit
         available = false
         elapsed = 7 * 3600
         precondition(lock.resumeWithDevice())
-        try await Task.sleep(for: .milliseconds(180))
+        try await wait { checks > 0 }
         precondition(!lock.unlocked && lock.suspendedForDevice)
         available = true
         try await wait { lock.unlocked }
@@ -439,16 +574,16 @@ import WebKit
         precondition(lock.resumeWithDevice())
         lock.lock()
         lock.lock(forDevice: true)
-        try await Task.sleep(for: .milliseconds(50))
+        await Task.yield()
         precondition(!lock.unlocked && !lock.resumeWithDevice())
         lock.unlock()
         try await wait { lock.unlocked }
         lock.lock(forDevice: true)
-        device.disk = .disabled
+        device.finger = .unavailable
         precondition(lock.resumeWithDevice())
         try await wait { !lock.suspendedForDevice }
         precondition(!lock.unlocked && !lock.resumeWithDevice())
-        print("PASS  same device, delayed unlock, repeated sleep, 8-hour boundary, always, manual override and FileVault recheck")
+        print("PASS  same device, delayed unlock, repeated sleep, 8-hour boundary, always, manual override and Touch ID recheck")
     }
 
     private static func verifyTimer() async throws {
@@ -474,6 +609,9 @@ import WebKit
     }
 
     private static func verifyQuickPanel(_ desktop: Desktop) async throws {
+        let preference = "personos.search.showQuickNote"
+        precondition(!UserDefaults.standard.bool(forKey: preference))
+        defer { UserDefaults.standard.removeObject(forKey: preference) }
         let m = desktop.model!
         let panel = desktop.panel!
         let host = panel.contentView!
@@ -484,152 +622,140 @@ import WebKit
             }
             return nil
         }
-        func field() -> NSTextView? { child(host, NSTextView.self) }
-        // Count ink beyond the first letter. Uncommitted pinyin does not change the draft.
-        func placeholderInk() -> Int {
-            let rect = field()!.convert(field()!.bounds, to: host)
-            let tail = NSRect(x: rect.minX + 28, y: rect.minY, width: 51, height: min(23, rect.height))
-            let rep = host.bitmapImageRepForCachingDisplay(in: tail)!
-            host.cacheDisplay(in: tail, to: rep)
-            var ink = 0
-            for x in 0..<rep.pixelsWide {
-                for y in 0..<rep.pixelsHigh {
-                    if let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-                       color.redComponent < 0.8 && color.alphaComponent > 0.5 { ink += 1 }
-                }
+        func focused(_ mode: ActionPanelMode = .search, replacing old: NSTextView? = nil) async throws -> NSTextView {
+            try await wait {
+                guard let editor = panel.firstResponder as? NSTextView else { return false }
+                return m.actionPanel == mode && editor !== old && editor.window === panel
             }
-            return ink
+            guard let editor = panel.firstResponder as? NSTextView else { throw LocalFailure("Missing editor") }
+            return editor
         }
-        func checkPreedit(_ name: String) async throws {
-            let empty = placeholderInk()
-            let current = NSRange(location: NSNotFound, length: 0)
-            field()?.setMarkedText("j", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
-            try await Task.sleep(for: .milliseconds(100))
-            let composing = placeholderInk()
-            try await capture(host, name: name + "-preedit")
-            field()?.setMarkedText("", selectedRange: .init(location: 0, length: 0), replacementRange: current)
-            field()?.unmarkText()
-            try await Task.sleep(for: .milliseconds(100))
-            let cleared = placeholderInk()
-            guard empty > 20, composing == 0, cleared == empty, field()?.string == "" else {
-                throw LocalFailure("Placeholder \(name) before / marked / cancelled: \(empty) / \(composing) / \(cleared)")
-            }
+        func key(_ code: UInt16, _ text: String) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
         }
-        func press(_ code: UInt16, _ characters: String) async throws {
-            guard let editor = field() else { throw LocalFailure("No focused input") }
-            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: code)!)
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        try await wait { field() != nil }
-        try await Task.sleep(for: .milliseconds(230))
-        precondition(m.actionPanel == .record && panel.frame.height < 120)
-        try await capture(host, name: "quick-record")
-        precondition(panel.firstResponder === field())
-        try await press(124, "\u{f703}")
-        precondition(m.actionPanel == .input && desktop.panel === panel && panel.contentView === host)
-        precondition(field() != nil && child(host, WKWebView.self) == nil)
-        try await capture(host, name: "quick-ask")
-        precondition(panel.firstResponder === field())
-        try await checkPreedit("ask")
-        field()?.setMarkedText("chun", selectedRange: NSRange(location: 4, length: 0),
-                               replacementRange: NSRange(location: NSNotFound, length: 0))
-        precondition(field()?.hasMarkedText() == true)
-        try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .input)
-        field()?.unmarkText()
-        field()?.selectAll(nil)
-        field()?.insertText("春天", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .input && m.desk.draft == "春天" && field()?.selectedRange().location == 1)
-        field()?.selectAll(nil)
-        field()?.deleteBackward(nil)
-        try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .record && m.desk.draft.isEmpty)
-        try await checkPreedit("record")
-        print("PASS  no placeholder under pinyin during composition, restored on cancellation in both modes")
-        field()?.insertText("记录草稿", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(150))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 80, y: panel.frame.height - 22),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-        }
-        try await wait { m.actionPanel == .input && field()?.string.isEmpty == true }
-        try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .record && field()?.string == "记录草稿")
-        field()?.selectAll(nil)
-        field()?.deleteBackward(nil)
-        try await press(124, "\u{f703}")
-        // A missing engine must not turn typed text into a UI command or make an external call.
-        struct EmptyCatalog: PAConfigurationStore {
-            func read() throws -> Data? { nil }
-            func replace(_ data: Data) throws { throw LocalFailure("Unexpected write") }
-            func remove() throws { throw LocalFailure("Unexpected deletion") }
-        }
-        desktop.togglePanel()
-        m.replies = PASettings(vault: EmptyCatalog(), availableAgents: [])
-        try await m.local.access("chat", enable: false)
-        let excerpt = try await m.local.save("输入框引用样例", file: nil)
-        m.openActions(original: excerpt.id)
-        try await wait { panel.contentView.flatMap { child($0, NSTextView.self) } != nil }
-        try await Task.sleep(for: .milliseconds(200))
-        guard m.desk.pinned.first?.id == excerpt.id, m.desk.failure == nil else {
-            throw LocalFailure("Owner attachment blocked by chat permission")
-        }
-        let fieldAfterReopen = child(panel.contentView!, NSTextView.self)!
-        fieldAfterReopen.insertText("搜索原件 春天", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(150))
-        panel.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
-        try await wait { m.desk.failure != nil }
-        precondition(m.query.isEmpty && m.desk.draft == "搜索原件 春天" && panel.isVisible)
-        precondition(m.desk.failure == "当前没有可用的回答服务。" && m.desk.permission == nil)
-        try await m.local.remove(excerpt.id)
-        try await m.local.access("chat", enable: true)
-        print("PASS  in-app attachment and submit need no chat approval even with legacy opt-out")
-        m.desk.draft = ""
-        desktop.togglePanel()
-        m.openActions()
-        try await wait { panel.isVisible && panel.contentView != nil }
-        let sameWindow = panel.contentView!
-        let top = panel.frame.maxY
-        m.actionPanel = .expanded
-        m.answers.save([Discussion(turns: [
-            Turn(question: "摄影入门先学什么？", reply: "先练构图。试着用三个不同的角度拍同一个物体。"),
-            Turn(question: "用手机也可以吗？", reply: "可以。用手机的主摄镜头，保持焦距不变，走近或后退来调整画面。")
-        ])])
-        try await wait { panel.frame.height > 210 && child(sameWindow, WKWebView.self) != nil }
-        try await Task.sleep(for: .milliseconds(250))
-        precondition(panel.frame.maxY == top && panel.contentView === sameWindow && desktop.panel === panel)
-        try await capture(sameWindow, name: "quick-answer")
-        m.desk.draft = "保留草稿"
-        desktop.togglePanel()
-        precondition(m.answers.value.isEmpty && !panel.isVisible && m.desk.draft == "保留草稿")
-        m.openActions()
-        try await wait { panel.contentView.flatMap { child($0, NSTextView.self) }?.string == "保留草稿" }
-        precondition(m.actionPanel == .input && child(panel.contentView!, WKWebView.self) == nil)
-        m.desk.draft = ""
-        try await Task.sleep(for: .milliseconds(150))
-        let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-              context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
-              isARepeat: false, keyCode: 53)!
-        panel.sendEvent(escape)
-        try await wait { !panel.isVisible }
-        print("PASS  marked text, autofocus and Escape from the panel responder")
-        print("PASS  same quick window, arrows, caret movement, no command interception, auto-height, follow-up, fresh start and draft")
-    }
 
-    private static func capture(_ view: NSView, name: String) async throws {
-        guard let dir = ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] else { return }
-        try await Task.sleep(for: .milliseconds(350))
-        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
-        view.cacheDisplay(in: view.bounds, to: rep)
-        let url = URL(fileURLWithPath: dir).appendingPathComponent(name + ".png")
-        try rep.representation(using: .png, properties: [:])!.write(to: url)
+        let caret = NSRange(location: NSNotFound, length: 0)
+        let left = key(123, "\u{f702}")
+        let right = key(124, "\u{f703}")
+        let query = try await focused()
+        precondition(query.string.isEmpty && query.accessibilityLabel() == "搜索本机原件")
+        precondition(desktop.panel === panel && panel.contentView === host && child(host, WKWebView.self) == nil)
+        query.setMarkedText("j", selectedRange: .init(location: 1, length: 0), replacementRange: caret)
+        precondition(query.hasMarkedText())
+        query.setMarkedText("", selectedRange: .init(location: 0, length: 0), replacementRange: caret)
+        query.unmarkText()
+        precondition(!query.hasMarkedText() && query.string.isEmpty)
+        query.setMarkedText("chun", selectedRange: .init(location: 4, length: 0), replacementRange: caret)
+        precondition(query.hasMarkedText())
+        query.keyDown(with: left)
+        precondition(m.actionPanel == .search && panel.firstResponder === query)
+        query.unmarkText()
+        query.selectAll(nil)
+        query.insertText("春天", replacementRange: caret)
+        query.keyDown(with: left)
+        precondition(query.string == "春天" && query.selectedRange().location == 1)
+        query.keyDown(with: right)
+        precondition(query.selectedRange().location == 2)
+        query.selectAll(nil)
+        query.deleteBackward(nil)
+        for arrow in [left, right] {
+            query.keyDown(with: arrow)
+            precondition(m.actionPanel == .search && panel.firstResponder === query && query.string.isEmpty)
+        }
+        print("PASS  shortcut focuses search, IME cancellation and arrows stay in the same field")
+
+        try await m.local.access("chat", enable: false)
+        let older = try await m.local.save("海岸散步，傍晚到灯塔看日落。", file: nil)
+        let newer = try await m.local.save("拍一张灯塔的全景。", file: nil)
+        let matches = try await m.local.timelineSearch("灯塔", filter: TimelineFilter(), limit: 10, sessions: [])
+        precondition(matches.count == 2)
+        // The results have their own scroll view, separate from the editor.
+        func hasResults(_ view: NSView) -> Bool {
+            if let scroll = view as? NSScrollView, scroll !== query.enclosingScrollView { return true }
+            return view.subviews.contains { hasResults($0) }
+        }
+        func compact() -> Bool {
+            panel.frame.height == 56 && !hasResults(host) && panel.firstResponder === query
+        }
+        try await wait { compact() }
+        query.insertText(" 　", replacementRange: caret)
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(compact())
+
+        query.selectAll(nil)
+        query.insertText("灯塔", replacementRange: caret)
+        try await wait { hasResults(host) }
+        query.selectAll(nil)
+        query.deleteBackward(nil)
+        query.keyDown(with: key(36, "\r"))
+        try await wait { compact() }
+        precondition(m.query.isEmpty && m.detail == nil && panel.isVisible)
+
+        query.insertText("海岸", replacementRange: caret)
+        try await wait { panel.frame.height > 100 }
+        query.selectAll(nil)
+        query.deleteBackward(nil)
+        try await wait { compact() }
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(compact() && m.query.isEmpty)
+        print("PASS  blank and whitespace queries stay compact, clearing discards visible and pending hits")
+
+        query.insertText("灯塔", replacementRange: caret)
+        desktop.search()
+        try await wait { query.selectedRange().length == 2 && hasResults(host) }
+        precondition(m.query.isEmpty && panel.firstResponder === query)
+        query.keyDown(with: key(125, "\u{f701}"))
+        query.keyDown(with: key(36, "\r"))
+        try await wait { m.detail?.id == matches[1].id && !panel.isVisible }
+        precondition(m.query == "灯塔" && m.page == .timeline && panel.contentView == nil)
+        m.detail = nil
+        m.endSearch()
+        try await m.local.remove(older.id)
+        try await m.local.remove(newer.id)
+        try await m.local.access("chat", enable: true)
+        try await wait { desktop.window.attachedSheet == nil }
+        desktop.showSearch()
+        let fresh = try await focused(replacing: query)
+        precondition(fresh.string.isEmpty)
+        panel.sendEvent(key(53, "\u{1b}"))
+        try await wait { !panel.isVisible && panel.contentView == nil }
+        print("PASS  local search without analysis, keyboard selection, original and Escape")
+
+        UserDefaults.standard.set(true, forKey: preference)
+        desktop.togglePanel()
+        let optional = try await focused(replacing: fresh)
+        try await wait { panel.frame.height > 56 }
+        precondition(optional.string.isEmpty)
+        optional.setMarkedText("chun", selectedRange: .init(location: 4, length: 0), replacementRange: caret)
+        optional.keyDown(with: left)
+        precondition(m.actionPanel == .search && panel.firstResponder === optional)
+        optional.unmarkText()
+        optional.selectAll(nil)
+        optional.deleteBackward(nil)
+        optional.keyDown(with: left)
+        let draft = try await focused(.record, replacing: optional)
+        draft.insertText("记录草稿", replacementRange: caret)
+        desktop.search()
+        let empty = try await focused(replacing: draft)
+        precondition(empty.string.isEmpty)
+        empty.keyDown(with: left)
+        let restored = try await focused(.record, replacing: empty)
+        precondition(restored.string == "记录草稿")
+        restored.selectAll(nil)
+        restored.deleteBackward(nil)
+        restored.keyDown(with: right)
+        let search = try await focused(replacing: restored)
+        search.keyDown(with: left)
+        let note = try await focused(.record, replacing: search)
+        UserDefaults.standard.set(false, forKey: preference)
+        let compactSearch = try await focused(replacing: note)
+        try await wait { panel.frame.height == 56 }
+        compactSearch.keyDown(with: left)
+        precondition(m.actionPanel == .search && panel.firstResponder === compactSearch)
+        panel.sendEvent(key(53, "\u{1b}"))
+        try await wait { !panel.isVisible && panel.contentView == nil }
+        print("PASS  optional quick note still opens on search, preserves drafts and switches off immediately")
     }
 }

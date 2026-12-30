@@ -7,6 +7,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export PERSONOS_HOME="$tmp"
 mkdir -p "$tmp/Node"
+"$bin" new-profile >/dev/null
+test -s "$tmp/Node/identity"
+if "$bin" new-profile 2>/dev/null; then exit 1; fi
+echo 'PASS · isolated pairing identity cannot be overwritten'
+printf '%s\n' '{"mode":"inbox","devices":0}' > "$tmp/Node/role.json"
+"$bin" doctor | grep -E 'FileVault +(enabled|disabled|unknown) · optional' >/dev/null
+echo 'PASS · FileVault is informational for inboxes'
 printf '%s\n' '{"mode":"node","devices":0}' > "$tmp/Node/role.json"
 file="$tmp/Node/node.json"
 printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude"],"interval":"5m"}' > "$file"

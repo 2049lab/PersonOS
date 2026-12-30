@@ -2,12 +2,11 @@ import SwiftUI
 import WebKit
 
 /// The renderer has no network, files outside its resource folder, or credentials.
-/// Only native state can select a route, resolve references or approve a stored proposal.
-struct ChatSurface: NSViewRepresentable {
-  let historyKey: String
+struct TranscriptSurface: NSViewRepresentable {
+  let source: String
+  let query: String
   let history: () -> [[String: Any]]
-  let state: [String: Any]
-  let receive: (String, String) -> Void
+  let failed: () -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -34,22 +33,19 @@ struct ChatSurface: NSViewRepresentable {
 
   @MainActor
   final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    var surface: ChatSurface
+    var surface: TranscriptSurface
     var ready = false
-    private var historyKey: String?
-    private var lastState: NSDictionary?
-    private var sending = false
-    private var dirty = false
+    private var displayedQuery: String?
     private let index = Bundle.main.url(
       forResource: "index", withExtension: "html", subdirectory: "Chat")
 
-    init(_ surface: ChatSurface) { self.surface = surface }
+    init(_ surface: TranscriptSurface) { self.surface = surface }
 
     func load(_ view: WKWebView) {
       ready = false
-      historyKey = nil
+      displayedQuery = nil
       guard let index else {
-        surface.receive("failed", "")
+        surface.failed()
         return
       }
       view.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
@@ -73,44 +69,25 @@ struct ChatSurface: NSViewRepresentable {
       else { return }
       if type == "ready" {
         ready = true
-        historyKey = nil
+        displayedQuery = nil
         refresh(view)
-      } else if ready {
-        surface.receive(type, body["value"] ?? "")
+      } else if ready, type == "failed" {
+        surface.failed()
       }
     }
 
-    // Coalesce bursts of tokens. History only crosses the bridge when its revision changes.
     func refresh(_ view: WKWebView) {
-      guard ready else { return }
-      if sending {
-        dirty = true
-        return
-      }
-      // A content-height notification resizes the window, but has no new text for WebKit.
-      let state = surface.state as NSDictionary
-      guard historyKey != surface.historyKey || lastState != state else { return }
-      lastState = state
-      var payload = surface.state
-      if historyKey != surface.historyKey {
-        payload["history"] = surface.history()
-        historyKey = surface.historyKey
-      }
-      sending = true
-      dirty = false
+      guard ready, displayedQuery != surface.query else { return }
+      displayedQuery = surface.query
+      let payload: [String: Any] = [
+        "source": surface.source, "query": surface.query, "history": surface.history()
+      ]
       view.callAsyncJavaScript(
-        "window.updatePico(payload)", arguments: ["payload": payload],
-        in: nil, in: .page
-      ) { [weak self, weak view] result in
-        guard let self, let view else { return }
-        self.sending = false
-        if case .failure = result, self.ready {
-          self.historyKey = nil
-          self.ready = false
-          self.surface.receive("failed", "")
-          return
-        }
-        if self.dirty { self.refresh(view) }
+        "window.updatePico(payload)", arguments: ["payload": payload], in: nil, in: .page
+      ) { [weak self] result in
+        guard let self, self.ready, case .failure = result else { return }
+        self.ready = false
+        self.surface.failed()
       }
     }
   }
