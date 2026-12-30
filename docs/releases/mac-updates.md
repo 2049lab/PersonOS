@@ -32,6 +32,8 @@ Each signed bundle fixes its URL to `https://raw.githubusercontent.com/2049lab/P
 
 Run `bash Tests/app-updates.sh` on macOS with Xcode. The first run needs the pinned SDK download. The disposable app instances deny network access, use ad-hoc signatures and isolated preferences, and never launch the full app. Run `python3.11 -IB Tests/test_developer_id.py` for the offline signing plan.
 
+On a Mac with a user session, run `python3.11 -IB Tests/update_rehearsal.py` for a local installer rehearsal. It creates two temporary test apps with one unique identity, a throwaway signing key, a loopback feed and a DMG. The test driver defers the first offer, requests the update again and accepts it. The test checks the relaunch, signature, installed version and a sibling SQLite canary. It never runs the installed PersonOS app. Enable this with `PERSONOS_TEST_REPLACEMENT=1` in the delivery checks. The SDK cache needs the pinned Sparkle download on first use.
+
 Before distributing, test two consecutive notarized builds of each channel on a disposable Mac. Verify the update notice, deferral, manual check, installation, relaunch, version and library continuity. Test the cask separately. Confirm that an altered feed or DMG fails and that disabling checks survives a restart. Keep this test separate from production feeds and user libraries.
 
 ## Optional private notification
