@@ -283,17 +283,13 @@ import LocalAuthentication
         Task {
             let q = ticket.query
             do {
-                let items: [LinkedItem]
                 if let plugin = ticket.automaticPlugin {
-                    guard permitsAutomaticRead(ticket, by: plugin), let scope = ContextScope(rawValue: q.scope)
-                    else { finish(ticket, .denied); return }
-                    items = try await local.linkedItems(scope: scope, query: q.query, limit: q.limit, sharedOnly: true)
-                } else {
-                    let result = try await candidates(q, literalOnly: ticket.literalOnly)
-                    items = result.items
-                    ticket.references = result.references
-                    ticket.oneTimeIDs = result.oneTimeIDs
+                    guard permitsAutomaticRead(ticket, by: plugin) else { finish(ticket, .denied); return }
                 }
+                let result = try await candidates(q, literalOnly: ticket.literalOnly, sharedOnly: ticket.automaticPlugin != nil)
+                let items = result.items
+                ticket.references = result.references
+                ticket.oneTimeIDs = result.oneTimeIDs
                 guard valid(ticket) else { return }
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
                     scope: q.scope, expires: ticket.expires.timeIntervalSince1970, items: items,
@@ -331,8 +327,21 @@ import LocalAuthentication
         return preview.permitsRepeat(selected, oneTimeIDs: ticket.oneTimeIDs)
     }
 
-    private func candidates(_ query: AgentQuery, literalOnly: Bool) async throws -> AgentCandidates {
+    private func candidates(_ query: AgentQuery, literalOnly: Bool, sharedOnly: Bool = false) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
+        if AgentHandoff.reserved(query.query) {
+            // Never pass the selector through as a broad search, or silently
+            // substitute this Mac when the owner selected an upstream reader.
+            guard scope == .session, let request = AgentHandoff(query.query),
+                  personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
+            let items = try await local.agentHandoffs(request, client: query.client, limit: query.limit)
+            guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
+            return AgentCandidates(items: items)
+        }
+        if sharedOnly {
+            let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit, sharedOnly: true)
+            return AgentCandidates(items: items)
+        }
         if personalHost.config.upstream?.mcp == true {
             let reply = try await personalHost.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
                                                        limit: min(24, query.limit), literalOnly: literalOnly ? true : nil))

@@ -1,0 +1,106 @@
+import Foundation
+
+/// An opt-in, literal session read over the existing context_read transport.
+/// Never infer a project from a title, a working directory or a nearby turn.
+struct AgentHandoff {
+    private static let prefix = "@personos/handoff:"
+    private static let writers: [LocalAgent] = [.codex, .claude, .hermes]
+    let project: String
+    let since: Double
+
+    static func reserved(_ query: String) -> Bool {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(prefix)
+    }
+
+    init?(_ query: String) {
+        let parts = query.components(separatedBy: " ")
+        guard (1...2).contains(parts.count), parts[0].hasPrefix(Self.prefix) else { return nil }
+        let path = String(parts[0].dropFirst(Self.prefix.count))
+        guard !path.isEmpty, path.utf16.count <= 160, ContextTags.filter("#" + path) == path else { return nil }
+        project = path
+        if parts.count == 2 {
+            guard parts[1].hasPrefix("since:"),
+                  let stamp = Double(parts[1].dropFirst("since:".count)),
+                  stamp.isFinite, stamp >= 0, stamp < 253402300800 else { return nil }
+            since = stamp
+        } else {
+            since = 0
+        }
+    }
+
+    private func header(_ agent: LocalAgent) -> String { "#handoff/\(agent.id)/\(project)" }
+
+    /// A copied response cannot become a new handoff when imported by another
+    /// client. Only the original speaker's explicitly marked, dated turn counts.
+    private func latest(_ turns: [SessionTurn], writer: LocalAgent, row: DBRow) -> LinkedItem? {
+        let marker = header(writer)
+        var newest: LinkedItem?
+        for (index, turn) in turns.enumerated() {
+            guard turn.role == "assistant", let stamp = turn.at, stamp.isFinite, stamp > since,
+                  stamp >= (newest?.created ?? 0), turn.text.hasPrefix(marker),
+                  turn.text.unicodeScalars.count <= LinkedItem.excerptLimit,
+                  let newline = turn.text.firstIndex(where: \.isNewline),
+                  turn.text[..<newline] == marker else { continue }
+            let body = turn.text[turn.text.index(after: newline)...]
+            guard !body.allSatisfy(\.isWhitespace), !body.contains("#handoff/") else { continue }
+            // Do not disclose the original title (often the first user prompt).
+            // The receipt and a repeat grant bind the original version and ordinal
+            // as well as the exact text, source, time and unchanged session ID.
+            newest = LinkedItem(id: row["id"], kind: "session",
+                                title: "\(project) · 第 \(index + 1) 条 · v\(row["version"])",
+                                text: turn.text, source: writer.name, created: stamp)
+        }
+        return newest
+    }
+
+    fileprivate func read(in archive: Archive, visibility: String, client: String, limit: Int,
+                          originalID: String?) throws -> [LinkedItem] {
+        guard (1...20).contains(limit) else { throw LinkFailure() }
+        let revision = archive.revision
+        // The client label is only a negative filter. It never confers a right.
+        let writers = Self.writers.filter { $0.name != client && $0.id != client }
+        var clauses = [String](), parameters = [String]()
+        for writer in writers {
+            clauses.append("""
+                (source=? AND EXISTS (SELECT 1 FROM policy WHERE key=? AND value='on')
+                 AND (instr(body,?)>0 OR instr(body,?)>0))
+                """)
+            parameters += [writer.name, writer.key, header(writer) + "\n", header(writer) + "\r\n"]
+        }
+        if let originalID { parameters.append(originalID) }
+        // Bound dialogue loads. Only the structured archive can distinguish an
+        // actual assistant turn from a quoted speaker label in a user's message.
+        let rows = try archive.db.cancellableRead("""
+            SELECT id,source,version FROM originals
+            WHERE \(visibility) AND channel='agents' AND id GLOB 'session-*'
+              AND (\(clauses.joined(separator: " OR "))) \(originalID == nil ? "" : "AND id=?")
+            ORDER BY updated DESC,id LIMIT 40
+            """, parameters)
+        var items = [LinkedItem]()
+        for row in rows {
+            try Task.checkCancellation()
+            guard let writer = writers.first(where: { $0.name == row["source"] }) else { continue }
+            let turns = try archive.dialogue(row["id"])
+            guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+            if let item = latest(turns, writer: writer, row: row) { items.append(item) }
+        }
+        try archive.refresh()
+        guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+        let ordered = items.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
+        var seen = Set<String>(), result = [LinkedItem]()
+        for item in ordered {
+            let body = item.text.drop(while: { !$0.isNewline }).trimmingCharacters(in: .whitespacesAndNewlines)
+            if seen.insert(body).inserted { result.append(item) }
+            if result.count == limit { break }
+        }
+        return result
+    }
+}
+
+extension LocalStore {
+    func agentHandoffs(_ request: AgentHandoff, client: String, limit: Int,
+                       originalID: String? = nil) throws -> [LinkedItem] {
+        try request.read(in: archive(), visibility: agentScope(.session), client: client,
+                         limit: limit, originalID: originalID)
+    }
+}

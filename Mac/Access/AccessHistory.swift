@@ -73,6 +73,8 @@ enum AccessHistory {
                   row["id"] == proof.id else { throw LinkFailure() }
             let turns = try reference.evidence == nil ? [] : store.archive().dialogue(proof.id)
             items = [try reference.excerpt(row, topic: term, turns: turns)]
+        } else if scope == .session, let request = AgentHandoff(term) {
+            items = try store.agentHandoffs(request, client: saved.event.client, limit: 1, originalID: proof.id)
         } else {
             items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
         }

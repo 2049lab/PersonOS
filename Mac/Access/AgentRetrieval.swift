@@ -161,7 +161,7 @@ struct AgentCandidates: Sendable {
 extension LocalStore {
     /// The desktop includes local-only records, media and session previews. An agent may
     /// rank only the currently shared, stored originals in the requested category.
-    private func agentScope(_ scope: ContextScope) -> String {
+    func agentScope(_ scope: ContextScope) -> String {
         let kind = TimelineFilter(category: scope.category).capturePredicate ?? "0"
         return [
             Self.visibleSource, Self.sharedOriginal,
