@@ -24,7 +24,9 @@ import Combine
         let paused = try await store.folderImportAllowed()
         precondition(!paused)
         let cold = try await store.policyDB().run("SELECT count(*) AS n FROM originals")
-        precondition(cold.first?["n"] == "0")
+        guard cold.first?["n"] == "0" else {
+            throw LocalFailure("Permission checks opened the full timeline before the first window")
+        }
 
         let model = PersonModel()
         let day = Dates.day(model.selected)

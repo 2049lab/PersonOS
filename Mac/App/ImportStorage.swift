@@ -137,7 +137,10 @@ struct ImportReceipt: Identifiable, Sendable {
 }
 
 extension LocalStore {
-    func folderImportAllowed() throws -> Bool { try archive().allowed("files") }
+    func folderImportAllowed() throws -> Bool {
+        // A permission probe must not build the full timeline on cold launch.
+        try sourcePermissions()["files"] == true
+    }
 
     func importFolderFile(_ file: URL, id: String, title: String, digest: String) async throws -> Bool {
         guard id.hasPrefix("folder-"), !title.contains("/") else { throw LocalFailure(String(localized: "文件标识无效。")) }
