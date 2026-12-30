@@ -27,6 +27,12 @@ class Questions(unittest.TestCase):
         self.assertIsNone(q.locate("前厅报到。", "周苓住宿"))
         self.assertIsNone(PassageQuery("H13 的设备去哪儿了？").locate("设备存放在仓库。", "H13"))
 
+    def test_parallel_project_names_do_not_require_both_in_one_record(self):
+        q = PassageQuery("Aster 和 Lumen 的安装日期分别是哪天？")
+        self.assertTrue(q.locate("Aster 安装日期为周三。"))
+        self.assertTrue(q.locate("安装日期为周二。", "Lumen"))
+        self.assertIsNone(q.locate("AsterPlus 安装日期为周四。"))
+
     def test_codes_and_keyword_searches(self):
         query = PassageQuery("P19 的设备进场时间是哪天？")
         self.assertTrue(query.locate("P19 设备明早进场"))

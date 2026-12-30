@@ -96,7 +96,9 @@ def _state(title, text):
     # classify that entire record as a draft just because it explains why.
     if _DRAFT.search(title) or _PROVISIONAL.search(title):
         return -1
-    if _CHANGE.search(text) or _REVISED.search(title):
+    if _CHANGE.search(text):
+        return 2  # An explicit replacement may supersede an earlier confirmation.
+    if _REVISED.search(title):
         return 1
     if _PROVISIONAL.search(text) or _DRAFT.search(text):
         return -1
@@ -161,7 +163,7 @@ def _question_results(query, groups, limit):
             pool = [c for c in pool if context <= terms[c.identity] or c.strength >= 1]
             # A common heading on its own does not support a different, long
             # question about that collection. Avoid returning a page of it.
-            if len(pool) >= 4 and not q.codes and len(q.pairs) >= len(context) + 4:
+            if len(pool) >= 4 and not q.codes and not q.names and len(q.pairs) >= len(context) + 4:
                 pool = [c for c in pool if terms[c.identity] != context or c.strength >= 1]
         if not q.multiple and not q.history:
             # A strict subset often names only the same project, or the same
@@ -496,6 +498,7 @@ class DesktopSearch:
             match = self.catalog.match(hit)["match"]
             span = query.locate(match["text"])
         index = None
+        supporting = []
         if hit.part is None:
             # A vector coordinate belongs to one specific view and window.
             if hit.raw:
@@ -515,6 +518,11 @@ class DesktopSearch:
                 if match and not located:
                     continue  # Don't lose a reading's citations to a bare title or annotation.
                 revision = _revision(query, title, text, found)
+                if query.question:
+                    if query.question.current and revision < 0:
+                        continue
+                    if located and query.question.multiple:
+                        supporting.append((found[0], i))
                 # Windows follow native turn order. A later explicit correction
                 # supersedes a confirmation, while a later draft does not.
                 if query.question and query.question.history and not query.question.multiple:
@@ -527,7 +535,12 @@ class DesktopSearch:
             if index is None and hit.raw:
                 index = hit.part
         if index is not None:
-            text, citations = self.shared.raw_match(hit, index, query=query)
+            # For comparisons an earlier matching turn can be the missing half.
+            # Keep the authorized body order, never reuse reading part numbers.
+            turns = None
+            if query.question:
+                turns = [i for score, i in supporting if span and score >= span[0] * 0.6]
+            text, citations = self.shared.raw_match(hit, index, query=query, turns=turns)
             if not span:
                 span = query.locate(text)
             kind = "原文" if hit.part is not None else "语义相近"

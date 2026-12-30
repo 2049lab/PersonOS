@@ -224,6 +224,34 @@ class RetrievalQuality(unittest.TestCase):
                 self.assertEqual(query(term, excluded=[key]), [])
                 self.assertEqual([k for k, _ in query("花圃开放日原先定在哪天？", excluded=[key])], ["old"])
 
+    def test_cross_language_project_and_amended_turns(self):
+        rows = [
+            ("a", "agents", "进度", (
+                "Aster 设备启用日期初稿暂定周一。", "Aster 设备启用日期更正为周三。",
+                "Aster 设备启用地点位于南区大厅。",
+            )),
+            ("b", "files", "进度", "AsterPlus 设备启用日期改为周四。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                hits = query("Aster 设备启用日期最终是哪天，地点又在哪里？")
+                self.assertEqual([key for key, _ in hits], ["a"])
+                self.assertEqual({c["id"] for c in hits[0][1]["citations"]},
+                                 {"turn-000000001", "turn-000000002"})
+                old_new = dict(query("Aster 设备启用日期从初稿到更正后分别是哪天？"))
+                self.assertTrue({"turn-000000000", "turn-000000001"} <=
+                                {c["id"] for c in old_new["a"]["citations"]})
+
+    def test_confirmed_schedule_can_be_revised_again(self):
+        rows = [
+            ("early", "agents", "排期确认", "青谷讲堂授课时间已确认周三。"),
+            ("later", "files", "排期修订", "青谷讲堂授课时间调整为周四。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                self.assertEqual([key for key, _ in query("青谷讲堂授课时间现在定在哪天？")], ["later"])
+                self.assertEqual(set(dict(query("青谷讲堂授课时间前后分别是哪天？"))), {"early", "later"})
+
     def test_copy_flood_and_same_heading(self):
         rows = [
             ("north", "manual", "工坊预约", "工坊预约请在北楼办理。"),
