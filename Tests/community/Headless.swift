@@ -1,19 +1,46 @@
-import Foundation
+import SwiftUI
 
-// The command-line check needs only these fields of the real hub.py reply.
-// No UI, timers or notification center. HubSnapshot owns the grant and scan.
-struct HubEntry: Decodable {
-    let id, digest: String
-    let package: HubPackage
-    let installed: Bool
-    let installedDigest: String?
-    var folderProfile: Bool { package.runtime?.type == "file-profile-v1" }
+// Use the production HubStore, market actions, review and connection forms.
+// Only the surrounding app shell and unrelated native connectors stay out.
+@MainActor struct ConnectorGallery {
+    let hub = HubStore.shared
+    private final class Selection {
+        var market = HubBrowser()
+        var query = ""
+    }
+    private let selection = Selection()
+    var market: HubBrowser {
+        get { selection.market }
+        nonmutating set { selection.market = newValue }
+    }
+    var query: String {
+        get { selection.query }
+        nonmutating set { selection.query = newValue }
+    }
+    let permissions = [String: Bool]()
+    var health: Bool? { get { nil } nonmutating set { fatalError("Unexpected health data") } }
+    func open(_ target: HubDestination) { fatalError("Unexpected native connector") }
+    func summary(_ item: Connector, active: Bool) -> (dot: Color?, caption: String) {
+        fatalError("Unexpected native connector")
+    }
 }
 
-enum HubStore {
-    static let root = Library.support.appendingPathComponent("Hub")
-    static let script = URL(fileURLWithPath: CommandLine.arguments[0])
-        .deletingLastPathComponent().appendingPathComponent("Resources/Kristal/hub.py")
+struct MacHealthStore {
+    static let shared = Self()
+    func summary() async throws -> Bool { throw LocalFailure("Unexpected health access") }
+}
+
+final class PersonModel {
+    func reload() { fatalError("Unexpected desktop reload") }
+}
+
+extension WorkerSource {
+    var canManage: Bool { HubStore.hasWorker(packageID) }
+}
+
+struct SyncCadence {
+    static let standard = Self()
+    func label(_ source: WorkerSource) -> String { fatalError("Unexpected account worker") }
 }
 
 // Bind the production import extensions to an isolated, persistent Archive.
@@ -36,19 +63,6 @@ struct PAKeychain {
     func read() throws -> Data? { throw LocalFailure("Unexpected keychain read") }
     func replace(_ data: Data) throws { throw LocalFailure("Unexpected keychain write") }
     func remove() throws { throw LocalFailure("Unexpected keychain removal") }
-}
-
-struct GraphLogin {
-    typealias Fields = [String: String]
-    func renew(_ input: Fields) async throws -> (replacement: Fields?, payload: Fields) {
-        throw LocalFailure("Unexpected account login")
-    }
-}
-
-enum HubRepositories {
-    static func verify(_ input: inout [String: String]) throws {
-        throw LocalFailure("Unexpected repository access")
-    }
 }
 
 struct Event {
