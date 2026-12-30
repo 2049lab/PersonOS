@@ -4,11 +4,26 @@
 
 从选中的 Taskwarrior JSON 数组导入已完成任务。用[虚构导出](fixtures/taskwarrior-done/input.json)即可离线试用，无需账号、安装 Taskwarrior 或提交收录。
 
+## 验收 Mac 导入
+
+在 PersonOS 根目录使用固定版本的 Hub 和 Python 3.11 及以上版本。先预览，检查两个 Python 文件后再信任执行。最后一条需 macOS、Swift 和已有的 Kristal 0.2.3 Archive 运行环境，可替换目录。
+
+```sh
+python3.11 -IB Tests/community/check.py
+python3.11 -IB Tests/community/check.py --trust-worker
+python3.11 -IB Tests/community/check.py --trust-worker --archive-runtime "$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3"
+```
+
+前两条也支持 Linux。最后一条使用临时 Kristal 资料库，直接调用 Mac 采集逻辑，跳过界面和定时等待。预期 **新增 1 → 重放写入 0 → 更新 1**，记录 ID 保持不变。停止采集、重新连接后旧授权都应失效。卸载会清除新授权，重启检查进程后记录仍在。
+
+验收自己的单文件采集器时，追加 `--hub 目录 --id 采集器ID`。在 `fixtures/采集器ID/` 放入[这四个文件](fixtures/taskwarrior-done/)，两份虚构输入分别产生一条账号为 `demo` 的记录，身份相同、内容不同。
+
 ## 检查和打包
 
 在已包含固定版本 Hub 的 PersonOS 根目录执行，支持 macOS 或 Linux，需 Python 3.11 及以上。Python 以当前用户权限运行，请先检查采集代码和 [Hub 写入模块](shared/publish.py)。
 
 ```sh
+python3.11 -IB examples/taskwarrior/test_collector.py
 source_dir=examples/taskwarrior
 python3.11 -IB Hub/scripts/connector.py check "$source_dir"
 python3.11 -IB Hub/scripts/connector.py test "$source_dir" taskwarrior-done --trust-worker

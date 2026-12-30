@@ -1,5 +1,5 @@
 {
   "reads": "One selected Taskwarrior JSON export up to 8 MiB",
-  "saves": "Completed tasks only · description, project, end time, UUID, scope",
+  "saves": "Completed task, project and time · ID from source, account, UUID",
   "example": "Completed · Workshop · Repair the bike light"
 }
