@@ -15,9 +15,17 @@ python3.11 -IB Scripts/context_eval/lab.py trace --suite blind --question '芦�
 
 Version 1 profiles also accept optional `contextType`, `intent`, `maxChars` and `ranking`. `contextType` and `intent` default to auto. Explicit request values win over saved defaults, then TiMem infers unresolved fields. `maxChars` is a cap on the complete page in Unicode scalars, including speaker labels. Zero follows the caller (4,000 by default) and an explicit cap from 256 to 16,000 can only narrow it. `ranking` selects default for task-aware order, fusion for reciprocal rank fusion or recent for recency among relevant candidates. These settings never grant access. A draft can be compared with defaults on the same corpus before applying it.
 
-For example, an offline profile for resuming prior work can use this JSON.
+### Import a starting profile
 
-    {"version":1,"mode":"text","revision":"auto","topK":4,"readings":true,"rerank":true,"deduplicate":true,"contextType":"session","intent":"continue","maxChars":1200,"ranking":"default"}
+Download one JSON file. In **Settings → Advanced**, import it as a draft, compare it against the defaults in **Debug**, then apply or discard the draft. Applying changes the saved defaults for all eligible requests, so use the per-request fields below for a single task. None of these examples restricts the source.
+
+| Profile | Goal | Settings |
+| --- | --- | --- |
+| [Resume a session](../Scripts/context_eval/profiles/resume-session.json) | Recover a discussion across agents | Hybrid when available, continuation order, two results within 1,200 characters |
+| [Verify original text](../Scripts/context_eval/profiles/verify-original.json) | Check the current wording without generated readings | Text only, current originals, two results within 800 characters |
+| [Review recent work](../Scripts/context_eval/profiles/review-recent.json) | See the latest relevant evidence first | Hybrid when available, recent order, four results within 1,800 characters |
+
+To adapt a profile, change one field and run the comparison again. For example, switch only `mode` to `text` in the session profile to compare retrieval without the vector route on a configured installation. The bundled synthetic lab itself uses text only.
 
 The desktop exposes data-only choices for [TiMem retrieval pipelines](https://github.com/2049lab/timem/blob/v0.8.0/docs/retrieval-pipeline.md). Custom candidate selectors and rankers belong in trusted application code. Importing a profile cannot load plugins or call a remote service.
 

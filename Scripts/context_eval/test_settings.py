@@ -57,7 +57,8 @@ def main():
             preview = HERE / ".build/preview"
             preview.mkdir(parents=True, exist_ok=True)
             env["LAB_PREVIEW"] = str(preview)
-        subprocess.run([home / "host"], check=True, cwd=home, env=env, timeout=90)
+        profiles = sorted((HERE / "profiles").glob("*.json"))
+        subprocess.run([home / "host", *profiles], check=True, cwd=home, env=env, timeout=90)
 
 
 if __name__ == "__main__":

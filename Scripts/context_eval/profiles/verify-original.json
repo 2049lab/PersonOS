@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "mode": "text",
+  "revision": "current",
+  "topK": 2,
+  "readings": false,
+  "rerank": true,
+  "deduplicate": true,
+  "contextType": "original",
+  "intent": "verify",
+  "maxChars": 800,
+  "ranking": "default"
+}

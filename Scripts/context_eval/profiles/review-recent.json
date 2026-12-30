@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "mode": "auto",
+  "revision": "auto",
+  "topK": 4,
+  "readings": true,
+  "rerank": true,
+  "deduplicate": true,
+  "contextType": "auto",
+  "intent": "review",
+  "maxChars": 1800,
+  "ranking": "recent"
+}

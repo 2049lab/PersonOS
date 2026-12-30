@@ -3,6 +3,10 @@ enum LabHost {
     @MainActor static func main() async throws {
         let defaults = UserDefaults(suiteName: "lab-" + UUID().uuidString)!
         let options = RetrievalOptions(mode: .text, revision: .auto, topK: 1)
+        for path in CommandLine.arguments.dropFirst() {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            precondition(RetrievalOptions.imported(data) != nil)
+        }
         let encoded = try JSONEncoder().encode(options)
         precondition(RetrievalOptions.imported(encoded) == options)
         var unknown = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]

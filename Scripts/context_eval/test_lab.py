@@ -37,6 +37,24 @@ class LabTests(unittest.TestCase):
                 reader.query(term, trace=trace, options=dict(deduplicate=False, rerank=False))
                 self.assertNotIn("L03", {reader.ids[k] for k in trace["pool"]})
 
+    def test_example_profiles_select_documented_stages_and_budgets(self):
+        docs, cases = suite()
+        profiles = {
+            "resume-session": ("hybrid", "default", "session", "continue", 2, 1200, True),
+            "verify-original": ("text", "default", "original", "verify", 2, 800, False),
+            "review-recent": ("hybrid", "recent", "auto", "review", 4, 1800, True),
+        }
+        with desktop(docs) as reader:
+            from original_search import RetrievalOptions
+            for name, expected in profiles.items():
+                data = json.loads((HERE / "profiles" / f"{name}.json").read_text())
+                options = RetrievalOptions.parse(data)
+                pipeline, policy = options.pipeline(), options.evidence({})
+                self.assertEqual((pipeline.recall, pipeline.ranking, policy.context_type, policy.intent,
+                                  options.topK, policy.max_chars, options.readings), expected)
+                hits = reader.query(cases[0]["question"], options=data)
+                self.assertLessEqual(len(hits), options.topK)
+
     def test_retrieval_profile_only_narrows_evidence(self):
         docs, cases = suite()
         with desktop(docs) as reader:
