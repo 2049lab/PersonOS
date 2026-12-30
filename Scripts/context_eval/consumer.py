@@ -9,6 +9,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from collections import Counter
 from contextlib import chdir, closing
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,22 @@ sys.path.insert(0, str(HERE))
 import native
 from engine import CHANNELS, ROOT, Session, capture
 from scoring import score, suite, summarize
+
+
+GAPS = json.loads((HERE / "gaps.json").read_text())
+
+
+def support_state(row):
+    if row["complete"]:
+        return "sufficient"
+    if row["hit"]:
+        return "partial"
+    if row["need"]:
+        return "missing"
+    gaps = GAPS.get(row["id"], {})
+    if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
+        return "explicit_gap"
+    return "no_basis"
 
 
 def delivery(docs, case, items):
@@ -42,6 +59,7 @@ def delivery(docs, case, items):
             raise ValueError(f"Text differs from original {key}")
         hits.append(dict(id=key, excerpt=text))
     row = score(docs, case, hits)
+    row["support"] = support_state(row)
     row["items"] = items
     return row
 
@@ -64,6 +82,8 @@ def compare(session, read, docs, cases):
         runtime=session.info,
         corpus_sha256=hashlib.sha256(json.dumps([docs, cases], sort_keys=True).encode()).hexdigest(),
         retrieval=summarize(retrieved), delivered=summarize(delivered), first_only=summarize(partial),
+        support=dict(Counter(r["support"] for r in delivered)),
+        first_support=dict(Counter(r["support"] for r in partial)),
         receipt_checks=sum(len(r["items"]) for r in delivered + partial),
         denied_empty=True, first_rows=partial,
         rows=[dict(retrieval=a, delivered=b) for a, b in zip(retrieved, delivered)],
@@ -98,21 +118,41 @@ def measure(exe, docs, cases):
             return report
 
 
+def display(name, report):
+    print(name, report["runtime"], report["corpus_sha256"][:12])
+    for stage in ("retrieval", "delivered", "first_only"):
+        s = report[stage]
+        print(f'{stage} 命中 {s["hit"]}/{s["answerable"]}，齐全 {s["complete"]}/{s["answerable"]}，'
+              f'缺证题有候选 {s["insufficient_nonempty"]}/{s["insufficient"]}' if s["insufficient"]
+              else f'{stage} 命中 {s["hit"]}/{s["answerable"]}，齐全 {s["complete"]}/{s["answerable"]}')
+    print("交付证据", report["support"], "回执核验", report["receipt_checks"])
+    print("前五风险", report["delivered"]["flags"])
+    for row in report["rows"]:
+        r = row["delivered"]
+        print(r["id"], r["support"], " ".join(
+            h["id"] + ("*" if h["supports"] else "") +
+            ("[" + ",".join(h["flags"]) + "]" if h["flags"] else "") for h in r["hits"]))
+    print("模型", report["local_model"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--suite", choices=["baseline", "blind", "both"], default="both")
     args = parser.parse_args()
     os.umask(0o077)
+    reports = {}
     with tempfile.TemporaryDirectory(prefix="context-build-") as build:
         exe = native.build(Path(build).resolve())
-        report = measure(exe, *suite())
+        for name, directory in (("baseline", HERE), ("blind", HERE / "blind")):
+            if args.suite not in (name, "both"):
+                continue
+            report = measure(exe, *suite(directory))
+            reports[name] = report
+            if not args.json:
+                display(name, report)
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return
-    print("runtime", report["runtime"])
-    for stage in ("retrieval", "delivered", "first_only"):
-        print(stage, report[stage])
-    print("receipts", report["receipt_checks"], "model", report["local_model"])
+        print(json.dumps(reports, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

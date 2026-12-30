@@ -17,9 +17,9 @@ def _unique(pairs):
     return dict(pairs)
 
 
-def suite():
+def suite(directory=HERE):
     def load(name):
-        return json.loads((HERE / name).read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        return json.loads((directory / name).read_text(encoding="utf-8"), object_pairs_hook=_unique)
 
     docs, cases = load("originals.json"), load("questions.json")
     times = {datetime.fromisoformat(doc["at"]) for doc in docs.values()}

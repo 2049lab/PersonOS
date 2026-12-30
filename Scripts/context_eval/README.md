@@ -35,3 +35,7 @@ PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 `native.py` 从当前工作树取完整的 Swift 方法和类型，排除界面、写入、远程主机等依赖。找不到源码边界时直接失败。宿主使用真实的归档投影、`LocalStore.hybridCandidates`、`AgentReference`、`AccessHistory.record` 和回执复查、`AgentSocket`。当前仓库的本机插件在独立 stdio 进程调用 `context_read`。只连接临时 `PERSONOS_HOME` 下的 Unix 套接字。两个读者使用同一份临时归档。
 
 测试宿主代替人在合成资料上选择全部、仅首条或拒绝。它不测 Touch ID、正式应用中的 `LocalAccess` 决策流程、长期授权或安装版。每条交付都要求回执可复现，并核验 MCP 两种响应、来源、标题、时间和原件正文。`retrieval` 统计桌面原件检索，`delivered` 只用客户端实际收到的文字评估证据，`first_only` 单列多证据题只批准首条的情况。完整证据表示有据可查，不能算作回答正确。
+
+默认 `--suite both` 将原 40 题和 [18 道留出题](blind/questions.json) 分开运行，也可传 `--suite baseline` 或 `--suite blind`。留出题使用另一份 17 条合成资料的归档，没有给引擎提供答案或关键词。这组题在首次评测时未参与当前引擎调优，公开后应当视为固定回归集。
+
+`support` 将证据分为齐全、部分、遗漏、原文明确说明尚未确定、没有足够依据。最后两项对应缺证题，只有实际收到 [标注的未定措辞](gaps.json) 才算 `explicit_gap`。有候选或能找到“暂拟”均不能证明最终票价。输出中星号表示返回文字支持一个目标事实。风险标签来自题目和原件的独立标注。
