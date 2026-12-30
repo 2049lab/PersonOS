@@ -263,6 +263,28 @@ class CrossSource(unittest.TestCase):
         fresh = self.publish("abh")
         self.assertEqual([e["original"] for e in fresh["current"]], ["chat-h"])
 
+    def test_removed_current_cannot_reappear_on_stale_source_replay(self):
+        self.assertEqual(len(self.publish("a")["current"]), 1)
+        self.assertEqual(self.publish("", cached=True)["history"], [])
+        stale = self.publish("a", cached=True)
+        self.assertEqual(stale["current"], [])
+        self.assertEqual(stale["history"][0]["status"], "superseded")
+        self.assertEqual(read(self.root / "preview.db")["current"], [])
+        self.assertEqual(
+            [e["original"] for e in self.publish("ah")["current"]], ["chat-h"]
+        )
+        from memory_verify import verify
+
+        path = self.root / "kristal.db"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("delete from timem_retired")
+            db.commit()
+        for fn in (verify, read):
+            with self.assertRaisesRegex(ValueError, "Retired decisions changed"):
+                fn(path)
+        with self.assertRaisesRegex(ValueError, "Retired decisions changed"):
+            self.publish("ah", cached=True)
+
     def test_reverse_delivery_and_independent_scope(self):
         self.assertEqual(self.publish("c")["current"], [])
         self.assertEqual(self.publish("bc")["current"], [])

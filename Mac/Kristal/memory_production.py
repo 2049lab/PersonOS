@@ -118,7 +118,7 @@ def sessions(build, workers, *, full=False):
 def preview(build, rows, parents, answers, workers, retired):
     projected = {s.segment_id: answers[s.segment_id] for s in rows}
     retired = dict(retired)
-    for token, at in previous(build.folder / "preview.db").items():
+    for token, at in previous(build.folder / "preview.db", rows, projected).items():
         retired[token] = max(at, retired.get(token, at))
     reconcile(rows, projected, retired)
     groups = group_sources(build, rows, "session")
@@ -174,7 +174,7 @@ def produce(build, mode, workers):
     }
     if notes:
         review_conclusions(build, notes, answers, workers)
-    retired = previous(build.folder / "kristal.db")
+    retired = previous(build.folder / "kristal.db", rows, answers)
     reconcile(rows, answers, retired)
     rollups = summaries(
         build, group_sources(build, rows, "session"), answers, "session", workers

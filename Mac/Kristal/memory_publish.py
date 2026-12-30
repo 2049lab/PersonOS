@@ -15,7 +15,7 @@ from kristal.domain.observation.repositories import CommitBatch
 from kristal.infrastructure.clients.sqlite import SQLite
 from memory_build import encode
 from memory_decisions import check_dialogue, check_note, overview, reconcile
-from memory_decision_history import previous
+from memory_decision_history import fingerprint, previous
 from memory_refine import grounded
 from memory_verify import verify_dialogue_sources
 from memory_views import calendar_day, group_sources
@@ -70,6 +70,7 @@ def init(snapshot, target, segments):
                 json_extract(d.value,'$.binding.value') choice,
                 json_extract(d.value,'$.binding.replaces') replaces,
                 json_extract(d.value,'$.at_us') at_us,
+                json_extract(d.value,'$.anchor') anchor,
                 json_extract(d.value,'$.state') state,
                 json_extract(d.value,'$.status') status,
                 json_extract(d.value,'$.current') is_current,
@@ -233,6 +234,8 @@ def write_native(build, target, rows, answers, views, *, derived=(), retired=Non
 def publish(build, rows, parents, answers, views, *, preview=False, retired=None):
     folder = build.folder
     dest = folder / ("preview.db" if preview else "kristal.db")
+    if retired is None:
+        retired = previous(dest, rows, answers)
     source_ids = {sid for refs in parents.values() for sid in refs}
     if set(answers) != set(parents) or len(rows) != len(answers):
         raise ValueError("Incomplete production")
@@ -274,6 +277,7 @@ def publish(build, rows, parents, answers, views, *, preview=False, retired=None
                 ((folder / "inputs.db").as_uri() + "?mode=ro",),
             )
             verify_dialogue_sources(conn)
+            stats["retired_digest"] = fingerprint(sorted(retired.items()))
             conn.execute("insert into timem_build values(?)", (encode(stats),))
             conn.commit()
             conn.execute("detach database source")

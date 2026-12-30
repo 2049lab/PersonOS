@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from pathlib import Path
 
+from memory_decision_history import load_retired
 from memory_decisions import (
     PERSONAL,
     check_dialogue,
@@ -199,11 +200,7 @@ def verify(path):
                 agent_evidence += len(a["evidence"])
                 if a["kind"] in PERSONAL:
                     assigned += 1
-        retired = {}
-        if db.execute(
-            "select 1 from sqlite_master where name='timem_retired'"
-        ).fetchone():
-            retired = dict(db.execute("select token,cutoff from timem_retired"))
+        retired = load_retired(db)
         expected_retired = dict(retired)
         reconcile(decision_rows, answers, expected_retired, verify=True)
         check(retired == expected_retired, "Missing retired decision")

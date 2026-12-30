@@ -52,7 +52,7 @@ def fingerprint(*fields):
 def occurrence(row, evidence):
     """Use the original turn's time, never the segment end or synchronization order."""
     if row.subtype == "note":
-        return row.start_at
+        return row.start_at, None, evidence["span"][0]
     cursor = 0
     a, b = evidence["span"]
     for entry in row.entries:
@@ -61,33 +61,81 @@ def occurrence(row, evidence):
         if start <= a < b <= cursor and entry["role"] == "user":
             at = datetime.fromisoformat(entry["at"].replace("Z", "+00:00"))
             if at.tzinfo is not None:
-                return at
+                return at, entry["source"]["locator"]["message_id"], a - start
     raise ValueError("Unbound decision time")
 
 
-def previous(path):
+def identity(row, evidence):
+    at, message, start = occurrence(row, evidence)
+    micros = int(at.timestamp() * 1000) * 1000
+    return micros, fingerprint(
+        "citation",
+        row.account_domain,
+        row.user_id,
+        row.observation_id,
+        message,
+        start,
+        micros,
+        evidence["quote"],
+    )
+
+
+def load_retired(db):
+    stats = json.loads(db.execute("select metadata from timem_build").fetchone()[0])
+    retired = {}
+    if db.execute(
+        "select 1 from sqlite_master where type='table' and name='timem_retired'"
+    ).fetchone():
+        retired = dict(db.execute("select token, cutoff from timem_retired"))
+    if "retired_digest" in stats and stats["retired_digest"] != fingerprint(
+        sorted(retired.items())
+    ):
+        raise ValueError("Retired decisions changed")
+    return retired
+
+
+def previous(path, rows=None, answers=None):
     """Only irreversible negative evidence survives a removed source. No copied text."""
     if not path.exists():
         return {}
     if path.is_symlink():
         raise PermissionError("Unexpected previous snapshot")
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-        if not db.execute(
-            "select 1 from sqlite_master where type='table' and name='timem_retired'"
-        ).fetchone():
-            return {}  # prior single-session edition
-        return dict(db.execute("select token, cutoff from timem_retired"))
+        db.execute("begin")
+        retired = load_retired(db)
+        if rows is not None and any(
+            r[1] == "anchor" for r in db.execute("pragma table_info(timem_decisions)")
+        ):
+            # A complete approved export can remove a current decision even if
+            # no explicit correction replaces it. Block only its exact occurrence.
+            present = {
+                identity(row, e)[1]
+                for row in rows
+                if answers[row.segment_id].get("resolution")
+                for e in answers[row.segment_id]["evidence"]
+                if e["role"] == "user"
+            }
+            for token, at in db.execute(
+                "select anchor, at_us from timem_decisions where is_current=1 and anchor is not null"
+            ):
+                if token not in present:
+                    retired[token] = at
+        return retired
 
 
 def resolve(rows, answers, retired):
     """Apply explicit links to fresh local projections. Never merge by topic alone."""
     groups = defaultdict(list)
+    claims = []
     for row in rows:
         a = answers[row.segment_id]
         for event in a.get("resolution", {}).get("events", []):
+            e = a["evidence"][event["ref"]]
+            if event["state"] in DECISIONS or "binding" in event:
+                event["at_us"], event["anchor"] = identity(row, e)
+                claims.append(event)
             if "binding" not in event:
                 continue
-            e = a["evidence"][event["ref"]]
             fields = binding(event["state"], event["binding"], e)
             topic = (
                 row.account_domain,
@@ -96,11 +144,14 @@ def resolve(rows, answers, retired):
                 fields["object"],
                 fields["scope"],
             )
-            at = int(occurrence(row, e).timestamp() * 1000) * 1000
-            event["at_us"] = at
-            groups[topic].append((at, row.observation_id, event))
+            groups[topic].append((event["at_us"], row.observation_id, event))
     for topic, items in groups.items():
         link_group(topic, items, retired)
+    for event in claims:
+        if event["next"] is not None:
+            retired[event["anchor"]] = event["at_us"]
+        elif event["anchor"] in retired:
+            event.update(status="superseded", current=False)
 
 
 def link_group(topic, items, retired):
@@ -160,7 +211,7 @@ def link_group(topic, items, retired):
         fields = event["binding"]
         if "value" in fields and event["next"] is None:
             cutoff = retired.get(fingerprint(*topic, fields["value"]))
-            if cutoff is not None and at < cutoff:
+            if event["anchor"] in retired or (cutoff is not None and at < cutoff):
                 event.update(status="superseded", current=False)
     # Two incompatible open claims cannot be resolved by recency. A correction
     # without a uniquely cited earlier value also leaves the question open.
@@ -191,6 +242,7 @@ def read(path, *, subject=None, scope=None):
         modern = "subject" in columns
         if subject is not None and not modern:
             return dict(status="unavailable", history=[], current=[], unresolved=[])
+        retired = load_retired(db) if modern else {}
         where, params = "", ()
         if subject is not None:
             where, params = "where d.subject=? and d.scope=?", (subject, scope)
@@ -225,6 +277,7 @@ def read(path, *, subject=None, scope=None):
                 or item["is_current"]
                 and (
                     item["role"] != "user"
+                    or item.get("anchor") in retired
                     or item["next_id"] is not None
                     or item["status"] not in DECISIONS
                 )
