@@ -253,7 +253,7 @@ Mac/App/HubCatalogLabels.swift	disclosure	case ("bear", "按指定标签精确�
 Mac/App/HubCatalogLabels.swift	disclosure	case ("beeminder", "当前账号近 7 天有更新的个人目标测量记录", "目标名、测量值、单位、测量时间和归属日期"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("bitbucket", "指定仓库中我发起的合并请求，按更新时间取最近 50 条", "仓库名、请求编号、标题、状态和更新时间"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("box-live", "当前账号最近访问列表中每个文件的最后一次操作，最多 100 项", "文件名、操作类型和时间，评论仅记操作类型"):
-Mac/App/HubCatalogLabels.swift	disclosure	case ("browser", "剪藏的网页、选文、截图和对话，可另行开启新增书签和指定站点访问记录", "图文、链接、对话、书签，以及访问的域名和时间"):
+Mac/App/HubCatalogLabels.swift	disclosure	case ("browser", "手动剪藏的网页、选文、截图和对话。可单独开启自动保存对话和新增书签。", "网页内容、原文链接、批注、标签、对话及新增书签的标题和网址"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("calcom", "过去 7 天至未来 7 天内由我主持的预约，从首批 100 项中筛选", "预约标题、起止时间和状态"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("calendar-exports", "所选文件夹中日历导出文件里的每个日程", "标题、起止时间、地点、说明正文和重复规则"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("calendly", "过去 7 天至未来 7 天内我参与的预约，按开始时间从晚到早取 100 项", "预约名称、起止时间和状态"):
