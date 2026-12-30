@@ -1,0 +1,5 @@
+{
+  "filename": "tasks.json",
+  "input": "[{\"uuid\":\"39de310c-376e-42c2-b5cd-133af266f091\",\"status\":\"completed\",\"project\":\"Workshop\",\"description\":\"Repair the bike light\",\"end\":\"20260402T090000Z\",\"annotations\":[{\"entry\":\"20260401T100000Z\",\"description\":\"Omit this note\"}]},{\"uuid\":\"ab7d4c4e-b495-4243-b795-baf5373be6d8\",\"status\":\"pending\",\"description\":\"Check the brakes\"}]",
+  "expected": "Repair the bike light"
+}
