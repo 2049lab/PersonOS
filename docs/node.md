@@ -1,6 +1,6 @@
 # PersonOS Node
 
-[中文说明与桌面设置](personal-host.md) · Preview for macOS 26
+Preview for macOS 26
 
 Send selected conversations and files from a Mac to your own PersonOS archive. The collector runs on a schedule, exits after each pass and needs no model. The receiving Mac runs an inbox with reads disabled by default. Both tools use the same readers and archive formats as the desktop app.
 
@@ -62,7 +62,7 @@ Keep the entire output directory together at a stable path. Run `./personos` the
 2. Run `personos` on the collector and press Enter. Enter the inbox's private address or full [MagicDNS name](https://tailscale.com/docs/features/magicdns). Use Space to select agents, **t** to choose history per agent, then choose the interval and confirm.
 3. For a new LAN or ZeroTier inbox use `personos accept --bind <private-ip>`, then `personos start`. For the default Tailscale setup run `personos` and press **a**. Paste the private request within two minutes. Keep it out of shell arguments, logs and issues. The dashboard starts the new login services. Check the destination and last scan on the collector.
 
-Private network access alone cannot authorize a device. Pairing and changes to access may require the signed-in user's Terminal and login Keychain. A desktop host can also approve a session-only node by granting just conversation uploads. The standalone inbox can separately authorize read access. Model access and background memory generation are independent.
+Private network access alone cannot authorize a device. Pairing keys live in the login Keychain. Pair and grant access in the signed-in user’s Terminal if SSH cannot open the Keychain. A desktop host can also approve a session-only node by granting just conversation uploads. The standalone inbox can separately authorize [read access](#read-from-any-paired-mac). Model access and background memory generation are independent.
 
 ### Prefer a config file?
 
@@ -82,7 +82,7 @@ Run `personos pair` on the collector and `personos accept` on the inbox. For thi
 
 ## Use the dashboard
 
-Open `personos` locally or use `ssh -t my-mac '~/.local/share/personos/personos'` with your installation path. `personos tui` requires an interactive terminal. Pipes get plain status by default. Set `NO_COLOR=1` to turn off styling.
+Open `personos` locally or use `ssh -t my-mac '~/.local/share/personos/personos'` with your installation path. `personos tui` requires an interactive terminal. Pipes get plain status by default. Set `NO_COLOR=1` to disable colors and animations.
 
 Start with **Sync status** on Overview. Connection shows the destination and schedule. Active sources shows the current collection scope.
 
@@ -99,14 +99,14 @@ Use **← →** or Tab to switch views, **↑ ↓** to move and **Enter** to ope
 | 5 Settings | Edit the local label or host address. |
 | Inbox | On Devices, choose a node and press Enter for upload permissions or a pairing request. Activity shows changes per hour. |
 
-The dashboard refreshes local state every 10 seconds, or every 2 seconds while a scan is running. Animations use local state. Opening or refreshing the dashboard never triggers a collection, reads credentials or probes the host. Last transfer describes a past attempt. Eligible files can contain zero, one or many conversations.
+The dashboard refreshes local state every 10 seconds, or every 2 seconds while a scan is running. Animations use local state. Quitting the dashboard leaves enabled schedules in place. Opening or refreshing the dashboard never triggers a collection, reads credentials or probes the host. Last transfer describes a past attempt. Eligible files can contain zero, one or many conversations.
 
 ## What leaves the Mac
 
 | Source | Content | Limits per scan |
 | --- | --- | --- |
 | Manual browser clips | Saved text, URL, notes, tags, metadata and archived attachment. | Up to 32 operations and 32 MiB per scan, at most 8 MiB per encoded clip. |
-| Agent sessions | User and assistant text plus session metadata. A verified prefix lets later requests carry only new turns. | Up to 256 requests and 32 MiB of encoded session JSON. Each complete conversation is limited to 8 MiB of text and 50,000 turns. |
+| Agent sessions | User and assistant text plus the session ID, title and timestamps. A verified prefix lets later requests carry only new turns. | Up to 256 requests and 32 MiB of encoded session JSON. Each complete conversation is limited to 8 MiB of text and 50,000 turns. |
 | Selected folders | Full originals of supported new or changed files in 2 MiB chunks. | Up to 256 files and 128 MiB of file content across folders. Each file is at most 64 MiB. |
 | Local connections | Approved text snapshots from existing local connections, such as WeChat, imported as documents. | Up to four pages and 8 MiB of encoded requests per connection. Each text body is at most 512 KiB. |
 
@@ -159,6 +159,7 @@ personos connection enable wechat
 
 | Command | Effect |
 | --- | --- |
+| `personos status --json` | Check the last scan, confirmations, pending uploads, errors and session request size. |
 | `personos memory status` · `personos memory search` | On a primary Mac with [session memory](session-memory.md), inspect L1 and L2 progress or search cited readings locally. |
 | `personos doctor` | Check local configuration, installation and access. |
 | `personos preview` | Count candidate sessions or files locally. This is an inventory, not an estimate of transfer size. |
@@ -166,7 +167,7 @@ personos connection enable wechat
 | `personos every 30m` | Set an interval of 5 minutes to 24 hours in whole minutes or hours. Reloading an enabled schedule can start a scan. |
 | `personos sync` | Ask the loaded login item to scan, including over SSH. Check the last scan time for completion. For a direct pass use `personos-node sync` in the signed-in terminal. |
 | `personos start` · `personos stop` | Apply a manually edited schedule or pause while preserving work. |
-| `personos forget` | Stop the service and remove its pairing. Pending work becomes unreadable. On an inbox this removes every node's credentials. |
+| `personos forget` | Check for zero pending uploads first. This stops the service and removes its pairing. Pending work becomes unreadable. On an inbox this removes every node's credentials. |
 
 ## Switch to another archive or role
 
@@ -190,19 +191,22 @@ bash Tests/run.sh --personal-host
 
 The optional `PERSONOS_TEST_TAILNET=1 PERSONOS_HOST_BENCH=1 bash Tests/run.sh --personal-host` checks private binding and reports resource usage, request sizes and loopback latency. It excludes the desktop UI and child processes.
 
-
 ## Read from any paired Mac
 
-Run `personos devices read <device-id> on` on the inbox to grant the signed-in user of one trusted Mac access to all shareable originals and visible excerpts. Programs running as that user can use the CLI. Use `off` to revoke. Existing pairings and new devices start with no read access. The grant does not enable model calls or change AI approvals.
+On the inbox, run `personos devices` to check the ID of a trusted Mac. Run `personos devices read <device-id> on` to let its signed-in user and programs running as that user read all shareable originals and visible excerpts. Use `off` to revoke access.
 
-Run `personos library` on either end for a reader. The same commands choose the local archive on the inbox and the authenticated upstream on a node. No public endpoint or file share is needed. The inbox reuses its running service for local queries over authenticated loopback. Its local credential rotates on launch and stays in the login Keychain. When stopped, the owner can still read the same archive directly.
+Read access starts disabled for existing and new pairings. It does not enable model calls, edits, deletions or file uploads. AI approvals remain separate.
 
-```sh
-personos library search --scope web --limit 10 --offset 0 "example" --json
-personos library get <id> --json
-personos library open <id>
-personos library verify <id>
-personos library save <id> <new-file>
-```
+Run `personos library` in a signed-in session with access to the login Keychain. The inbox opens its local archive, reusing its running service over an encrypted, authenticated loopback connection. The local credential rotates on launch and stays in the login Keychain. When the service stops, the owner can still read the archive directly. A node reads only from the paired inbox over the private network. It never falls back to an older local library. No public endpoint or file share is needed.
 
-Search defaults to all originals. Original scopes include web, note, session, audio and file. Additional paired views such as media and memory are excerpts only. A file's indexed text may be a preview. Save explicitly to obtain its original bytes. A saved article includes its archived images. Every read checks the current source and visibility rules. Transfers pin one version. A transport interruption retries only the current block, with a finite budget. A denial or version change stops the transfer. The reader keeps no disk cache. Revocation cannot recover already delivered or explicitly saved bytes. Work in the signed-in session with access to the login Keychain.
+| Command | Result |
+| --- | --- |
+| `personos library search --scope web --limit 10 --offset 0 "example" --json` | Get one page of matching web originals. Omit `--scope` to search all originals. |
+| `personos library get <id> --json` | Read indexed text, annotations, tags, version and attachment details. Indexed text may be a preview. |
+| `personos library open <id>` | Open an original in the reader. |
+| `personos library verify <id>` | Stream the attachment or text and report its byte count and SHA-256 without saving a copy. |
+| `personos library save <id> <new-file>` | Export the original attachment to a new file. Existing files are never overwritten. Saved articles include archived images in Markdown. |
+
+Original scopes include web, note, session, audio and file. Additional paired views such as media and memory expose only visible excerpts. The reader cannot access arbitrary disk paths or download the library in the background.
+
+Each read checks the current permissions, source settings and local-only flags. Transfers pin one version and retry only the interrupted block a limited number of times. A denial or version change stops the transfer. Reopen the item to read the latest version. The reader keeps no disk cache. Revocation cannot recover data already delivered. Explicit exports remain available offline.

@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Your personal context, on your Mac.</strong><br>
-  Keep notes, recordings, web clips and AI conversations together, on your own device.
+  See your notes, recordings, web clips and AI conversations on one timeline.
 </p>
 
 <p align="center">
@@ -34,9 +34,9 @@
 
 “Miss, can stars be late too?”
 
-A teacher looks back through a class message, an astronomy clipping and a photo of her daughter pointing at the sky. She shares one sentence with the classroom app. The photo stays with her.
+A teacher finds a note from her class chat, an article about starlight and a photo of her daughter pointing at the sky. She shares just the opening line of her lesson with the classroom app. The photo stays private.
 
-PersonOS puts your records in time order. Find a passage, revisit the day it came from and choose which excerpts another app can read. You can switch assistants and keep your history. Writing, browsing and searching work without a model or a PersonOS account.
+Search for a passage in PersonOS and see what else you saved that day. You control which excerpts other apps can read and keep your history when you switch assistants. Writing, browsing and searching work without a model or a PersonOS account.
 
 ![Notes, a web clip and a conversation about photographing birds on the same day. All entries are fictional.](docs/images/timeline.png)
 
@@ -47,16 +47,16 @@ PersonOS puts your records in time order. Find a passage, revisit the day it cam
 Preview 4 is signed with Developer ID and notarized by Apple. Preview and development builds share a library. Back up your data and quit the app before replacing your existing copy.
 
 1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
-2. Open the app and unlock with Touch ID. Follow a sample weekend trip from a note to a saved itinerary, or skip the walkthrough with **跳过介绍**. Choose **进入时间线** to start without connecting an account.
+2. Open the app and unlock with Touch ID. Follow the walkthrough to plan a weekend trip and find your saved itinerary, or click **跳过介绍** to skip it. Choose **进入时间线** to start without connecting an account.
 3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then press **⌘ F** on the timeline and search for the tag.
 
-If another app owns the shortcut, use **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
+If another app uses **⌥ Space**, press **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
 
 ```sh
 shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 ```
 
-**Chrome extension 0.5.3** requires Chrome 116 or later. Use the [extension ZIP and setup instructions](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4) with the Mac download above (Build 24). Manual installation requires Developer mode. The signed build includes connector and sync changes beyond the tagged source archives.
+**Chrome extension 0.5.3** requires Chrome 116 or later. With the Mac app above (Build 24), follow the [setup instructions for the extension ZIP](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4). Manual installation requires Developer mode. The source archives for this release omit some connector and sync changes in the signed app.
 
 The preview includes widget shortcuts. iCloud and shared widget data require a separately signed build.
 
@@ -71,7 +71,7 @@ Install with `brew install 2049lab/tap/personos`. For later updates, run `brew u
 
 ### Using more than one Mac?
 
-Install the same app on each Mac. In **授权 → AI 与设备 → 个人主机**, choose **使用这台 Mac 托管** on the Mac that holds your library. On the others choose **连接已有主机**. Approve browsing and AI conversation uploads separately. [Pair your Macs](docs/node.md#connect-two-macs-with-the-desktop-app)
+Install PersonOS on each Mac and open **授权 → AI 与设备 → 个人主机**. Choose **使用这台 Mac 托管** on the Mac that holds your library and **连接已有主机** on the others. On the host, approve browsing and search separately from AI conversation uploads. [Pair your Macs](docs/personal-host.md#使用桌面-app)
 
 Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. New builds include [background sync](docs/node.md#background-sync-in-the-app). The [terminal tools](docs/node.md#install-and-pair-the-optional-terminal-tools) are optional. Enable each source in one place.
 
@@ -79,25 +79,25 @@ A single Mac works offline. Pairing Macs over a private network requires neither
 
 ## What was I trying to do then?
 
-A family album can be part of two plans. Learn the birds along the river. Make something together every month. Zoom into a week and you can see which photographs you picked. Zoom out and both plans are still there.
+This week, the family is picking the first photos for a winter bird album. Zoom out to see how the album fits their plans to write a field guide to the estuary and make something together every month.
 
 ![One December goal connected to two yearly goals and a week of work. Fictional entries.](docs/images/memory.png)
 
-Open **记忆** and pinch the time axis or choose a year, month, week or day. **最新状态** shows the current version. **截至当时** shows what you had saved by the end of that period. [How time and relationships work](docs/personal-context.md)
+Open **记忆** and pinch to zoom on the timeline, or choose a year, month, week or day. **最新状态** shows the current version. **截至当时** shows what you had saved by the end of that period. [How time and relationships work](docs/personal-context.md)
 
-Press **⌘ 2** to explore recurring subjects in **记忆 → 洞察**. Local discovery works without a model. A supported on-device model can interpret passages. Sending passages to another model requires your selection and confirmation.
+Press **⌘ 2** to open **记忆 → 洞察**. PersonOS finds recurring topics on your Mac without a model. A compatible on-device model can help interpret the passages. To use an external model, select the excerpts and confirm before sending.
 
 ## Choose what to connect
 
 | Action | What happens |
 | --- | --- |
-| Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). A read-only session index can point to files that remain at their source. |
-| Connect an account | In [PersonOS Hub](docs/connector-protocol.md#mac-plugin-market), search for **账号直连**. Install a connector, then authorize its scope. While the app runs, it checks for recent records every 15 minutes. **文件导入** reads exports you supply. |
-| Connect an agent | Sync copies past and future conversations from selected sources. During setup, installing the Codex or Claude Code plugin is optional. Disconnecting stops new imports. |
+| Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). You can also index session files in place without modifying them. |
+| Connect an account | In [PersonOS Hub](docs/connector-protocol.md#mac-plugin-market), search for **账号直连**. Install a connector and choose what it can access. By default, PersonOS checks for recent records every 15 minutes while running. **文件导入** reads exports you supply. |
+| Connect an agent | Sync imports existing and new conversations from the sources you choose. The Codex and Claude Code plugins are optional during setup. Disconnect to stop new imports. |
 | Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
-| Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Select individual excerpts and review the [audit trail](docs/access-and-devices.md#一次读取). Revocation ends future access. It cannot recall copies already shared. |
+| Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |
 
-The app lock protects the interface. Files are accessible to processes with the same filesystem permissions. Use fictional data to try a new connector. [Security](SECURITY.md)
+Locking PersonOS protects the interface. Other processes with the same file permissions can still read the files. Use fictional data to try a new connector. [Security](SECURITY.md)
 
 ## Build from source
 
@@ -114,11 +114,11 @@ Run `Scripts/install.sh --app-only` to install in your user Applications directo
 
 ### Install a collector
 
-**Connectors** opens PersonOS Hub. Choose the market name to switch or add a Git repository or a local folder. Drop a ZIP to install offline. Review the [market contract](docs/connector-protocol.md#mac-plugin-market) or [build a connector](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md).
+Open **连接器** to browse PersonOS Hub. Click the market name to switch to another market, add a Git repository or choose a local folder. Drag in a ZIP to install offline. Review the [market contract](docs/connector-protocol.md#mac-plugin-market) or [build a connector](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md).
 
 ### Collect sessions from another Mac
 
-Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` for the terminal dashboard, including over SSH. Select history per agent for Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw, OpenCode, Gemini CLI and Kimi CLI. Folder uploads and local text connections require separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
+Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.build/Node/personos` to open the dashboard in a terminal or over SSH. Choose whether to include past sessions separately for Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw, OpenCode, Gemini CLI and Kimi CLI. Folder uploads and text from local connections each need separate approval. The collector exits after each scan. [Watch the walkthrough](docs/images/node-terminal.gif).
 
 ## Explore the project
 

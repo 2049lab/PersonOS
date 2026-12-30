@@ -2,32 +2,32 @@
 
 A child asks which birds return in winter. That question turns up again in a field note, a family chat and a conversation about camera lenses. In December the family starts making an album together.
 
-The album could serve two goals, learning to recognize local birds and making something together every month. The three records help reconstruct what happened. Only the family can decide what the work meant to them.
+The family might be learning to identify local birds, trying to finish a project together each month, or both. The records show what they did. The family decides which goals the album served.
 
 ## What the client represents
 
 | Concept | Example | How to interpret it |
 | --- | --- | --- |
-| Original | A recorded question at the jetty | An occurrence with a date, source and access policy. An observation can belong to someone else. |
+| Original | A recorded question at the jetty | A record with a date, source and access rules. The speaker may be someone else. |
 | Matter | Choosing photos | A concrete activity that can cite multiple passages. |
-| Thread | Making the winter album | An evolving sequence of related activities. The edges are based on the current TiMem projection. |
-| Goal | Make something together each month | An intended result with an optional horizon. Explicit state changes determine progress. |
+| Thread | Making the winter album | A sequence of activities that TiMem currently links together. |
+| Goal | Make something together each month | A desired result with an optional time frame. Progress changes when the owner updates the goal. |
 | Saved memory | We decided to use field drawings as captions | The owner's editable account with links, revisions and a save time. |
-| Insight | The album plan changed after the first proof | A proposed reading of selected evidence. The application checks citation indices. The owner checks the conclusion. |
+| Insight | The album plan changed after the first proof | An interpretation of selected passages. The app checks the references and the owner judges the conclusion. |
 
-A thread and a goal can point to the same matter. This supports jumping between the two. It does not establish that the activity achieved the goal. Two records on the same day have no implied relationship.
+You can move between a thread and a goal through a shared activity. Linking an activity leaves the goal’s status unchanged. Sharing a date alone never links two records.
 
 ## Three questions about time
 
-1. **When did it happen?** An original has an occurrence time. The date on a manual entry is editable. A thread belongs in the chosen window when a step occurred there. Its latest step may be months later.
-2. **What period was intended?** A goal can cover a lifetime, a calendar year, a month, a Monday-based week or a single day. A blank horizon means unknown. Recording a life goal today leaves its horizon intact.
-3. **When was it known?** New manual revisions record a separate save instant. The historical view selects the most recent revision saved before the window ended. Backdating a record cannot change the answer. Legacy revisions without a save instant remain available in the current view.
+1. **When did it happen?** An original’s date refers to the event. You can edit that date on manual entries. A thread appears in any period with at least one step, even if its last step came months later.
+2. **What period was intended?** A goal can span a lifetime, a calendar year, a month, a week starting Monday or a day. Leave the period blank if it’s unknown. You can enter a lifetime goal today without turning it into a daily goal.
+3. **When was it known?** Each manual revision records when you saved it. The historical view shows the last revision saved before the period ended, even if you later backdate an entry. Older revisions without a save time remain in the current view.
 
-The time control uses local calendar boundaries with the end excluded. Zoom preserves a point in time. A full band represents an assigned horizon. A sequence of observations can have gaps. A day with no evidence says nothing about whether the person worked that day. The chart is a selection of spans and daily counts. Use the searchable directory to inspect additional records.
+Periods follow the local calendar and exclude the end boundary. Zooming keeps the same point in focus. A solid band spans a goal’s assigned period. A gap in the records tells you little about how much work happened that day. The chart shows selected spans and daily counts. Search the directory for other records.
 
 ## Relationships and corrections
 
-An owner can link one goal to multiple broader goals, nest projects, and say that a project advances a goal. A contribution can precede the period of the intended result. The client checks endpoints, rejects cycles and visits shared ancestors once. Changing a relationship creates a revision. Deleting an entry detaches links to it in the same save. Completing a next step leaves the target state alone.
+You can link a goal to several broader goals, nest projects and mark a project as contributing to a goal. Work can start before the goal’s time frame. The app checks both ends of each link, rejects cycles and visits shared ancestors once. Editing a link creates a revision. Deleting an entry removes its links in the same save. Finishing a step leaves the goal’s status unchanged.
 
 ## Automatic discovery on the Mac
 
@@ -46,17 +46,17 @@ The Mac bundles [a standalone copy](../Mac/Kristal/timem_directions.py) of TiMem
 
 ### Evidence discovery
 
-Before invoking any model, the desktop projects each visible calendar month
-through [TiMem discovery](../Mac/Kristal/timem_discovery.py). The helper is
+Before calling a model, the app analyzes each visible month
+with [TiMem discovery](../Mac/Kristal/timem_discovery.py). The helper is
 bundled byte-for-byte from the matching TiMem checkout, like the directions
-reader. Companion context, including unverified transcript speakers, cannot
-supply owner words. Local token hints must occur in the original passage.
+reader. Only verified owner passages count as the owner’s words.
+Unverified speech can still provide context. Local token hints must occur in the original passage.
 Storage pages from the same chat share an opaque conversation key during this
 calculation. No new term tables or conversation identifiers are published.
 
-The monthly selector can prioritize up to eight owner passages (800 characters)
-for explicit intentions, recurrent topics, changes and deterministic exploration.
-A short remark can inform topic recurrence even if ineligible for model input.
+Each month the reader can prioritize up to eight passages by the owner (800 characters)
+covering stated intentions, recurring topics, changes and a reproducible sample of other material.
+A short remark can count toward a recurring topic even when the model never sees it.
 The existing eligibility, day, source and document limits still apply. The
 entire packet is capped at 54 passages and 4,600 characters. The selected
 references are checked against the visible originals. A new source revision
@@ -83,7 +83,7 @@ On a Mac with the optional local MLX runtime and Qwen3-VL weights already instal
 
 The Mac chooses a bounded sample in each source calendar month. It checks each quote against the original, keeps owner turns distinct from background material and retains the source page. TiMem orders these passages across calendar boundaries. It first reads new material in isolation and proposes a question or desired outcome, an observation and an optional verbatim reason. A separate pass examines earlier evidence. It can link the observation to an existing question and identify an attempt, constraint, correction, counterexample or continuation. It cannot change what was observed or replace the citations. The client groups developments by their founding statement, prioritizes questions with a history and keeps individual observations accessible. A new approach can coexist with an older one. A citation verifies where the words came from. Personal motives, shifts and causal connections can still be wrong.
 
-The reader checks both ends of the full model input against the selected dates before showing an interpretation. The stage dates refer to the cited passages. Search covers the interpretation and its evidence. No account becomes a saved goal or a permission grant.
+The reader checks both ends of the full model input against the selected dates before showing an interpretation. The stage dates refer to the cited passages. Search covers the interpretation and its evidence. Generating an interpretation never saves a goal or grants access.
 
 The isolated model process receives numbered text over pipes with networking denied. It checkpoints each completed input batch locally with private permissions and processes up to four batches before yielding. The cache contains sensitive generated text and reference numbers. Current source versions, permissions and model identity govern reuse. Changes invalidate affected readings and comparisons. A source change during generation prevents publication against the old index. An interruption can be retried from the last checkpoint.
 
