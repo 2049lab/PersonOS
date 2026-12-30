@@ -275,7 +275,9 @@ def reviewed(build, events, rows):
             accepted[eid] = dict(
                 e,
                 goals=[
-                    a for j, a in enumerate(e["goals"]) if [i, j] in decision["goals"]
+                    a for j, a in enumerate(e["goals"])
+                    if [i, j] in decision["goals"]
+                    and any(a["quote"] in text for text in rows[a["sid"]]["me"])
                 ],
             )
     persons = identities(rows, accepted, known)
