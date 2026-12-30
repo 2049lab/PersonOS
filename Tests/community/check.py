@@ -69,11 +69,14 @@ def check(args, stage):
 
     def entry(reply):
         matches = [item for item in reply["entries"] if item["package"]["id"] == slug
-                   and item["source"]["address"] == str(source.resolve())]
+                   and item["source"]["address"] == str(source)]
         require(len(matches) == 1, "Expected one independent listing for this ID")
         return matches[0]
 
     cli("check", source)
+    # Hub has rejected linked roots, allowing the OS-owned /tmp and /var
+    # aliases on macOS. Use that physical root for strict per-file checks.
+    source = source.resolve(strict=True)
     item = entry(market("add", address=str(source)))
     require(item["canInstall"] and not item["installed"] and not item["listing"], item["reason"])
     package, preview = item["package"], item["disclosure"]

@@ -34,6 +34,15 @@ class CheckTest(unittest.TestCase):
         (self.fixture / "updated.json").write_text(json.dumps(row))
         (self.fixture / "updated.posfeed").write_text(json.dumps([dict(row, source=SLUG, account="demo")]))
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS temporary root")
+    def test_macos_temp_alias(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            self.hub = Path(folder) / "trial"
+            self.fixture = self.hub / "fixtures" / SLUG
+            self.cli("init", self.hub, SLUG)
+            self.edit(text="Move the seedlings.")
+            self.assertIn("changed 1", self.check("--trust-worker"))
+
     def test_preview_runs_no_package_code(self):
         marker = self.base / "worker-started"
         script = self.hub / "connectors" / SLUG / "collect.py"
