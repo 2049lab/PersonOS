@@ -34,8 +34,14 @@ class Reader(NamedTuple):
 
     name: str
     version: str
-    run: Callable
+    engine: Callable
     count: Callable
+    projects: dict
+
+    def run(self, inputs, model, cache, **options):
+        if self.projects:
+            options["projects"] = self.projects
+        return self.engine(inputs, model, cache, **options)
 
     def matches(self, saved: dict) -> bool:
         return saved.get("reader") == self.name and saved.get("version") == self.version
@@ -45,10 +51,13 @@ def _reader(support: Path) -> Reader | None:
     import local_reflection
 
     name = getattr(local_reflection, "READER", None)
+    projects = {}
     try:
         if name == "pursuits":
+            from memory_attribution import load
             from timem_pursuits import evolve, work_count
 
+            projects = load(support).get("projects", {})
             run, count = evolve, work_count
         elif name == "reflection":
             from timem_reflection import replay
@@ -57,10 +66,10 @@ def _reader(support: Path) -> Reader | None:
         else:
             return None
         version = local_reflection.version(support)
-    except ImportError:
+    except (ImportError, OSError, ValueError):
         # A missing on-device reader must not silently expose another reader's cache.
         return None
-    return Reader(name, version, run, count) if version else None
+    return Reader(name, version, run, count, projects) if version else None
 
 
 class CachedOnly:

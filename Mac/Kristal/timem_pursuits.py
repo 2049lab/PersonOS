@@ -7,13 +7,15 @@ into transport packets is immaterial. See docs/pursuits.md.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
+import unicodedata
 
 if __package__:
     from . import reflection as source
 else:
     import timem_reflection as source
 
-REVISION = "pursuits-3"
+REVISION = "pursuits-4"
 WINDOW = 16
 BUDGET = 2000
 CANDIDATES = 6
@@ -67,6 +69,7 @@ class _Pursuit:
     question: str
     root: dict
     latest: dict
+    project: str = ""
     terms: set = field(default_factory=set)
     challenge: dict | None = None
 
@@ -86,7 +89,7 @@ class _Pursuit:
             self.terms.update(source._terms(event))
 
 
-def _retrieve(tracks, events):
+def _retrieve(tracks, events, projects):
     """Nominations are cheap. Only the model can propose continuity or dissent."""
     terms = set().union(*(source._terms(e) for e in events))
 
@@ -95,7 +98,8 @@ def _retrieve(tracks, events):
         shared = terms & track.terms
         return sum(min(len(k), 7) for k in shared), track.latest["at"]
 
-    return sorted(tracks.items(), key=rank, reverse=True)[:CANDIDATES]
+    eligible = (pair for pair in tracks.items() if pair[1].project in projects)
+    return sorted(eligible, key=rank, reverse=True)[:CANDIDATES]
 
 
 def _payload(batch, candidates):
@@ -111,7 +115,74 @@ def _payload(batch, candidates):
     return {"新材料": source._lines(batch), "旧线索": hints}
 
 
-def _item(item, batch, candidates):
+# Authorship proves who said the words. It does not prove participation.
+_REPORTED = re.compile(
+    r"转发|代发|据说|听说|有人说|说[：:]|引用|转述|如果|假如|假设|比如|要不要|能否|是否|[?？]|"
+    r"没(?:有)?参与|未参与|不是我|我没有|并非我|不归我|[「“‘『\"]\s*我|"
+    r"\b(?:if|might|would|could|never|didn't|not|forwarded|said)\b", re.I
+)
+_ACTION = re.compile(
+    r"(?:^|[，。；！\s,;])(?:今天|昨天|最近|刚才|这周|目前|当时)?我(?:已经|已|刚刚?|今天|正在|最近|这周|又|在){0,3}"
+    r"(?:负责|参与|加入|推进|完成|实现|交付|上线|发布|修复|验证|测试|搭建|开发|设计|重做|整理|做了|写了|试了|跑通|启动|维护|部署|提交)"
+    r"|\bI (?:have |just )?(?:built|joined|shipped|completed|tested|implemented|worked on|am working on)\b", re.I
+)
+_INTENTION = re.compile(
+    r"(?:^|[，。；！\s,;])(?:今天|最近|这周|目前|当时)?我(?:一直|今年|这周|今天|现在|最终|还是|已经)?"
+    r"(?:决定|希望|计划|打算|准备|想(?:要|做|用|把|让|在|学|试|为|开发|实现|完成)|的目标是|要做|选择|需要)"
+    r"|\b(?:my goal is|I (?:want to|plan to|hope to|intend to|decided to|will))\b", re.I
+)
+_PERFORMED = re.compile(
+    r"(?:你|本人)(?:已(?:经)?|正在|亲自)?(?:参与|负责|主导|加入|完成|交付|实现|发布|上线|开发|修复|验证|测试|部署|提交)"
+    r"|已(?:经)?(?:上线|完成|交付|发布)|\byou (?:have |just )?(?:built|shipped|joined|completed)\b", re.I
+)
+_NAMED = re.compile(
+    r"[「《【]([^」》】\n]{2,24})[」》】]|"
+    r"(?<![a-zA-Z0-9_-])([A-Z][A-Za-z0-9_-]{2,24}|[a-z]+[A-Z][a-zA-Z0-9_-]+)(?![a-zA-Z0-9_-])|"
+    r"项目\s*([甲乙丙丁戊己庚辛壬癸]|[A-Za-z0-9_-]{1,24})|([甲乙丙丁戊己庚辛壬癸]|[a-zA-Z0-9_-]{1,24})\s*项目|"
+    r"(?:参与|负责|推进|开发|实现|完成|设计|启动|维护|加入|测试|改进|为|在|把)了?([\u4e00-\u9fff]{2,8}?)项目"
+)
+_COMMON = set("api sdk url sql css html http json pdf prd ios macos app the for you how why what this that and our".split())
+
+
+def _names(text):
+    names = {next(value for value in match.groups() if value).casefold()
+             for match in _NAMED.finditer(unicodedata.normalize("NFKC", text))}
+    return names - _COMMON
+
+
+def _attribution(record, batch, projects):
+    """Only one independently grounded project may support an observation."""
+    scopes, background, attested = set(), set(), set()
+    action = False
+    for n in record["refs"]:
+        event = batch[n - 1]
+        words = event["quote"]
+        names = _names(words)
+        if event["kind"] == source.OWNER:
+            if _REPORTED.search(words) or not (_ACTION.search(words) or _INTENTION.search(words)):
+                return False
+            action |= bool(_ACTION.search(words))
+            attested.update(names)
+        if event["id"] in projects:
+            project = projects[event["id"]]
+            if project is None:
+                return False
+            # A local label never enters the prompt, returned card or cache in plaintext.
+            keys = {source._digest("reviewed", project)}
+        else:
+            keys = {source._digest("observed", name) for name in names}
+        if event["kind"] == source.OWNER:
+            scopes.update(keys or {""})
+        else:
+            background.update(keys)
+    statement = " ".join(record.get(k, "") for k in ("what", "question", "shared", "change"))
+    if len(scopes) != 1 or background - scopes or _names(statement) - attested:
+        return False
+    record["project"] = scopes.pop()
+    return action or not _PERFORMED.search(statement)
+
+
+def _item(item, batch, candidates, projects):
     if not isinstance(item, dict) or not isinstance(item.get("refs"), list):
         return None
     refs = sorted({source._number(n) for n in item["refs"]})
@@ -169,6 +240,10 @@ def _item(item, batch, candidates):
             or (batch[n - 1].get("source"), batch[n - 1].get("day")) in sources
         ]
         own = [batch[n - 1] for n in record["refs"] if batch[n - 1]["kind"] == source.OWNER]
+    if not _attribution(record, batch, projects):
+        return None
+    if parent and candidates[parent - 1][1].project != record["project"]:
+        return None
     reason = record["why"].strip("“”「」。 ")
     if (
         reason
@@ -184,11 +259,11 @@ def _item(item, batch, candidates):
     return record
 
 
-def _validate(items, batch, candidates):
+def _validate(items, batch, candidates, projects):
     out = []
     seen = set()
     for item in items:
-        row = _item(item, batch, candidates)
+        row = _item(item, batch, candidates, projects)
         if row:
             key = (
                 row["parent"],
@@ -220,10 +295,14 @@ def _publish(batch, candidates, rows, tracks, heads):
             slot = occurrences.get(root["id"], 0)
             occurrences[root["id"]] = slot + 1
             key = source._digest("pursuit", root["id"], slot)[:24]
-            track = tracks.setdefault(key, _Pursuit(row["question"], root, root))
+            track = tracks.setdefault(key, _Pursuit(row["question"], root, root, row["project"]))
         previous = heads.get(key)
+        if not any(_ACTION.search(e["quote"]) for e in selected if e["kind"] == source.OWNER):
+            row = dict(row, uncertainty=row["uncertainty"] or "仅有本人意向，实际参与情况待核实。")
+            if row["relation"] == "尝试":
+                row["relation"] = "延续" if row["parent"] else "提出"
         ident = source._digest(key, row["relation"], [e["id"] for e in selected])[:24]
-        card = {k: v for k, v in row.items() if k not in ("refs", "parent")}
+        card = {k: v for k, v in row.items() if k not in ("refs", "parent", "project")}
         card.update(
             id=ident,
             track=key,
@@ -253,6 +332,8 @@ _GENERAL = set(
 
 def _affinity(track, draft, batch):
     """Require an anchor in the actual passages on both sides of a proposal."""
+    if track.project != draft["project"]:
+        return 0
     new = [batch[n - 1] for n in draft["refs"] if batch[n - 1]["kind"] == source.OWNER]
     old_words = set().union(*(_focus_words(e["quote"]) for e in track.witnesses()))
     new_words = set().union(*(_focus_words(e["quote"]) for e in new))
@@ -267,14 +348,14 @@ def _affinity(track, draft, batch):
     return score
 
 
-def _read(model, batch, current):
+def _read(model, batch, current, projects):
     # This call can be reused even when a correction changes earlier conclusions.
     fresh = {"新材料": source._lines(batch), "旧线索": []}
     output = source._ask(model, _OBSERVE, fresh, current)
-    return _validate(output, batch, [])
+    return _validate(output, batch, [], projects)
 
 
-def _link(model, batch, candidates, payload, current, observations):
+def _link(model, batch, candidates, payload, current, observations, projects):
     # One comparison at a time. The model judges a particular relation,
     # never chooses among unrelated actions by copying a passage number.
     drafts = list(observations)
@@ -289,7 +370,7 @@ def _link(model, batch, candidates, payload, current, observations):
         pair = {
             "新材料": [line for line in payload["新材料"] if line[0] in draft["refs"]],
             "旧线索": [dict(payload["旧线索"][selected], n=1)],
-            "候选": [dict(draft, i=1)],
+            "候选": [dict({k: v for k, v in draft.items() if k != "project"}, i=1)],
         }
         links = source._ask(model, _LINK, pair, current)
         for link in links:
@@ -307,15 +388,16 @@ def _link(model, batch, candidates, payload, current, observations):
                 change=link.get("change", ""),
                 shared=link.get("shared", ""),
             )
-            valid = _item(revised, batch, candidates)
+            valid = _item(revised, batch, candidates, projects)
             if valid:
                 drafts[index] = valid
                 break
-    return _validate(drafts, batch, candidates)
+    return _validate(drafts, batch, candidates, projects)
 
 
-def evolve(packets, model, cache, *, limit=3, current=lambda: True):
+def evolve(packets, model, cache, *, limit=3, current=lambda: True, projects=None):
     """Fold authorized observations into a replayable history of proposals."""
+    projects = projects or {}
     cards, retained, tracks, heads = [], {}, {}, {}
     completed = 0
     blocked = False
@@ -324,20 +406,21 @@ def evolve(packets, model, cache, *, limit=3, current=lambda: True):
             if not blocked:
                 completed += 1
             continue
-        reading = "read/" + source._digest(REVISION, model.version, batch, source._lines(batch))
+        decisions = {e["id"]: projects[e["id"]] for e in batch if e["id"] in projects}
+        reading = "read/" + source._digest(REVISION, model.version, batch, decisions, source._lines(batch))
         drafts = cache.get(reading)
         fresh = False
-        if not isinstance(drafts, list) or drafts != _validate(drafts, batch, []):
+        if not isinstance(drafts, list) or drafts != _validate(drafts, batch, [], projects):
             if blocked or limit <= 0:
                 blocked = True
                 continue
-            drafts = _read(model, batch, current)
+            drafts = _read(model, batch, current, projects)
             fresh = True
         retained[reading] = drafts
         if blocked:
             continue
         cited = [batch[n - 1] for row in drafts for n in row["refs"]]
-        candidates = _retrieve(tracks, cited)
+        candidates = _retrieve(tracks, cited, {d["project"] for d in drafts})
         strongest = {}
         for d in drafts:
             if candidates:
@@ -353,11 +436,11 @@ def evolve(packets, model, cache, *, limit=3, current=lambda: True):
         ]
         key = "link/" + source._digest(reading, drafts, context, payload)
         record = cache.get(key)
-        if not isinstance(record, list) or record != _validate(record, batch, candidates):
+        if not isinstance(record, list) or record != _validate(record, batch, candidates, projects):
             if limit <= 0:
                 blocked = True
                 continue
-            record = _link(model, batch, candidates, payload, current, drafts)
+            record = _link(model, batch, candidates, payload, current, drafts, projects)
             fresh = True
         if fresh:
             if not current():
