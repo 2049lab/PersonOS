@@ -41,7 +41,7 @@ if [[ "${1:-}" == --pico ]]; then
     for i in {1..100}; do [[ -s "$run/port" ]] && break; sleep 0.05; done
     export PICO_TEST_PORT=$(cat "$run/port")
 fi
-if [[ "${1:-}" == --tabs || "${1:-}" == --lock || "${1:-}" == --benchmark-unlock ]]; then
+if [[ "${1:-}" == --tabs || "${1:-}" == --audit-navigation || "${1:-}" == --lock || "${1:-}" == --benchmark-unlock ]]; then
     Scripts/prepare-chat.sh "$run"
     # Give the standalone test bundle an identifier so AppKit loads its asset catalog.
     plutil -create xml1 "$run/Resources/Info.plist"
@@ -100,7 +100,7 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
     python="$runtime/kristal-0.2.3/bin/python"
-    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_search_media test_search_wechat test_memory_publication StoryMedia test_story_authorship \
+    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_session_ranking test_search_media test_search_wechat test_memory_publication StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"
@@ -111,6 +111,9 @@ if [[ "${1:-}" == --benchmark-unlock ]]; then entry=Tests/UnlockBenchmark.swift;
 if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
+if [[ "${1:-}" == --audit-navigation ]]; then entry=Tests/AuditNavigationCheck.swift; fi
+if [[ "${1:-}" == --review-shortlist ]]; then entry=Tests/ReviewShortlistCheck.swift; fi
+if [[ "${1:-}" == --review-filters ]]; then entry=Tests/ReviewInboxCheck.swift; fi
 if [[ "${1:-}" == --source-access ]]; then entry=Tests/SourceAccessCheck.swift; fi
 if [[ "${1:-}" == --source-evidence ]]; then entry=Tests/SourceEvidenceCheck.swift; fi
 if [[ "${1:-}" == --unified-search ]]; then entry=Tests/UnifiedSearchCheck.swift; fi
