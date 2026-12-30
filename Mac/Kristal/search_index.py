@@ -96,7 +96,7 @@ def _original(doc):
             title_count = len(positions)
     at = datetime.fromtimestamp(doc.get("updated") or doc.get("created") or 0, timezone.utc)
     return _Original(dict(item=doc["item"], version=doc["version"], chunks=list(positions),
-                          at=at, order=doc["item"]), tuple(positions.values()), title, title_count)
+                          at=at, order=doc["item"], title=title), tuple(positions.values()), title, title_count)
 
 
 def _cached(raw, keys):
@@ -179,7 +179,12 @@ class SharedIndex:
 
     def question_matches(self, query, scope, limit):
         """Use only the same versioned raw windows the active reader was allowed to index."""
-        allowed = {k: v for k, v in scope.items() if self._fingerprints.get(k) == v and k in self._raw}
+        # A reading changes the authorized item fingerprint, not the raw
+        # fingerprint. Compare like with like before using the raw-only cache.
+        if not self._prepared:
+            return []
+        revisions = self._prepared[1]
+        allowed = {k: v for k, v in scope.items() if revisions.get(k) == v and k in self._raw}
         if not allowed:
             return []
         versions = {k: self._raw[k].row["version"] for k in allowed}

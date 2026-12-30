@@ -16,6 +16,7 @@ class _Source(NamedTuple):
     at: datetime
     parts: tuple[str, ...]
     order: str
+    title: str = ""
 
 
 class _Hit(NamedTuple):
@@ -51,7 +52,7 @@ class QuestionTerms:
         pairs = dict.fromkeys(w[i:i+2] for w in words for i in range(len(w)-1))
         self.pairs = tuple(pairs)[:32]
 
-    def locate(self, text):
+    def locate(self, text, title=""):
         positions = []
         for code in self.codes:
             match = code.search(text)
@@ -59,8 +60,13 @@ class QuestionTerms:
                 return None
             positions.append(match.span())
         hits = [(i, i + 2) for pair in self.pairs if (i := text.find(pair)) >= 0]
-        minimum = min(len(self.pairs), 1 if self.codes else 2) + len(positions)
-        if minimum == 0 or len(hits) + len(positions) < minimum:
+        if not hits and not positions:
+            return None
+        # A heading can disambiguate a real body hit. It cannot supply the
+        # only match, satisfy a missing identifier or move a quote's offsets.
+        extra = min(2, sum(p in title and p not in text for p in self.pairs)) if title else 0
+        minimum = min(len(self.pairs), 1 if self.codes or extra else 2) + len(positions)
+        if len(hits) + len(positions) < minimum:
             return None
         # Rank the strongest contiguous evidence first. Keep a partial match
         # below every exact phrase and return a literal range in the original.
@@ -79,7 +85,7 @@ class QuestionTerms:
         if best is None:
             return None
         score, start, end = best
-        return score / (1 + len(self.pairs) + len(self.codes)), start, end
+        return (score + 0.8 * extra) / (1 + len(self.pairs) + len(self.codes)), start, end
 
 
 class PassageQuery:
@@ -100,12 +106,12 @@ class PassageQuery:
                             for i in range(2, len(term) - 1))
             self.near = re.compile("|".join(patterns))
 
-    def locate(self, text):
+    def locate(self, text, title=""):
         """Return match strength and the original half-open span, or None."""
         if self.question:
             if exact := self.phrase.search(text):
                 return 3, *exact.span()
-            return self.question.locate(text)
+            return self.question.locate(text, title)
         if self.near:
             start = text.find(self.term)
             if start >= 0:
@@ -151,7 +157,7 @@ class LiteralMemory:
                 revision, version, source, raw = entries[item]
                 if version != doc["version"] or raw is not None:
                     raise ValueError("Inconsistent original")
-                original = _Source(doc["at"], tuple(doc["chunks"]), doc["order"])
+                original = _Source(doc["at"], tuple(doc["chunks"]), doc["order"], doc.get("title", ""))
                 entries[item] = (revision, version, source, original)
         self._entries = entries
 
@@ -169,7 +175,7 @@ class LiteralMemory:
                 score = 0
                 if query and query.question:
                     ranks = [(match[0], i) for i, text in enumerate(source.parts)
-                             if (match := query.locate(text))]
+                             if (match := query.locate(text, source.title if raw else ""))]
                     ranks.sort(key=lambda pair: -pair[0])
                     indices = tuple(i for _, i in ranks)
                     if ranks:

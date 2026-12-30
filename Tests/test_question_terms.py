@@ -18,6 +18,15 @@ class Questions(unittest.TestCase):
         self.assertIsNone(query.locate("谁记得上次的记录是什么？"))
         self.assertGreater(query.locate(query.term)[0], match[0])
 
+    def test_heading_supports_a_body_span_without_inventing_an_anchor(self):
+        q = PassageQuery("周苓提到的住宿安排在哪里？")
+        body = "周苓建议先到前厅报到。"
+        self.assertIsNone(q.locate(body))
+        _, start, end = q.locate(body, "住宿方案")
+        self.assertEqual(body[start:end], "周苓")
+        self.assertIsNone(q.locate("前厅报到。", "周苓住宿"))
+        self.assertIsNone(PassageQuery("H13 的设备去哪儿了？").locate("设备存放在仓库。", "H13"))
+
     def test_codes_and_keyword_searches(self):
         query = PassageQuery("P19 的设备进场时间是哪天？")
         self.assertTrue(query.locate("P19 设备明早进场"))

@@ -379,7 +379,7 @@ class DesktopSearch:
             # the strongest actual passage, keeping the same authorized handle.
             best = (span[0] if span else 0, 0, 0, 0, 0)
             for i, text in enumerate(original.row["chunks"]):
-                found = query.locate(text)
+                found = query.locate(text, title)
                 if not found:
                     continue
                 located = bool(original.locators[i])
