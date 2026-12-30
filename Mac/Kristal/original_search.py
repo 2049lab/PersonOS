@@ -32,6 +32,7 @@ LOCAL_SOURCES = (search_wechat, search_media)
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
 PAGE = 20  # Kristal returns at most this many authorized handles per call.
+PAGES = 3  # Include the bounded backfill for repeated evidence.
 
 
 @dataclass(frozen=True)
@@ -171,6 +172,15 @@ class _Candidate(NamedTuple):
     def identity(self):
         return self.evidence or self.detail["item"]
 
+    @property
+    def pattern(self):
+        """Space out repeated session excerpts without asserting they are copies."""
+        if self.detail.get("raw") and self.detail.get("citations"):
+            text = re.sub(r"\d+", "#", self.detail["excerpt"].casefold())
+            if len(text) >= 12:
+                return self.strength, self.state, text
+        return self.identity
+
 
 def _question_results(query, groups, limit, options, trace):
     """Filter competing interpretations before giving complementary sources a slot."""
@@ -271,7 +281,7 @@ def _with_copies(winner, group):
     return winner.detail
 
 
-def _ranked(groups, rerank):
+def _ranked(groups, options):
     """Within a relevance tier retain the provider's fused (or dated) order."""
     result = []
     for group in groups.values():
@@ -280,10 +290,19 @@ def _ranked(groups, rerank):
         winner = max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
         _with_copies(winner, group)
         result.append(winner)
-    if rerank and any(c.support for c in result):
+    if options.rerank and any(c.support for c in result):
         result.sort(key=lambda c: (c.strength, c.state, c.support, c.priority), reverse=True)
     else:
         result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
+    if options.rerank and options.deduplicate:
+        # Keep the leading occurrence and fill spare slots in the original
+        # order. A different amount or date must retain its own receipt.
+        first = {}
+        for c in result:
+            first.setdefault(c.pattern, c.detail["item"])
+        leaders = set(first.values())
+        if len(leaders) < len(result):
+            result.sort(key=lambda c: (c.strength, c.state, c.detail["item"] in leaders), reverse=True)
     return [c.detail for c in result]
 
 
@@ -526,20 +545,28 @@ class DesktopSearch:
             return []
         memory = self.shared.memory
         literal = isinstance(memory, LiteralMemory)
-        rank = partial(self.shared.keyword_priority, query) if policy.rerank and not q else None
+        rank = None
+        if policy.rerank and not q and self.shared.has_discussions(scope):
+            rank = partial(self.shared.keyword_priority, query)
         groups = {}
         seen = set()
+        # The in-process reader can retain the same bounded backfill in one
+        # pass. Avoid rescanning the full catalog for each page of copies.
+        batch = PAGE * PAGES if literal and rank else PAGE
 
         def collect(probe, *, vectors=False, supplement=False, originals=False):
-            options = {"query": query, "rank": rank} if literal else {}
-            remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
+            options = dict(query=query, rank=rank, recent=PAGE if rank else 0) if literal else {}
+            if originals and rank:
+                remaining = self.shared.discussions(scope, seen)
+            else:
+                remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
             if not remaining:
                 return 0
             started = time.perf_counter()
             if originals:
                 hits = self.shared.raw_matches(query, remaining, PAGE, rank)
             else:
-                hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
+                hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=batch,
                                       readings=readings, vectors=vectors, **options)
             origin = "question" if originals and q else "supplement" if supplement else "hybrid" if vectors else "text"
             if trace is not None:
@@ -551,7 +578,7 @@ class DesktopSearch:
                         or hit.version != view.metadata[item]["version"] or not (hit.raw or readings)):
                     continue
                 candidate = self._candidate(view, query, hit, rerank=policy.rerank)
-                if not candidate:
+                if not candidate or (originals and rank and not candidate.support):
                     continue
                 if trace is not None:
                     trace["pool"][item] = dict(strength=candidate.strength, priority=candidate.priority,
@@ -573,14 +600,18 @@ class DesktopSearch:
             return len(hits)
 
         count = collect(term, vectors=use_vectors)
+        diversify = policy.rerank and policy.deduplicate and not q
         if not literal and rank and count == PAGE:
-            # A hybrid provider can also truncate before seeing an older discussion.
-            # Probe the already prepared session windows, without another embedding.
-            collect(term, originals=True, supplement=True)
-        # Backfill from the same scoped text ledger when copies consume a page.
-        # Bound the work even on archives dominated by syndicated documents.
-        for _ in range(2):
-            if count < PAGE or len(groups) >= limit or len(seen) == len(scope):
+            # Only supplement a full hybrid page short on discussions. No
+            # extra embedding, SDK read or scan of media and message windows.
+            supported = sum(bool(group[0].support) for group in groups.values())
+            if supported < max(limit, PAGE // 2):
+                collect(term, originals=True, supplement=True)
+        for _ in range(1, PAGES):
+            if batch > PAGE or count < PAGE or len(seen) == len(scope):
+                break
+            distinct = len({g[0].pattern for g in groups.values()}) if diversify else len(groups)
+            if distinct >= limit:
                 break
             count = collect(term)
         if not literal and query.question:
@@ -592,14 +623,14 @@ class DesktopSearch:
         if query.question and groups:
             selected = _question_results(query, groups, limit, policy, trace)
         else:
-            ranked = _ranked(groups, policy.rerank)
+            ranked = _ranked(groups, policy)
             selected = ranked[:limit]
             if trace is not None:
                 for hit in ranked:
                     trace["pool"][hit["item"]]["reason"] = "limit"
         if trace is not None:
-            for rank, hit in enumerate(selected, 1):
-                trace["pool"][hit["item"]].update(rank=rank, reason="returned")
+            for position, hit in enumerate(selected, 1):
+                trace["pool"][hit["item"]].update(rank=position, reason="returned")
                 for item in hit.get("copies", {}):
                     trace["pool"][item].update(reason="copy", representative=hit["item"])
         # Local matches are lookup hints. Swift verifies the original before displaying an excerpt.

@@ -7,6 +7,7 @@ and reading part numbers are assigned by the caller and kept intact.
 from __future__ import annotations
 
 import re
+from bisect import insort
 from datetime import datetime
 from heapq import nsmallest
 from secrets import token_hex
@@ -254,8 +255,11 @@ class PassageQuery:
         return 2, min(m.start() for m in matches), max(m.end() for m in matches)
 
 
-def passage_hits(query, entries, limit, rank=None):
+def passage_hits(query, entries, limit, rank=None, recent=0):
     """Stream already scoped sources. Allocate handles only for the retained page."""
+    recent = min(recent, limit)
+    latest = []
+
     def matches():
         for item, version, reading, original in entries:
             for raw, source in ((False, reading), (True, original)):
@@ -267,11 +271,29 @@ def passage_hits(query, entries, limit, rank=None):
                 if found:
                     strength = max(loc[0] for loc in found.values())
                     priority = rank(item, found if raw else None, strength) if rank else 0
-                    yield -strength, -priority, -source.at.timestamp(), source.order, item, version, raw, found
+                    when = -source.at.timestamp()
+                    order = -strength, -priority, when, source.order
+                    record = order, item, version, raw, found
+                    # Keep a dated page in the same pass. A new correction may
+                    # be one line even when older discussions are extensive.
+                    if recent and (len(latest) < recent or when <= latest[-1][0]):
+                        insort(latest, (when, source.order, item, record))
+                        if len(latest) > recent:
+                            latest.pop()
+                    yield record
                     break
 
+    ranked = nsmallest(limit, matches())
+    if latest:
+        reserved = {item: record for _, _, item, record in latest}
+        for record in ranked:
+            if len(reserved) >= limit:
+                break
+            _, item, *_ = record
+            reserved[item] = record
+        ranked = sorted(reserved.values())
     hits = []
-    for _, _, _, _, item, version, raw, found in nsmallest(limit, matches()):
+    for _, item, version, raw, found in ranked:
         head, *rest = sorted(found, key=lambda i: -found[i][0])
         hits.append(_Hit(item, version, raw, head, tuple(rest), token_hex(16), locations=found))
     return hits
@@ -312,12 +334,13 @@ class LiteralMemory:
                 entries[item] = (revision, version, source, original)
         self._entries = entries
 
-    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None, query=None, rank=None):
+    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None,
+                query=None, rank=None, recent=0):
         if query and (query.question or rank):
             entries = ((k, version, reading if readings else None, original)
                        for k, (rev, version, reading, original) in self._entries.items()
                        if k in allowed and allowed[k] == rev)
-            return passage_hits(query, entries, limit, rank)
+            return passage_hits(query, entries, limit, rank, recent)
         cues = [_cue(word) for word in dict.fromkeys(term.split())]
         if not cues or limit < 1:
             return []
