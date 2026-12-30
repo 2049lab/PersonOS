@@ -82,6 +82,13 @@ def check(root):
                 text="Cedar Trail Z17" if i != 2 else "",
                 labels=["tree"],
             )
+            if key == "image":
+                result.update(description="云杉旁的小桥", passages=[
+                    dict(kind="ocr", text="路标乙"),
+                    dict(kind="description", text="云杉旁的小桥"),
+                    dict(kind="ocr", text="撤回内容", publication="old"),
+                    dict(kind="description", text="隐藏内容", withheld=True),
+                ])
             vision.execute("INSERT INTO frames VALUES(?,?,?)", (key, "abcd"[i], json.dumps(result)))
         vision.commit()
 
@@ -108,6 +115,14 @@ def check(root):
         assert models.get("life_timeline").uses_lens and models.get("social_graph").uses_lens
     stats = rebuild()
     assert stats["total"] == 3 and stats["native"] == 2 and stats["mixed"] == 1
+    assert stats["imageDescription"] == 1 and stats["imageMissingText"] == 1
+    for query in ("云杉旁的小桥", "路标乙"):
+        (hit,) = read(path, stamp(), dict(action="list", mode=2, query=query))["items"]
+        (detail,) = read(path, stamp(), dict(action="detail", mode=2, id=hit["id"]))["steps"]
+        assert detail["original"] == "media-image" and detail["body"].count(query) == 1
+        assert "图片描述" in detail["note"] and "画面文字" in detail["note"]
+    for query in ("撤回内容", "隐藏内容"):
+        assert not read(path, stamp(), dict(action="list", mode=2, query=query))["items"]
     (story,) = read(path, stamp(), dict(action="list", mode=0))["items"]
     photo, video = read(path, stamp(), dict(action="detail", id=story["id"]))["steps"]
     assert photo["original"] == "media-image" and video["original"] == "media-movie"
@@ -119,6 +134,7 @@ def check(root):
     assert read(path, stamp(), dict(action="list")) is None
     stats = rebuild()
     assert stats["total"] == 2 and stats["mixed"] == 0
+    assert not read(path, stamp(), dict(action="list", mode=2, query="云杉旁的小桥"))["items"]
     with closing(sqlite3.connect(root / "vision.sqlite3")) as cache:
         assert set(cache.execute("SELECT id FROM frames")) == {("movie",), ("other",)}
     with closing(sqlite3.connect(root / "PersonOS.sqlite3")) as app:
