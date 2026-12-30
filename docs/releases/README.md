@@ -66,6 +66,10 @@ Keep signing status, build numbers and internal staging names out of filenames. 
 - After publication, download all listed files and checksums without signing in to an empty directory. Run `python3.11 -IB Scripts/release.py --verify "$DOWNLOADS"`. Check both languages and merge the README and release record together. Use the tag page for review links. Use `/releases` for discovery before the first stable.
 - If publication stops mid-flight, reconcile the draft against the tested digests and resume with the missing files. If a published build is wrong, mark it affected, link the last verified release and ship a new version. Never silently replace published bytes. Reinstalling an older binary cannot undo a data migration. Confirm library compatibility or restore a verified matching backup.
 
+## Mac update feeds
+
+After verifying the public GitHub assets, [stage and check the signed Sparkle feed](appcast.md) for the intended channel. Preview 4 requires a manual installation of the first update-enabled build.
+
 ## Homebrew
 
 [2049lab/homebrew-tap](https://github.com/2049lab/homebrew-tap) contains the cask. PersonOS owns the release, binaries, documentation and issues. Keep a single recommended Mac channel. The unversioned cask currently follows the preview line. After the first stable release, keep it on stable, even while testing the next beta.
