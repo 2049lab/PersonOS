@@ -456,7 +456,7 @@ struct InsightsMemoryView: View {
             Button("好") { previewError = nil }
         } message: { Text(previewError ?? "") }
         .sheet(isPresented: $reviewingAttribution) {
-            AttributionSheet(owner: owner, model: timeStories, open: open)
+            AttributionSheet(owner: owner, model: timeStories, open: open, showOwner: tab == .manual(.profile))
         }
         .sheet(isPresented: $reviewingFolder) { FolderReview() }
         .sheet(item: $editing, onDismiss: { importing = false }) { draft in
@@ -510,6 +510,11 @@ struct InsightsMemoryView: View {
                 case .knowledge:
                     KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil)
                 case .manual(let kind):
+                    if (kind == .person || kind == .profile) && !owner.localAccess.personalHost.remoteView {
+                        Button(AttributionText.value("跨平台画像"), systemImage: "person.2") {
+                            reviewingAttribution = true
+                        }
+                    }
                     if overview && !past {
                         Menu {
                             Button("添加项目", systemImage: "folder") { add(.project) }

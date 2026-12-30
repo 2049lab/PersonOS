@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "source": "feishu",
+  "owner_open_id": "ou_example_self",
+  "chats": [
+    {
+      "chat_id": "oc_sample",
+      "chat_type": "p2p",
+      "peer_open_id": "ou_example_peer",
+      "peer_name": "River",
+      "messages": [
+        {
+          "message_id": "om_example0",
+          "chat_id": "oc_sample",
+          "create_time": "1740873600000",
+          "msg_type": "text",
+          "sender": {
+            "id_type": "open_id",
+            "id": "ou_example_self"
+          },
+          "body": {
+            "content": {
+              "text": "How about a walk?"
+            }
+          }
+        },
+        {
+          "message_id": "om_example1",
+          "chat_id": "oc_sample",
+          "create_time": "1740873600001",
+          "msg_type": "text",
+          "sender": {
+            "id_type": "open_id",
+            "id": "ou_example_peer"
+          },
+          "body": {
+            "content": {
+              "text": "Let's meet at the lake."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

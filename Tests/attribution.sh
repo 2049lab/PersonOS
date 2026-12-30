@@ -15,7 +15,7 @@ import json, re, subprocess, sys
 root = Path(sys.argv[1])
 import plistlib
 (root / "Fixture.app/Contents/Info.plist").write_bytes(plistlib.dumps(dict(
-    CFBundleExecutable="check", CFBundlePackageType="APPL", CFBundleIdentifier="example.attribution-check",
+    CFBundleExecutable="AttributionProfileCheck", CFBundlePackageType="APPL", CFBundleIdentifier="example.attribution-check",
     CFBundleDevelopmentRegion="en")))
 sys.path.insert(0, "Tests")
 from test_attribution_review import Review, stories
@@ -37,10 +37,21 @@ try:
     case.publish()
 finally:
     case.doCleanups()
+from test_person_channels import build, export
+from person_sources import _feishu
+sample = root / "Fixture.app/Contents/Resources/Kristal/Attribution.bundle/Contents/Resources/FeishuExample.json"
+assert _feishu(sample.read_text())
+second = root / "tianxiang"
+index = second / "support/TiMem/engine/index.sqlite3"
+index.parent.mkdir(parents=True)
+stamp = signature(second / "support", second / "archive", second / "media", projection=stories.MODEL_DIR)
+build(second / "support", index, stamp)
+(second / "chat.json").write_text(export())
 PY
 sed '/^private typealias Palette/,$d' Mac/Insights/TimeStories.swift > "$tmp/Worker.swift"
 sed '/^    func draftGoal/,$d' Mac/Insights/MemoryEvolution.swift > "$tmp/Group.swift"
 echo '}' >> "$tmp/Group.swift"
 xcrun swiftc -j 2 -swift-version 5 -target "$(uname -m)-apple-macosx26.0" -parse-as-library \
-  "$tmp/Worker.swift" "$tmp/Group.swift" Mac/Insights/Attribution{Review,Sheet}.swift Tests/AttributionCheck.swift -o "$contents/MacOS/check"
-HOME="$tmp" "$contents/MacOS/check" "$tmp" "$python"
+  "$tmp/Worker.swift" "$tmp/Group.swift" Mac/Insights/Attribution{Review,Profiles,Sheet}.swift Tests/AttributionCheck.swift -o "$contents/MacOS/AttributionProfileCheck"
+HOME="$tmp" "$contents/MacOS/AttributionProfileCheck" "$tmp" "$python"
+HOME="$tmp" "$contents/MacOS/AttributionProfileCheck" "$tmp/tianxiang" "$python" cross

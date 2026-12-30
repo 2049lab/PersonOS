@@ -35,6 +35,7 @@ struct StoryReply: Decodable, Sendable {
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
     var attribution: AttributionPage? = nil
+    var conversation: [AttributionPage.Evidence]? = nil
 }
 
 enum StoryWorker {
