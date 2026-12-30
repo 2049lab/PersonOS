@@ -21,7 +21,6 @@ typealias ContextSpan = Placeholder
 typealias ContextDay = Placeholder
 typealias DecisionTopic = Placeholder
 typealias MemoryReflection = Placeholder
-typealias EvolutionGroup = Placeholder
 final class PersonModel: ObservableObject {
     let canPresent = true
     var localAccess: Self { self }
@@ -67,6 +66,12 @@ struct AttributionCheck {
         let assigned = try await read(.init(operation: "assign", revision: undone.revision,
                                             ids: [selected.id], value: "Alpine North"))
         precondition(assigned.passages.first?.project == "Alpine North")
+        let direction = try await StoryWorker.call("evolution", query: "Alpine North")
+        guard let group = direction.groups?.first, let statement = group.stages.first?.events.first else {
+            fatalError("Reviewed group is missing")
+        }
+        precondition(group.title == "Alpine North" && group.state == "已校正" && group.count == 1)
+        precondition(statement.id == selected.id && statement.citation.anchor == selected.quote)
         let stale = try await StoryWorker.call("attribution", id: stamp, attribution:
             .init(operation: "exclude", revision: undone.revision, ids: [selected.id], value: nil))
         precondition(stale.status == "changed" && stale.attribution == nil)

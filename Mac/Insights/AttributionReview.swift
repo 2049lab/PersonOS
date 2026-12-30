@@ -7,6 +7,14 @@ enum AttributionText {
         return Bundle.main
     }()
 
+    static func sourceName(_ source: String) -> String {
+        switch source {
+        case "手记": return AttributionText.value("手记")
+        case "AI 会话": return AttributionText.value("AI 会话")
+        default: return source
+        }
+    }
+
     static func value(_ key: String) -> String {
         resource.localizedString(forKey: key, value: key, table: "Attribution")
     }
@@ -237,7 +245,7 @@ struct AttributionReview<Original: View>: View {
                 if let alias = item.alias { Text(verbatim: alias).fontWeight(.medium) }
                 if let assigned = item.project { Text(verbatim: assigned).fontWeight(.medium) }
                 if item.excluded == true { Text(labelText("仅提及")).foregroundStyle(.secondary) }
-                if item.alias == nil { Text(verbatim: item.name).foregroundStyle(.secondary) }
+                if item.alias == nil { Text(verbatim: AttributionText.sourceName(item.name)).foregroundStyle(.secondary) }
                 Text(Date(timeIntervalSince1970: item.at), format: .dateTime.year().month().day().hour().minute())
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()

@@ -23,7 +23,7 @@ struct AttributionSheet: View {
                     guard reply.status == "ready", reply.stamp == stamp, let page = reply.attribution else {
                         throw AttributionIssue.changed
                     }
-                    if edit != nil { model.attributionChanged() }
+                    if let edit { model.attributionChanged(edit) }
                     return page
                 } original: { event in
                     let source = DecisionCitation(id: event.source, title: event.name, source: event.name,

@@ -244,9 +244,11 @@ final class TimeStories: ObservableObject {
 
     @Published private(set) var attributionRevision = 0
 
-    func attributionChanged() {
+    func attributionChanged(_ edit: AttributionChange) {
         attributionRevision += 1
-        retryReflection()
+        if ["assign", "exclude", "automatic", "undo"].contains(edit.operation) {
+            retryReflection()
+        }
     }
 
     func retryReflection() {

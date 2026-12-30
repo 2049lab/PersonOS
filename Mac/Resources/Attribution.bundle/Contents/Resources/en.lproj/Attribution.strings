@@ -37,3 +37,8 @@
 "无法应用修改，请核对名称和所选证据。" = "Check the name and selected evidence, then try again.";
 "资料已变化或暂时不可用，请重新读取。" = "The sources changed or are unavailable. Reload to check again.";
 "正在核对本机资料" = "Checking local sources";
+"已校正" = "Reviewed";
+"本人发言" = "Your words";
+"手记" = "Journal";
+"AI 会话" = "AI chat";
+"你指定了这些原话的项目归属。可在「核对人物与项目」中修改。" = "You assigned these statements to this project. You can edit them in Review people and projects.";

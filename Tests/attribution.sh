@@ -39,6 +39,8 @@ finally:
     case.doCleanups()
 PY
 sed '/^private typealias Palette/,$d' Mac/Insights/TimeStories.swift > "$tmp/Worker.swift"
+sed '/^    func draftGoal/,$d' Mac/Insights/MemoryEvolution.swift > "$tmp/Group.swift"
+echo '}' >> "$tmp/Group.swift"
 xcrun swiftc -j 2 -swift-version 5 -target "$(uname -m)-apple-macosx26.0" -parse-as-library \
-  "$tmp/Worker.swift" Mac/Insights/Attribution{Review,Sheet}.swift Tests/AttributionCheck.swift -o "$contents/MacOS/check"
+  "$tmp/Worker.swift" "$tmp/Group.swift" Mac/Insights/Attribution{Review,Sheet}.swift Tests/AttributionCheck.swift -o "$contents/MacOS/check"
 HOME="$tmp" "$contents/MacOS/check" "$tmp" "$python"
