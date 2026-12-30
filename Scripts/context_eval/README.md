@@ -39,3 +39,27 @@ PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 默认 `--suite both` 将原 40 题和 [18 道留出题](blind/questions.json) 分开运行，也可传 `--suite baseline` 或 `--suite blind`。留出题使用另一份 17 条合成资料的归档，没有给引擎提供答案或关键词。这组题在首次评测时未参与当前引擎调优，公开后应当视为固定回归集。
 
 `support` 将证据分为齐全、部分、遗漏、原文明确说明尚未确定、没有足够依据。最后两项对应缺证题，只有实际收到 [标注的未定措辞](gaps.json) 才算 `explicit_gap`。有候选或能找到“暂拟”均不能证明最终票价。输出中星号表示返回文字支持一个目标事实。风险标签来自题目和原件的独立标注。
+
+## 最终回答与误引
+
+```sh
+"$PY" -IB Scripts/context_eval/test_consumer.py -v
+"$PY" -IB Scripts/context_eval/consumer.py --generate --json
+```
+
+`--generate` 在另一临时目录使用 Apple Foundation Models 默认本机模型。每次只传问句和 MCP 返回的条目，使用独立会话、温度 0、最多 800 个输出 token。只有支持简体中文且可用时才生成。缺少模型时 `output` 记录未覆盖题数，`summary` 为 null。默认不生成。此步骤评估本机模型基于工具结果进行摘录式问答的效果，未测任意外部 Agent 的自由改写。
+
+对其他已在本机运行的推理程序，可分两步导出和回放。两次使用相同的代码、运行时和题集。
+
+```sh
+out=$(mktemp -d)
+"$PY" -IB Scripts/context_eval/consumer.py --suite blind --prompts > "$out/prompts.json"
+# 使用本机模型依次读取每个 instructions 和 prompt，按相同键将回答写入 $out/replies.json。
+"$PY" -IB Scripts/context_eval/consumer.py --suite blind --replay "$out/replies.json" --json
+```
+
+输入是按提示内容 SHA-256 索引的 JSON 对象，相同输入合并一次。回放文件保留相同的键，值为模型原始响应字符串或解析后的回答对象。只接受与本次实际交付内容匹配的键，缺失的键记作未覆盖。回放单列为 `offline_replay`，来源无法验证。测试中手写的错误示例只验证计分逻辑。
+
+- 回答约定为 `{"status":"answer","claims":[{"id":"…","quote":"…","answer":"…"}]}`。每个回答短语必须逐字出现在引句中，引句要能从交付文字复查，所引原件及回答短语还须支持该题的目标事实。无关材料、旧提议、同名者或错项目均记错。重复材料不补齐另一项事实。
+- 只要本次交付不足以回答全题，预期 `{"status":"insufficient","claims":[]}`。缺证强答和有据不答分别统计。只批准首条的题另算，不能从全部候选中补取材料。
+- `output.all` 和 `output.first_only` 分列可支持题正确数、应说明不足题正确数、原始缺证题正确数、坏引文数及逐项原因。格式非法计错误，模型不可用、调用失败或未回放不计正确也不计错误。该严格评分只核对标注事实和逐字证据，可能漏计正确意译，不能替代开放式语义审查。

@@ -9,7 +9,7 @@ import select
 import shlex
 import subprocess
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from engine import ROOT
@@ -98,7 +98,8 @@ def child(args, env):
         try:
             yield proc
         finally:
-            proc.stdin.close()
+            with suppress(BrokenPipeError):
+                proc.stdin.close()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -142,3 +143,24 @@ def agent(exe, home):
                 return result["items"]
 
             yield ready, read
+
+
+def generate(exe, home, inputs):
+    """No tool calls or session history. Send each prompt to a new on-device session."""
+    env = dict(HOME=str(home), PATH="/usr/bin:/bin", TMPDIR=str(home))
+    responses, errors = {}, {}
+    with child([exe, "--generate"], env) as process:
+        state = receive(process)
+        if state.get("unavailable"):
+            return {}, {"model": "unavailable"}
+        if not state.get("ready"):
+            raise RuntimeError("Missing model readiness signal")
+        for key, request in inputs.items():
+            process.stdin.write(json.dumps(request).encode() + b"\n")
+            process.stdin.flush()
+            result = receive(process, timeout=120)
+            if "text" in result:
+                responses[key] = result["text"]
+            else:
+                errors[key] = result["error"]
+    return responses, errors

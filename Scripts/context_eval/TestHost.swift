@@ -3,7 +3,36 @@ import FoundationModels
 // Owner choices for a disposable archive only. No AppKit, biometric UI, grants,
 // persistent services or installed clients. The wire path uses the product socket.
 @main struct TestHost {
+    // Generation is optional and runs in a different process without the archive.
+    struct Prompt: Decodable { let instructions, prompt: String }
+
+    static func generate() async throws {
+        let model = SystemLanguageModel.default
+        guard model.isAvailable, model.supportsLocale(Locale(identifier: "zh-Hans")) else {
+            try FileHandle.standardOutput.write(contentsOf: Data("{\"unavailable\":true}\n".utf8))
+            return
+        }
+        try FileHandle.standardOutput.write(contentsOf: Data("{\"ready\":true}\n".utf8))
+        while let line = readLine() {
+            let input = try JSONDecoder().decode(Prompt.self, from: Data(line.utf8))
+            let session = LanguageModelSession(model: model, instructions: input.instructions)
+            let output: [String: String]
+            do {
+                let result = try await session.respond(to: input.prompt,
+                    options: GenerationOptions(temperature: 0, maximumResponseTokens: 800))
+                output = ["text": result.content]
+            } catch {
+                output = ["error": String(describing: type(of: error))]
+            }
+            try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(output) + Data([10]))
+        }
+    }
+
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--generate" {
+            try await generate()
+            return
+        }
         let home = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let expected = home.appendingPathComponent("support")
         guard home.lastPathComponent.hasPrefix("context-eval-"),
