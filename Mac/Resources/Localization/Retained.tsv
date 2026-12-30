@@ -75,6 +75,7 @@ Mac/Access/LocalAccess.swift	audit-log	self.finish(ticket, .denied, outcome: "�
 Mac/Access/LocalAccess.swift	audit-log	for ticket in tickets { finish(ticket, .denied, outcome: "已取消") }
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .denied, outcome: "已断开")
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .denied, outcome: "已取消")
+Mac/Access/LocalAccess.swift	audit-log	self.finish(ticket, .denied, outcome: "已取消")
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .approved, items: items, device: "Mac", outcome: "自动允许")
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .approved, items: selected, device: "Mac", outcome: "自动允许", grant: grant.summary)
 Mac/Access/LocalAccess.swift	audit-log	device: String = "系统", outcome: String? = nil, grant: LinkedGrant? = nil) -> Bool {
