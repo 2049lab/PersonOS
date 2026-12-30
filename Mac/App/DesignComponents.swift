@@ -405,7 +405,7 @@ struct POSConfirmation: View {
       }.font(.posBody)
       HStack(spacing: POS.posSpace8) {
         Spacer()
-        Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+        Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
         Button(action) {
           pending = true
           Task {

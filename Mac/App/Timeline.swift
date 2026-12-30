@@ -57,18 +57,19 @@ struct TimelineRow: Identifiable {
     var spansBelow = [Category]()
 
     var displayLabel: String {
-        let kind = first.kind.rawValue
-        if first.kind == .audio { return "录音" }
+        let kind = first.kind.title
+        if first.kind == .audio { return kind }
         if first.session != nil || first.timeSource == "继续会话" {
             return first.source + " · " + first.timeSource
         }
         if items.count > 1 || first.inGallery {
-            var parts = [items.count > 1 ? "\(items.count) 张图片" : kind]
-            if !first.source.isEmpty, first.source != parts[0] { parts.append(first.source) }
+            var parts = [items.count > 1 ? String(localized: "\(items.count.formatted()) 张图片") : kind]
+            if !first.source.isEmpty, first.source != parts[0], first.source != first.kind.rawValue { parts.append(first.source) }
             if first.timeSource.hasPrefix("文件"), first.timeSource != parts.last { parts.append(first.timeSource) }
             return parts.joined(separator: " · ")
         }
-        if first.kind == .journal || first.source == kind { return first.source }
+        if first.source == first.kind.rawValue { return kind }
+        if first.kind == .journal { return first.source }
         return first.source.isEmpty ? kind : kind + " · " + first.source
     }
 
@@ -210,22 +211,22 @@ struct Timeline: View {
     }
 
     private var toolbar: some View {
-        POSPageHeader(SectionID.timeline.rawValue, actions: {
+        POSPageHeader(SectionID.timeline.title, actions: {
             if !m.showingSearch, m.timelineSource != nil || m.expandedDay != nil {
                 Button { m.returnToTimelineList() } label: {
-                    Label(m.timelineSource == nil ? "收起当天" : "返回列表", systemImage: "chevron.left")
-                }.buttonStyle(.plain).font(.posControl).foregroundStyle(Color.iris).help("返回列表  Esc")
+                    Label(m.timelineSource == nil ? String(localized: "收起当天") : String(localized: "返回列表"), systemImage: "chevron.left")
+                }.buttonStyle(.plain).font(.posControl).foregroundStyle(Color.iris).help(String(localized: "返回列表  Esc"))
             }
             JournalBinButton(m: m)
             TagDirectoryButton(m: m)
             if m.showingSearch {
-                Button("完成") { m.endSearch() }.buttonStyle(POSChoice())
+                Button(String(localized: "完成")) { m.endSearch() }.buttonStyle(POSChoice())
             } else {
                 Button { m.showImport = true } label: {
-                    Label("导入", systemImage: "square.and.arrow.down")
+                    Label(String(localized: "导入"), systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(POSChoice()).fixedSize().help("导入资料或查看导入记录")
-                POSIconButton(symbol: "square.and.pencil", label: "写记录  ⌘ N") { m.compose() }
+                .buttonStyle(POSChoice()).fixedSize().help(String(localized: "导入资料或查看导入记录"))
+                POSIconButton(symbol: "square.and.pencil", label: String(localized: "写记录  ⌘ N")) { m.compose() }
             }
         })
     }
@@ -233,9 +234,9 @@ struct Timeline: View {
     private var searchPanel: some View {
         VStack(spacing: POS.posSpace12) {
             HStack(spacing: POS.posSpace16) {
-                Text(m.searchTerm.isEmpty ? "浏览记录" : "搜索结果").font(.posSection)
+                Text(m.searchTerm.isEmpty ? String(localized: "浏览记录") : String(localized: "搜索结果")).font(.posSection)
                 Spacer()
-                Text("全部日期").font(.posControl).foregroundStyle(POS.posTextMuted)
+                Text(String(localized: "全部日期")).font(.posControl).foregroundStyle(POS.posTextMuted)
                 TimelineTypePicker(m: m) {}
             }
             if m.finding && m.found.isEmpty {
@@ -259,7 +260,7 @@ struct Timeline: View {
     }
     private func resultCard(_ e: Event) -> some View {
         let excerpt = e.searchExcerpt.flatMap { $0.isEmpty ? nil : $0 } ?? e.subtitle
-        let summary = excerpt.isEmpty ? e.kind.rawValue : excerpt.replacingOccurrences(of: "\n", with: " ")
+        let summary = excerpt.isEmpty ? e.kind.title : excerpt.replacingOccurrences(of: "\n", with: " ")
         return Button { m.open(e.id) } label: {
             HStack(spacing: POS.posSpace20) {
                 badge(e, e.media ? 64 : 42)
@@ -289,12 +290,12 @@ struct Timeline: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if rows.isEmpty {
-                    blank(m.searchTerm.isEmpty ? "暂无记录" : "没有匹配的原件", icon: "magnifyingglass")
+                    blank(m.searchTerm.isEmpty ? String(localized: "暂无记录") : String(localized: "没有匹配的原件"), icon: "magnifyingglass")
                 }
                 ForEach(rows) { row in
                     let e = row.first
                     HStack {
-                        Button(e.dated ? e.day : "时间待定") {
+                        Button(e.dated ? e.day : String(localized: "时间待定")) {
                             m.endSearch()
                             m.timelineSource = nil
                             m.choose(e.date)
@@ -308,7 +309,7 @@ struct Timeline: View {
                         if m.finding {
                             ProgressView().controlSize(.small)
                         } else {
-                            Button("显示更多") { m.lookup(more: true) }.buttonStyle(POSChoice())
+                            Button(String(localized: "显示更多")) { m.lookup(more: true) }.buttonStyle(POSChoice())
                         }
                         Spacer()
                     }.frame(height: POS.posSpace36)

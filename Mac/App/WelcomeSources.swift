@@ -64,18 +64,18 @@ struct WelcomeAgents: View {
       HStack(spacing: 24) {
         VStack(alignment: .leading, spacing: 12) {
           Text(selected.name).font(.system(size: 21, weight: .medium))
-          Text(selected.hasPlugin ? "可以只同步对话，也可以同时安装 PersonOS 插件。"
-                                  : "勾选后，直接从本机读取会话记录，无需安装插件。")
+          Text(selected.hasPlugin ? String(localized: "可以只同步对话，也可以同时安装 PersonOS 插件。")
+                                  : String(localized: "勾选后，直接从本机读取会话记录，无需安装插件。"))
             .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(Color.hint)
-          SetupLink(title: "查找本机 Agent", action: discover)
+          SetupLink(title: String(localized: "查找本机 Agent"), action: discover)
         }.frame(width: 216, alignment: .leading)
         Color.line.frame(width: 1, height: 132)
         VStack(alignment: .leading, spacing: 12) {
           HStack {
             Connector.agent(selected).icon(size: 26)
               .opacity(next != nil && layer.away > 0 ? 0 : 1)
-            Text("会话存档示例")
+            Text(String(localized: "会话存档示例"))
             Spacer()
             Text(SampleRecord.session.date + "   " + SampleRecord.session.clock).font(.posTime)
           }.font(.posControl).foregroundStyle(Color.muted)
@@ -107,34 +107,34 @@ enum LocalSource: CaseIterable {
 
   var summary: String {
     switch self {
-    case .folder: "照片、行程单"
-    case .browser: "网页、在线对话"
-    case .health: "步数、睡眠"
+    case .folder: String(localized: "照片、行程单")
+    case .browser: String(localized: "网页、在线对话")
+    case .health: String(localized: "步数、睡眠")
     }
   }
 
   var title: String {
     switch self {
-    case .folder: "把旅行资料放在一起"
-    case .browser: "把喜欢的攻略存下来"
-    case .health: "看看那天走了多少步"
+    case .folder: String(localized: "把旅行资料放在一起")
+    case .browser: String(localized: "把喜欢的攻略存下来")
+    case .health: String(localized: "看看那天走了多少步")
     }
   }
 
   var steps: [String] {
     switch self {
     case .folder:
-      ["点「添加文件夹」，选一个目录，比如「周末去海边」。",
-       "确认范围后，行程单和子文件夹里的照片会一起保存。",
-       "旅行结束后，把新照片放进去，PersonOS 会自动更新。"]
+      [String(localized: "点「添加文件夹」，选一个目录，比如「周末去海边」。"),
+       String(localized: "确认范围后，行程单和子文件夹里的照片会一起保存。"),
+       String(localized: "旅行结束后，把新照片放进去，PersonOS 会自动更新。")]
     case .browser:
-      ["允许访问剪藏，选择 Chrome 或 Dia。",
-       "从商店安装 PersonOS，或按提示加载预览版。",
-       "打开攻略，点工具栏的 PersonOS，预览后保存。"]
+      [String(localized: "允许访问剪藏，选择 Chrome 或 Dia。"),
+       String(localized: "从商店安装 PersonOS，或按提示加载预览版。"),
+       String(localized: "打开攻略，点工具栏的 PersonOS，预览后保存。")]
     case .health:
-      ["先把 iPhone 和这台 Mac 配对。",
-       "在手机上选中步数等类别，开启健康同步。",
-       "两端直连后，在 Mac 查看记录。副本加密保存在本机。"]
+      [String(localized: "先把 iPhone 和这台 Mac 配对。"),
+       String(localized: "在手机上选中步数等类别，开启健康同步。"),
+       String(localized: "两端直连后，在 Mac 查看记录。副本加密保存在本机。")]
     }
   }
 }
@@ -189,7 +189,7 @@ struct WelcomeLocal: View {
           }.frame(height: 43).offset(x: 20 * (1 - reveal)).opacity(reveal)
         }
         Rule().padding(.top, 11).padding(.bottom, 12)
-        SetupLink(title: "打开 " + selected.item.name + " 设置") { configure(selected.item) }
+        SetupLink(title: String(localized: "打开 \(selected.item.name) 设置")) { configure(selected.item) }
       }
       .padding(.horizontal, 26).frame(width: 472, height: 296, alignment: .leading)
       .id(selected).transition(.opacity.combined(with: .offset(y: 8)))
@@ -266,7 +266,7 @@ struct WelcomeCloud: View {
           .scaleEffect(1 - 0.6 * close, anchor: .topTrailing)
           .opacity(focus * (1 - close)).offset(y: 36 * (1 - focus) - 66 * close)
       } else {
-        Text("暂时无法加载应用目录。你仍然可以连接本机来源。").font(.posReading)
+        Text(String(localized: "暂时无法加载应用目录。你仍然可以连接本机来源。")).font(.posReading)
       }
     }.animation(reduce ? nil : .smooth(duration: 0.3), value: selected)
       .sheet(isPresented: $browsing) {
@@ -293,7 +293,7 @@ struct WelcomeCloud: View {
             .fixedSize(horizontal: false, vertical: true)
         }.frame(width: 284, alignment: .leading)
         VStack(alignment: .leading, spacing: 12) {
-          Label(example(app) == nil ? "同步方式" : "旅行示例", systemImage: "eye").font(.posControl).foregroundStyle(Color.iris)
+          Label(example(app) == nil ? String(localized: "同步方式") : String(localized: "旅行示例"), systemImage: "eye").font(.posControl).foregroundStyle(Color.iris)
           Text(example(app) ?? app.snapshotMethod).font(.system(size: 15, weight: .medium)).lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
@@ -302,14 +302,14 @@ struct WelcomeCloud: View {
       }
       Rule()
       HStack {
-        SetupLink(title: "打开 " + app.displayName + " 设置") { settings = app }
+        SetupLink(title: String(localized: "打开 \(app.displayName) 设置")) { settings = app }
         Spacer()
         Button { browsing = true } label: {
           HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-            Text("搜索全部 \(catalog.entries.count) 个云应用")
+            Text(String(localized: "搜索全部 \(catalog.entries.count.formatted()) 个云应用"))
           }.font(.posControl).foregroundStyle(Color.hint).frame(minHeight: 28)
-        }.help("搜索应用和可同步的内容")
+        }.help(String(localized: "搜索应用和可同步的内容"))
       }
     }
     .padding(.horizontal, 25).frame(width: 672, height: 191)
@@ -317,12 +317,12 @@ struct WelcomeCloud: View {
 
   private func example(_ app: HubEntry) -> String? {
     switch app.package.id {
-    case "gmail": "预订确认 · 海边民宿，周六入住"
-    case "notion": "周末出游清单 · 灯塔步行路线"
-    case "todoist": "出发前给相机充电"
-    case "readwise": "《海边手记》里的划线"
-    case "github": "修复导出行程时的日期错误"
-    case "googlecalendar": "周六 16:30　东门集合"
+    case "gmail": String(localized: "预订确认 · 海边民宿，周六入住")
+    case "notion": String(localized: "周末出游清单 · 灯塔步行路线")
+    case "todoist": String(localized: "出发前给相机充电")
+    case "readwise": String(localized: "《海边手记》里的划线")
+    case "github": String(localized: "修复导出行程时的日期错误")
+    case "googlecalendar": String(localized: "周六 16:30　东门集合")
     default: nil
     }
   }
@@ -342,10 +342,10 @@ private struct WelcomeCloudPicker: View {
     VStack(spacing: 14) {
       HStack(spacing: 10) {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-        TextField("搜索应用、类别或可同步的内容", text: $query)
+        TextField(String(localized: "搜索应用、类别或可同步的内容"), text: $query)
           .textFieldStyle(.plain).focused($focused)
           .onSubmit { if let first = matches.first { select(first) } }
-        Button("取消") { select(nil) }.keyboardShortcut(.cancelAction).foregroundStyle(Color.iris)
+        Button(String(localized: "取消")) { select(nil) }.keyboardShortcut(.cancelAction).foregroundStyle(Color.iris)
       }.font(.posReading).frame(height: 30)
       Rule()
       ScrollView {
@@ -365,7 +365,7 @@ private struct WelcomeCloudPicker: View {
       }
       .id(query)
       .overlay {
-        if matches.isEmpty { Text("没有匹配的应用，试试「邮件」或「文档」。").foregroundStyle(Color.hint) }
+        if matches.isEmpty { Text(String(localized: "没有匹配的应用，试试「邮件」或「文档」。")).foregroundStyle(Color.hint) }
       }
     }
     .onAppear { focused = true }
@@ -389,32 +389,32 @@ private struct WelcomeHubSettings: View {
         if let item { item.marketIcon(size: POS.posSizeHeader) }
         Text(item?.displayName ?? "PersonOS Hub").font(.posPage)
         Spacer()
-        POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+        POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if let item {
         Text(item.snapshotSummary + "。" + item.snapshotMethod)
           .font(.posReading).foregroundStyle(Color.hint).lineSpacing(3)
           .fixedSize(horizontal: false, vertical: true)
         if !item.installed {
-          Text("安装后，需另行连接账号并允许采集。").font(.posControl).foregroundStyle(Color.hint)
+          Text(String(localized: "安装后，需另行连接账号并允许采集。")).font(.posControl).foregroundStyle(Color.hint)
         }
         if !issue.isEmpty {
           Text(issue).font(.posControl).foregroundStyle(POS.posTextWarning)
         }
         Rule()
         HStack(spacing: POS.posSpace12) {
-          Text(item.active ? "正在同步" : item.installed ? "已安装" : "PersonOS Hub")
+          Text(item.active ? String(localized: "正在同步") : item.installed ? String(localized: "已安装") : "PersonOS Hub")
             .font(.posControl).foregroundStyle(Color.hint)
           Spacer()
           if hub.busy { ProgressView().controlSize(.small) }
           if item.installed { HubSnapshotActions(item: item, hub: hub) }
           if item.canInstall {
-            Button(item.isUpdate ? "更新" : "安装") { review = .install(item) }
+            Button(item.isUpdate ? String(localized: "更新") : String(localized: "安装")) { review = .install(item) }
               .buttonStyle(POSChoice(primary: true))
           }
         }.disabled(hub.busy)
       } else {
-        Text("此插件已不可用，请在「连接器」中查看当前目录。").font(.posReading).foregroundStyle(Color.hint)
+        Text(String(localized: "此插件已不可用，请在「连接器」中查看当前目录。")).font(.posReading).foregroundStyle(Color.hint)
       }
     }
     .padding(POS.posSpace24).frame(width: 520, alignment: .leading)

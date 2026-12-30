@@ -4,7 +4,7 @@ import Foundation
 enum AppUpdateChannel: String {
     case stable, preview
 
-    var title: String { self == .stable ? "正式版" : "预览版" }
+    var title: String { self == .stable ? String(localized: "正式版") : String(localized: "预览版") }
     var feed: String { "https://raw.githubusercontent.com/2049lab/PersonOS/main/updates/\(rawValue).xml" }
 
     func accepts(currentBuild: String, currentVersion: String, build: String, version: String,

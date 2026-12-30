@@ -48,7 +48,7 @@ private final class DraftStore: ObservableObject {
                 value = try JSONDecoder().decode(RecordDraft.self, from: Data(contentsOf: url))
             } catch {
                 unreadable = true
-                issue = "无法读取之前的草稿，原文件已保留。"
+                issue = String(localized: "无法读取之前的草稿，原文件已保留。")
             }
         }
     }
@@ -85,7 +85,7 @@ private final class DraftStore: ObservableObject {
             if old != value.pasted { removePasted(old) }
             issue = ""
         } catch {
-            issue = "草稿未能保存。" + error.localizedDescription
+            issue = String(localized: "草稿未能保存。\(error.localizedDescription)")
         }
     }
 
@@ -98,7 +98,7 @@ private final class DraftStore: ObservableObject {
     func attach(_ file: URL?) {
         guard !saving else { return }
         if let file, !file.isFileURL || (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) != true {
-            issue = "请选择一个普通文件。"
+            issue = String(localized: "请选择一个普通文件。")
             return
         }
         persist(RecordDraft(text: value.text, external: file))
@@ -110,7 +110,7 @@ private final class DraftStore: ObservableObject {
             let name = UUID().uuidString + ".png"
             try data.write(to: folder.appendingPathComponent(name), options: .atomic)
             persist(RecordDraft(text: value.text, pasted: name))
-        } catch { issue = "图片未能保存。" + error.localizedDescription }
+        } catch { issue = String(localized: "图片未能保存。\(error.localizedDescription)") }
     }
     func detach() { persist(RecordDraft(text: value.text, removeAttachment: true)) }
     func clear() { persist(RecordDraft(text: original)) }
@@ -150,25 +150,25 @@ struct RecordSurface: View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             if !quick && prior != nil {
                 HStack(spacing: POS.posSpace8) {
-                    Text("编辑手记").font(.posControl)
+                    Text(String(localized: "编辑手记")).font(.posControl)
                     Spacer()
-                    POSIconButton(symbol: "xmark", label: "收起  Esc", run: leave)
+                    POSIconButton(symbol: "xmark", label: String(localized: "收起  Esc"), run: leave)
                 }
             }
             if quick {
-                QuickField(text: draft.value.text, placeholder: "记点什么…", tagInput: tagInput,
+                QuickField(text: draft.value.text, placeholder: String(localized: "记点什么…"), tagInput: tagInput,
                            enabled: !draft.saving, canSubmit: canSave, change: draft.replaceText,
                            attach: draft.attach, pasteImage: draft.pasteImage, submit: save, leave: leave,
                            switchMode: { m.openSearch() })
                     .contextMenu {
-                        Button("选择附件…") { fileType = .item; picking = true }
-                        if draft.modified { Button("舍弃草稿") { discard = true } }
+                        Button(String(localized: "选择附件…")) { fileType = .item; picking = true }
+                        if draft.modified { Button(String(localized: "舍弃草稿")) { discard = true } }
                         if m.localAccess.phone.paired {
-                            Button("保存但不与 iPhone 同步") { commit(localOnly: true) }.disabled(!canSave)
+                            Button(String(localized: "保存但不与 iPhone 同步")) { commit(localOnly: true) }.disabled(!canSave)
                         }
                     }
             } else {
-                RecordEditor(text: draft.value.text, placeholder: "现在的想法是…",
+                RecordEditor(text: draft.value.text, placeholder: String(localized: "现在的想法是…"),
                              enabled: !draft.saving, tagInput: tagInput,
                              focus: m.composeFocus, autofocus: finished != nil,
                              focusChanged: { editing = $0 },
@@ -184,7 +184,7 @@ struct RecordSurface: View {
                 attachment
             } else if draft.value.removeAttachment == true {
                 Button { draft.attach(nil) } label: {
-                    Label("恢复附件", systemImage: "arrow.uturn.backward")
+                    Label(String(localized: "恢复附件"), systemImage: "arrow.uturn.backward")
                 }.buttonStyle(POSChoice()).disabled(draft.saving)
             }
             if !draft.issue.isEmpty {
@@ -192,30 +192,30 @@ struct RecordSurface: View {
             }
             if !quick {
                 HStack(spacing: POS.posSpace4) {
-                    POSIconButton(symbol: "number", label: "添加标签  #项目/进展") { tagInput.insertMark() }
-                    POSIconButton(symbol: "photo", label: "选择图片") {
+                    POSIconButton(symbol: "number", label: String(localized: "添加标签  #项目/进展")) { tagInput.insertMark() }
+                    POSIconButton(symbol: "photo", label: String(localized: "选择图片")) {
                         fileType = .image
                         picking = true
                     }
-                    POSIconButton(symbol: "paperclip", label: "选择附件") {
+                    POSIconButton(symbol: "paperclip", label: String(localized: "选择附件")) {
                         fileType = .item
                         picking = true
                     }
                     if draft.modified {
-                        POSIconButton(symbol: "trash", label: "舍弃草稿") { discard = true }
+                        POSIconButton(symbol: "trash", label: String(localized: "舍弃草稿")) { discard = true }
                     }
                     Spacer()
                     if prior == nil {
-                        POSIconButton(symbol: "chevron.up", label: "收起  Esc", run: leave)
+                        POSIconButton(symbol: "chevron.up", label: String(localized: "收起  Esc"), run: leave)
                     }
                     if draft.saving { ProgressView().controlSize(.small) }
                     if prior != nil {
-                        Button("保存修改", action: save).buttonStyle(POSChoice(primary: true)).disabled(!canSave)
+                        Button(String(localized: "保存修改"), action: save).buttonStyle(POSChoice(primary: true)).disabled(!canSave)
                     } else {
-                        POSSubmit(label: "保存记录", available: canSave, run: save)
+                        POSSubmit(label: String(localized: "保存记录"), available: canSave, run: save)
                             .contextMenu {
                                 if m.localAccess.phone.paired {
-                                    Button("保存但不与 iPhone 同步", systemImage: "desktopcomputer") { commit(localOnly: true) }
+                                    Button(String(localized: "保存但不与 iPhone 同步"), systemImage: "desktopcomputer") { commit(localOnly: true) }
                                         .disabled(!canSave)
                                 }
                             }
@@ -230,7 +230,7 @@ struct RecordSurface: View {
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
         .task(id: m.revision) {
             do { tagInput.paths = try await m.local.tagDirectory().map(\.path) }
-            catch { if !Task.isCancelled { draft.issue = "暂时无法读取标签。" } }
+            catch { if !Task.isCancelled { draft.issue = String(localized: "暂时无法读取标签。") } }
         }
         .onExitCommand(perform: leave)
         .fileImporter(isPresented: $picking, allowedContentTypes: [fileType]) { result in
@@ -238,12 +238,12 @@ struct RecordSurface: View {
             catch { if (error as NSError).code != NSUserCancelledError { draft.issue = error.localizedDescription } }
         }
         .sheet(isPresented: $discard) {
-            POSConfirmation(title: "舍弃这份草稿？", message: "已保存的原件会保留。", action: "舍弃草稿") {
+            POSConfirmation(title: String(localized: "舍弃这份草稿？"), message: String(localized: "已保存的原件会保留。"), action: String(localized: "舍弃草稿")) {
                 draft.clear()
             }
         }
         .sheet(isPresented: $detaching) {
-            POSConfirmation(title: "移除这个附件？", message: "保存修改后，附件会从手记中移除，原文件保留。", action: "移除") {
+            POSConfirmation(title: String(localized: "移除这个附件？"), message: String(localized: "保存修改后，附件会从手记中移除，原文件保留。"), action: String(localized: "移除")) {
                 draft.detach()
             }
         }
@@ -253,15 +253,15 @@ struct RecordSurface: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 if !prefix.isEmpty && !prefix.hasSuffix("/") {
-                    Button("添加下级  /") { tagInput.complete(prefix, child: true) }.buttonStyle(POSChoice())
+                    Button(String(localized: "添加下级  /")) { tagInput.complete(prefix, child: true) }.buttonStyle(POSChoice())
                 }
                 if tagInput.choices.isEmpty {
-                    Text(prefix.isEmpty ? "输入标签，使用 / 创建下级标签" : "空格结束标签")
+                    Text(prefix.isEmpty ? String(localized: "输入标签，使用 / 创建下级标签") : String(localized: "空格结束标签"))
                         .font(.posMeta).foregroundStyle(Color.muted)
                 }
                 ForEach(tagInput.choices, id: \.self) { path in
                     Button("#" + path) { tagInput.complete(path) }
-                        .buttonStyle(POSChoice()).help("按 Tab 补全首个标签")
+                        .buttonStyle(POSChoice()).help(String(localized: "按 Tab 补全首个标签"))
                 }
             }
         }.scrollIndicators(.hidden).frame(height: 34)
@@ -274,13 +274,13 @@ struct RecordSurface: View {
             } else {
                 Image(systemName: draft.value.pasted != nil ? "photo" : "paperclip")
             }
-            Text(draft.value.pasted != nil ? "粘贴的图片" : (draft.file?.lastPathComponent ?? "原有附件"))
+            Text(draft.value.pasted != nil ? String(localized: "粘贴的图片") : (draft.file?.lastPathComponent ?? String(localized: "原有附件")))
                 .lineLimit(1).truncationMode(.middle)
             Button {
                 if draft.file != nil { draft.attach(nil) } else { detaching = true }
             } label: {
                 Image(systemName: "xmark.circle.fill").frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
-            }.help(previousFile && draft.file != nil ? "恢复原有附件" : "移除附件").disabled(draft.saving)
+            }.help(previousFile && draft.file != nil ? String(localized: "恢复原有附件") : String(localized: "移除附件")).disabled(draft.saving)
         }.font(.posMeta).foregroundStyle(Color.iris).padding(.horizontal, 12).padding(.vertical, 7)
             .background(Color.lavender, in: Capsule())
     }
@@ -295,7 +295,7 @@ struct RecordSurface: View {
         let text = draft.value.text
         let file = draft.file
         if (draft.value.external != nil || draft.value.pasted != nil) && file == nil {
-            draft.issue = "附件不可用，请重新选择。"
+            draft.issue = String(localized: "附件不可用，请重新选择。")
             return
         }
         draft.saving = true
@@ -316,7 +316,7 @@ struct RecordSurface: View {
                 }
             } catch {
                 draft.saving = false
-                draft.issue = "保存失败。" + error.localizedDescription
+                draft.issue = String(localized: "保存失败。\(error.localizedDescription)")
             }
         }
     }
@@ -387,7 +387,7 @@ struct QuickField: View {
                         .font(.system(size: 14, weight: .semibold))
                         .frame(width: 28, height: 28).foregroundStyle(.white)
                         .background(Color.iris, in: Circle())
-                }.accessibilityLabel("保存记录").help("保存记录  ⌘↩")
+                }.accessibilityLabel(String(localized: "保存记录")).help(String(localized: "保存记录  ⌘↩"))
             }
         }
     }
@@ -613,7 +613,7 @@ private struct RecordEditor: NSViewRepresentable {
         edit.pendingFocus = autofocus || focus > 0
         edit.owner = self
         tagInput?.editor = edit
-        edit.setAccessibilityLabel(tagInput == nil ? "搜索本机原件" : "手记正文")
+        edit.setAccessibilityLabel(tagInput == nil ? String(localized: "搜索本机原件") : String(localized: "手记正文"))
         edit.drawsBackground = false
         edit.delegate = context.coordinator
         edit.isRichText = false

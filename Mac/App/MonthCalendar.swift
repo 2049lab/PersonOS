@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Monday is column zero regardless of the system locale.
 struct MonthGrid {
-    static let weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+    static let weekdays = [String(localized: "周一"), String(localized: "周二"), String(localized: "周三"), String(localized: "周四"), String(localized: "周五"), String(localized: "周六"), String(localized: "周日")]
     let slots: [Date?]
     var weeks: Int { slots.count / 7 }
 
@@ -29,10 +29,10 @@ struct MonthMoment: Identifiable {
     var id: String { first.id }
     var title: String {
         switch first.kind {
-        case .photo: return "\(count) 张"
-        case .video: return "\(count) 段"
+        case .photo: return String(localized: "\(count.formatted()) 张")
+        case .video: return String(localized: "\(count.formatted()) 段")
         case .session: return first.source
-        default: return first.title.isEmpty ? first.kind.rawValue : first.title
+        default: return first.title.isEmpty ? first.kind.title : first.title
         }
     }
 
@@ -96,7 +96,7 @@ struct MonthCalendar: View {
 
     private var month: Date { browsedMonth ?? Dates.month(selected) }
     private var title: String {
-        month.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month(.wide))
+        month.formatted(.dateTime.year().month(.wide))
     }
 
     private func browse(_ date: Date) {
@@ -153,12 +153,12 @@ struct MonthCalendar: View {
                         Image(systemName: "chevron.down").font(.posMeta).foregroundStyle(Color.muted)
                     }.frame(height: POS.posSizeButton).contentShape(Rectangle())
                 }
-                .buttonStyle(POSNavigationButton()).help("选择月份")
+                .buttonStyle(POSNavigationButton()).help(String(localized: "选择月份"))
                 Spacer(minLength: 0)
-                POSIconButton(symbol: "chevron.left", label: "上个月") { browse(Dates.shift(month, -1, .month)) }
-                Button("今天") { choose(Date()) }.font(.posControl).foregroundStyle(Color.iris)
+                POSIconButton(symbol: "chevron.left", label: String(localized: "上个月")) { browse(Dates.shift(month, -1, .month)) }
+                Button(String(localized: "今天")) { choose(Date()) }.font(.posControl).foregroundStyle(Color.iris)
                     .frame(height: POS.posSizeButton).buttonStyle(.plain)
-                POSIconButton(symbol: "chevron.right", label: "下个月") { browse(Dates.shift(month, 1, .month)) }
+                POSIconButton(symbol: "chevron.right", label: String(localized: "下个月")) { browse(Dates.shift(month, 1, .month)) }
             }
             HStack(spacing: 0) {
                 ForEach(MonthGrid.weekdays, id: \.self) { day in
@@ -190,7 +190,7 @@ struct MonthCalendar: View {
                 }
                 Spacer(minLength: 0)
                 let total = tiles.reduce(0) { $0 + ($1?.count ?? 0) }
-                Text("全月 \(total.formatted()) 条").font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
+                Text(String(localized: "全月 \(total.formatted()) 条")).font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
                     .minimumScaleFactor(0.85)
             }.frame(height: POS.posSizeButton)
         }
@@ -207,7 +207,7 @@ struct MonthCalendar: View {
         let today = Dates.cal.isDateInToday(date)
         let active = key == activeDay
         let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
-        let caption = "\(key)，\(count) 条记录"
+        let caption = String(localized: "\(key)，\(count.formatted()) 条记录")
         return Button { choose(date) } label: {
             Text(String(Dates.cal.component(.day, from: date)))
                 .font(.posBody.monospacedDigit())
@@ -243,7 +243,7 @@ struct MonthCalendar: View {
                 }
             }
         }
-        .accessibilityLabel((today ? "今天，" : "") + caption)
+        .accessibilityLabel(today ? String(localized: "今天，\(caption)") : caption)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

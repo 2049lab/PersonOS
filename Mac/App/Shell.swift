@@ -104,7 +104,7 @@ struct POShell: View {
   private var workspace: some View {
     HStack(spacing: POS.posSpace16) {
       if m.collapsed {
-        POSIconButton(symbol: "sidebar.left", label: "显示侧边栏") { m.collapsed = false }
+        POSIconButton(symbol: "sidebar.left", label: String(localized: "显示侧边栏")) { m.collapsed = false }
           .frame(maxHeight: .infinity, alignment: .top).padding(.top, POS.posSpace8)
       } else {
         sidebar.frame(width: compact ? POS.posSizeRail : POS.posSizeSidebar)
@@ -114,7 +114,7 @@ struct POShell: View {
 
       VStack(spacing: 0) {
         if m.page == .settings {
-          POSPageHeader(m.page.rawValue, actions: {}).padding(.bottom, POS.posSpace12)
+          POSPageHeader(m.page.title, actions: {}).padding(.bottom, POS.posSpace12)
         }
         if remote {
           PersonalHostReader(personalHost: personalHost, memory: m.page == .memory).id(m.page)
@@ -172,7 +172,7 @@ struct POShell: View {
     .alert(
       "PersonOS", isPresented: Binding(get: { !m.error.isEmpty }, set: { if !$0 { m.error = "" } })
     ) {
-      Button("好") { m.error = "" }
+      Button(String(localized: "好")) { m.error = "" }
     } message: {
       Text(m.error)
     }
@@ -215,15 +215,15 @@ struct POShell: View {
           .background(POS.posTextMain.opacity(hoverBrand ? 0.045 : 0),
                       in: RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous))
           .contentShape(Rectangle())
-        }.help(compact ? "展开侧边栏" : "使用窄栏").accessibilityLabel("切换侧边栏宽度")
+        }.help(compact ? String(localized: "展开侧边栏") : String(localized: "使用窄栏")).accessibilityLabel(String(localized: "切换侧边栏宽度"))
           .onHover { hoverBrand = $0 }
-        nav(.timeline, help: "时间线  ⌘ 1")
-        nav(.memory, help: "记忆  ⌘ 2")
+        nav(.timeline, help: String(localized: "时间线  ⌘ 1"))
+        nav(.memory, help: String(localized: "记忆  ⌘ 2"))
         if personalHost.browsing || personalHost.config.hosting {
-          SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
+          SidebarItem(title: String(localized: "个人主机"), icon: "desktopcomputer", compact: compact, selected: remote) {
             if remote { personalHost.presenting = true }
             else { personalHost.remoteView = true; m.route(.timeline) }
-          }.help(remote ? "管理个人主机" : "查看主机资料")
+          }.help(remote ? String(localized: "管理个人主机") : String(localized: "查看主机资料"))
         }
         ConnectorSidebarItem(compact: compact, selected: m.page == .sources) { m.route(.sources) }
         nav(.access)
@@ -231,24 +231,24 @@ struct POShell: View {
       }.railGroup()
       Spacer(minLength: POS.posSpace12)
       VStack(spacing: POS.posSpace8) {
-        SidebarItem(title: "立即锁定", icon: "lock", compact: compact, selected: false) { m.lockNow?() }
-          .help("立即锁定  ⌘ L")
-        nav(.settings, help: "设置  ⌘ ,")
+        SidebarItem(title: String(localized: "立即锁定"), icon: "lock", compact: compact, selected: false) { m.lockNow?() }
+          .help(String(localized: "立即锁定  ⌘ L"))
+        nav(.settings, help: String(localized: "设置  ⌘ ,"))
       }.railGroup()
     }
     .posSelectionTrack(raised: true)
     .buttonStyle(POSNavigationButton())
     .contextMenu {
-      Button(compact ? "展开侧边栏" : "使用窄栏", action: resizeSidebar)
-      Button("隐藏侧边栏") { m.collapsed = true }
+      Button(compact ? String(localized: "展开侧边栏") : String(localized: "使用窄栏"), action: resizeSidebar)
+      Button(String(localized: "隐藏侧边栏")) { m.collapsed = true }
     }
   }
 
   private func nav(_ id: SectionID, help: String? = nil) -> some View {
-    SidebarItem(title: id.rawValue, icon: id.icon, compact: compact, selected: m.page == id && !remote) {
+    SidebarItem(title: id.title, icon: id.icon, compact: compact, selected: m.page == id && !remote) {
       if id == .settings { m.settingsKey = 0 }
       m.route(id)
-    }.help(help ?? id.rawValue)
+    }.help(help ?? id.title)
   }
 }
 
@@ -261,8 +261,8 @@ private struct ConnectorSidebarItem: View {
   var body: some View {
     let section = SectionID.sources
     let unread = hub.unseenUpdateCount
-    let status = unread > 0 ? "\(unread) 个插件有更新" : ""
-    SidebarItem(title: section.rawValue, icon: section.icon, compact: compact, selected: selected, action: action)
+    let status = unread > 0 ? String(localized: "\(unread.formatted()) 个插件有更新") : ""
+    SidebarItem(title: section.title, icon: section.icon, compact: compact, selected: selected, action: action)
       .overlay(alignment: compact ? .topTrailing : .trailing) {
         if unread > 0 {
           Circle().fill(Color.iris).frame(width: 7, height: 7)
@@ -272,7 +272,7 @@ private struct ConnectorSidebarItem: View {
         }
       }
       .accessibilityValue(status)
-      .help(unread > 0 ? section.rawValue + " · " + status : section.rawValue)
+      .help(unread > 0 ? section.title + " · " + status : section.title)
   }
 }
 

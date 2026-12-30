@@ -72,11 +72,11 @@ enum Connector: Hashable, Identifiable {
         case .wechat: "WeFlow"
         case .hi: WorkerSource.hi.rawValue
         case .redoc: WorkerSource.redoc.rawValue
-        case .browser: "浏览器剪藏"
-        case .folder: "本地文件夹"
-        case .health: "Apple 健康"
-        case .appActivity: "Mac 应用使用时长"
-        case .applePlanner: "Apple 日历与提醒事项"
+        case .browser: String(localized: "浏览器剪藏")
+        case .folder: String(localized: "本地文件夹")
+        case .health: String(localized: "Apple 健康")
+        case .appActivity: String(localized: "Mac 应用使用时长")
+        case .applePlanner: String(localized: "Apple 日历与提醒事项")
         }
     }
 

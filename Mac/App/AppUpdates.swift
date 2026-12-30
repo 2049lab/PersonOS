@@ -68,7 +68,7 @@ import Sparkle
 
     func addCheckItem(to menu: NSMenu) {
         guard source != .local else { return }
-        let item = NSMenuItem(title: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "")
+        let item = NSMenuItem(title: String(localized: "检查更新…"), action: #selector(checkForUpdates), keyEquivalent: "")
         item.target = self
         menu.addItem(item)
     }
@@ -86,10 +86,10 @@ import Sparkle
             #endif
         case .homebrew, .unavailable:
             let alert = NSAlert()
-            alert.messageText = source == .homebrew ? "由 Homebrew 管理更新" : "无法检查更新"
+            alert.messageText = source == .homebrew ? String(localized: "由 Homebrew 管理更新") : String(localized: "无法检查更新")
             alert.informativeText = source == .homebrew
-                ? "请在终端运行以下命令更新 PersonOS。\n\n" + Self.brewCommand
-                : "请从 PersonOS 官方发布页重新下载安装包。"
+                ? String(localized: "请在终端运行以下命令更新 PersonOS。\n\n") + Self.brewCommand
+                : String(localized: "请从 PersonOS 官方发布页重新下载安装包。")
             alert.runModal()
         }
     }
@@ -140,7 +140,7 @@ extension AppUpdates: SPUUpdaterDelegate {
               channel.accepts(currentBuild: build, currentVersion: version, build: item.versionString,
                               version: item.displayVersionString, channel: item.channel, download: url) else {
             throw NSError(domain: "com.personos.local.updates", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "更新来源、签名或版本不符合当前安装要求。"])
+                          userInfo: [NSLocalizedDescriptionKey: String(localized: "更新来源、签名或版本不符合当前安装要求。")])
         }
     }
 

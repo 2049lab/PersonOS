@@ -7,8 +7,8 @@ struct TimelineTypePicker: View {
     @State private var hover = false
 
     private var label: String {
-        if m.liveOnly { return "实况照片" }
-        return m.category == .all ? "全部类型" : m.category.rawValue
+        if m.liveOnly { return String(localized: "实况照片") }
+        return m.category == .all ? String(localized: "全部类型") : m.category.title
     }
 
     var body: some View {
@@ -26,7 +26,7 @@ struct TimelineTypePicker: View {
             .contentShape(Rectangle())
         }
         .onHover { hover = $0 }
-        .buttonStyle(POSNavigationButton()).accessibilityLabel("筛选类型").accessibilityValue(label)
+        .buttonStyle(POSNavigationButton()).accessibilityLabel(String(localized: "筛选类型")).accessibilityValue(label)
         .popover(isPresented: $picking, arrowEdge: .bottom) {
             TimelineTypePanel(category: m.category, liveOnly: m.liveOnly) { category, live in
                 picking = false
@@ -59,7 +59,7 @@ struct TimelineTypePanel: View {
                 Image(systemName: live ? "livephoto" : kind.icon)
                     .frame(width: POS.posSpace20)
                     .foregroundStyle(kind.marker)
-                Text(live ? "实况照片" : kind == .all ? "全部类型" : kind.rawValue)
+                Text(live ? String(localized: "实况照片") : kind == .all ? String(localized: "全部类型") : kind.title)
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark").foregroundStyle(POS.posTextAccent).accessibilityHidden(true)
@@ -86,17 +86,17 @@ struct MonthPicker: View {
     var body: some View {
         VStack(spacing: POS.posSpace12) {
             HStack(spacing: POS.posSpace4) {
-                Text(String(Dates.cal.component(.year, from: year)) + "年").font(.posTitle)
+                Text(year.formatted(.dateTime.year())).font(.posTitle)
                 Spacer()
-                POSIconButton(symbol: "chevron.left", label: "上一年") { year = Dates.shift(year, -1, .year) }
-                POSIconButton(symbol: "chevron.right", label: "下一年") { year = Dates.shift(year, 1, .year) }
+                POSIconButton(symbol: "chevron.left", label: String(localized: "上一年")) { year = Dates.shift(year, -1, .year) }
+                POSIconButton(symbol: "chevron.right", label: String(localized: "下一年")) { year = Dates.shift(year, 1, .year) }
             }.padding(.leading, POS.posSpace8)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
                 ForEach(0..<12, id: \.self) { index in
                     let date = Dates.shift(year, index, .month)
                     let active = Dates.month(selected) == date
                     Button { choose(date) } label: {
-                        Text("\(index + 1)月").font(.posBody.monospacedDigit())
+                        Text(date.formatted(.dateTime.month(.abbreviated))).font(.posBody.monospacedDigit())
                             .foregroundStyle(active ? Color.iris : Color.ink)
                             .frame(maxWidth: .infinity).frame(height: POS.posSpace36)
                             .posSelection(active)

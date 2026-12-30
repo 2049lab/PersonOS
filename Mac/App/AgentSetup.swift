@@ -30,24 +30,24 @@ struct AgentSetupView: View {
   }
   private var connecting: Bool { stage == .result && !sync.configuring.isEmpty }
   private var title: String {
-    if busy { return "正在查找本机的 Agent…" }
-    if noSources { return "未找到可连接的 Agent" }
-    if connecting { return "正在连接 Agent…" }
-    if stage == .result { return "已连接 \(sync.connected.count) 个来源" }
-    return "连接你的 Agent"
+    if busy { return String(localized: "正在查找本机的 Agent…") }
+    if noSources { return String(localized: "未找到可连接的 Agent") }
+    if connecting { return String(localized: "正在连接 Agent…") }
+    if stage == .result { return String(localized: "已连接 \(sync.connected.count.formatted()) 个来源") }
+    return String(localized: "连接你的 Agent")
   }
   private var caption: String {
     if busy { return "\(sync.discoveries.count) / \(LocalAgent.allCases.count)" }
-    if sync.paused { return "同步已暂停" }
+    if sync.paused { return String(localized: "同步已暂停") }
     if stage == .result {
       let remaining = sync.progress.values.reduce(0) { $0 + $1.pending }
-      if remaining > 0 { return "\(remaining.formatted()) 份记录待导入" }
-      if sync.progress.values.contains(where: { !$0.issue.isEmpty }) { return "部分记录未导入" }
-      if sync.progress.values.contains(where: { $0.scanning }) { return "正在检查更新" }
+      if remaining > 0 { return String(localized: "\(remaining.formatted()) 份记录待导入") }
+      if sync.progress.values.contains(where: { !$0.issue.isEmpty }) { return String(localized: "部分记录未导入") }
+      if sync.progress.values.contains(where: { $0.scanning }) { return String(localized: "正在检查更新") }
       return ""
     }
-    if noSources { return "你可以先写手记，之后在「连接器」中添加来源。" }
-    return "选择要保存的对话来源。历史和新增对话都会同步到这台 Mac。"
+    if noSources { return String(localized: "你可以先写手记，之后在「连接器」中添加来源。") }
+    return String(localized: "选择要保存的对话来源。历史和新增对话都会同步到这台 Mac。")
   }
 
   private var choices: some View {
@@ -96,14 +96,14 @@ struct AgentSetupView: View {
       HStack {
         if stage == .select {
           Button { m.setupStage = .welcome } label: {
-            Label("返回", systemImage: "chevron.left")
+            Label(String(localized: "返回"), systemImage: "chevron.left")
           }.disabled(saving)
           Spacer()
           Button {
             selection.removeAll()
             Task { await sync.discover() }
           } label: {
-            Label("重新查找", systemImage: "arrow.clockwise")
+            Label(String(localized: "重新查找"), systemImage: "arrow.clockwise")
           }.disabled(busy || saving)
         } else {
           Mark(size: 24)
@@ -144,8 +144,8 @@ struct AgentSetupView: View {
     selection.contains { $0.hasPlugin && !sync.connected.contains($0) }
   }
   private var connectTitle: String {
-    if selection.isEmpty { return sync.connected.isEmpty ? "连接" : "完成" }
-    return offersPlugins && installPlugins ? "安装插件并同步" : "连接并同步"
+    if selection.isEmpty { return sync.connected.isEmpty ? String(localized: "连接") : String(localized: "完成") }
+    return offersPlugins && installPlugins ? String(localized: "安装插件并同步") : String(localized: "连接并同步")
   }
   private func finish(_ target: SectionID) {
     m.finishSetup()
@@ -155,25 +155,25 @@ struct AgentSetupView: View {
   @ViewBuilder private var actions: some View {
     HStack(spacing: 8) {
       if stage == .result {
-        Button("回到介绍") { m.setupStage = .welcome }.font(.posBody).foregroundStyle(Color.iris)
-        Button("管理来源") {
+        Button(String(localized: "回到介绍")) { m.setupStage = .welcome }.font(.posBody).foregroundStyle(Color.iris)
+        Button(String(localized: "管理来源")) {
           selection = []
           m.setupStage = .select
         }.font(.posBody).foregroundStyle(Color.muted)
         Spacer()
-        Button("查看时间线") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
+        Button(String(localized: "查看时间线")) { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
       } else if noSources {
         Spacer()
-        Button("进入时间线") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
+        Button(String(localized: "进入时间线")) { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .primary))
           .keyboardShortcut(.defaultAction)
       } else {
         if offersPlugins {
-          Toggle("同时安装插件", isOn: $installPlugins)
+          Toggle(String(localized: "同时安装插件"), isOn: $installPlugins)
             .toggleStyle(.checkbox).font(.posReading).disabled(saving)
-            .help("仅为选中的 Codex 或 Claude Code 安装插件。读取资料仍需单独确认。")
+            .help(String(localized: "仅为选中的 Codex 或 Claude Code 安装插件。读取资料仍需单独确认。"))
         }
         Spacer()
-        Button("跳过") { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .secondary)).disabled(saving)
+        Button(String(localized: "跳过")) { finish(.timeline) }.buttonStyle(SetupButtonStyle(kind: .secondary)).disabled(saving)
         Button(connectTitle) {
           saving = true
           Task {
@@ -215,7 +215,7 @@ struct AgentSetupView: View {
         Spacer(minLength: 0)
       }.contentShape(Rectangle())
       if active {
-        contents.accessibilityElement(children: .combine).accessibilityValue("已连接")
+        contents.accessibilityElement(children: .combine).accessibilityValue(String(localized: "已连接"))
       } else if !available {
         contents.accessibilityElement(children: .combine)
       } else {
@@ -224,25 +224,25 @@ struct AgentSetupView: View {
         } label: {
           contents
         }
-        .disabled(!enabled).accessibilityValue(selected ? "已选" : "未选")
+        .disabled(!enabled).accessibilityValue(selected ? String(localized: "已选") : String(localized: "未选"))
       }
       if active {
         if let state = sync.progress[agent], !state.issue.isEmpty {
-          Button("重试导入") { sync.enqueue(agent) }.font(.posMeta).foregroundStyle(Color.iris)
+          Button(String(localized: "重试导入")) { sync.enqueue(agent) }.font(.posMeta).foregroundStyle(Color.iris)
         }
         let plugin = sync.plugins[agent]
         if let plugin, let action = plugin.installLabel {
           Button(action) { sync.configure(agent, action: plugin.checkOnly ? .status : .install) }
             .font(.posMeta).foregroundStyle(Color.iris).disabled(sync.paused)
         }
-        Text(plugin?.label ?? "目录同步").font(.posMeta).foregroundStyle(
+        Text(plugin?.label ?? String(localized: "目录同步")).font(.posMeta).foregroundStyle(
           plugin == .missing ? Color.muted : plugin?.installLabel != nil ? POS.posTextWarning : POS.posTextSuccess)
         if stage == .select {
-          Button("断开") { Task { await sync.disconnect(agent) } }.font(.posMeta).disabled(
+          Button(String(localized: "断开")) { Task { await sync.disconnect(agent) } }.font(.posMeta).disabled(
             sync.configuring.contains(agent))
         }
       } else if sync.plugins[agent] == .removalFailed {
-        Button("重试卸载") { sync.configure(agent, action: .remove) }.font(.posMeta)
+        Button(String(localized: "重试卸载")) { sync.configure(agent, action: .remove) }.font(.posMeta)
       } else if sync.configuring.contains(agent) || sync.discoveries[agent] == nil {
         ProgressView().controlSize(.small)
       }
@@ -268,7 +268,7 @@ private struct SetupConnection: View {
       } else if item == .browser && permissions.isEmpty {
         VStack(spacing: 16) {
           if issue.isEmpty { ProgressView() }
-          Button("返回介绍") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button(String(localized: "返回介绍")) { dismiss() }.keyboardShortcut(.cancelAction)
         }.padding(32).frame(width: 420)
       } else {
         ConnectorDetail(item: item, m: m, sync: m.agents, permissions: $permissions, allow: allow)
@@ -279,10 +279,10 @@ private struct SetupConnection: View {
       do { permissions = try await m.local.sourcePermissions() }
       catch { issue = error.localizedDescription }
     }
-    .alert("无法更新浏览器连接", isPresented: Binding(
+    .alert(String(localized: "无法更新浏览器连接"), isPresented: Binding(
       get: { !issue.isEmpty }, set: { if !$0 { issue = "" } }
     )) {
-      Button("好") { if permissions.isEmpty { dismiss() } }
+      Button(String(localized: "好")) { if permissions.isEmpty { dismiss() } }
     } message: { Text(issue) }
   }
 

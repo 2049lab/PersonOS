@@ -66,7 +66,7 @@ enum FingerprintState: Equatable {
         }
         guard panel.fingerprint.window === window, !panel.fingerprint.bounds.isEmpty else { return false }
         return try await context.evaluatePolicy(
-            .deviceOwnerAuthenticationWithBiometrics, localizedReason: "解锁个人资料")
+            .deviceOwnerAuthenticationWithBiometrics, localizedReason: String(localized: "解锁个人资料"))
     }
 
     func cancel() {
@@ -193,7 +193,7 @@ enum FingerprintState: Equatable {
                 guard !Task.isCancelled else { return }
                 success = false
                 if let error = error as? LAError, [.userCancel, .systemCancel, .appCancel].contains(error.code) {
-                    message = "已取消，PersonOS 仍处于锁定状态。"
+                    message = String(localized: "已取消，PersonOS 仍处于锁定状态。")
                 }
             }
             guard !Task.isCancelled else { return }
@@ -202,7 +202,7 @@ enum FingerprintState: Equatable {
             touchID = latest
             guard latest == .ready else { message = ""; return }
             guard success else {
-                if message.isEmpty { message = "指纹验证未通过，请重试。" }
+                if message.isEmpty { message = String(localized: "指纹验证未通过，请重试。") }
                 return
             }
             // A successful response can precede AppKit activation. The idle deadline

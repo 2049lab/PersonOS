@@ -4,7 +4,7 @@ import Network
 import SwiftUI
 
 @MainActor final class HotKeys {
-    static let names = ["⌥ 空格", "⌃ ⌥ 空格", "⌥ ⇧ 空格", "⌃ ⇧ N", "关闭"]
+    static let names = [String(localized: "⌥ 空格"), String(localized: "⌃ ⌥ 空格"), String(localized: "⌥ ⇧ 空格"), "⌃ ⇧ N", String(localized: "关")]
     private var registration: EventHotKeyRef?
     private var handler: EventHandlerRef?
     var invoke: (() -> Void)?
@@ -121,7 +121,7 @@ private final class QuickPanel: NSPanel {
         w.delegate = self
         w.appearance = NSAppearance(named: .aqua)
         let hosting = NSHostingView(rootView: LockScreen(lock: lock, access: access)
-            .environment(\.locale, Locale(identifier: "zh_CN")))
+            .environment(\.locale, .autoupdatingCurrent))
         lockScreen = hosting
         lock.presentationWindow = w
         lock.canReveal = { [weak w] in
@@ -157,13 +157,13 @@ private final class QuickPanel: NSPanel {
             if !keys.replace(old) {
                 let alt = [1, 2, 3, 4].first { keys.replace($0) } ?? 4
                 UserDefaults.standard.set(alt, forKey: "poShortcut")
-                shortcutNotice = "原快捷键已被占用，快捷浮窗已设为 " + HotKeys.names[alt]
+                shortcutNotice = String(localized: "原快捷键已被占用，快捷浮窗已设为 \(HotKeys.names[alt])")
             }
         }
         if !isTest {
             createStatusItem()
             do { try WidgetBridge.removeLegacyPreviews() }
-            catch { shortcutNotice = "未能清除旧版小组件预览，请先移除桌面小组件。" }
+            catch { shortcutNotice = String(localized: "未能清除旧版小组件预览，请先移除桌面小组件。") }
         }
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
@@ -273,7 +273,7 @@ private final class QuickPanel: NSPanel {
             }
         }
         if let shortcutNotice { m.notify(shortcutNotice) }
-        let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, Locale(identifier: "zh_CN")))
+        let hosting = NSHostingView(rootView: POShell(m: m).environment(\.locale, .autoupdatingCurrent))
         hosting.sizingOptions = []
         workspace = hosting
         m.folders.onChanged = { [weak self] in self?.markChanged() }
@@ -464,7 +464,7 @@ private final class QuickPanel: NSPanel {
         model?.detail = nil
         window.contentView = lockScreen
         window.displayIfNeeded()
-        status?.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
+        status?.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "PersonOS 已锁定"))
     }
 
     @objc private func didSwitchApplication(_ notification: Notification) {
@@ -588,7 +588,7 @@ private final class QuickPanel: NSPanel {
     func setShortcut(_ n: Int) {
         guard lock.unlocked, let m = model, n != UserDefaults.standard.integer(forKey: "poShortcut") else { return }
         guard keys.replace(n) else {
-            m.error = "这个快捷键已被占用，请换一个。"
+            m.error = String(localized: "这个快捷键已被占用，请换一个。")
             return
         }
         UserDefaults.standard.set(n, forKey: "poShortcut")
@@ -660,7 +660,7 @@ private final class QuickPanel: NSPanel {
             next.origin.y = max(visible.minY, p.frame.maxY - next.height)
             if p.frame != next { p.setFrame(next, display: true) }
         }
-        let host = NSHostingView(rootView: root.environment(\.locale, Locale(identifier: "zh_CN")))
+        let host = NSHostingView(rootView: root.environment(\.locale, .autoupdatingCurrent))
         host.sizingOptions = []
         panel = p
         p.contentView = host
@@ -727,11 +727,11 @@ private final class QuickPanel: NSPanel {
         return v
     }
     private func addNavigation(to menu: NSMenu, shortcuts: Bool) {
-        menu.addItem(menuEntry(SectionID.timeline.rawValue, #selector(showTimeline), shortcuts ? "1" : ""))
-        menu.addItem(menuEntry("记忆", #selector(showMemory), shortcuts ? "2" : ""))
-        menu.addItem(menuEntry(SectionID.sources.rawValue, #selector(showSources)))
-        menu.addItem(menuEntry(SectionID.access.rawValue, #selector(showAccess)))
-        menu.addItem(menuEntry(SectionID.audit.rawValue, #selector(showAudit)))
+        menu.addItem(menuEntry(SectionID.timeline.title, #selector(showTimeline), shortcuts ? "1" : ""))
+        menu.addItem(menuEntry(SectionID.memory.title, #selector(showMemory), shortcuts ? "2" : ""))
+        menu.addItem(menuEntry(SectionID.sources.title, #selector(showSources)))
+        menu.addItem(menuEntry(SectionID.access.title, #selector(showAccess)))
+        menu.addItem(menuEntry(SectionID.audit.title, #selector(showAudit)))
     }
     func buildMenu() {
         let main = NSMenu()
@@ -744,46 +744,46 @@ private final class QuickPanel: NSPanel {
         }
         let app = top("PersonOS")
         app.addItem(
-            menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+            menuEntry(String(localized: "关于 PersonOS"), #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
         AppUpdates.shared.addCheckItem(to: app)
-        app.addItem(menuEntry("重新体验 PersonOS", #selector(showSetup)))
-        app.addItem(menuEntry("设置…", #selector(settings), ","))
-        app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
+        app.addItem(menuEntry(String(localized: "重新体验 PersonOS"), #selector(showSetup)))
+        app.addItem(menuEntry(String(localized: "设置…"), #selector(settings), ","))
+        app.addItem(menuEntry(String(localized: "立即锁定"), #selector(lockNow), "l"))
         app.addItem(.separator())
-        app.addItem(menuEntry("隐藏 PersonOS", #selector(NSApplication.hide(_:)), "h", target: NSApp))
-        app.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), "q", target: NSApp))
-        let file = top("文件")
-        file.addItem(menuEntry("写记录", #selector(newNote), "n"))
-        file.addItem(menuEntry("导入资料…", #selector(importOriginals), "i"))
-        file.addItem(menuEntry("查找", #selector(search), "f"))
+        app.addItem(menuEntry(String(localized: "隐藏 PersonOS"), #selector(NSApplication.hide(_:)), "h", target: NSApp))
+        app.addItem(menuEntry(String(localized: "退出 PersonOS"), #selector(NSApplication.terminate(_:)), "q", target: NSApp))
+        let file = top(String(localized: "文件"))
+        file.addItem(menuEntry(String(localized: "写记录"), #selector(newNote), "n"))
+        file.addItem(menuEntry(String(localized: "导入资料…"), #selector(importOriginals), "i"))
+        file.addItem(menuEntry(String(localized: "查找"), #selector(search), "f"))
         file.addItem(.separator())
         addNavigation(to: file, shortcuts: true)
         file.addItem(.separator())
-        file.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
-        let edit = top("编辑")
+        file.addItem(NSMenuItem(title: String(localized: "关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        let edit = top(String(localized: "编辑"))
         for (s, sel, key) in [
-            ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("拷贝", "copy:", "c"),
-            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+            (String(localized: "撤销"), "undo:", "z"), (String(localized: "重做"), "redo:", "Z"), (String(localized: "剪切"), "cut:", "x"), (String(localized: "拷贝"), "copy:", "c"),
+            (String(localized: "粘贴"), "paste:", "v"), (String(localized: "全选"), "selectAll:", "a"),
         ] { edit.addItem(withTitle: s, action: Selector(sel), keyEquivalent: key) }
-        let win = top("窗口")
-        win.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let win = top(String(localized: "窗口"))
+        win.addItem(withTitle: String(localized: "最小化"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         NSApp.windowsMenu = win
         NSApp.mainMenu = main
     }
     func createStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "PersonOS 已锁定")
+        item.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "PersonOS 已锁定"))
         item.button?.toolTip = "PersonOS"
         let menu = NSMenu()
-        menu.addItem(menuEntry("记录", #selector(togglePanel)))
-        menu.addItem(menuEntry("搜索本机原件", #selector(showSearch)))
+        menu.addItem(menuEntry(String(localized: "记录"), #selector(togglePanel)))
+        menu.addItem(menuEntry(String(localized: "搜索本机原件"), #selector(showSearch)))
         menu.addItem(.separator())
         addNavigation(to: menu, shortcuts: false)
         menu.addItem(.separator())
-        menu.addItem(menuEntry("立即锁定", #selector(lockNow)))
-        menu.addItem(menuEntry("设置…", #selector(settings)))
+        menu.addItem(menuEntry(String(localized: "立即锁定"), #selector(lockNow)))
+        menu.addItem(menuEntry(String(localized: "设置…"), #selector(settings)))
         AppUpdates.shared.addCheckItem(to: menu)
-        menu.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), target: NSApp))
+        menu.addItem(menuEntry(String(localized: "退出 PersonOS"), #selector(NSApplication.terminate(_:)), target: NSApp))
         item.menu = menu
         status = item
     }

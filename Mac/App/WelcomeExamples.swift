@@ -21,7 +21,7 @@ struct SampleCapture: View {
         let typed = String(excerpt.prefix(count))
         Text(typed + (count < excerpt.count ? "▏" : ""))
       } action: {
-        SetupLink(title: "去写手记") { perform(.compose) }
+        SetupLink(title: String(localized: "去写手记")) { perform(.compose) }
         Spacer()
         Label("⌘ Return", systemImage: "checkmark.circle.fill")
           .font(.posControl).foregroundStyle(POS.posTextSuccess).opacity(time.cue(1.74, 2.18))
@@ -40,7 +40,7 @@ struct SampleCapture: View {
         Text(SampleRecord.clip.excerpt)
           .textRenderer(ClipHighlight(progress: marker))
       } action: {
-        SetupLink(title: "设置浏览器剪藏") { perform(.configure(.browser)) }
+        SetupLink(title: String(localized: "设置浏览器剪藏")) { perform(.configure(.browser)) }
         Spacer()
         Mark(size: 20)
       }
@@ -87,14 +87,15 @@ private struct ClipHighlight: TextRenderer {
 
 /// The choice changes the illustration only. Pairing always starts in the personal host settings.
 struct SampleDevices: View {
-  enum Role: String, CaseIterable {
-    case client = "连接已有主机"
-    case host = "这台 Mac 托管"
+  enum Role: CaseIterable {
+    case client, host
+
+    var title: String { self == .client ? String(localized: "连接已有主机") : String(localized: "这台 Mac 托管") }
 
     var explanation: String {
       switch self {
-      case .client: "查找主机，发起配对。主机确认后，选择要同步的会话来源。"
-      case .host: "在常开的 Mac 上开启托管，逐台确认接入设备和同步范围。"
+      case .client: String(localized: "查找主机，发起配对。主机确认后，选择要同步的会话来源。")
+      case .host: String(localized: "在常开的 Mac 上开启托管，逐台确认接入设备和同步范围。")
       }
     }
   }
@@ -114,7 +115,7 @@ struct SampleDevices: View {
         ForEach(Role.allCases, id: \.self) { option in
           let current = option == role
           Button { role = option } label: {
-            Text(option.rawValue).font(.posReading.weight(current ? .medium : .regular))
+            Text(option.title).font(.posReading.weight(current ? .medium : .regular))
               .foregroundStyle(current ? Color.iris : Color.hint)
               .frame(width: 145, height: 34)
               .background(.white.opacity(current ? 1 : 0), in: Capsule())
@@ -124,19 +125,19 @@ struct SampleDevices: View {
       }.padding(4).background(.white.opacity(0.48), in: Capsule())
         .opacity(pullBack).offset(y: -26 * (1 - pullBack))
       HStack(spacing: 0) {
-        machine("laptopcomputer", title: role == .client ? "这台 Mac" : "另一台 Mac", host: false)
+        machine("laptopcomputer", title: role == .client ? String(localized: "这台 Mac") : String(localized: "另一台 Mac"), host: false)
         VStack(spacing: 13) {
-          Text("选中的会话").font(.posControl).foregroundStyle(Color.hint)
+          Text(String(localized: "选中的会话")).font(.posControl).foregroundStyle(Color.hint)
           transfer
-          Text("同步示例").font(.posControl).foregroundStyle(Color.muted)
+          Text(String(localized: "同步示例")).font(.posControl).foregroundStyle(Color.muted)
         }.opacity(pullBack).offset(y: -16)
-        machine("desktopcomputer", title: role == .host ? "这台 Mac · 个人主机" : "个人主机", host: true)
+        machine("desktopcomputer", title: role == .host ? String(localized: "这台 Mac · 个人主机") : String(localized: "个人主机"), host: true)
           .opacity(arrival.cue(0.43, 0.91) * (1 - finish.cue(0.18, 0.68)))
           .offset(x: -128 * (1 - arrival.cue(0.25, 0.95)))
       }
       VStack(spacing: 6) {
         Text(role.explanation).font(.system(size: 15)).foregroundStyle(Color.hint)
-        SetupLink(title: "打开个人主机设置", action: open)
+        SetupLink(title: String(localized: "打开个人主机设置"), action: open)
       }.opacity(pullBack).offset(y: 24 * (1 - pullBack))
     }
     .animation(reduce ? nil : .smooth(duration: 0.28), value: role)

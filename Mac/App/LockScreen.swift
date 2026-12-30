@@ -29,16 +29,16 @@ struct LockScreen: View {
                 } else {
                     VaultIcon()
                 }
-                Text(setup ? "保护你的个人资料" : "PersonOS 已锁定")
+                Text(setup ? String(localized: "保护你的个人资料") : String(localized: "PersonOS 已锁定"))
                     .font(.posPage).padding(.top, 20)
                 Text(instruction)
                     .font(.posReading).foregroundStyle(Color.hint).padding(.top, 9)
                 if access.waitingCount > 0 {
                     HStack(spacing: 12) {
-                        Label("有 \(access.waitingCount) 个本机读取申请，解锁后逐条确认", systemImage: "checkmark.shield")
+                        Label(String(localized: "有 \(access.waitingCount.formatted()) 个本机读取申请，解锁后逐条确认"), systemImage: "checkmark.shield")
                             .font(.posControl)
                         Spacer()
-                        Button(access.waitingCount == 1 ? "拒绝" : "全部拒绝") { access.declineWaiting() }
+                        Button(access.waitingCount == 1 ? String(localized: "拒绝") : String(localized: "全部拒绝")) { access.declineWaiting() }
                             .buttonStyle(POSChoice())
                     }.padding(.horizontal, 14).padding(.vertical, 10)
                         .background(Color.soft, in: RoundedRectangle(cornerRadius: 12)).padding(.top, 14)
@@ -51,7 +51,7 @@ struct LockScreen: View {
                         .frame(height: 40).padding(.top, 28)
                 } else if ready || lock.touchID == nil {
                     Button(action: lock.unlock) {
-                        Label("使用触控 ID 解锁", systemImage: "touchid")
+                        Label(String(localized: "使用触控 ID 解锁"), systemImage: "touchid")
                             .frame(minWidth: 145, minHeight: 40)
                     }.buttonStyle(POSChoice(primary: true))
                         .keyboardShortcut(.defaultAction).padding(.top, 28)
@@ -60,12 +60,12 @@ struct LockScreen: View {
                         settingsError = ""
                         lock.unlock()
                     } label: {
-                        Label("重新检查", systemImage: "arrow.clockwise")
+                        Label(String(localized: "重新检查"), systemImage: "arrow.clockwise")
                     }.buttonStyle(POSChoice())
                         .keyboardShortcut(.defaultAction).padding(.top, 24)
                 }
                 let message = settingsError.isEmpty || ready ? lock.message : settingsError
-                Text(message.isEmpty ? (setup ? "指纹由 macOS 验证，PersonOS 不会读取或保存指纹。" : "Mac 闲置、锁屏或休眠时自动锁定。") : message)
+                Text(message.isEmpty ? (setup ? String(localized: "指纹由 macOS 验证，PersonOS 不会读取或保存指纹。") : String(localized: "Mac 闲置、锁屏或休眠时自动锁定。")) : message)
                     .font(.posControl).foregroundStyle(message.isEmpty ? Color.muted : POS.posTextWarning)
                     .padding(.top, 16)
             }.frame(width: 510)
@@ -82,28 +82,28 @@ struct LockScreen: View {
     }
 
     private var instruction: String {
-        if lock.phase == .checking { return "正在检查安全设置…" }
-        if lock.touchID == nil { return "回到此窗口时会自动验证身份。" }
-        if lock.phase == .waitingForFocus { return "指纹验证已通过。" }
-        if lock.touchID == .ready { return "使用这台 Mac 的触控 ID 继续。" }
-        return "请先在这台 Mac 上设置触控 ID。"
+        if lock.phase == .checking { return String(localized: "正在检查安全设置…") }
+        if lock.touchID == nil { return String(localized: "回到此窗口时会自动验证身份。") }
+        if lock.phase == .waitingForFocus { return String(localized: "指纹验证已通过。") }
+        if lock.touchID == .ready { return String(localized: "使用这台 Mac 的触控 ID 继续。") }
+        return String(localized: "请先在这台 Mac 上设置触控 ID。")
     }
 
     private func touchIDRow(_ state: FingerprintState) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "touchid").font(.system(size: 20)).frame(width: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
-                Text("触控 ID").font(.posTitle)
+                Text(String(localized: "触控 ID")).font(.posTitle)
                 Text(fingerDetail(state)).font(.posControl).foregroundStyle(Color.muted)
                     .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
             }
             Spacer(minLength: 6)
             if state == .ready {
-                Label("已设置", systemImage: "checkmark.circle.fill").font(.posControl)
+                Label(String(localized: "已设置"), systemImage: "checkmark.circle.fill").font(.posControl)
                     .foregroundStyle(POS.posTextSuccess)
             } else {
-                Button("前往设置") { open("com.apple.Touch-ID-Settings.extension") }
-                    .buttonStyle(POSChoice()).disabled(lock.busy).accessibilityLabel("设置触控 ID")
+                Button(String(localized: "前往设置")) { open("com.apple.Touch-ID-Settings.extension") }
+                    .buttonStyle(POSChoice()).disabled(lock.busy).accessibilityLabel(String(localized: "设置触控 ID"))
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 18)
@@ -112,15 +112,15 @@ struct LockScreen: View {
     private func open(_ path: String) {
         settingsError = ""
         if let url = URL(string: "x-apple.systempreferences:" + path), NSWorkspace.shared.open(url) { return }
-        settingsError = "请从苹果菜单打开「系统设置」。"
+        settingsError = String(localized: "请从苹果菜单打开「系统设置」。")
     }
 
     private func fingerDetail(_ state: FingerprintState) -> String {
         switch state {
-        case .ready: return "已设置触控 ID。"
-        case .needsEnrollment: return "在「触控 ID 与密码」中添加指纹。"
-        case .unavailable: return "触控 ID 不可用，请检查设置或连接支持触控 ID 的妙控键盘。"
-        case .lockedOut: return "触控 ID 已锁定。请先用密码解锁 Mac，再回来重试。"
+        case .ready: return String(localized: "已设置触控 ID。")
+        case .needsEnrollment: return String(localized: "在「触控 ID 与密码」中添加指纹。")
+        case .unavailable: return String(localized: "触控 ID 不可用，请检查设置或连接支持触控 ID 的妙控键盘。")
+        case .lockedOut: return String(localized: "触控 ID 已锁定。请先用密码解锁 Mac，再回来重试。")
         }
     }
 }
@@ -232,11 +232,11 @@ private struct TouchIDCard: View {
     var body: some View {
         VStack(spacing: 0) {
             Sensor(view: fingerprint).fixedSize().frame(height: 64)
-            Text("解锁 PersonOS").font(.system(size: 17, weight: .semibold)).padding(.top, 14)
-            Text("使用触控 ID 查看个人资料。")
+            Text(String(localized: "解锁 PersonOS")).font(.system(size: 17, weight: .semibold)).padding(.top, 14)
+            Text(String(localized: "使用触控 ID 查看个人资料。"))
                 .font(.system(size: 13)).foregroundStyle(.secondary).padding(.top, 6)
             Button { fingerprint.context.invalidate() } label: {
-                Text("取消").frame(width: 158)
+                Text(String(localized: "取消")).frame(width: 158)
             }
             .keyboardShortcut(.cancelAction).controlSize(.large)
             .padding(.top, 22)
