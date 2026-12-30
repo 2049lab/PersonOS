@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import os
+import plistlib
+from types import SimpleNamespace
 from pathlib import Path
 import subprocess
 import sys
@@ -72,19 +74,55 @@ class HandoffHelper(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
         plugin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(plugin)
-        with patch.object(plugin.subprocess, "run") as run:
+        with patch.object(plugin, "_in_login_session") as run:
             args = {"query": "潮汐", "scope": "session", "limit": 2}
-            run.return_value = subprocess.CompletedProcess([], 0, b'[{"text":"selected"}]')
+            run.return_value = b'[{"text":"selected"}]'
             self.assertEqual(json.loads(plugin.reviewed_search(args))["items"], [{"text": "selected"}])
-            self.assertEqual(run.call_args.args[0][1:], [
+            self.assertEqual(run.call_args.args[0], [
                 "library", "search", "--scope", "review-v1.hermes.session", "--limit", "2", "潮汐", "--json"])
             run.reset_mock()
-            run.return_value = subprocess.CompletedProcess([], 1, b"", b"denied")
+            run.side_effect = OSError("denied")
             self.assertIn("error", json.loads(plugin.reviewed_search(args)))
             run.assert_called_once()
             for invalid in ({"query": ""}, {"scope": "library"}, {"limit": True}, {"query": "--json"}):
                 self.assertIn("error", json.loads(plugin.reviewed_search({**args, **invalid})))
             run.assert_called_once()
+
+    def test_review_job_uses_only_a_scoped_signed_node_command_once(self):
+        spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
+        plugin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(plugin)
+        calls = []
+        review = ["library", "search", "--scope", "review-v1.hermes.session", "--limit", "2", "潮汐", "--json"]
+        temporary = tempfile.TemporaryDirectory
+        def run(argv, **options):
+            self.assertEqual(argv[0], "/bin/launchctl")
+            calls.append(argv[1])
+            if argv[1] == "bootstrap":
+                self.assertEqual(argv[2], "gui/501")
+                path = Path(argv[3])
+                self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                job = plistlib.loads(path.read_bytes())
+                self.assertEqual(job["ProgramArguments"], [str(plugin.NODE)] + review)
+                self.assertEqual(job["Umask"], 0o077)
+                self.assertNotIn("KeepAlive", job)
+                Path(job["StandardOutPath"]).write_bytes(b"[]")
+            return subprocess.CompletedProcess(argv, 0, b"last exit code = 0")
+        with patch.object(plugin, "os", SimpleNamespace(getuid=lambda: 501,
+                                                       stat=lambda _: SimpleNamespace(st_uid=501))), \
+                patch.object(plugin.subprocess, "run", side_effect=run), \
+                patch.object(plugin.tempfile, "TemporaryDirectory", side_effect=lambda **_: temporary(dir=self.home)):
+            for invalid in (["library", "get", "test"], ["library", "search", "--scope", "all"] + review[4:]):
+                with self.assertRaises(ValueError):
+                    plugin._in_login_session(invalid)
+            self.assertFalse(calls)
+            self.assertEqual(plugin._in_login_session(review), b"[]")
+            self.assertEqual(calls, ["bootstrap", "print", "bootout"])
+            self.assertFalse(list(self.home.iterdir()))
+            plugin.os.stat = lambda _: SimpleNamespace(st_uid=502)
+            with self.assertRaises(OSError):
+                plugin._in_login_session(review)
+            self.assertEqual(len(calls), 3)
 
     def test_hermes_mcp_discovery(self):
         # Hermes MCP 2.3 validates list metadata before offering a tool.
