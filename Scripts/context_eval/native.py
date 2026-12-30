@@ -44,6 +44,7 @@ def swift_sources():
     yield source("Link/LinkedMac", "struct LinkFailure:", "/// Do not pay")
     yield source("Hub/connectors/agent-sessions/mac/AgentSources", "enum LocalAgent:", "  var directory:") + "}"
     yield source("Mac/Access/AgentTrust", "struct AgentProof:", "/// The owner assigns")
+    yield source("Mac/Shared/PhotoIndex")
     yield source("Mac/Shared/Library", stop="    private static func tracksRemoval")
     yield source("Mac/Shared/Library", "    static func decode(_ r:")
     yield source("Mac/App/Model", "enum Category:", "    var marker:") + "}"
@@ -51,7 +52,8 @@ def swift_sources():
     yield source("Mac/App/Model", "    let vectors = OriginalVectors()", "    /// A speculative")
     yield source("Mac/App/Model", "    func archive() throws", "    func mediaDB(") + "}"
     yield source("Mac/App/TimelineWindow", "struct TimelineFilter:", "    var mediaPredicate:") + "}"
-    yield source("Mac/App/OriginalVectors", stop="    private struct StoryRequest:")
+    yield source("Mac/App/OriginalVectors", stop="        var label: String {")
+    yield source("Mac/App/OriginalVectors", "        func citedTurn(in turns:", "    private struct StoryRequest:")
     yield source("Mac/App/OriginalVectors", "    private let pipe =", "    func story(")
     yield source("Mac/App/OriginalVectors", "    func context(")
     yield source("Mac/App/ChatEvidence", "extension OriginalVectors.Citation {")
@@ -59,6 +61,7 @@ def swift_sources():
     yield source("Mac/App/OriginalSearch", "    static func ordered<", "extension LocalStore {")
     yield source("Mac/Access/ContextReader", stop="    func linkedItems(")
     yield source("Mac/Access/ContextReader", "    func linkedOriginals(", "    private func memoryEntries") + "}"
+    yield "extension LocalStore {\n" + source("Mac/Access/ContextReader", "    func logDeviceAccess(", "private extension MemoryEntry")
     yield source("Mac/Access/AgentRetrieval", stop="    static func personalHost(") + "}"
     yield source("Mac/Access/AgentRetrieval", "extension LocalStore {")
     yield source("Mac/Access/AccessHistory", "enum AccessHistory {", "private struct AuditSearch:")
