@@ -10,10 +10,14 @@ struct MediaMatch: Sendable {
     let label: String
     let excerpt: String
     let seconds: Double?
+    let end: Double?
 
     var heading: String {
         guard let seconds else { return label }
-        return label + String(format: " · %d:%02d", Int(seconds) / 60, Int(seconds) % 60)
+        func time(_ value: Double) -> String {
+            String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)
+        }
+        return label + " · " + time(seconds) + (end.map { "–" + time($0) } ?? "")
     }
 
     static func stamp(_ relative: String) -> String? {
@@ -46,8 +50,12 @@ struct MediaMatch: Sendable {
         if row["kind"] == "video", let time = Double(row["seconds"]), time.isFinite,
            let duration = Int(row["duration_ms"]), time >= 0, time < Double(duration) / 1000 {
             seconds = time
+            if let stop = Double(row["end_seconds"]), stop > time, stop <= Double(duration) / 1000 + 0.05 {
+                end = stop
+            } else { end = nil }
         } else {
             seconds = nil
+            end = nil
         }
     }
 }
@@ -78,26 +86,35 @@ extension LocalStore {
                 JOIN vision.frames f ON f.id=m.id AND f.sha=m.sha256 AND length(f.sha)>0 AND \(raw)
                 JOIN json_each(CASE
                     WHEN NOT json_valid(f.data) THEN '[]'
-                    WHEN json_extract(f.data,'$.id') IS NOT m.id THEN '[]'
-                    ELSE json_insert(coalesce(json_extract(f.data,'$.passages'),
-                        json_array(json_object('kind','ocr','text',json_extract(f.data,'$.text'),
-                                               'seconds',json_extract(f.data,'$.frame')))),
+                    WHEN json_extract(f.data,'$.id') IS NOT m.id OR json_extract(f.data,'$.withheld') THEN '[]'
+                    ELSE json_insert(CASE WHEN json_type(f.data,'$.passages')='array'
+                        THEN json_extract(f.data,'$.passages') ELSE '[]' END,
+                        '$[#]',json_object('kind','ocr','text',json_extract(f.data,'$.text'),
+                                           'seconds',json_extract(f.data,'$.frame')),
+                        '$[#]',json_object('kind','ocr','text',CASE WHEN m.kind='photo'
+                            THEN json_extract(f.data,'$.ocr') END),
+                        '$[#]',json_object('kind','description','text',CASE WHEN m.kind='photo'
+                            THEN json_extract(f.data,'$.description') END),
                         '$[#]',json_object('kind','scene','seconds',json_extract(f.data,'$.frame'),
                             'text',(SELECT group_concat(value,' ') FROM json_each(f.data,'$.labels'))))
                     END) AS p
-                WHERE p.type='object' AND \(text.predicate(in: ["json_extract(p.value,'$.text')"]))
-                  AND (coalesce(json_extract(p.value,'$.publication'),'') IN ('', ?))
+                WHERE p.type='object' AND json_type(p.value,'$.text')='text'
+                  AND NOT coalesce(json_extract(p.value,'$.withheld'),0)
+                  AND \(text.predicate(in: ["json_extract(p.value,'$.text')"]))
+                  AND (json_type(p.value,'$.publication') IS NULL OR
+                       (m.kind='video' AND json_extract(p.value,'$.publication')=? AND ?<>''))
                 GROUP BY m.id ORDER BY m.local_time DESC,m.id DESC LIMIT \(limit)
             )
             SELECT *,json_extract(passage,'$.kind') AS match_kind,
                    json_extract(passage,'$.text') AS match_text,
                    json_extract(passage,'$.seconds') AS seconds,
+                   json_extract(passage,'$.end') AS end_seconds,
                    json_extract(passage,'$.publication') AS publication FROM candidate
             """
         do {
             try db.run("ATTACH DATABASE ? AS vision", [Library.support.appendingPathComponent(file).path])
             defer { _ = try? db.run("DETACH DATABASE vision") }
-            let rows = try db.cancellableRead(query, words + [publication ?? ""])
+            let rows = try db.cancellableRead(query, words + [publication ?? "", publication ?? ""])
             guard generation == MediaMatch.stamp(file) else { return [] }
             let current = MediaMatch.publicationStamp()
             return rows.compactMap { row in

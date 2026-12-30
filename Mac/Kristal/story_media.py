@@ -86,7 +86,10 @@ def _published_passages(track, row, token):
                     continue
             text = entry.get("description" if field == "windows" else "text")
             if isinstance(text, str) and text.strip():
-                yield dict(text=text.strip(), kind=kind, seconds=seconds, publication=token)
+                point = dict(text=text.strip(), kind=kind, seconds=seconds, publication=token)
+                if field != "frames":
+                    point["end"] = end
+                yield point
             labels = entry.get("labels")
             if field == "frames" and isinstance(labels, list):
                 scene = " ".join(label for label in labels if isinstance(label, str)).strip()
@@ -134,9 +137,9 @@ def refresh_publication(root, rows):
                 # The gallery's fallback for a legacy one-frame asset is replaced by this array.
                 if not passages and result.get("text"):
                     passages.append(dict(kind="ocr", text=result["text"], seconds=result.get("frame")))
-                seen = {(p["kind"], p["text"]) for p in passages}
+                seen = {(p["kind"], p["text"], p.get("seconds"), p.get("end")) for p in passages}
                 for entry in _published_passages(tracks.get(key), videos[key], token):
-                    identity = (entry["kind"], entry["text"])
+                    identity = (entry["kind"], entry["text"], entry["seconds"], entry.get("end"))
                     if identity not in seen:
                         seen.add(identity)
                         passages.append(entry)
@@ -189,6 +192,24 @@ def _recognize(root, db, program, selected, needed):
             db.commit()
 
 
+def photo_passages(result):
+    """Only source text on this photo. Never promote scene labels or a withdrawn video track."""
+    fields = [("ocr", result.get("text")), ("ocr", result.get("ocr")),
+              ("description", result.get("description"))]
+    entries = result.get("passages")
+    if isinstance(entries, list):
+        fields.extend((p.get("kind"), p.get("text")) for p in entries
+                      if isinstance(p, dict) and not p.get("withheld") and "publication" not in p)
+    seen = set()
+    for kind, text in fields:
+        if kind not in ("ocr", "description") or not isinstance(text, str) or not text.strip():
+            continue
+        text = text.strip()
+        if (kind, text) not in seen:
+            seen.add((kind, text))
+            yield dict(kind=kind, text=text)
+
+
 def evidence(root, rows, counts):
     """Attach the local asset, Vision evidence and frame locator to each source."""
     with closing(readonly(root / "vision.sqlite3")) as db:
@@ -196,15 +217,36 @@ def evidence(root, rows, counts):
             raw = db.execute(
                 "SELECT data FROM frames WHERE id=? AND sha=?", (row["id"], row["sha"])
             ).fetchone()
-            result = json.loads(raw[0])
+            try:
+                result = json.loads(raw[0]) if raw and row["sha"] else None
+            except ValueError:
+                result = None
+            if (not isinstance(result, dict) or result.get("id") != row["id"]
+                    or result.get("withheld")):
+                result = {}
             kind = "video" if row["video"] else "image"
             counts[kind] += 1
-            counts["readable"] += int(result["readable"])
-            counts["ocr"] += int(bool(result["text"].strip()))
-            counts["classified"] += int(bool(result["labels"]))
+            readable = result.get("readable") is True
+            labels = result.get("labels")
+            labels = [x for x in labels if isinstance(x, str)] if isinstance(labels, list) else []
+            counts["readable"] += int(readable)
+            counts["classified"] += int(bool(labels))
             counts["fileClock"] += int(row["clock"] == "file_created")
             title = row["title"] or ""
-            body = "\n".join(x.strip() for x in [title, row["note"], result["text"]] if x and x.strip())
+            if row["video"]:
+                # Published tracks have their own clock and withdrawal checks. Do not
+                # attach an entire track to the representative frame.
+                text = result.get("text")
+                snippets = [text.strip()] if isinstance(text, str) and text.strip() else []
+                counts["ocr"] += int(bool(snippets))
+            else:
+                passages = list(photo_passages(result))
+                kinds = {p["kind"] for p in passages}
+                counts["ocr"] += int("ocr" in kinds)
+                counts["imageDescription"] += int("description" in kinds)
+                counts["imageMissingText"] += int(not passages)
+                snippets = list(dict.fromkeys(p["text"] for p in passages))
+            body = "\n".join(x.strip() for x in [title, row["note"], *snippets] if x and x.strip())
             # A generic scene tag alone is weak evidence. Keep it searchable in
             # the archive, but don't merge unrelated assets on the basis of it.
             stamp = row["at"]
@@ -219,7 +261,9 @@ def evidence(root, rows, counts):
                 frame=frame,
                 clock=row["clock"],
             )
-            details = dict(labels=result["labels"], readable=result["readable"])
+            details = dict(labels=labels, readable=readable)
+            if not row["video"]:
+                details["passages"] = passages
             yield dict(
                 external="media-" + row["id"],
                 at=stamp,

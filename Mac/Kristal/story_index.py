@@ -82,6 +82,11 @@ def source(row):
         info = row["details"]
         labels = " · ".join(info["labels"])
         note = "本机识别" if info["readable"] else "无法读取画面"
+        if "passages" in info:
+            kinds = {p["kind"] for p in info["passages"]}
+            sources = [label for kind, label in (("description", "图片描述"), ("ocr", "画面文字"))
+                       if kind in kinds]
+            note = " · ".join(sources) or ("暂无描述或画面文字" if info["readable"] else note)
         if meta["frame"] is not None:
             note += " · %.2f 秒处单帧" % meta["frame"]
         if meta["clock"] == "file_created":
