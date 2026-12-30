@@ -19,7 +19,7 @@ struct MediaViewer: View {
                     POS.posTextMain.opacity(0.40).contentShape(Rectangle())
                 }.buttonStyle(POSNavigationButton()).accessibilityLabel("返回时间线")
                 GalleryPresentation(m: m, event: event, session: session, size: geo.size)
-                    .id(event.id)
+                    .id(event.id + "-" + String(event.capture?.itemVersion ?? 0))
                 if m.adjacentMedia(-1) != nil {
                     arrow(-1).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -264,7 +264,8 @@ private actor GalleryDecode {
 @MainActor
 private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
     private let still = CALayer()
-    private var marks: [(CGRect, CALayer)] = []
+    private let highlights = PhotoHighlights()
+    private var locating: Task<Void, Never>?
     private var photoURL: URL?
     private var movieURL: URL?
     private var liveView: PHLivePhotoView?
@@ -289,20 +290,25 @@ private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
         still.contentsGravity = .resizeAspect
         still.minificationFilter = .trilinear
         layer?.addSublayer(still)
-        for rect in event.mediaMatch?.highlights ?? [] {
-            let mark = CALayer()
-            mark.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.24).cgColor
-            mark.borderColor = NSColor.systemOrange.withAlphaComponent(0.9).cgColor
-            mark.borderWidth = 1.5
-            mark.cornerRadius = 3
-            still.addSublayer(mark)
-            marks.append((rect, mark))
-        }
+        highlights.show(event.mediaMatch?.highlights ?? [], on: still)
         photoURL = event.url
         if !event.live.isEmpty { movieURL = Library.url(event.live, under: Library.media) }
         guard photoURL != nil else {
             DispatchQueue.main.async { loaded(false) }
             return
+        }
+        // Older gallery caches and text supplied by the user can lack coordinates.
+        // Locate those words on this image only, without changing the quoted source.
+        if let url = photoURL, let match = event.mediaMatch, match.highlights.isEmpty, !match.ocrWords.isEmpty {
+            locating = Task { [weak self] in
+                guard !Task.isCancelled,
+                      (try? await LocalStore.shared.currentMediaMatch(match, for: event.id)) == true else { return }
+                let boxes = await PhotoRecognizer.shared.locate(match.ocrWords, in: url)
+                guard !Task.isCancelled, !boxes.isEmpty,
+                      (try? await LocalStore.shared.currentMediaMatch(match, for: event.id)) == true,
+                      let self, self.photoURL == url else { return }
+                self.highlights.show(boxes, on: self.still)
+            }
         }
         needsLayout = true
     }
@@ -363,11 +369,7 @@ private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         still.frame = rect
-        for (box, mark) in marks {
-            let y = still.isGeometryFlipped ? 1 - box.maxY : box.minY
-            mark.frame = CGRect(x: box.minX * w, y: y * h, width: box.width * w, height: box.height * h)
-                .insetBy(dx: -3, dy: -2)
-        }
+        highlights.layout(on: still)
         liveView?.frame = rect
         fallback?.frame = rect
         CATransaction.commit()
@@ -513,6 +515,7 @@ private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
 
     func tearDown() {
         decode?.cancel()
+        locating?.cancel()
         wantsPlayback = false
         photoURL = nil
         movieURL = nil

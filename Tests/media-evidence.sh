@@ -13,7 +13,7 @@ ln -s "$runtime" "$run/Resources/Runtime/Archive"
 cp Mac/Kristal/archive.py "$run/Resources/Kristal/"
 xcrun swiftc -j 2 -swift-version 5 -parse-as-library Mac/Shared/*.swift Link/ContextTags.swift \
     Hub/connectors/file-import/mac/ImportFormat{,Mail,Markup,Rows,XML}.swift \
-    Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/{MediaCopy,MediaEvidence,MediaPlayback,PhotoVision,OriginalTime}.swift Tests/PhotoFixtures.swift \
+    Hub/connectors/local-folder/mac/FolderConnectorFiles.swift Mac/App/{MediaCopy,MediaEvidence,MediaHighlights,MediaPlayback,PhotoVision,OriginalTime}.swift Tests/PhotoFixtures.swift \
     Tests/MediaEvidenceCheck.swift -o "$run/check"
 export TMPDIR="$run/tmp" HOME="$run/home" PERSONOS_HOME="$run/home" PERSONOS_MEDIA="$run/home/Media"
 "$runtime/bin/python3.11" -IB - "$run" <<'PY'
@@ -25,3 +25,6 @@ with wave.open(str(root / 'fixture.wav'), 'wb') as output:
     output.writeframes(bytes(4 * 8000 * 2))
 PY
 "$run/check" "$run"
+if [[ -n "${PERSONOS_TEST_VISION:-}" ]]; then
+    "$runtime/bin/python3.11" -IB Tests/MediaGalleryVision.py "$PERSONOS_TEST_VISION" "$run/fixture.png" "$run/blue.png"
+fi

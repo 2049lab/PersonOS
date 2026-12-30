@@ -18,6 +18,10 @@ struct PhotoLine: Codable, Sendable {
     static func highlights(_ json: String, words: [String]) -> [CGRect] {
         guard !json.isEmpty, let lines = try? JSONDecoder().decode([PhotoLine].self, from: Data(json.utf8))
         else { return [] }
+        return highlights(lines, words: words)
+    }
+
+    static func highlights(_ lines: [PhotoLine], words: [String]) -> [CGRect] {
         return Array(lines.lazy.filter { line in
             words.contains { line.text.range(of: $0, options: .caseInsensitive) != nil }
         }.compactMap(\.rect).prefix(80))
@@ -43,10 +47,24 @@ struct PhotoVision: Sendable {
         var values = [PhotoPassage]()
         if !lines.isEmpty { values.append(PhotoPassage(kind: "ocr", text: text, lines: lines)) }
         if let caption { values.append(PhotoPassage(kind: "description", text: caption)) }
-        if !labels.isEmpty { values.append(PhotoPassage(kind: "scene", text: labels.joined(separator: " "))) }
+        for label in labels {
+            // Form display and search text only for classes actually returned by Vision.
+            let name = label.replacingOccurrences(of: "_", with: " ")
+            let chinese = Self.translations[label].map { " " + $0 } ?? ""
+            values.append(PhotoPassage(kind: "scene", text: name + chinese))
+        }
         if let color { values.append(PhotoPassage(kind: "color", text: color)) }
         return values
     }
+
+    private static let translations = [
+        "traffic_light": "红绿灯 交通信号灯", "clock": "时钟", "flower": "花", "tree": "树",
+        "forest": "森林", "mountain": "山", "beach": "海滩", "ocean": "海洋", "lake": "湖",
+        "sky": "天空", "sunset": "日落", "snow": "雪", "cat": "猫", "dog": "狗", "bird": "鸟",
+        "food": "食物", "coffee": "咖啡", "car": "汽车", "bicycle": "自行车", "train": "火车",
+        "building": "建筑", "bridge": "桥", "computer": "电脑", "keyboard": "键盘", "book": "书",
+        "receipt": "收据", "document": "文档", "screenshot": "截图"
+    ]
 
     static func read(_ url: URL) -> PhotoVision {
         let empty = PhotoVision(readable: false, lines: [], labels: [], color: nil, caption: nil)

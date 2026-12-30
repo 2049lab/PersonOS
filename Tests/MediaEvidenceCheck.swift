@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import QuartzCore
 
 @main enum MediaEvidenceCheck {
     static func check(_ ok: Bool, _ line: Int = #line) throws {
@@ -12,6 +13,24 @@ import Foundation
     }
 
     static let matching = "instr(lower(json_extract(p.value,'$.text')),lower(?1))"
+
+    @MainActor static func checkOverlay(_ boxes: [CGRect]) throws {
+        let image = CALayer()
+        let marks = PhotoHighlights()
+        image.frame = CGRect(x: 20, y: 90, width: 1320, height: 740)
+        marks.show(boxes, on: image)
+        guard let highlight = image.sublayers?.first else { throw LocalFailure("No highlight layer") }
+        // The synthetic text starts at x=96 with a baseline 514 points above the bottom.
+        try check(highlight.frame.contains(CGPoint(x: 120, y: 535)))
+        try check(!highlight.frame.contains(CGPoint(x: 120, y: 205)))
+        image.frame = CGRect(x: -160, y: -200, width: 2640, height: 1480)
+        marks.layout(on: image)
+        try check(highlight.frame.contains(CGPoint(x: 240, y: 1070)))
+        try check(abs(highlight.frame.width - boxes[0].width * 2640 - 6) < 0.01)
+        marks.show([], on: image)
+        try check(highlight.superlayer == nil)
+        print("PASS  Core Animation highlight on the actual text line, including zoom and removal")
+    }
 
     static func gallery(_ db: SQL) throws {
         try db.run("ATTACH DATABASE ':memory:' AS vision")
@@ -88,6 +107,9 @@ import Foundation
         let scanned = try find("northbridge", scope: "kind='file' AND mime_type LIKE 'image/%'", using: cached)
         try check(scanned.count == 1 && scanned[0].file?.item == photo.itemID && scanned[0].id == photo.id)
         try check(scanned[0].highlights == boxes && scanned[0].visionToken != nil)
+        try checkOverlay(scanned[0].highlights)
+        let located = await PhotoRecognizer.shared.locate(["northbridge"], in: pending.url!)
+        try check(located == boxes)
         try check(try cached.pendingPhotos().isEmpty)
         try archive.setEnabled("files", false)
         try check(try find("northbridge", using: cached).isEmpty)
@@ -107,6 +129,20 @@ import Foundation
         try check(try find("蓝色").first?.id == colorPhoto.id && find("blue").first?.highlights == [])
         try archive.remove(colorPhoto.id)
         try check(try find("蓝色", using: cached).isEmpty)
+        let signal = root.appendingPathComponent("shape.png")
+        try PhotoFixtures.trafficLight(signal)
+        let signalPhoto = try save("folder-shape", signal, "file")
+        let signalInput = try archive.pendingPhotos(id: signalPhoto.id)[0]
+        let signalResult = try await PhotoRecognizer.shared.recognize(signalInput)
+        try check(try archive.storePhoto(signalInput, status: signalResult.status, passages: signalResult.passages))
+        if signalResult.passages.contains("traffic light") {
+            try check(try find("红绿灯").first?.id == signalPhoto.id && find("traffic light").first?.id == signalPhoto.id)
+            try check(try find("红绿灯").first?.highlights == [])
+            print("PASS  Vision classified the text-free drawing as traffic_light, searchable in Chinese and English")
+        } else {
+            print("SKIP  this system Vision model did not classify the drawing as traffic_light")
+        }
+        try archive.remove(signalPhoto.id)
         try check(try SQL(Archive.photoCache, readOnly: true).run("SELECT source FROM images").isEmpty)
         try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
         let caption = try MediaEdit.read(fixture("caption.txt", "雪桥边的松树"), kind: "description")
