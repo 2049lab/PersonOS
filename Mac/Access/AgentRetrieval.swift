@@ -197,19 +197,26 @@ enum AgentShortlist {
 
     static func applies(to topic: String, scope: ContextScope, phone: Bool) -> Bool {
         !phone && (scope == .all || scope == .session)
-            && AgentQuery.hybridTopic(topic, in: scope) != nil && !topic.contains(where: \.isWhitespace)
+            && AgentQuery.hybridTopic(topic, in: scope) != nil
     }
 
     private struct Key: Identifiable {
         let id: String
         let at: Double
         let discussion: String?
+        let onTopic: Bool
 
-        init(id: String, at: Double, text: String?) {
+        init(id: String, at: Double, text: String?, opening: String? = nil, focus: [String] = []) {
             self.id = id
             self.at = at
+            // Compare the question separately from the answer. Generic greetings
+            // and shared agent instructions are poor identifiers for a discussion.
+            let prompt = (opening ?? "").components(separatedBy: "\n\n").first ?? ""
+            onTopic = !focus.isEmpty && focus.allSatisfy { prompt.localizedCaseInsensitiveContains($0) }
+            let question = onTopic && prompt.count >= 8 ? prompt : nil
             discussion = text.map {
-                String($0.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
+                let span = question ?? $0
+                return String(span.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
             }
         }
     }
@@ -219,30 +226,44 @@ enum AgentShortlist {
     /// around the keyword so identical preambles do not hide different replies.
     static func select(in db: SQL, visibility: String, term: String,
                        rankedIDs: [String], end: Int) throws -> (direct: Set<String>, ordered: [String]) {
-        let keyword = OriginalText(words: [term])
+        let words = LinkedItem.searchWords(term)
+        let keyword = OriginalText(words: words)
+        let compound = words.count > 1
+        let phrase = compound
+            ? "instr(lower(title||' '||source||' '||body||' '||note),lower(?\(words.count + 1)))>0" : "1"
+        let bindings = compound ? words + [term] : words
+        // A short abbreviation may first appear in a later reply. All terms
+        // still have to match the same original before sampling its first turn.
+        let longer = words.filter { $0.count > 2 }
+        let focus = compound && !longer.isEmpty ? longer : words
         let predicate = keyword.predicate(in: ["title", "source", "body", "note"])
         let marks = rankedIDs.isEmpty ? "NULL" : Array(repeating: "?", count: rankedIDs.count).joined(separator: ",")
         let rows = try db.cancellableRead("""
             WITH matches AS MATERIALIZED (
-                SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at
+                SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
                 FROM originals WHERE \(visibility) AND \(predicate)
             ), openings AS (
                 SELECT id FROM (
-                    SELECT id,at,row_number() OVER (PARTITION BY CAST(at/86400 AS INTEGER) ORDER BY at,id) AS position
+                    SELECT id,at,row_number() OVER (PARTITION BY CAST(at/86400 AS INTEGER) ORDER BY exact_phrase DESC,at,id) AS position
                     FROM matches WHERE kind='conversation'
                 ) WHERE position=1 ORDER BY at DESC,id LIMIT \(window)
             ), recent AS (
-                SELECT id FROM matches ORDER BY at DESC,id LIMIT \(window)
+                SELECT id FROM matches ORDER BY exact_phrase DESC,at DESC,id LIMIT \(window)
             ), candidates AS (
-                SELECT id,at,kind,(id IN recent OR id IN openings OR id IN (\(marks))) AS sampled FROM matches
-                ORDER BY sampled DESC,at DESC,id LIMIT ?
+                SELECT id,at,kind,exact_phrase,(id IN recent OR id IN openings OR id IN (\(marks))) AS sampled FROM matches
+                ORDER BY sampled DESC,exact_phrase DESC,at DESC,id LIMIT ?
             )
             SELECT id,at,sampled,CASE WHEN sampled AND kind='conversation' THEN
-                (SELECT \(keyword.excerpt("body")) FROM originals WHERE id=candidates.id) END AS sample
-            FROM candidates ORDER BY sampled DESC,at DESC,id
-            """, [term] + rankedIDs + [String(end + 2 * window + rankedIDs.count)])
+                (SELECT \(keyword.excerpt("body")) FROM originals WHERE id=candidates.id) END AS sample,
+                CASE WHEN sampled AND kind='conversation' THEN
+                (SELECT substr(body,1,256) FROM originals WHERE id=candidates.id) END AS opening
+            FROM candidates ORDER BY sampled DESC,exact_phrase DESC,at DESC,id
+            """, bindings + rankedIDs + [String(end + 2 * window + rankedIDs.count)])
         let head = rows.prefix { $0["sampled"] == "1" }
-        let literal = head.map { Key(id: $0["id"], at: Double($0["at"]) ?? 0, text: $0.values["sample"]) }
+        let literal = head.map {
+            Key(id: $0["id"], at: Double($0["at"]) ?? 0, text: $0.values["sample"],
+                opening: $0.values["opening"], focus: focus)
+        }
         let byID = Dictionary(uniqueKeysWithValues: literal.map { ($0.id, $0) })
         // A ranked-only hit stays opaque until its own original has been verified.
         let ranked = rankedIDs.map { byID[$0] ?? Key(id: $0, at: 0, text: nil) }
@@ -273,6 +294,14 @@ enum AgentShortlist {
                 times.append(key.at)
             }
             leading.append(key)
+        }
+        // When follow-ups repeat, prefer conversations about the topic to
+        // incidental mentions. Preserve the pinned hit and non-session slots.
+        if !copies.isEmpty, leading.count > 1 {
+            let slots = leading.indices.dropFirst().filter { leading[$0].discussion != nil }
+            let discussions = slots.map { leading[$0] }
+            let ordered = discussions.filter(\.onTopic) + discussions.filter { !$0.onTopic }
+            for (index, key) in zip(slots, ordered) { leading[index] = key }
         }
         // Even when the entire discussion fits in an hour, surface its
         // beginning before further variations of the latest follow-up.

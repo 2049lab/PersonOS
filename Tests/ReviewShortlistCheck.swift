@@ -15,6 +15,7 @@ import Foundation
         try await rankedEvidence(store)
         try await pages(store)
         try await unchangedRoutes(store)
+        try await compoundQueries(store)
         try await deadlines(store)
         try await visibility(store)
     }
@@ -82,6 +83,44 @@ import Foundation
             check(false, "Changed source accepted")
         } catch is LinkFailure {}
         print("PASS  bounded resolution, duplicate highlights and verified one-time evidence")
+    }
+
+    private static func compoundQueries(_ store: isolated LocalStore) async throws {
+        let db = try store.archive().db
+        func add(_ id: String, _ title: String, _ body: String, _ time: Int) throws {
+            try db.run("""
+                INSERT INTO originals(id,channel,kind,title,body,source,note,tags,created,occurred,item_id,version)
+                VALUES(?,'agents','conversation',?,?,'Guide','','[]',?,?,?,1)
+                """, [id, title, body, String(time), String(time), "item-" + id])
+        }
+        let term = "潮汐研究 XR"
+        try add("early", "传感器选型", "潮汐研究使用什么传感器？\n\nGuide\n首选防水型 xr 模组。", 600)
+        try add("start", "第一次计划", "潮汐研究 XR 的目标是什么？\n\nGuide\n连续测量三个潮汐周期。", 1620)
+        try add("incidental", "清单", String(repeating: "另一项工作", count: 80) + term, 409100)
+        try add("trace", "整理工作区", String(repeating: "工具日志", count: 80) + term, 415000)
+        try add("title", term, "检查试运行状态。", 416000)
+        for i in 0..<6 {
+            try add("again-\(i)", term, "我\n查找潮汐研究 XR 的旧记录。\n\nGuide\n第 \(i) 次搜索。", 418000 + i * 1400)
+        }
+        try add("partial", "潮汐研究", "只包含一个词。", 450000)
+        let control = try await store.linkedItems(scope: .session, query: term, limit: 4, sharedOnly: true)
+        let repeats = ["again-5", "again-4", "again-3", "again-2"]
+        check(control.map(\.id) == repeats, "Unreviewed lookup changed")
+        let first = try store.linkedOriginals(scope: .session, term: term, limit: 4)
+        print("Compound first page", first.map(\.id))
+        check(first.first?.id == repeats[0] && Set(first.map(\.id)).isSuperset(of: ["start", "early"]),
+              "Repeated prompts and incidental mentions hid the original conversations")
+        let ranked = try store.originalCandidates(scope: .all, term: term, limit: 4, offset: 0, phone: false,
+                                                 sharedOnly: true, context: AgentCandidates(items: control), review: true)
+        check(Set(ranked.items.map(\.id)).isSuperset(of: ["start", "early"]), "Mixed results displaced the topic")
+        let chunks = try stride(from: 0, to: 12, by: 4).flatMap {
+            try store.linkedOriginals(scope: .session, term: term, limit: 4, offset: $0)
+        }
+        let all = try store.linkedOriginals(scope: .session, term: term, limit: 20)
+        check(all == chunks && Set(all.map(\.id)).count == 11 && !all.contains { $0.id == "partial" },
+              "Compound query changed scope or paging")
+        try store.validateApproval(first, references: [:], scope: .session, query: term, client: "Reader")
+        print("PASS  compound terms, differing replies, isolated mentions, selection and pagination")
     }
 
     private static func deadlines(_ store: LocalStore) async throws {
