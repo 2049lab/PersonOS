@@ -3,10 +3,18 @@ enum LabHost {
     @MainActor static func main() async throws {
         let defaults = UserDefaults(suiteName: "lab-" + UUID().uuidString)!
         let options = RetrievalOptions(mode: .text, revision: .auto, topK: 1)
+        let encoded = try JSONEncoder().encode(options)
+        precondition(RetrievalOptions.imported(encoded) == options)
+        var unknown = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        unknown["allowed"] = ["all"]
+        let invalid = try JSONSerialization.data(withJSONObject: unknown)
+        precondition(RetrievalOptions.imported(invalid) == nil)
         options.save(to: defaults)
         precondition(RetrievalOptions.load(from: defaults) == options)
         RetrievalOptions().save(to: defaults)
         precondition(RetrievalOptions.load(from: defaults) == RetrievalOptions())
+        let status = try await RetrievalLab.run(.init(action: "capabilities"))
+        precondition(status.capabilities?.installed == false)
         let catalog = try await RetrievalLab.run(.init(action: "catalog"))
         precondition(catalog.cases?.count == 58)
         let question = catalog.cases![12].question
@@ -19,6 +27,9 @@ enum LabHost {
         } catch is LocalFailure {}
         var request = RetrievalLab.Request(action: "evaluate")
         let report = try await RetrievalLab.run(request)
+        let bounded = try await RetrievalLab.run(.init(action: "evaluate", options: options, budget: 1, compact: true))
+        precondition(bounded.delivered?.hit == 0 && bounded.summary?.multi_complete == 0)
+        precondition(bounded.rows?.first?.needsReview == true)
         precondition(report.summary?.questions == 58 && report.facts == nil)
         // Transport and scoring control only. These replies are never product metrics.
         request.replay = try await RetrievalLab.generate(report, send: { job in

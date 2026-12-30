@@ -2,6 +2,7 @@
 import json
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -55,6 +56,10 @@ class LabTests(unittest.TestCase):
         report = run(cmd)
         self.assertEqual(len(report["rows"]), 18)
         self.assertIsNone(report["facts"])
+        self.assertTrue(report["pinned"])
+        short = run(dict(cmd, compact=True))
+        self.assertTrue(short["jobs"].keys().isdisjoint(report["jobs"]))
+        self.assertEqual(short["summary"], report["summary"])
         row = next(r for r in report["rows"] if r["hits"])
         prompt = json.loads(report["jobs"][row["key"]]["prompt"])
         self.assertEqual(prompt.keys(), {"question", "items"})
@@ -64,12 +69,33 @@ class LabTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run(dict(cmd, replay=replay, budget=1))
 
+    def test_custom_set_is_offline_only_and_has_separate_labels(self):
+        docs = {"X1": dict(title="装箱单", text="背包放在石阶旁。", source="文件",
+                            project="绿篱", at="2025-10-25T00:00:00+08:00")}
+        cases = [dict(id="t1", group="物件", question="背包", need={"X1": "放在石阶旁"})]
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for file, data in [("originals", docs), ("questions", cases), ("facets", {"放在石阶旁": [["石阶旁"]]})]:
+                (folder / (file + ".json")).write_text(json.dumps(data))
+            report = run(dict(action="evaluate"), fixtures=folder)
+            self.assertFalse(report["pinned"])
+            self.assertEqual(report["summary"]["complete"], 1)
+            key = report["rows"][0]["key"]
+            reply = dict(status="answer", claims=[dict(id="X1", quote=docs["X1"]["text"], answer="石阶旁")])
+            report = run(dict(action="evaluate", replay={key: reply}), fixtures=folder)
+            self.assertEqual(report["strict"]["correct"], 0)
+            self.assertEqual(report["facts"]["correct"], 1)
+            (folder / "facets.json").write_text(json.dumps({"放在石阶旁": [["别处"]]}))
+            with self.assertRaises(ValueError):
+                run(dict(action="evaluate"), fixtures=folder)
+
     def test_both_archives_and_budget(self):
         cmd = dict(action="evaluate", options=dict(topK=1), budget=1, compare=True)
         result = run(cmd)
         self.assertEqual(len(result["jobs"]), 58)
         self.assertEqual(result["summary"]["multi_complete"], 0)
         self.assertEqual(result["delivered"]["hit"], 0)
+        self.assertTrue(all(sum(map(len, row["excerpts"].values())) <= 1 for row in result["rows"]))
         self.assertGreater(result["baseline"]["complete"], result["summary"]["complete"])
         self.assertEqual(result["summary"]["insufficient"], 8)
         self.assertEqual(len(run(dict(action="catalog"))["cases"]), 58)

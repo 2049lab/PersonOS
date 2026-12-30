@@ -11,6 +11,7 @@ enum RetrievalLab {
         var compare = true
         var question: String?
         var budget = 0
+        var compact = false
         var replay: [String: String]?
     }
 
@@ -78,16 +79,16 @@ enum RetrievalLab {
     }
 
     struct Row: Codable, Identifiable, Sendable {
-        let id, question, key, support: String
+        let id, question, key, support, suite: String
         let missing: [String]
-        let need: [String: String]
+        let need, excerpts: [String: String]
         let why: String?
         let hits: [Hit]
         let defaultHits: [String]?
         let grade: Grade?
 
         var needsReview: Bool {
-            !missing.isEmpty || hits.contains { !$0.flags.isEmpty } ||
+            (!need.isEmpty && support != "sufficient") || !missing.isEmpty || hits.contains { !$0.flags.isEmpty } ||
             (grade.map { !$0.correct || !$0.facts.end_to_end || !$0.facts.uncited.isEmpty } ?? false)
         }
     }
@@ -107,12 +108,20 @@ enum RetrievalLab {
         let vectors, readings: Bool
     }
 
+    struct Capabilities: Codable, Sendable {
+        let hybrid, installed: Bool
+        let model: String
+        let dimension: Int
+    }
+
     struct Report: Codable, Sendable {
+        let capabilities: Capabilities?
         let cases: [Example]?
         let corpora: [String: String]?
         let runtime: Runtime?
         let options: RetrievalOptions?
         let budget: Int?
+        let compact: Bool?
         let source: String?
         let trace, defaultTrace: Trace?
         let summary, baseline, delivered: Summary?

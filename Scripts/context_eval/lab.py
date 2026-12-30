@@ -15,8 +15,9 @@ HERE = LIB / "context_eval" if LIB.name == "Kristal" else LIB
 sys.path.insert(0, str(HERE))
 
 import answers
-from engine import CHANNELS, desktop
-from scoring import CORPORA, _unique, score, suite, summarize, support_state
+from engine import CHANNELS, WORKER, desktop
+from facets import RUBRIC, slots
+from scoring import CORPORA, GAPS, _unique, score, suite, summarize, support_state
 
 SUITES = {"baseline": HERE, "blind": HERE / "blind"}
 SOURCES = {"all": None, "chat": "聊天", "file": "文件", "meeting": "会议", "photo": "照片转写"}
@@ -40,7 +41,7 @@ def trace_query(reader, docs, term, options, keys):
     return dict(question=term, candidates=candidates, returned=[h["id"] for h in hits], **trace)
 
 
-def delivery(docs, case, hits, budget):
+def delivery(docs, case, hits, budget, gaps):
     """Construct a model input only from returned excerpts. Never hydrate missing text."""
     items, visible = [], []
     remaining = budget
@@ -60,16 +61,58 @@ def delivery(docs, case, hits, budget):
                           kind=dict(agents="session", manual="note", files="file")[channel]))
         visible.append(dict(hit, excerpt=text))
     row = score(docs, case, visible)
-    return dict(row, items=items, support=support_state(row))
+    return dict(row, items=items, support=support_state(row, gaps))
 
 
-def run(command):
+def local_labels(directory, docs, cases):
+    def optional(name):
+        path = directory / name
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique) if path.exists() else {}
+
+    rubric, gaps = optional("facets.json"), optional("gaps.json")
+    if not isinstance(rubric, dict) or not isinstance(gaps, dict):
+        raise ValueError("Expected label maps")
+    unused = set(rubric)
+    for q in cases:
+        need = q["need"]
+        if need and not any(slots(label, rubric) for label in need.values()):
+            raise ValueError("An answerable question needs at least one answer field")
+        for key, label in need.items():
+            unused.discard(label)
+            fields = slots(label, rubric)
+            if not isinstance(fields, list) or any(
+                not isinstance(field, list) or not field or
+                any(not isinstance(v, str) or not v.strip() or v not in docs[key]["text"] for v in field)
+                for field in fields
+            ):
+                raise ValueError(f"Invalid fact slots for {key}")
+    if unused or gaps.keys() - {q["id"] for q in cases if not q["need"]}:
+        raise ValueError("Unknown fact or gap label")
+    for group in gaps.values():
+        if any(not text or text not in docs[key]["text"] for key, text in group.items()):
+            raise ValueError("Invalid gap excerpt")
+    return rubric, gaps
+
+
+def run(command, *, fixtures=None):
     action = command["action"]
-    corpus = command.get("suite", "both")
-    names = list(SUITES) if corpus == "both" else [corpus]
+    # The app pipe has no path parameter. Custom corpora are CLI-only and
+    # cannot acquire the built-in provider eligibility flag.
+    directories = {"custom": fixtures} if fixtures else SUITES
+    corpus = "custom" if fixtures else command.get("suite", "both")
+    names = list(directories) if corpus == "both" else [corpus]
+    if action == "capabilities":
+        # Read two existence flags from the worker support directory. Never
+        # open the archive, start an encoder, download weights or read a query.
+        sys.path.insert(0, str(WORKER))
+        from local_embeddings import LocalEmbeddings
+        from local_passages import HYBRID
+        model = LocalEmbeddings(Path.home())
+        return dict(capabilities=dict(hybrid=HYBRID, installed=model.installed,
+                                      model=model.model_id, dimension=model.dim))
     if action == "catalog":
         return dict(cases=[dict(id=q["id"], suite=name, question=q["question"])
-                           for name in names for q in suite(SUITES[name])[1]])
+                           for name in names for q in suite(directories[name])[1]])
     if action not in ("evaluate", "trace") or (action == "trace" and len(names) != 1):
         raise ValueError("Select one corpus for tracing")
     term = command.get("question", "").strip()
@@ -77,13 +120,17 @@ def run(command):
         raise ValueError("Invalid search term")
     source = SOURCES[command.get("source", "all")]
     supplied = command.get("options", {})
+    compact = command.get("compact", False)
+    if type(compact) is not bool:
+        raise ValueError("Invalid answer style")
     budget = command.get("budget", 0)
     if type(budget) is not int or not 0 <= budget <= 4096:
         raise ValueError("Invalid excerpt budget")
     rows, delivered, defaults = [], [], []
-    report = dict(corpora={}, budget=budget, source=command.get("source", "all"))
+    report = dict(corpora={}, compact=compact, budget=budget, source=command.get("source", "all"))
     for name in names:
-        docs, cases = suite(SUITES[name])
+        docs, cases = suite(directories[name])
+        rubric, gaps = local_labels(fixtures, docs, cases) if fixtures else (RUBRIC, GAPS)
         report["corpora"][name] = hashlib.sha256(json.dumps([docs, cases], sort_keys=True).encode()).hexdigest()
         keys = {k for k, v in docs.items() if not source or v["source"] == source}
         with desktop(docs) as reader:
@@ -98,7 +145,7 @@ def run(command):
             for q in cases:
                 hits = reader.query(q["question"], options=options, keys=keys, limit=options["topK"] or 5)
                 rows.append(score(docs, q, hits))
-                delivered.append(delivery(docs, q, hits, budget))
+                delivered.append(dict(delivery(docs, q, hits, budget, gaps), compact=compact, suite=name, rubric=rubric))
                 if command.get("compare"):
                     defaults.append(score(docs, q, reader.query(q["question"], keys=keys)))
     jobs = dict(answers.request(r) for r in delivered)
@@ -114,6 +161,7 @@ def run(command):
         report["baseline"] = summarize(defaults)
     for i, (row, visible) in enumerate(zip(rows, delivered, strict=True)):
         report["rows"].append(dict(row, support=visible["support"], key=answers.request(visible)[0],
+                                   suite=visible["suite"], excerpts={h["id"]: h["excerpt"] for h in visible["hits"]},
                                    defaultHits=[h["id"] for h in defaults[i]["hits"]] if defaults else None,
                                    grade=by_id.get(row["id"])))
     return report
@@ -124,11 +172,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["catalog", "evaluate", "trace", "stdio"])
     parser.add_argument("--question", default="")
-    parser.add_argument("--suite", choices=[*SUITES, "both"])
+    data = parser.add_mutually_exclusive_group()
+    data.add_argument("--suite", choices=[*SUITES, "both"])
+    data.add_argument("--fixtures", type=Path, help="local custom directory with originals.json and questions.json")
     parser.add_argument("--source", choices=SOURCES, default="all")
     parser.add_argument("--budget", type=int, default=0)
-    parser.add_argument("--options", default="{}", help="RetrievalOptions v1 JSON")
+    config = parser.add_mutually_exclusive_group()
+    config.add_argument("--options-file", type=Path, help="JSON settings exported by the Mac app")
+    config.add_argument("--options", default="{}", help="RetrievalOptions v1 JSON")
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="ask for minimal extractive answers")
     parser.add_argument("--replay", type=Path)
     parser.add_argument("--prompts", action="store_true")
     args = parser.parse_args()
@@ -142,12 +195,15 @@ def main():
             # Do not leak paths, input text or raw model output into application errors.
             report = dict(error=type(error).__name__)
     else:
+        if args.action != "evaluate" and (args.replay or args.prompts or args.compact or args.budget):
+            parser.error("answer options require evaluate")
+        raw_options = args.options_file.read_text(encoding="utf-8") if args.options_file else args.options
         command = dict(action=args.action, question=args.question, source=args.source, budget=args.budget,
                        suite=args.suite or ("baseline" if args.action == "trace" else "both"),
-                       compare=args.compare, options=json.loads(args.options, object_pairs_hook=_unique))
+                       compact=args.compact, compare=args.compare, options=json.loads(raw_options, object_pairs_hook=_unique))
         if args.replay:
             command["replay"] = json.loads(args.replay.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-        report = run(command)
+        report = run(command, fixtures=args.fixtures.resolve() if args.fixtures else None)
         if args.prompts:
             report = report["jobs"]
     print(json.dumps(report, ensure_ascii=False, allow_nan=False), flush=True)

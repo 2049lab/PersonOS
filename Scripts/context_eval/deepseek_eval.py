@@ -164,12 +164,21 @@ def evaluate(rows, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("consumer", type=Path, help="consumer.py --suite both --json report")
-    parser.add_argument("--send", type=Path, metavar="NEW_DIR",
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--replay", type=Path, help="rescore a matching replies.json offline")
+    action.add_argument("--send", type=Path, metavar="NEW_DIR",
                         help="call the bound DeepSeek route and save results to a new private directory")
     args = parser.parse_args()
     os.umask(0o077)
     rows = synthetic_rows(json.loads(args.consumer.read_text(encoding="utf-8"), object_pairs_hook=_unique))
-    if args.send is None:
+    if args.replay:
+        replies = json.loads(args.replay.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        if not isinstance(replies, dict) or replies.keys() != {answers.request(row)[0] for row in rows}:
+            raise ValueError("Expected exactly the 58 stored request digests")
+        scores = answers.summarize_outputs(rows, replies)
+        print(json.dumps(dict(provider="offline_replay", strict=scores["summary"], facts=scores["facts"],
+                              audit=citation_audit(rows, scores), rows=scores["rows"]), ensure_ascii=False, indent=2))
+    elif args.send is None:
         print("58 validated synthetic inputs. No requests sent.")
     else:
         evaluate(rows, args.send)

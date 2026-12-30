@@ -13,10 +13,10 @@ RUBRIC = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-
                     object_pairs_hook=_unique)
 
 
-def slots(fact):
+def slots(fact, rubric=RUBRIC):
     # AND across slots, OR within a slot. [] denotes a supporting source
     # (evidence coverage), not an additional value the question asks for.
-    return RUBRIC.get(fact, [[fact]])
+    return rubric.get(fact, [[fact]])
 
 
 def contains(text, token):
@@ -30,11 +30,12 @@ def grade(row, raw, strict):
     status = strict["status"]
     if status != "answer":
         return dict(correct=strict["correct"], end_to_end=strict["correct"] and not row["need"],
-                    errors=strict["errors"], citations=[], uncited=list(row["need"]) if row["need"] else [])
+                    errors=strict["errors"], citations=[], uncited=[])
     claims = (json.loads(raw) if isinstance(raw, str) else raw)["claims"]
     hits = {h["id"]: h for h in row["hits"]}
     need = row["need"]
-    required = {(k, i) for k, fact in need.items() for i in range(len(slots(fact)))}
+    rubric = row.get("rubric", RUBRIC)
+    required = {(k, i) for k, fact in need.items() for i in range(len(slots(fact, rubric)))}
     seen, cited, citations = set(), set(), []
     for claim, audit in zip(claims, strict["citations"], strict=True):
         key = claim["id"]
@@ -44,7 +45,7 @@ def grade(row, raw, strict):
         if not errors:
             group = hit["group"]
             fact = need[group]
-            fields = slots(fact)
+            fields = slots(fact, rubric)
             if not hit["body_verified"] or not hit["supports"]:
                 errors.append("unverified_source")
             elif not fields:

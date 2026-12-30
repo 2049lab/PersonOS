@@ -7,12 +7,14 @@ struct AdvancedRetrievalSettings: View {
     @State private var saved = RetrievalOptions.load()
     @State private var draft = RetrievalOptions.load()
     @State private var page = 0
+    @State private var capabilities: RetrievalLab.Capabilities?
     @State private var examples: [RetrievalLab.Example] = []
     @State private var question = ""
     @State private var suite = "baseline"
     @State private var source = "all"
     @State private var compare = true
     @State private var budget = 0
+    @State private var compact = false
     @State private var trace: RetrievalLab.Report?
     @State private var result: RetrievalLab.Report?
     @State private var onlyIssues = false
@@ -24,7 +26,7 @@ struct AdvancedRetrievalSettings: View {
     @State private var generating = false
 
     private var evaluation: RetrievalLab.Request {
-        .init(action: "evaluate", options: draft, source: source, compare: compare, budget: budget)
+        .init(action: "evaluate", options: draft, source: source, compare: compare, budget: budget, compact: compact)
     }
 
     private var inspection: RetrievalLab.Request {
@@ -66,6 +68,10 @@ struct AdvancedRetrievalSettings: View {
         }
         .onChange(of: inspection) { _, _ in trace = nil }
         .task(id: page) {
+            if page == 0 {
+                capabilities = try? await RetrievalLab.run(.init(action: "capabilities")).capabilities
+                return
+            }
             guard page == 1, examples.isEmpty else { return }
             do {
                 examples = try await RetrievalLab.run(.init(action: "catalog")).cases ?? []
@@ -110,10 +116,21 @@ struct AdvancedRetrievalSettings: View {
                 toggle(String(localized: "合并重复原件"), "doc.on.doc", $draft.deduplicate)
                 toggle(String(localized: "允许会话摘要参与检索"), "text.bubble", $draft.readings)
             }
+            if let capabilities {
+                let state = !capabilities.hybrid ? String(localized: "当前运行时仅支持文本") :
+                    capabilities.installed ? String(localized: "已找到向量模型文件") : String(localized: "未安装向量模型，使用文本检索")
+                Label(state, systemImage: "cpu").font(.posControl).foregroundStyle(Color.hint)
+                    .help(capabilities.model + " · " + String(capabilities.dimension))
+            }
             note(String(localized: "自动混合在本机向量可用时结合文本检索。候选上限只收窄上下文结果，不改变直接搜索、授权范围和原件版本校验。"))
             HStack {
-                Button(String(localized: "恢复默认值")) { draft = RetrievalOptions() }
-                    .buttonStyle(POSChoice()).disabled(draft == RetrievalOptions())
+                Menu(String(localized: "管理配置")) {
+                    Button(String(localized: "导入配置草稿")) { loadOptions() }
+                    Button(String(localized: "导出配置草稿")) { save(draft, "retrieval-v1") }
+                    Divider()
+                    Button(String(localized: "恢复默认值")) { draft = RetrievalOptions() }
+                        .disabled(draft == RetrievalOptions())
+                }.fixedSize()
                 Spacer()
                 Button(String(localized: "撤销更改")) { draft = saved }.buttonStyle(POSChoice()).disabled(draft == saved)
                 Button(String(localized: "应用配置")) { draft.save(); saved = draft }
@@ -186,6 +203,7 @@ struct AdvancedRetrievalSettings: View {
                 note(String(localized: "请输入 1 到 256 个字符，不能使用标签查询。"))
             }
             if let current = trace?.trace {
+                Button(String(localized: "导出跟踪记录")) { save(trace, "trace") }.buttonStyle(POSChoice())
                 RetrievalTraceView(trace: current, baseline: trace?.defaultTrace)
             }
         }
@@ -204,6 +222,12 @@ struct AdvancedRetrievalSettings: View {
                     ForEach([32, 64, 128, 256, 512], id: \.self) { Text(String($0)).tag($0) }
                 }.fixedSize()
                 Spacer()
+                Picker(String(localized: "回答要求"), selection: $compact) {
+                    Text(String(localized: "完整短语")).tag(false)
+                    Text(String(localized: "精简摘录")).tag(true)
+                }.fixedSize()
+            }.font(.posControl)
+            HStack {
                 Button(String(localized: "运行本地评测")) {
                     let request = evaluation
                     start {
@@ -226,7 +250,7 @@ struct AdvancedRetrievalSettings: View {
                     ForEach(rows.filter { !onlyIssues || $0.needsReview }) { row in
                         RetrievalCaseView(row: row) {
                             question = row.question
-                            suite = row.id.hasPrefix("H") ? "blind" : "baseline"
+                            suite = row.suite
                             page = 1
                         }
                     }
@@ -316,6 +340,22 @@ struct AdvancedRetrievalSettings: View {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(value).write(to: url, options: .atomic)
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func loadOptions() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard let data = try handle.read(upToCount: 4097), let options = RetrievalOptions.imported(data) else {
+                throw LocalFailure(String(localized: "无法读取检索配置。请选择完整的 v1 JSON 文件。"))
+            }
+            draft = options
+            failure = nil
         } catch { failure = error.localizedDescription }
     }
 
@@ -480,6 +520,10 @@ struct RetrievalCaseView: View {
                 }
                 ForEach(row.hits) { hit in
                     Text(([String(hit.rank), hit.id, hit.source, hit.excerpt] + hit.flags).joined(separator: "  "))
+                    if row.excerpts[hit.id] != hit.excerpt {
+                        let sent = row.excerpts[hit.id] ?? "—"
+                        Text(String(localized: "截取后") + "  " + sent).foregroundStyle(POS.posTextWarning)
+                    }
                 }
                 if let grade = row.grade {
                     Text(grade.raw).font(.system(.caption, design: .monospaced))

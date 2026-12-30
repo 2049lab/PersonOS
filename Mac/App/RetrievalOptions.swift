@@ -15,6 +15,14 @@ struct RetrievalOptions: Codable, Equatable, Sendable {
 
     private static let key = "PersonOS.Retrieval.v1"
 
+    static func imported(_ data: Data) -> Self? {
+        let fields: Set<String> = ["version", "mode", "revision", "topK", "rerank", "deduplicate", "readings"]
+        guard data.count <= 4096, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Set(json.keys) == fields, let value = try? JSONDecoder().decode(Self.self, from: data),
+              value.version == 1, (0...20).contains(value.topK) else { return nil }
+        return value
+    }
+
     static func load(from defaults: UserDefaults = .standard) -> Self {
         guard let data = defaults.data(forKey: key),
               let value = try? JSONDecoder().decode(Self.self, from: data),
