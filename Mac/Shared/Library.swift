@@ -226,7 +226,8 @@ final class Archive {
             CREATE TEMP TABLE originals(
                 id TEXT PRIMARY KEY, channel TEXT, kind TEXT, url TEXT, title TEXT, body TEXT, source TEXT,
                 note TEXT, tags TEXT, anchor TEXT, html TEXT, attachment TEXT, created REAL, updated REAL,
-                occurred REAL, time_source TEXT, duration REAL, blob_path TEXT, mime_type TEXT, item_id TEXT UNIQUE, version INTEGER, user_times TEXT)
+                occurred REAL, time_source TEXT, duration REAL, blob_path TEXT, mime_type TEXT, item_id TEXT UNIQUE, version INTEGER,
+                user_times TEXT, media_passages TEXT)
             """)
         try db.run("CREATE TEMP TABLE original_tags(item TEXT, path TEXT, folded TEXT, PRIMARY KEY(item,folded))")
         try db.run("CREATE INDEX temp.tag_match ON original_tags(folded,item)")
@@ -307,13 +308,14 @@ final class Archive {
         }
         try db.run("""
             INSERT INTO originals(id,channel,kind,url,title,body,source,note,tags,anchor,html,attachment,created,
-                updated,occurred,time_source,duration,blob_path,mime_type,item_id,version,user_times)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,?,?,?,nullif(?,''))
+                updated,occurred,time_source,duration,blob_path,mime_type,item_id,version,user_times,media_passages)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,?,?,?,nullif(?,''),nullif(?,''))
             """, [
                 c.id, entry.channel, c.kind, c.url, c.title, c.text, c.source, c.note, tags, c.anchor, c.html,
                 c.attachment, String(c.created), String(c.updated), c.occurred.map { String($0) } ?? "",
                 c.timeSource ?? "", c.duration.map { String($0) } ?? "", relative, c.mimeType ?? "", entry.itemID, String(entry.version),
                 try c.userTimes.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? "",
+                entry.mediaPassages ?? "",
             ])
         for tag in c.tags where tag.utf16.count <= 256 {
             for path in ContextTags.lineage(tag) {
@@ -331,7 +333,8 @@ final class Archive {
 
     @discardableResult
     func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
-              annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil) throws -> Capture {
+              annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil,
+              mediaEdit: MediaEdit? = nil) throws -> Capture {
         guard !browserOnly || channel == "browser" else { throw LocalFailure("只允许写入剪藏") }
         guard c.id.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
             throw LocalFailure("标识无效")
@@ -352,8 +355,14 @@ final class Archive {
                     throw LocalFailure("原件已变化，请重新打开后编辑。")
                 }
                 if annotation && old == nil { throw LocalFailure("记录已移除") }
+                if mediaEdit != nil {
+                    guard annotation, channel == "files", file == nil, image == nil, c.itemVersion != nil,
+                          try allowed(channel), try allowed("restore:" + c.id), try allowed("local-journal:" + c.id)
+                    else { throw LocalFailure("当前原件不可用。") }
+                }
                 let result = try originals.call(.init(op: "put", revision: revision, channel: channel,
-                                                       capture: c, path: file?.path, image: image, annotation: annotation))
+                                                       capture: c, path: file?.path, image: image, annotation: annotation,
+                                                       mediaEdit: mediaEdit))
                 guard let stored = result.rows.first, stored.capture.id == c.id else { throw LocalFailure("原件保存校验失败") }
                 try db.run("DELETE FROM originals WHERE id=?", [c.id])
                 try index(stored)

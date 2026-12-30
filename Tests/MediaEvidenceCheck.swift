@@ -1,0 +1,123 @@
+import AVFoundation
+import Foundation
+
+@main enum MediaEvidenceCheck {
+    static func check(_ ok: Bool, _ line: Int = #line) throws {
+        if !ok { throw LocalFailure("Media evidence regression at line \(line)") }
+    }
+
+    static func rejects(_ operation: () throws -> Void, _ line: Int = #line) throws {
+        do { try operation() } catch { return }
+        throw LocalFailure("Expected refusal at line \(line)")
+    }
+
+    static let matching = "instr(lower(json_extract(p.value,'$.text')),lower(?1))"
+
+    static func gallery(_ db: SQL) throws {
+        try db.run("ATTACH DATABASE ':memory:' AS vision")
+        try db.run("CREATE TABLE vision.frames(id TEXT PRIMARY KEY,sha TEXT,data TEXT)")
+        try db.run("CREATE TEMP TABLE visible_media(id TEXT,sha256 TEXT,kind TEXT,local_time TEXT,duration_ms INTEGER)")
+        try db.run("INSERT INTO visible_media VALUES('photo','v1','photo','2025-01-01',0),('clip','v2','video','2025-01-02',4000)")
+        try db.run("INSERT INTO vision.frames VALUES('photo','v1',?),('clip','v2',?)", [
+            #"{"id":"photo","description":"灯塔","text":"路标甲","passages":[{"kind":"ocr","text":"隐藏","withheld":true}],"labels":["coast"]}"#,
+            #"{"id":"clip","passages":[{"kind":"speech","text":"集合","seconds":1.25,"end":3.5,"publication":"token"}]}"#
+        ])
+        func search(_ word: String, _ token: String = "") throws -> MediaMatch? {
+            let query = MediaMatch.galleryQuery(predicate: "1", raw: "instr(f.data,?1)", matching: matching, limit: 5)
+            return try db.run(query, [word, token, token]).first.flatMap {
+                MediaMatch($0, words: [word], publication: token, generation: "demo")
+            }
+        }
+        try check(try search("灯塔")?.id == "media-photo")
+        try check(try search("路标甲")?.label == "画面文字")
+        try check(try search("隐藏") == nil && search("photo") == nil)
+        try check(try search("集合") == nil && search("集合", "stale") == nil)
+        try check(try search("集合", "token")?.end == 3.5)
+        try db.run("UPDATE visible_media SET sha256='new'")
+        try check(try search("灯塔") == nil && search("集合", "token") == nil)
+        try db.run("DELETE FROM visible_media")
+        try check(try search("路标甲") == nil)
+    }
+
+    static func main() async throws {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == root.appendingPathComponent("home").path,
+              root.lastPathComponent.hasPrefix("media-evidence.") else { throw LocalFailure("Isolated home required") }
+        let archive = try Archive()
+        let picture = root.appendingPathComponent("fixture.png")
+        let audio = root.appendingPathComponent("fixture.wav")
+        func fixture(_ name: String, _ text: String) throws -> URL {
+            let file = root.appendingPathComponent(name)
+            try Data(text.utf8).write(to: file)
+            return file
+        }
+        func find(_ word: String, scope: String = "", using source: Archive? = nil) throws -> [MediaMatch] {
+            let query = Archive.fileMediaQuery(scope: scope, matching: matching, limit: 10)
+            let db = source ?? archive
+            try db.refresh()
+            return try db.db.run(query, [word]).compactMap { MediaMatch($0, words: [word]) }
+        }
+        func kinds(_ c: Capture) throws -> Set<String>? {
+            try archive.mediaKinds(id: c.id, item: c.itemID!, version: c.itemVersion!)
+        }
+        func save(_ id: String, _ file: URL, _ kind: String, _ duration: Double? = nil) throws -> Capture {
+            try archive.save(Capture(id: id, kind: kind, url: "", title: file.lastPathComponent, text: "",
+                                     source: "测试", duration: duration), channel: "files", file: file)
+        }
+
+        let photo = try save("folder-photo", picture, "file")
+        try check(try kinds(photo) == [])
+        let caption = try MediaEdit.read(fixture("caption.txt", "雪桥边的松树"), kind: "description")
+        let described = try archive.editMedia(caption, on: photo)
+        let ocr = try MediaEdit.read(fixture("ocr.txt", "站牌 Z49"), kind: "ocr")
+        let annotated = try archive.editMedia(ocr, on: described)
+        try check(try kinds(annotated) == ["ocr", "description"])
+        try check(try find("松树", scope: "mime_type LIKE 'image/%'").first?.id == photo.id)
+        try check(try find("Z49").first?.file?.version == annotated.itemVersion)
+        try check(try find("松树", scope: "kind='audio'").isEmpty && kinds(photo) == nil)
+        try rejects { _ = try archive.editMedia(ocr, on: photo) }
+        try check(annotated.text.isEmpty && annotated.note.isEmpty && annotated.blobPath == photo.blobPath)
+        try check(try find("description").isEmpty)
+        var note = annotated
+        note.note = "批注"
+        let saved = try archive.save(note, channel: "files", annotation: true)
+        try check(try kinds(saved) == ["ocr", "description"])
+        _ = try archive.editMedia(MediaEdit(kind: "ocr", clear: true), on: saved)
+        try check(try find("Z49").isEmpty && find("松树").count == 1)
+        _ = try save(photo.id, audio, "audio", 4)
+        try check(try find("松树").isEmpty)
+
+        let voice = try save("file-audio", audio, "audio", 4)
+        try check(try kinds(voice) == [])
+        let transcript = try fixture("track.srt", "1\n00:00:00,100 --> 00:00:01,000\n上半段\n\n2\n00:00:01,250 --> 00:00:03,500\n下半段 Bluejay\n")
+        let spoken = try archive.editMedia(MediaEdit.read(transcript, kind: "speech", duration: 4), on: voice)
+        try check(try kinds(spoken) == ["speech"])
+        let reopened = try Archive()
+        let hits = try find("bluejay", scope: "kind='audio'", using: reopened)
+        try check(hits.count == 1 && hits[0].id == voice.id && hits[0].seconds == 1.25 && hits[0].end == 3.5)
+        try check(hits[0].file?.item == voice.itemID && hits[0].file?.version == spoken.itemVersion)
+        try check(hits[0].excerpt == "下半段 Bluejay" && !hits[0].excerpt.contains("上半段"))
+        let blob = Library.url(spoken.blobPath!, under: Library.kristal)!
+        let seconds = try await playbackAsset(blob, mime: spoken.mimeType).load(.duration).seconds
+        try check(abs(seconds - 4) < 0.01)
+        try rejects { _ = try MediaEdit.read(transcript, kind: "speech", duration: 1) }
+        try rejects { _ = try archive.editMedia(ocr, on: spoken) }
+        for key in ["files", "restore:" + voice.id, "local-journal:" + voice.id] {
+            try archive.setEnabled(key, false)
+            try check(try find("bluejay").isEmpty && kinds(spoken) == nil)
+            try rejects { _ = try archive.editMedia(MediaEdit(kind: "speech", clear: true), on: spoken) }
+            try archive.setEnabled(key, true)
+        }
+        let vtt = try fixture("track.vtt", "WEBVTT\n\n00:02.000 --> 00:03.000\n更新的片段\n")
+        let replacement = try archive.editMedia(MediaEdit.read(vtt, kind: "speech"), on: spoken)
+        try check(try find("bluejay", using: reopened).isEmpty && find("更新的片段").first?.seconds == 2)
+        let plain = try fixture("track.txt", "未带时间的转写")
+        _ = try archive.editMedia(MediaEdit.read(plain, kind: "speech"), on: replacement)
+        let untimed = try find("未带时间")
+        try check(untimed.count == 1 && untimed[0].seconds == nil)
+        try archive.remove(voice.id)
+        try check(try find("未带时间", using: reopened).isEmpty)
+        try gallery(archive.db)
+        print("PASS  local photo description/OCR, timed and untimed speech, blob, versions, policy, replacement and removal")
+    }
+}

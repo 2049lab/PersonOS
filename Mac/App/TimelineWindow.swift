@@ -164,7 +164,7 @@ extension LocalStore {
     func original(_ id: String, fallback: Event?, media: MediaMatch? = nil) throws -> Event? {
         try Task.checkCancellation()
         if var stored = try one(id) {
-            if stored.media, let media, try currentMediaMatch(media, for: id) { stored.mediaMatch = media }
+            if let media, try currentMediaMatch(media, for: id) { stored.mediaMatch = media }
             return stored
         }
         guard let fallback, fallback.id == id, fallback.session != nil else { return nil }
@@ -175,10 +175,11 @@ extension LocalStore {
 
     func literalMatches(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event]) throws -> [Event] {
         var hits = try search(term, limit: limit, category: filter.category, liveOnly: filter.liveOnly, forTimeline: true)
-        if !term.isEmpty, ContextTags.filter(term) == nil, filter.mediaPredicate != nil {
-            let media = try mediaContent(term, filter: filter, limit: limit)
+        if !term.isEmpty, ContextTags.filter(term) == nil {
+            var media = try mediaContent(term, filter: filter, limit: limit)
+            media += try fileMediaContent(term, filter: filter, limit: limit)
             if !media.isEmpty {
-                hits = OriginalResults.ordered(literal: hits, context: media, limit: limit)
+                hits = OriginalResults.ordered(literal: hits, context: media.sorted(by: Event.newest), limit: limit)
             }
         }
         guard !sessions.isEmpty, filter.category == .all || filter.category == .session,
