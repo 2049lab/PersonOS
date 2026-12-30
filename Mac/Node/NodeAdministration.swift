@@ -34,18 +34,20 @@ extension NodeMain {
     @MainActor static func maintainInbox(_ args: [String]) async throws {
         let existing = try vault.read().map { try JSONDecoder().decode(PersonalHostConfiguration.self, from: $0) }
         guard existing?.upstream == nil else { throw LinkFailure("Use the inbox Mac for this command.") }
-        let restart = NodeLogin.enabled
-        if restart { try NodeLogin.stop() }
+        let lock = try NodeLogin.lock()
+        defer { try? lock.close() }
+        let job = NodeLogin.isolated ? nil : try NodeLogin.job()
+        let paused = try job?.pauseInbox()
         do {
             try await withServiceLock {
                 if args == ["accept"] { try await serve(approve: true) }
                 else { try devices(args) }
             }
         } catch {
-            if restart { try NodeLogin.start(host: true) }
+            if let paused { try job?.resumeInbox(paused) }
             throw error
         }
-        if restart { try NodeLogin.start(host: true) }
+        if let paused { try job?.resumeInbox(paused) }
     }
 
     @MainActor static func withServiceLock(_ body: () async throws -> Void) async throws {
@@ -58,7 +60,7 @@ extension NodeMain {
 
     static func doctor() throws {
         let role = try NodeReport.Role.load()
-        let worker = Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent()
+        let worker = NodeInstallation.root
         print("\n  PersonOS   /   Diagnostics\n")
         print("  Role          \(role.mode)")
         print("  At login      \(NodeLogin.enabled ? "Enabled" : "Off")")

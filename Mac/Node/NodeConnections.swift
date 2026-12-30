@@ -175,7 +175,7 @@ enum NodeConnections {
 
     private static func runtime() throws -> (URL, URL) {
         let fm = FileManager.default
-        let directory = Bundle.main.executableURL!.resolvingSymlinksInPath().deletingLastPathComponent()
+        let directory = NodeInstallation.root
         let resources = directory.appendingPathComponent("Resources")
         let script = resources.appendingPathComponent("Kristal/node_connections.py")
         let missing = LinkFailure("This local connector needs the PersonOS desktop archive runtime.")

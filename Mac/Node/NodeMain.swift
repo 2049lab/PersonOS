@@ -56,6 +56,15 @@ import Foundation
         let argv = Array(CommandLine.arguments.dropFirst())
         do {
             if argv.isEmpty || argv == ["help"] || argv == ["--help"] { print(usage); return }
+            if argv.first == "manage" {
+                do { try await NodeManagement.run(Array(argv.dropFirst())) }
+                catch {
+                    let message = (error as? LinkFailure)?.reason ?? "同步组件无法读取本机配置，请检查权限。"
+                    if let data = try? JSONEncoder().encode(["error": message]) { FileHandle.standardOutput.write(data) }
+                    exit(1)
+                }
+                return
+            }
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             if argv == ["status"] || argv == ["status", "--json"] {
@@ -110,7 +119,7 @@ import Foundation
     @MainActor private static func run(_ argv: [String]) async throws {
         if argv == ["new-profile"] {
             let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
-            guard !NodeLogin.enabled, files.allSatisfy({ $0 == "service.lock" }) else {
+            guard !NodeLogin.enabled, files.allSatisfy({ ["service.lock", "login.lock"].contains($0) }) else {
                 throw LinkFailure("Stop the service and set aside the entire previous Node folder first.")
             }
             try Data(UUID().uuidString.utf8).write(to: identity, options: .withoutOverwriting)
@@ -147,7 +156,7 @@ import Foundation
         } else { throw LinkFailure("Check the command with personos help.") }
     }
 
-    @MainActor private static func pair(_ settings: NodeSettings) async throws {
+    @MainActor static func pair(_ settings: NodeSettings, firstRun: Bool = false) async throws {
         let gateway = try PersonalHostGateway(vault: vault, name: settings.displayName)
         gateway.resume()
         defer { gateway.lock(stopping: true) }
@@ -162,6 +171,7 @@ import Foundation
             if gateway.config.upstream != nil { try gateway.disconnect(); try vault.remove() }
             throw LinkFailure("Pairing expired or the host granted more than upload access.")
         }
+        if firstRun { try settings.save(onlyIfMissing: true) }
         peer.sources = settings.agents
         peer.newSessionsOnly = Set(settings.agents.filter { settings.history?[$0.id] == .new })
         try gateway.configure(peer)

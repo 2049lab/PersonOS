@@ -60,6 +60,10 @@ struct PersonalHostSettings: View {
                     } else {
                         connect
                     }
+                    if personalHost.joining == nil {
+                        Divider()
+                        BundledNodeSettings(personalHost: personalHost, desktopSources: sources.union(upstream?.sources ?? []))
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
             }
             if busy { ProgressView().controlSize(.small) }

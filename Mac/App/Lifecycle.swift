@@ -302,6 +302,9 @@ private final class QuickPanel: NSPanel {
         if !isTest { m.planner.resume() }
         m.local.vectors.resume()
         access.personalHost.resume()
+        if firstOpen, !isTest, !access.personalHost.config.hosting {
+            Task { await BundledNode.refreshInboxAfterUpgrade() }
+        }
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
         m.reload()

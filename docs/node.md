@@ -17,9 +17,19 @@ For browsing, searching and selected AI conversations, install [PersonOS for Mac
 3. Allow **浏览与搜索资料** for remote browsing and search. Enable **同步 AI 会话** separately to upload selected conversations. On the sending Mac review the sources and click **应用并完成**. This can include past conversations.
 4. Test search with a sample note. If you enabled uploads, confirm that a test conversation arrives once. Remote search needs an available host. Local work can continue offline.
 
-The desktop pairing in Preview 4 does not forward Chrome clips or replicate the entire library. For scheduled collection with the app closed, folder uploads or a standalone receiver, use the tools below. If Node already manages a source, leave its pairing and queue in place and avoid enabling the same source again in the app.
+The desktop pairing in Preview 4 does not forward Chrome clips or replicate the entire library. The desktop app now includes the scheduled worker. The standalone tools below also manage folders, local connectors and receiver permissions. If Node already manages a source, leave its pairing and queue in place and avoid enabling the same source again in the app.
 
-## Install and pair
+## Background sync in the app
+
+Move PersonOS to Applications. Open **授权 → AI 与设备 → 个人主机 → 后台同步**. The signed helper is included. Opening this section checks the local job and previous scan without reading the login Keychain, collecting data or contacting another Mac.
+
+- **New sender.** Enter a private host address, choose sources and create a separate two-minute request. On the receiving desktop approve only **同步 AI 会话**. After pairing, confirm **开启**. Every five minutes the worker looks for new conversations from those sources, including while the app is closed. The ordinary desktop connection can still browse. Keep each upload source enabled in one place.
+- **Existing Node or Inbox.** Choose **接管** to switch the login item. PersonOS validates the pairing and current job first. An ambiguous, customized or mismatched job is left alone. A failed registration restores the original plist and tries to reload a previously loaded job. If macOS blocks it, check **System Settings → General → Login Items & Extensions**, then refresh. The standalone binaries are left in place.
+- **Pause or upgrade.** Pause removes only this copy's login item. The pairing, profile identity, configuration, encrypted queue and archive remain in place. Install updates at the same path. Scheduled scans use the new worker on their next launch. An opted-in resident inbox restarts after the first unlock of the newer app. A stopped service stays stopped. A moved app requires confirmation again.
+
+The helper keeps the `com.personos.node` signing identifier and uses the existing Node login Keychain account. macOS may request permission when switching from a differently signed standalone build. Denying access cancels the switch. The desktop cannot reset the Node profile or discard a queue through this management interface.
+
+## Install and pair the optional terminal tools
 
 Use the [Mac build prerequisites](../README.md) with full Xcode. The inbox also needs `uv` for the [archive runtime](shared-retrieval.md). Build the appropriate role on each Mac.
 
@@ -135,6 +145,8 @@ To revert, stop the service, save the new profile and settings separately, resto
 ## Verify
 
 ```sh
+bash Tests/node-login.sh
+python3 -IB Tests/bundled-node.py .build/PersonOS.app
 bash Tests/node-config.sh .build/Node/personos
 python3 Tests/terminal.py .build/Node/personos
 bash Tests/node-agents.sh
