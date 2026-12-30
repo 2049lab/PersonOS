@@ -10,6 +10,7 @@ struct HandNote: Identifiable, Codable, Equatable {
     var binding: JournalBinding?
     var deletedAt: Double?
     var attachment: JournalAttachment?
+    var photoDelivery: PhotoDelivery?
     var exportID: UUID { revision ?? id }
 
     var title: String {

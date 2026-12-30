@@ -157,7 +157,7 @@ struct RelayClient: Sendable {
     }
 
     func call(_ request: LinkCall) async throws -> LinkReply {
-        guard request.action != .pair else { throw invalid }
+        guard request.action != .pair, !request.directTransfer else { throw invalid }
         let state = try await post("session", [String: String](), phone: true)
         guard let epoch = state.epoch, UUID(uuidString: epoch) != nil else { throw invalid }
         let id = UUID().uuidString
@@ -193,7 +193,7 @@ struct RelayClient: Sendable {
         guard packet.epoch == epoch else { throw invalid }
         let message = try open(packet, direction: "request", as: Message.self)
         let now = Date().timeIntervalSince1970
-        guard message.call.action != .pair, (now...now + 60).contains(message.expires) else { throw invalid }
+        guard message.call.action != .pair, !message.call.directTransfer, (now...now + 60).contains(message.expires) else { throw invalid }
         return message.call
     }
     func respond(_ value: LinkReply, to packet: RelayPacket, finish: Bool = false) async throws {

@@ -94,8 +94,9 @@ struct ComputerRequest: Codable, Identifiable, Sendable {
 }
 
 struct LinkCall: Codable, Sendable {
-    enum Action: String, Codable, Sendable { case pair, linkComputer, health, list, pending, decide, save, journal, disconnect, tags, history, reportEmpty, review, grants, revokeGrant, requestIDs }
+    enum Action: String, Codable, Sendable { case pair, linkComputer, health, journalPhoto, list, pending, decide, save, journal, disconnect, tags, history, reportEmpty, review, grants, revokeGrant, requestIDs }
     let action: Action
+    var directTransfer: Bool { action == .health || action == .journalPhoto || photo != nil }
     var scope: String?
     var query: String?
     var limit: Int?
@@ -106,6 +107,7 @@ struct LinkCall: Codable, Sendable {
     var created: Double?
     var position: Int?
     var includeReader: Bool?
+    var photo: PhotoRequest?
     var health: HealthPiece?
     var healthProgress: HealthSyncProgress?
     var journal: JournalChange?
@@ -122,6 +124,7 @@ struct LinkReply: Codable, Sendable {
     var error: String?
     var grants: [LinkedGrant]?
     var requestIDs: [String]?
+    var photo: PhotoReceipt?
     var healthGeneration: UUID?
     var received: Int?
     var journals: [JournalChange]?
@@ -284,6 +287,10 @@ struct LinkedMac: Codable, Sendable {
         return (requests, route == .relay ? relay : reply.relay, route == .relay, route == .privateNetwork)
     }
 
+    func photoRequest(_ photo: PhotoRequest) async throws -> LinkReply {
+        try await call(.init(action: .journalPhoto, photo: photo))
+    }
+
     private func call(_ request: LinkCall) async throws -> LinkReply {
         try await route(request).0
     }
@@ -294,17 +301,17 @@ struct LinkedMac: Codable, Sendable {
     private func route(_ request: LinkCall) async throws -> (LinkReply, Route) {
         guard valid, let port = NWEndpoint.Port(rawValue: port) else { throw LinkFailure() }
         let fastFallback = privateHost != nil || relay != nil
-        if request.action == .health || !fastFallback || retry.shouldTry(host),
-           let result = try await direct(request, host: host, port: port, timeout: fastFallback ? 1.2 : request.action == .health ? 5 : 15) {
+        if request.directTransfer || !fastFallback || retry.shouldTry(host),
+           let result = try await direct(request, host: host, port: port, timeout: fastFallback ? 1.2 : request.directTransfer ? 5 : 15) {
             return (result, .local)
         }
-        if let privateHost, request.action == .health || relay == nil || retry.shouldTry(privateHost),
+        if let privateHost, request.directTransfer || relay == nil || retry.shouldTry(privateHost),
            let result = try await direct(request, host: privateHost, port: port,
                                                            timeout: relay == nil ? 6 : 2) {
             return (result, .privateNetwork)
         }
         try Task.checkCancellation()
-        guard let relay, request.action != .pair, request.action != .health else { throw LinkFailure() }
+        guard let relay, request.action != .pair, !request.directTransfer else { throw LinkFailure() }
         let reply = try await RelayClient(relay, key: key).call(request)
         if let message = reply.error { throw LinkFailure(message) }
         return (reply, .relay)
@@ -325,7 +332,7 @@ struct LinkedMac: Codable, Sendable {
             }
             retry.record(host, connected: true)
             // A lost network path after TLS setup must not strand the health worker.
-            let deadline = request.action == .health ? Task<Void, Never> {
+            let deadline = request.directTransfer ? Task<Void, Never> {
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 connection.cancel()
             } : nil

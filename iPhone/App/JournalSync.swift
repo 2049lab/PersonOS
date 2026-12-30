@@ -44,6 +44,7 @@ extension HandNote {
             if link.restoreFrom != stamp {
                 if deletedAt == nil && link.restoreFrom == nil { link.pendingDraft = link.dirty }
                 deletedAt = stamp
+                if photoDelivery?.saved == false { photoDelivery = nil }
                 link.restoreFrom = nil
                 link.dirty = false
                 if link.pendingDraft != true, !incoming.text.isEmpty, text != incoming.text {

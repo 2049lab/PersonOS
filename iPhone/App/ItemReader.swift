@@ -43,6 +43,7 @@ struct ItemReader: View {
                 }
                 if let note = current, let attachment = note.attachment {
                     JournalMedia(note: note, attachment: attachment)
+                    if attachment.kind == .image { PhotoDeliveryButton(note: note) }
                 }
                 if current == nil {
                     Label("Mac 返回的文字可能是节选，完整原件在 Mac 上。", systemImage: "macbook")
