@@ -355,12 +355,14 @@ def inputs(support, archive, counts, *, attribution=False):
                 owner_turns=owner_turns,
                 phone_speakers=phone_speakers,
                 **({"contacts": contacts} if contacts else {}),
+                **({"attribution_scope": digest("Hi/owner/" + folder.parent.name)}
+                   if attribution and account and owner_turns else {}),
             )
 
 
 def signature(support, archive, media, *, include_collections=True, projection=None):
     """Detect edits and withdrawals without starting Kristal or touching payloads."""
-    stamp = hashlib.sha256(b"personos-timem-8")
+    stamp = hashlib.sha256(b"personos-timem-9")
 
     def add(value):
         stamp.update(json.dumps(value, separators=(",", ":")).encode())

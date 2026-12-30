@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime
 
 from memory_attribution import _label, load, locked, person_name, write_locked
@@ -83,46 +83,55 @@ def _people(accounts, rules):
     return sorted(result, key=lambda x: -x["evidence"][0]["at"])
 
 
-def _sample(db):
-    # Quoted content and locations are always read from the current index.
-    seen = set()
-    for data, pos, original in db.execute("""
-        select r.payload,r.position,o.original from reflection_evidence r
-        join originals o on o.id=r.source
-        where json_extract(r.payload,'$.kind')='本人发言'
-          and json_extract(r.payload,'$.source')=r.source
-          and substr(o.body,r.position+1,length(json_extract(r.payload,'$.quote')))=json_extract(r.payload,'$.quote')
-    """):
-        e = json.loads(data)
-        if e["id"] in seen:
-            raise ValueError("Ambiguous passage")
-        seen.add(e["id"])
-        yield dict(id=e["id"], at=e["at"], quote=e["quote"], name=e["name"], source=e["source"],
-                   original=original, offset=pos // ORIGINAL_PAGE, position=pos)
+def index_passages(db, rows):
+    """Keep exact owner occurrences stable when the monthly model sample changes."""
+    from reflect_evidence import index_evidence
+
+    db.execute("""create table attribution_passages(
+        id text primary key, source text, at real, position integer, quote text, name text
+    ) without rowid""")
+
+    def capture(items):
+        db.executemany("insert into attribution_passages values(?,?,?,?,?,?)", (
+            (e["id"], e["source"], e["at"], pos, e["quote"], e["name"]) for pos, e in items
+        ))
+
+    index_evidence(db, rows, owner_passages=capture)
+    db.execute("create index attribution_occurrence on attribution_passages(source,at,position)")
+    # A sentence already present in a longer model passage must have just one
+    # control. Never join identical text at two different positions.
+    db.execute("""
+        insert into attribution_passages
+        select coalesce(json_extract(e.payload,'$.review'),e.id),e.source,e.at,
+               json_extract(e.payload,'$.absolute'),json_extract(e.payload,'$.quote'),json_extract(e.payload,'$.name')
+        from evolution e where not exists (
+            select 1 from attribution_passages p where p.source=e.source and p.at=e.at
+            and p.position<=json_extract(e.payload,'$.absolute')
+            and substr(p.quote,json_extract(e.payload,'$.absolute')-p.position+1,
+                       length(json_extract(e.payload,'$.quote')))=json_extract(e.payload,'$.quote')
+        )
+    """)
+    db.execute("drop index attribution_occurrence")
+    db.execute("create index attribution_recent on attribution_passages(at desc,id)")
 
 
-def _passages(db):
-    """Bind sentence-level directions and longer model passages by occurrence."""
-    events, occurrences, mapping = {}, defaultdict(list), {}
-    for e in _sample(db):
-        events[e["id"]] = e
-        occurrences[e["source"], e["at"]].append(e)
-    for raw, original in db.execute("""
-        select e.payload,o.original from evolution e join originals o on o.id=e.source
-        where json_extract(e.payload,'$.source')=e.source
-          and substr(o.body,json_extract(e.payload,'$.absolute')+1,length(json_extract(e.payload,'$.quote')))
-              =json_extract(e.payload,'$.quote')
-    """):
-        e = json.loads(raw)
-        pos = e["absolute"]
-        match = next((p for p in occurrences[e["source"], e["at"]]
-                      if pos >= p["position"] and p["quote"].startswith(e["quote"], pos - p["position"])), None)
+def _passages(db, keys=None, *, offset=0, match=None):
+    if keys is not None:
+        where = "and p.id in (select value from json_each(?))"
+        args = (json.dumps(list(keys)),)
+    else:
+        where = "order by p.at desc,p.id limit 101 offset ?"
         if match:
-            mapping[e["id"]] = match["id"]
-        else:
-            events[e["id"]] = dict(id=e["id"], at=e["at"], quote=e["quote"], name=e["name"],
-                                   source=e["source"], original=original, offset=pos // ORIGINAL_PAGE)
-    return events, mapping
+            db.create_function("review_match", 3, match)
+            where = "and review_match(p.id,p.name,p.quote) " + where
+        args = (offset,)
+    for key, source, at, pos, quote, name, original in db.execute(f"""
+        select p.id,p.source,p.at,p.position,p.quote,p.name,o.original
+        from attribution_passages p join originals o on o.id=p.source
+        where substr(o.body,p.position+1,length(p.quote))=p.quote {where}
+    """, args):
+        yield pos, dict(id=key, source=source, at=at, quote=quote, name=name,
+                        original=original, offset=pos // ORIGINAL_PAGE)
 
 
 def _encode(value):
@@ -164,7 +173,7 @@ def _edit(rules, command, accounts, events):
     before = {k: v for k, v in rules.items() if k != "undo"}
     people, projects = dict(before.get("people", {})), dict(before.get("projects", {}))
     if operation in ("assign", "exclude", "automatic"):
-        if not set(keys) <= events.keys() or (operation == "assign" and not _label(value)):
+        if not set(keys) <= events or (operation == "assign" and not _label(value)):
             raise ValueError("Invalid project")
         for key in keys:
             if operation == "automatic":
@@ -213,45 +222,58 @@ def review(support, index, stamp, request, current):
         if db.execute("select stamp from state").fetchone()[0] != stamp:
             return dict(status="changed")
         accounts = _accounts(db)
-        events, _ = _passages(db)
-    if command.get("operation"):
-        with locked(support) as directory:
+        # Validate the selected and previously edited ids, independently of
+        # the requested page. Opening the editor need not load the whole archive.
+        with locked(support) if command.get("operation") else nullcontext() as directory:
             rules = load(support) or {"version": 1}
-            if command.get("revision") != _revision(rules):
-                return dict(status="changed")
-            try:
-                updated = _edit(rules, command, accounts, events)
-            except ValueError:
-                return dict(status="invalid")
-            if not current():
-                return dict(status="changed")
-            write_locked(directory, _encode(updated).encode())
-            rules = updated
-    else:
-        rules = load(support) or {"version": 1}
-    projects = rules.get("projects", {})
-    term = request.get("query", "").strip().casefold()
-    passages = []
-    labels = set()
-    for key, e in events.items():
-        label = projects.get(key)
-        if label:
-            labels.add(label)
-        if term and term not in " ".join((label or "", e["name"], e["quote"])).casefold():
-            continue
-        passages.append(dict(e, project=label, excluded=key in projects and label is None))
-    passages.sort(key=lambda e: (-e["at"], e["id"]))
-    offset = max(0, int(request.get("offset", 0)))
+            keys = rules.get("projects", {}).keys() | rules.get("undo", {}).get("projects", {}).keys()
+            selected = command.get("ids")
+            if isinstance(selected, list) and len(selected) <= 200:
+                keys.update(k for k in selected if isinstance(k, str))
+            events = {e["id"] for _, e in _passages(db, keys)}
+            if directory is not None:
+                if command.get("revision") != _revision(rules):
+                    return dict(status="changed")
+                try:
+                    updated = _edit(rules, command, accounts, events)
+                except ValueError:
+                    return dict(status="invalid")
+                if not current():
+                    return dict(status="changed")
+                write_locked(directory, _encode(updated).encode())
+                rules = updated
+
+        projects = rules.get("projects", {})
+        term = request.get("query", "").strip().casefold()
+        labels = {projects[key] for key in events if projects.get(key)}
+        offset = max(0, int(request.get("offset", 0)))
+
+        def matches(key, name, quote):
+            return term in " ".join((projects.get(key) or "", name, quote)).casefold()
+
+        passages = []
+        for _, e in _passages(db, offset=offset, match=matches if term else None):
+            key = e["id"]
+            label = projects.get(key)
+            passages.append(dict(e, project=label, excluded=key in projects and label is None))
     return dict(status="ready", stamp=stamp, attribution=dict(
         revision=_revision(rules), canUndo=_undoable(rules, accounts, events),
         people=_people(accounts, rules.get("people", {})), labels=sorted(labels),
-        passages=passages[offset:offset + 100], more=offset + 100 < len(passages)))
+        passages=passages[:100], more=len(passages) > 100))
 
 
 def grouped_projects(db, events, rules, request):
     """Group only marked evidence. Unmarked sentences retain the normal discovery path."""
-    passages, mapping = _passages(db)
-    remaining = [e for e in events if mapping.get(e["id"], e["id"]) not in rules]
+    passages, occurrences = {}, defaultdict(list)
+    for pos, e in _passages(db, rules):
+        passages[e["id"]] = e
+        occurrences[e["source"], e["at"]].append((pos, e["quote"]))
+
+    def corrected(e):
+        return any(e["absolute"] >= pos and quote.startswith(e["quote"], e["absolute"] - pos)
+                   for pos, quote in occurrences.get((e["source"], e["at"]), ()))
+
+    remaining = (e for e in events if not corrected(e))
     start, end = request.get("start"), request.get("end")
     query = request.get("query", "").strip().casefold()
     groups = defaultdict(list)

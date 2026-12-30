@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,12 +42,16 @@ class Review(unittest.TestCase):
                     kind="conversation", subtype="chat.im",
                     payload=dict(messages=messages, context_info=dict(chat_type=2 if group else 1)))
 
-    def publish(self, *, withdraw=False):
+    def publish(self, *, withdraw=False, extra=0):
         items = [self.chat(1, "peer-a", "小川"), self.chat(2, "peer-a", "青川"),
                  self.chat(3, "peer-b", "青川"), self.chat(4, "peer-c", "群聊", group=True),
                  self.chat(5, "peer-d", "冒用", spoof=True)]
         if withdraw:
             del items[2]
+        for n in range(extra):
+            item = self.chat(1, "peer-a", "青川")
+            item.update(item_id=f"repeat-{n}", external_id=f"repeat-{n}")
+            items.append(item)
         libraries = [("Hi", self.root / self.account / "Kristal", {"allowed"})]
         with patch("story_sources.libraries", return_value=libraries), patch("story_sources.original_items", return_value=items):
             rows = list(story_sources.inputs(self.root, self.root, Counter(), attribution=True))
@@ -131,6 +135,93 @@ class Review(unittest.TestCase):
         self.assertEqual(groups(), result)
         self.edit(self.page(), "automatic", keys)
         self.assertTrue(all(g["state"] != "已校正" for g in groups()))
+
+    def test_project_keys_survive_resampling_and_do_not_cross_owner_accounts(self):
+        view = self.page()
+        ids = [row["id"] for row in view["passages"]]
+        self.edit(view, "assign", ids, "同名项目甲")
+        with patch("reflect_evidence.MAX_ITEMS", 1), patch("reflect_evidence.MAX_MATERIALS", 0):
+            self.publish()
+        with closing(sqlite3.connect(self.index)) as db:
+            self.assertEqual(db.execute("select count(*) from reflection_evidence").fetchone()[0], 1)
+        self.assertEqual([e["project"] for e in self.page()["passages"]], ["同名项目甲"] * 4)
+        self.assertEqual(self.call("evolution", id=None)["groups"][0]["count"], 4)
+        self.account = "b" * 64  # Same occurrence, external id, words and time, different Hi connection.
+        self.publish()
+        other = self.page()
+        self.assertFalse(other["canUndo"])
+        self.assertFalse(other["labels"])
+        self.assertTrue(set(ids).isdisjoint(e["id"] for e in other["passages"]))
+        self.assertNotIn("同名项目甲", str(self.call("evolution", id=None)))
+        self.edit(other, "exclude", ids, status="invalid")
+        self.account = "a" * 64
+        self.publish()
+        self.assertTrue(self.page()["canUndo"])
+        self.assertFalse(self.edit(self.page(), "undo")["labels"])
+
+    def test_worker_replays_reviewed_same_name_projects_and_undo_after_cache_loss(self):
+        class Proposal:
+            version = "fixture"
+            prompts = []
+
+            def generate(self, prompt, raw):
+                self.prompts.append(prompt)
+                if "候选" in json.loads(prompt.rsplit("\n", 1)[-1]):
+                    row = dict(relation="延续", shared="完善观鸟路线", change="计划补充线路")
+                else:
+                    row = dict(question="完善观鸟路线", what="你计划为 Aurora 完善观鸟路线。",
+                               relation="提出", parent=0, refs=[1])
+                return json.dumps(dict(items=[row]))
+
+        import story_reflection
+        model = Proposal()
+        self.enterContext(patch("timem_pursuits.WINDOW", 1))
+        self.enterContext(patch("local_reflection.open_model", side_effect=lambda _: nullcontext(model)))
+        self.enterContext(patch("local_reflection.version", return_value=model.version))
+
+        def reflect():
+            for _ in range(4):
+                status = self.call("reflect")["status"]
+                if status != "partial":
+                    break
+            self.assertEqual(status, "ready")
+            return self.call("evolution", id=None)["reflections"]
+
+        def tracks():
+            return [item["track"] for item in reflect()]
+
+        self.assertEqual(len(set(tracks())), 1)
+        page = self.page()
+        ids = [row["id"] for row in page["passages"]]
+        edited = self.edit(page, "assign", ids[:2], "海滩小队")
+        self.assertLess(len(self.call("evolution", id=None).get("reflections", [])), 4)
+        a, b, c, d = tracks()
+        self.assertEqual((a, c), (b, d))
+        self.assertNotEqual(a, c)
+        self.assertNotIn("海滩小队", str(model.prompts))
+        (self.folder / story_reflection.CACHE).unlink()
+        self.publish()
+        self.assertEqual(tracks(), [a, b, c, d])
+        self.edit(edited, "undo")
+        self.assertEqual(len(set(tracks())), 1)
+
+    def test_paginated_identical_quotes_are_corrected_by_occurrence_only(self):
+        self.publish(extra=102)
+        page = self.page()
+        self.assertTrue(page["more"])
+        self.assertEqual(len(page["passages"]), 100)
+        tail = self.call(offset=100)["attribution"]
+        self.assertFalse(tail["more"])
+        self.assertEqual(len(tail["passages"]), 6)
+        item = tail["passages"][-1]
+        self.assertNotIn(item["id"], [r["id"] for r in page["passages"]])
+        self.edit(page, "assign", [item["id"]], "North Coast")
+        result = self.call(query="cOAst")["attribution"]
+        self.assertEqual([r["id"] for r in result["passages"]], [item["id"]])
+        self.assertTrue(result["canUndo"])
+        self.assertEqual(self.call("evolution", id=None)["groups"][0]["count"], 1)
+        self.edit(result, "undo")
+        self.assertFalse(self.call(query="coast")["attribution"]["passages"])
 
     def test_formal_person_reader_overlays_corrections_without_rewriting_originals(self):
         view = self.page()

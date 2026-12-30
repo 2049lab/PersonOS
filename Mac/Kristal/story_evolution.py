@@ -5,7 +5,7 @@ from contextlib import closing
 import json
 
 from story_index import ORIGINAL_PAGE, source as render, time_range
-from story_sources import readonly
+from story_sources import digest, readonly
 
 GROUP_PAGE = 30
 EVENT_FIELDS = frozenset(("id", "source", "name", "kind", "quote", "horizon", "at"))
@@ -45,6 +45,8 @@ def _events(batch):
                 if not text.startswith(quote, position):
                     continue
                 event["absolute"] = start + position
+                if scope := row.get("attribution_scope"):
+                    event["review"] = digest(scope + event["id"])[:24]
                 page = (start + position) // ORIGINAL_PAGE
                 yield event["id"], source, event["at"], page, json.dumps(
                     event, ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -62,10 +64,9 @@ def index_originals(db, rows):
         db.executemany("insert into evolution values(?,?,?,?,?)", _events(batch))
         yield from batch
     db.execute("create index evolution_by_date on evolution(at)")
-    from reflect_evidence import index_evidence
-    index_evidence(db, rows)
-    from attribution_review import index_contacts
+    from attribution_review import index_contacts, index_passages
     index_contacts(db, rows)
+    index_passages(db, rows)
 
 
 def _locate(db, groups):
