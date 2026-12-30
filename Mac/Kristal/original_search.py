@@ -65,7 +65,12 @@ def _status(text):
 
 
 def _revision(query, title, text, span):
-    if not span or _status(query.term):
+    if not span:
+        return 0
+    if query.question:
+        state = _state(title, excerpt_of(text, query.term, span))
+        return -state if query.question.history and not query.question.multiple else state
+    if _status(query.term):
         return 0
     explicit = _status(title)
     if explicit:
@@ -76,15 +81,129 @@ def _revision(query, title, text, span):
     return _status(before + text[start:end] + after)
 
 
+_PROVISIONAL = re.compile(r"暂定|待定|拟定|提议|草拟|设想|备选|征求意见|未生效|已撤销|已撤回|仅供讨论|已失效")
+_CHANGE = re.compile(r"改[为成到在]|变更为|调整为|更改为|迁[至到]|延[至到]|推迟|提前至|修正为|现行|正式生效")
+_FORWARD = re.compile(r"转发|转述|转贴|转寄|转载|转抄|抄录|照抄|摘自|复述|复制自|原话|旧版|备份")
+_CLAUSE = re.compile(r"[，。；：！？,;:!?\n]+")
+
+
+def _state(title, text):
+    # A correction may mention that a previous value is invalid. Do not
+    # classify that entire record as a draft just because it explains why.
+    if _DRAFT.search(title):
+        return -1
+    if _CHANGE.search(text) or _REVISED.search(title):
+        return 1
+    if _PROVISIONAL.search(text) or _DRAFT.search(text):
+        return -1
+    return int(bool(_REVISED.search(text)))
+
+
 class _Candidate(NamedTuple):
     strength: float
     priority: int
     evidence: tuple | None
     detail: dict
+    title: str
+    channel: str
+    at: float
+    state: int
+    forward: bool
+
+    def repeats(self, other):
+        if not self.evidence or not other.evidence or len(self.evidence) != 1 or len(other.evidence) != 1:
+            return False
+        # The forwarded assertion must end at an actual clause boundary in
+        # both sources. A changed number or appended qualification is distinct.
+        last = _CLAUSE.split(self.evidence[0].strip(" 。！？；，,;!?"))[-1]
+        parts = _CLAUSE.split(other.evidence[0].strip(" 。！？；，,;!?"))
+        if other.forward:
+            return len(last) >= 8 and last == parts[-1]
+        return len(last) >= 8 and any(part.endswith(last) or (last.endswith(part) and len(part) >= 8)
+                                      for part in parts)
 
     @property
     def identity(self):
         return self.evidence or self.detail["item"]
+
+
+def _question_results(query, groups, limit):
+    """Filter competing interpretations before giving complementary sources a slot."""
+    q = query.question
+    candidates = [max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
+                  for group in groups.values()]
+    # Use only the visible, query-local pool. Repeated phrases provide context
+    # without indexing names, learning identities or retaining query histories.
+    terms = {c.identity: q.support(c.title, c.detail["excerpt"]) for c in candidates}
+    if q.current:
+        candidates = [c for c in candidates if c.state >= 0]
+    strongest = max((c.strength for c in candidates if 0 < c.strength < 1), default=0)
+    pool = [c for c in candidates if not c.strength or c.strength >= strongest * 0.6]
+    if not pool:
+        return []
+    best = max(pool, key=lambda c: (c.strength, c.priority))
+    leading = terms[best.identity]
+    if leading and not q.cross_scope:
+        context = q.context([terms[c.identity] for c in candidates], leading)
+        if context:
+            pool = [c for c in pool if context <= terms[c.identity] or c.strength >= 1]
+            # A common heading on its own does not support a different, long
+            # question about that collection. Avoid returning a page of it.
+            if len(pool) >= 4 and not q.codes and len(q.pairs) >= len(context) + 4:
+                pool = [c for c in pool if terms[c.identity] != context or c.strength >= 1]
+        if not q.multiple and not q.history:
+            # A strict subset often names only the same project, or the same
+            # person without the qualifying role. Do not fill the page with it.
+            pool = [c for c in pool if not terms[c.identity] < leading
+                    or c.strength >= 1]
+
+    if not q.history:
+        revisions = [c for c in pool if c.state > 0]
+        pool = [c for c in pool if not any(
+            c.state < r.state and (c.state < 0 or (q.current and c.at < r.at))
+            and terms[c.identity] and terms[c.identity] <= terms[r.identity]
+            for r in revisions)]
+    elif not q.multiple and any(c.state < 0 for c in pool):
+        pool = [c for c in pool if c.state < 0 or c.strength >= 1]
+
+    # Copies with a new preamble have different exact keys. Group only a
+    # verified repeated statement, and let its original supply all locators.
+    originals = [c for c in pool if not c.forward]
+    for c in list(pool):
+        if not c.forward:
+            continue
+        for base in originals:
+            if c.repeats(base):
+                groups[base.identity].extend(groups[c.identity])
+                pool.remove(c)
+                break
+        else:
+            originals.append(c)
+
+    result = []
+    covered, channels, states = set(), set(), set()
+    while pool and len(result) < limit:
+        def rank(c):
+            # Add coverage only among supported candidates. Relevance remains
+            # primary on single-fact searches and SDK order breaks ties.
+            extra = len(terms[c.identity] - covered) if q.multiple and result else 0
+            phase = q.history and q.multiple and c.state not in states and c.state != 0
+            return (int(phase), c.strength + extra / (1 + len(q.pairs)), c.priority,
+                    c.channel not in channels, not c.forward)
+
+        selected = max(pool, key=rank)
+        pool.remove(selected)
+        covered.update(terms[selected.identity])
+        channels.add(selected.channel)
+        states.add(selected.state)
+        result.append(selected)
+    return [_with_copies(c, groups[c.identity]) for c in result]
+
+
+def _with_copies(winner, group):
+    if len(group) > 1:
+        winner.detail["copies"] = {c.detail["item"]: c.detail["version"] for c in group if c is not winner}
+    return winner.detail
 
 
 def _ranked(groups):
@@ -94,8 +213,7 @@ def _ranked(groups):
         # Prefer a verifiable turn among equally relevant copies. Never borrow
         # the segment, offset or role from a different item.
         winner = max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
-        if len(group) > 1:
-            winner.detail["copies"] = {c.detail["item"]: c.detail["version"] for c in group if c is not winner}
+        _with_copies(winner, group)
         result.append(winner)
     result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
     return [c.detail for c in result]
@@ -350,11 +468,7 @@ class DesktopSearch:
             # adjacent words too, without encoding a second query.
             collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
         if query.question and groups:
-            # Do not pad a specific question with hits on a common word alone.
-            # Preserve exact and semantic results from the primary index.
-            best = max((c.strength for group in groups.values() for c in group if 0 < c.strength < 1), default=0)
-            groups = {k: group for k, group in groups.items()
-                      if any(c.strength == 0 or c.strength >= best * 0.6 for c in group)}
+            return _question_results(query, groups, limit)
         return _ranked(groups)[:limit]
 
     def _candidate(self, view, query, hit):
@@ -388,7 +502,10 @@ class DesktopSearch:
                 revision = _revision(query, title, text, found)
                 # Windows follow native turn order. A later explicit correction
                 # supersedes a confirmation, while a later draft does not.
-                tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
+                if query.question and query.question.history and not query.question.multiple:
+                    tie = -i
+                else:
+                    tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
                 rank = (found[0], int(i >= original.title_count), revision, int(located), tie)
                 if rank > best:
                     index, span, best = i, found, rank
@@ -416,7 +533,12 @@ class DesktopSearch:
         title_weight = 0
         if strength and title_match:
             title_weight = 1 + int(title.casefold() == query.term.casefold())
-        return _Candidate(strength, title_weight + _revision(query, title, text, span), key, detail)
+        channel = view.metadata[item].get("channel", "")
+        at = original.row["at"].timestamp() if original else 0
+        state = _state(title, info["excerpt"]) if query.question else 0
+        forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])))
+        return _Candidate(strength, title_weight + _revision(query, title, text, span), key, detail,
+                          title, channel, at, state, forwarded)
 
 
 def sync(support, archive):

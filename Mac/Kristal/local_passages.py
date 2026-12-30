@@ -51,6 +51,43 @@ class QuestionTerms:
         words = _HAN.findall(_PARTS.sub(" ", term))
         pairs = dict.fromkeys(w[i:i+2] for w in words for i in range(len(w)-1))
         self.pairs = tuple(pairs)[:32]
+        # Temporal scope belongs to the request. A request for the original
+        # proposal is different from a request to compare it with an amendment.
+        self.history = bool(re.search(
+            r"最早|起初|最初|当初|原先|原来|原定|原版|一开始|此前|早期|历史|旧版|草稿|初稿|"
+            r"草案|曾经|之前|先.{0,25}(?:又|后来|再)|从.{1,30}(?:到|改|变)|前后|变更过程", term))
+        self.current = not self.history and bool(re.search(
+            r"当前|现在|目前|如今|现行|最新|最后|最终|正式|生效|定稿|改[成为到在]|调整后|以哪.{0,3}为准", term))
+        self.comparison = bool(re.search(r"分别|各自|对比|比较|与.+有何|和.+各|两(?:处|地|边|个|项)", term))
+        self.cross_scope = self.comparison and bool(re.search(r"和|与|跟|及|、|两地|两边|两处", term))
+        self.multiple = self.comparison or bool(re.search(
+            r"以及|另外|同时|[，,].{0,12}(?:又|还|再)|从.{1,30}(?:到|改|变)|前后|"
+            r"(?:哪|几|何|谁|多少|什么|为何|怎么).+[，,、；？].*(?:哪|几|何|谁|多少|什么|为何|怎么)", term))
+
+    def support(self, title, excerpt):
+        # A punctuation break inside a phrase should not make a weaker
+        # namesake look as if it alone supports a discriminating bigram.
+        joined = re.sub(r"[，、：,: \t]", "", excerpt)
+        return frozenset(p for p in self.pairs if p in title or p in joined)
+
+    def context(self, supports, leading):
+        """Find a repeated multi-character qualifier, not a single shared bigram."""
+        repeated = {}
+        for i, left in enumerate(self.pairs[:-1]):
+            right = self.pairs[i + 1]
+            if left[-1] != right[0] or left not in leading or right not in leading:
+                continue
+            pair = frozenset((left, right))
+            docs = tuple(j for j, terms in enumerate(supports) if pair <= terms)
+            if len(docs) >= 2:
+                repeated.setdefault(docs, set()).update(pair)
+        if not repeated:
+            return set()
+        # Keep the qualifying prefix as well when a broader topic is shared
+        # by similar names (two locations offering the same course, for example).
+        common = max(repeated.items(), key=lambda item: (len(item[0]), len(item[1])))[1]
+        first = next(iter(repeated.values()))
+        return common | first if self.pairs[0] in first else common
 
     def locate(self, text, title=""):
         positions = []

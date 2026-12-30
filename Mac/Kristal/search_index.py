@@ -210,6 +210,9 @@ class SharedIndex:
         links = []
         if locators[index] is not None:
             additional = hit.parts if hit.raw else ()
+            if query and query.question and not query.question.multiple:
+                # Secondary candidates can include another edition of this fact.
+                additional = ()
             for i in (index, *additional):
                 if i != index and query and not query.locate(row["chunks"][i]):
                     continue

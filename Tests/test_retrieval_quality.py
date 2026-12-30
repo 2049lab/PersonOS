@@ -143,6 +143,61 @@ class RetrievalQuality(unittest.TestCase):
                 self.assertIn(hit["excerpt"], message[start:start+pointer["length"]])
                 self.assertEqual(query("温室值班", excluded=[hit["item"]]), [])
 
+    def test_edition_scope_and_reposted_draft(self):
+        rows = [
+            ("first", "manual", "暂行草案", "夏季陶艺班的入场时间暂定周六上午。"),
+            ("decision", "files", "正式通知", "夏季陶艺班入场时间改为周日下午。"),
+            ("again", "agents", "旧版转发", "转发：夏季陶艺班的入场时间暂定周六上午。"),
+            ("other", "browser", "报名", "冬季陶艺班入场时间改为周一下午。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                latest = query("夏季陶艺班现在的入场时间是什么时候？")
+                self.assertEqual([k for k, _ in latest], ["decision"])
+                self.assertEqual(query("夏季陶艺班最初的入场时间是什么时候？")[0][0], "first")
+                both = query("夏季陶艺班入场时间从草案到正式通知分别是什么时候？")
+                self.assertEqual({k for k, _ in both}, {"first", "decision"})
+                self.assertTrue(query("夏季陶艺班  入场时间"))
+
+    def test_current_and_historical_queries_select_the_right_turn(self):
+        rows = [("log", "agents", "会议记录", (
+            "西岭工坊的上课地点暂定三楼。", "西岭工坊的上课地点更正为二楼。",
+        ))]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                for when, turn in [("现在", 1), ("最初", 0)]:
+                    hit = dict(query(f"西岭工坊{when}的上课地点在哪里？"))["log"]
+                    self.assertEqual([c["id"] for c in hit["citations"]], [f"turn-{turn:09d}"])
+                    self.assertIn(hit["focus"], rows[0][-1][turn])
+
+    def test_same_name_and_mixed_scope(self):
+        rows = [
+            ("legal", "manual", "周报", "蓝泉工程律师陈雪负责合同审查。"),
+            ("design", "agents", "周报", "蓝泉工程建筑师陈雪负责立面设计。"),
+            ("south", "files", "周报", "白泉工程律师陈雪负责土地谈判。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                self.assertEqual([k for k, _ in query("蓝泉工程律师陈雪负责什么？")], ["legal"])
+                comparison = query("蓝泉工程和白泉工程的律师陈雪分别负责什么？")
+                self.assertTrue({"legal", "south"}.issubset(dict(comparison)))
+
+    def test_forwarded_text_must_preserve_values_and_qualifications(self):
+        rows = [
+            ("north", "manual", "报名", "北区夜校新生教材共计十二本。"),
+            ("mirror", "files", "转发报名", "转发：北区夜校新生教材共计十二本。"),
+            ("append", "agents", "转发补充", "转发：北区夜校新生教材共计十二本。另加两本习题集。"),
+            ("change", "browser", "转发", "转发：北区夜校新生教材共计十五本。"),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                hits = dict(query("北区夜校新生教材共计多少本？"))
+                self.assertEqual(set(hits), {"north", "append", "change"})
+                self.assertEqual(len(hits["north"]["copies"]), 1)
+                again = dict(query("北区夜校新生教材共计多少本？", excluded=[hits["north"]["item"]]))
+                self.assertIn("mirror", again)
+                self.assertNotIn("copies", again["mirror"])
+
     def test_copy_flood_and_same_heading(self):
         rows = [
             ("north", "manual", "工坊预约", "工坊预约请在北楼办理。"),
