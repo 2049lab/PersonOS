@@ -86,22 +86,9 @@ enum AccessHistory {
         let saved = try load(receipt: receipt, position: position)
         guard saved.handoffHost == nil, let scope = ContextScope(rawValue: saved.event.scope) else { throw LinkFailure() }
         let proof = saved.proofs[position]
-        let term = saved.event.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let items: [LinkedItem]
-        if let reference = proof.reference {
-            guard AgentQuery.permitsTopic(term, in: scope),
-                  let row = try store.agentOriginals(scope: scope, items: [reference.item])[reference.item],
-                  row["id"] == proof.id else { throw LinkFailure() }
-            let turns = try reference.evidence == nil ? [] : store.archive().dialogue(proof.id)
-            items = [try reference.excerpt(row, topic: term, turns: turns)]
-        } else if scope == .session, let request = AgentHandoff(term) {
-            items = try store.agentHandoffs(request, client: saved.event.client, limit: 1, originalID: proof.id)
-        } else {
-            items = try store.linkedOriginals(scope: scope, term: term, limit: 1, originalID: proof.id)
-        }
-        guard let item = items.first, try Proof(item).digest == proof.digest else {
-            throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。")
-        }
+        let item = try store.approvalOriginal(id: proof.id, reference: proof.reference, scope: scope,
+                                              query: saved.event.query, client: saved.event.client)
+        guard try Proof(item).digest == proof.digest else { throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。") }
         return item
     }
 
@@ -114,6 +101,43 @@ enum AccessHistory {
 }
 
 extension LocalStore {
+    /// Resolve one approved original using the same current visibility,
+    /// version and quoted turns as a receipt review. Never rerank the library.
+    func approvalOriginal(id: String, reference: AgentReference?, scope: ContextScope,
+                          query: String, client: String) throws -> LinkedItem {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items: [LinkedItem]
+        if let reference {
+            guard AgentQuery.permitsTopic(term, in: scope),
+                  let row = try agentOriginals(scope: scope, items: [reference.item])[reference.item],
+                  row["id"] == id else { throw LinkFailure() }
+            let turns = try reference.evidence == nil ? [] : archive().dialogue(id)
+            items = [try reference.excerpt(row, topic: term, turns: turns)]
+        } else if scope == .session, let request = AgentHandoff(term) {
+            items = try agentHandoffs(request, client: client, limit: 1, originalID: id)
+        } else {
+            items = try linkedOriginals(scope: scope, term: term, limit: 1, originalID: id)
+        }
+        guard let item = items.first, item.id == id else {
+            throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。")
+        }
+        return item
+    }
+
+    func validateApproval(_ selected: [LinkedItem], references: [String: AgentReference],
+                          scope: ContextScope, query: String, client: String) throws {
+        let library = try archive()
+        let revision = library.revision
+        for item in selected {
+            try Task.checkCancellation()
+            let current = try approvalOriginal(id: item.id, reference: references[item.id], scope: scope,
+                                              query: query, client: client)
+            guard current == item else { throw LinkFailure("资料已变化，请重新申请。") }
+        }
+        try library.refresh()
+        guard library.revision == revision else { throw LinkFailure("资料已变化，请重新申请。") }
+    }
+
     func auditHistory() throws -> [LinkedAudit] { try AccessHistory.recent() }
     func reviewExcerpt(receipt: String, position: Int) throws -> LinkedItem {
         try AccessHistory.verify(receipt: receipt, position: position, in: self)

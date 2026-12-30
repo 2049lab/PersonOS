@@ -44,6 +44,7 @@ import SwiftUI
     }
 
     @Published private(set) var stage = Stage.compact
+    @Published private(set) var awaitingUnlock = true
     @Published private(set) var ticket: LinkedRequest?
     @Published private(set) var decision: IslandDecision?
     private var afterReceipt: (() -> Void)?
@@ -76,6 +77,7 @@ import SwiftUI
         decision = nil
         afterReceipt = nil
         ticket = nil
+        awaitingUnlock = true
         pinned = false
         stage = .compact
         contentHeight = 356
@@ -85,9 +87,13 @@ import SwiftUI
         guard let key = access.attention, key.expires > Date(),
               let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main
         else { dismiss(); return }
-        let preview = access.sessionActive() ? access.first : nil
+        let locked = !access.sessionActive()
+        let preview = locked ? nil : access.first
         let target = Geometry(screen)
         if key.id == id, target.screen == geometry.screen, target.notch == geometry.notch, window != nil {
+            // A locked request and an unlocked lookup in progress both have
+            // no preview. The sessionActive closure isn't observed by SwiftUI.
+            if awaitingUnlock != locked { awaitingUnlock = locked }
             if preview?.id != ticket?.id { resize(stage, preview: preview) }
             return
         }
@@ -95,6 +101,7 @@ import SwiftUI
         id = key.id
         self.access = access
         geometry = target
+        awaitingUnlock = locked
         ticket = preview
         let panel = NSPanel(contentRect: area, styleMask: [.nonactivatingPanel, .borderless],
                             backing: .buffered, defer: false)
@@ -110,7 +117,7 @@ import SwiftUI
         panel.isOpaque = false
         panel.hasShadow = false
         let host = NSHostingView(rootView: AccessIslandView(island: self, access: access, geometry: target,
-                                                          expires: key.expires, requestID: key.id, unlock: unlock))
+                                                          requestID: key.id, unlock: unlock))
         host.sizingOptions = []
         panel.contentView = host
         window = panel
@@ -302,9 +309,10 @@ struct AccessIslandView: View {
     @ObservedObject var island: AccessIsland
     @ObservedObject var access: LocalAccess
     let geometry: AccessIsland.Geometry
-    let expires: Date
     let requestID: String
     let unlock: () -> Void
+
+    private var locked: Bool { island.awaitingUnlock || !access.sessionActive() }
 
     var body: some View {
         let frame = geometry.frame(island.stage, reviewing: island.ticket != nil, contentHeight: island.contentHeight)
@@ -326,14 +334,14 @@ struct AccessIslandView: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
                 case .peek:
-                    IslandPeek(request: island.ticket, waiting: access.waitingCount, locked: !access.sessionActive())
+                    IslandPeek(request: island.ticket, waiting: access.waitingCount, locked: locked)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
                 case .receipt:
                     if let decision = island.decision {
                         IslandDecisionStamp(decision: decision, onFinished: { island.endReceipt(id: requestID) })
                     }
                 case .expanded:
-                    if let request = island.ticket, access.sessionActive() {
+                    if let request = island.ticket, !locked {
                         AgentApprovalView(access: access, ticket: request, pid: access.process ?? 0,
                                           island: true, collapse: island.toggle, interacted: island.pin,
                                           measured: { island.fit($0, for: request.id) })
@@ -354,15 +362,23 @@ struct AccessIslandView: View {
     private var lockedReview: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("本机读取申请", systemImage: "lock.fill").font(.system(size: 15, weight: .semibold))
+                Label("本机读取申请", systemImage: locked ? "lock.fill" : "magnifyingglass")
+                    .font(.system(size: 15, weight: .semibold))
                 Spacer()
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    Text("还剩 \(max(0, Int(ceil(expires.timeIntervalSince(clock.date))))) 秒")
-                        .monospacedDigit().foregroundStyle(.secondary)
+                if !locked, let client = access.preparingClient(requestID) {
+                    Text(verbatim: client).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 }
             }
-            if access.sessionActive() {
-                Text("正在查找匹配的资料…").foregroundStyle(.secondary)
+            if !locked {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("正在查找匹配的资料…")
+                        Text("只供你预览，尚未发送").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("拒绝") { access.declineLockedRequest(id: requestID) }
+                        .buttonStyle(ApprovalButton(island: true, primary: false))
+                }
             } else {
                 Text("解锁后查看申请方和内容。仍需你确认才会发送。")
                     .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))

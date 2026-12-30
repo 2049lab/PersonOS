@@ -2,6 +2,32 @@ import Combine
 import Foundation
 import LocalAuthentication
 
+extension AgentCandidates {
+    /// Keep normal ranking when it is ready promptly. A slow related-match
+    /// lookup need not block a complete page of exact, in-scope originals.
+    /// Either way the owner reviews a single immutable selection.
+    static func reviewPage(limit: Int, delay: Duration = .seconds(3),
+                           ranked: @escaping @Sendable () async throws -> AgentCandidates,
+                           literal: @escaping @Sendable () async throws -> [LinkedItem]) async throws -> AgentCandidates {
+        try await withThrowingTaskGroup(of: AgentCandidates?.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await ranked() }
+            group.addTask {
+                try await Task.sleep(for: delay)
+                try Task.checkCancellation()
+                guard let rows = try? await literal() else { return nil }
+                // A partial or empty keyword page cannot attest to the rest.
+                return rows.count == limit ? AgentCandidates(items: rows) : nil
+            }
+            for try await page in group {
+                try Task.checkCancellation()
+                if let page { return page }
+            }
+            throw LinkFailure()
+        }
+    }
+}
+
 /// Both devices operate on one request. Only the owner on this Mac may turn
 /// a verified request into a short-lived grant for the exact selected excerpts.
 @MainActor final class LocalAccess: ObservableObject {
@@ -17,12 +43,16 @@ import LocalAuthentication
         var automaticPlugin: LocalAgent?
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
+        var previewHost: UUID?
         var handoffHost: UUID?
         var references = [String: AgentReference]()
         var oneTimeIDs = Set<String>()
         var loading = false
+        var lookup: Task<Void, Never>?
+        var authenticating = false
         var deciding = false
         var timeout: Task<Void, Never>?
+        var reviewTimeout: Task<Void, Never>?
         init(id: String, query: AgentQuery, pid: Int32, lifetime: TimeInterval, identity: AgentIdentity?) {
             self.identity = identity
             self.id = id
@@ -45,6 +75,7 @@ import LocalAuthentication
     private let socket = AgentSocket()
     private let local: LocalStore
     private let lifetime: TimeInterval
+    private let reviewDuration: TimeInterval
     private let preferences: UserDefaults
     private var tickets = [Ticket]()
     private var prompt: LAContext?
@@ -73,6 +104,11 @@ import LocalAuthentication
     var saved: () -> Void = {}
     var reportFailure: (String) -> Void = { _ in }
     var first: LinkedRequest? { tickets.first?.preview }
+    func preparingClient(_ id: String) -> String? {
+        guard sessionActive(), let ticket = tickets.first, ticket.id == id, ticket.preview == nil,
+              !ticket.automatic else { return nil }
+        return ticket.query.client
+    }
     // The inactive app can indicate a manual request without exposing any of its contents.
     var attention: (id: String, expires: Date)? {
         guard let ticket = tickets.first, !ticket.automatic else { return nil }
@@ -82,7 +118,7 @@ import LocalAuthentication
     var pending: [LinkedRequest] { tickets.compactMap(\.preview) }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
-         ruleStore: (any PAConfigurationStore)? = nil,
+         reviewDuration: TimeInterval = 60, ruleStore: (any PAConfigurationStore)? = nil,
          verifyPlugin: @escaping (LocalAgent, Int32, Int32) -> Bool = VerifiedPlugin.matches,
          authenticate: @escaping Authenticate = { context, reason in
              try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
@@ -95,6 +131,7 @@ import LocalAuthentication
         self.local = local
         self.preferences = preferences
         self.lifetime = lifetime
+        self.reviewDuration = reviewDuration
         reminderStyle = preferences.string(forKey: ReminderStyle.key).flatMap(ReminderStyle.init(rawValue:)) ?? .island
         enabled = !preferences.bool(forKey: "personos.agent.disabled")
     }
@@ -161,7 +198,7 @@ import LocalAuthentication
     }
 
     func declineLockedRequest(id: String) {
-        guard !sessionActive(), let ticket = tickets.first, ticket.id == id, ticket.preview == nil else { return }
+        guard let ticket = tickets.first, ticket.id == id, ticket.preview == nil, !ticket.automatic else { return }
         finish(ticket, .denied, device: "Mac")
     }
 
@@ -281,14 +318,17 @@ import LocalAuthentication
     private func load(_ ticket: Ticket) {
         guard ticket.preview == nil, !ticket.loading, sessionActive() else { return }
         ticket.loading = true
-        Task {
+        ticket.lookup = Task { [self, ticket] in
+            defer { ticket.lookup = nil }
             let q = ticket.query
             do {
+                try Task.checkCancellation()
                 if let plugin = ticket.automaticPlugin {
                     guard permitsAutomaticRead(ticket, by: plugin) else { finish(ticket, .denied); return }
                 }
-                if AgentHandoff.reserved(q.query), let host = personalHost.config.upstream, host.mcp {
-                    ticket.handoffHost = host.id
+                if let host = personalHost.config.upstream, host.mcp {
+                    ticket.previewHost = host.id
+                    if AgentHandoff.reserved(q.query) { ticket.handoffHost = host.id }
                 }
                 let result = try await candidates(q, literalOnly: ticket.literalOnly,
                                                   sharedOnly: ticket.automaticPlugin != nil, handoffHost: ticket.handoffHost)
@@ -296,8 +336,12 @@ import LocalAuthentication
                 ticket.references = result.references
                 ticket.oneTimeIDs = result.oneTimeIDs
                 guard valid(ticket) else { return }
+                // The existing stdio client closes after 100 s. Keep the 90 s
+                // request cap, but reserve the final 10 s for Touch ID and delivery.
+                let reviewEnd = min(Date().addingTimeInterval(reviewDuration),
+                                    ticket.expires.addingTimeInterval(-min(10, lifetime / 9)))
                 let request = LinkedRequest(id: ticket.id, client: q.client, purpose: q.purpose, query: q.query,
-                    scope: q.scope, expires: ticket.expires.timeIntervalSince1970, items: items,
+                    scope: q.scope, expires: reviewEnd.timeIntervalSince1970, items: items,
                     identity: ticket.identity?.label, limit: q.limit, signedApplication: ticket.signedPlugin?.name)
                 ticket.preview = request
                 if let plugin = ticket.automaticPlugin {
@@ -319,6 +363,17 @@ import LocalAuthentication
                     permissions.removeAll { $0.summary.id == id }
                     ticket.autoID = nil
                     wake()
+                }
+                guard reviewEnd > Date() else {
+                    finish(ticket, .expired)
+                    reportFailure("查找用时过长，未发送资料。请缩小申请范围后重试。")
+                    return
+                }
+                ticket.reviewTimeout = Task { [weak self = self, weak ticket = ticket] in
+                    do { try await Task.sleep(for: .seconds(max(0, reviewEnd.timeIntervalSinceNow))) }
+                    catch { return }
+                    guard let ticket, !ticket.authenticating, !ticket.deciding else { return }
+                    self?.finish(ticket, .expired)
                 }
                 phone.notify(request)
                 changed()
@@ -359,7 +414,11 @@ import LocalAuthentication
                 let direct = try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
                 return AgentCandidates(items: direct)
             }
-            let result = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit)
+            let result = try await AgentCandidates.reviewPage(limit: query.limit, ranked: { [local] in
+                try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit)
+            }, literal: { [local] in
+                try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
+            })
             guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
             return result
         }
@@ -370,6 +429,11 @@ import LocalAuthentication
     private func valid(_ ticket: Ticket) -> Bool {
         guard tickets.contains(where: { $0 === ticket }) else { return false }
         guard ticket.expires > Date() else { finish(ticket, .expired); return false }
+        if let preview = ticket.preview, !ticket.authenticating, !ticket.deciding,
+           preview.expires <= Date().timeIntervalSince1970 {
+            finish(ticket, .expired)
+            return false
+        }
         guard enabled, sessionActive(), ticket.identity.map(identities.contains) ?? true else {
             finish(ticket, .denied)
             return false
@@ -384,6 +448,8 @@ import LocalAuthentication
         tickets.remove(at: index)
         waitingCount = tickets.count
         ticket.timeout?.cancel()
+        ticket.reviewTimeout?.cancel()
+        ticket.lookup?.cancel()
         if promptID == ticket.id { prompt?.invalidate(); prompt = nil; promptID = nil }
         var result = status
         if let preview = ticket.preview {
@@ -493,6 +559,13 @@ import LocalAuthentication
     }
 
     func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0) async throws {
+        guard let ticket = tickets.first, ticket.id == id, !ticket.authenticating,
+              !ticket.deciding, valid(ticket) else { throw LinkFailure("申请已结束。") }
+        defer {
+            ticket.authenticating = false
+            // A cancelled biometric prompt never renews an expired decision.
+            if !ticket.deciding { _ = valid(ticket) }
+        }
         if !allowed.isEmpty || reportEmpty {
             guard first?.id == id else { throw LinkFailure("申请已结束。") }
             let recipient = first?.identity ?? first?.signedApplication ?? "自称「\(first?.client ?? "")」的本机应用"
@@ -502,6 +575,7 @@ import LocalAuthentication
                       canRepeat(id, selected: allowed) else { throw LinkFailure("本次申请仅支持单次授权。") }
                 reason = "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(allowed.count) 条摘录"
             }
+            ticket.authenticating = true
             try await confirm(reason, id: id)
         }
         try await decide(id: id, allowed: allowed, device: "Mac", reportEmpty: reportEmpty, duration: duration)
@@ -511,7 +585,8 @@ import LocalAuthentication
                         duration: Int = 0) async throws {
         let ended = LinkFailure("申请已过期或已在另一台设备处理。")
         guard let ticket = tickets.first(where: { $0.id == id }), valid(ticket),
-              let preview = ticket.preview, !ticket.deciding else { throw ended }
+              let preview = ticket.preview, !ticket.deciding,
+              device == "Mac" || !ticket.authenticating else { throw ended }
         let selected = preview.items.filter { allowed.contains($0.id) }
         guard selected.count == allowed.count else { throw LinkFailure("选择的资料不在本次申请内。") }
         guard !reportEmpty || preview.items.isEmpty else { throw LinkFailure("本次申请有匹配的资料。") }
@@ -527,18 +602,33 @@ import LocalAuthentication
         ticket.deciding = true
         do {
             let generation = phone.generation
-            let latest = try await candidates(ticket.query, literalOnly: ticket.literalOnly || duration != 0,
-                                              handoffHost: ticket.handoffHost)
+            let q = ticket.query
+            let upstream = personalHost.config.upstream
+            guard ticket.previewHost == (upstream?.mcp == true ? upstream?.id : nil) else { throw ended }
+            let once: Set<String>
+            if !selected.isEmpty, ticket.previewHost == nil, !AgentHandoff.reserved(q.query),
+               let scope = ContextScope(rawValue: q.scope), [.all, .note, .web, .file, .audio, .session].contains(scope) {
+                try await local.validateApproval(selected, references: ticket.references, scope: scope,
+                                                 query: q.query, client: q.client)
+                guard personalHost.config.upstream?.mcp != true else { throw ended }
+                once = ticket.oneTimeIDs
+            } else {
+                // Empty reports, upstream pages, derived items and withdrawals
+                // need their own authority to confirm what is current.
+                let latest = try await candidates(q, literalOnly: ticket.literalOnly || duration != 0,
+                                                  handoffHost: ticket.handoffHost)
+                guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
+                      selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
+                    throw LinkFailure("资料已变化，请重新申请。")
+                }
+                once = latest.oneTimeIDs
+            }
             guard valid(ticket) else { throw ended }
             guard device == "Mac" || phone.generation == generation else { throw ended }
-            guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
-                  selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
-                throw LinkFailure("资料已变化，请重新申请。")
-            }
             var grant: AgentGrant?
             if duration != 0 {
                 guard device == "Mac", let identity = ticket.identity,
-                      latest.oneTimeIDs.isDisjoint(with: allowed) else { throw LinkFailure() }
+                      once.isDisjoint(with: allowed) else { throw LinkFailure() }
                 grant = try AgentGrant(identity: identity, query: ticket.query, selected: selected, duration: duration)
             }
             guard finish(ticket, .approved, items: selected, device: device,
