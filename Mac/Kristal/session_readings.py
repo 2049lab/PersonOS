@@ -88,32 +88,43 @@ def state(support, archive):
         raise PermissionError("Unexpected source")
     with closing(readonly(registry)) as db:
         db.execute("begin")
-        disabled = {
-            v
-            for (v,) in db.execute("""select key from policy where value='off'
-                    and (key in ('agents','chat') or key glob 'restore:*' or key glob 'local-journal:*')""")
-        }
-        if "agents" in disabled:
-            return Inventory("paused", {}, disabled, {})
-        origins = {}
-        if db.execute(
-            "select 1 from sqlite_master where type='table' and name='studio_origins'"
-        ).fetchone():
-            for key, device in db.execute(
-                "select item,device from studio_origins order by item,device"
-            ):
-                origins.setdefault(key, []).append(device)
+        disabled, origins = _registry(db)
+    if "agents" in disabled:
+        return Inventory("paused", {}, disabled, {})
     with closing(readonly(source)) as db:
         db.execute("begin")
-        permissions = list(
-            db.execute("""select permission_id,level,scope,item_ids,updated_at
-                         from kristal_permissions where user_id='local' order by permission_id""")
-        )
-        versions = list(
-            db.execute("""select item_id,version,visibility,updated_at,external_id from kristal_items
-                         where account_domain='default' and user_id='local' and owner_app_id='personos'
-                         and subtype='agent.session' order by item_id""")
-        )
+        return _inventory(db, disabled, origins)
+
+
+def _registry(db):
+    disabled = {
+        v
+        for (v,) in db.execute("""select key from policy where value='off'
+                and (key in ('agents','chat') or key glob 'restore:*' or key glob 'local-journal:*')""")
+    }
+    if "agents" in disabled:
+        return disabled, {}
+    origins = {}
+    if db.execute(
+        "select 1 from sqlite_master where type='table' and name='studio_origins'"
+    ).fetchone():
+        for key, device in db.execute(
+            "select item,device from studio_origins order by item,device"
+        ):
+            origins.setdefault(key, []).append(device)
+    return disabled, origins
+
+
+def _inventory(db, disabled, origins):
+    permissions = list(
+        db.execute("""select permission_id,level,scope,item_ids,updated_at
+                     from kristal_permissions where user_id='local' order by permission_id""")
+    )
+    versions = list(
+        db.execute("""select item_id,version,visibility,updated_at,external_id from kristal_items
+                     where account_domain='default' and user_id='local' and owner_app_id='personos'
+                     and subtype='agent.session' order by item_id""")
+    )
     return Inventory(
         digest([sorted(disabled), permissions]),
         origins,
@@ -130,9 +141,13 @@ def read_scope(db, inventory, model):
     """A partial refresh can expose unchanged sessions only under the same grants."""
     if inventory.access == "paused":
         return None
-    if digest([inventory.stamp, model]) == read_state(db):
+    return _scope(db, inventory.access, digest([inventory.stamp, model]))
+
+
+def _scope(db, access, expected):
+    if expected == read_state(db):
         return True
-    if db.execute("select 1 from authority where access=?", (inventory.access,)).fetchone():
+    if db.execute("select 1 from authority where access=?", (access,)).fetchone():
         return False
     return None
 
@@ -223,8 +238,10 @@ def lookup(db, key):
 
 
 def readings(db, initial, model, current):
+    """The worker streams from its own transaction. Search projects detached SQL rows."""
     match = digest([RECIPE, model])
-    for record in _sessions(db):
+    records = db if isinstance(db, tuple) else _sessions(db)
+    for record in records:
         if _eligible(initial, current, match, *record[:5]):
             row = _project(*record)
             if _complete(row):
@@ -337,47 +354,95 @@ class ReadingChanged(Exception):
     """A concurrent refresh is not an authoritative empty inventory."""
 
 
+def _identities(generation):
+    """Open SQLite handles can be reused across commits, never across file replacements."""
+    return tuple(file and file[:2] for database in generation[2:5] for file in database)
+
+
+def _capture(support, archive, path, before, cached):
+    """Return verified scope and SQL rows. A None row set reuses only the cached stamp."""
+    with (
+        closing(readonly(path)) as db,
+        closing(readonly(support / "PersonOS.sqlite3")) as app,
+        closing(readonly(archive / "kristal.db")) as source,
+    ):
+        for _ in range(3):
+            with db:
+                with app, source:
+                    # BEGIN alone is deferred. All three snapshots must be pinned
+                    # between two identical generations before any rows are used.
+                    for connection in (db, app, source):
+                        connection.execute("begin")
+                        connection.execute("select 1 from sqlite_master limit 1").fetchone()
+                    observed = _generation(support, archive, path)
+                    if before != observed:
+                        if _identities(before) != _identities(observed):
+                            return None
+                        # A commit raced connection setup. End all three transactions
+                        # and retry on the same, now open databases.
+                        before = observed
+                        continue
+                    disabled, origins = _registry(app)
+                    if "agents" in disabled:
+                        return before, None, "", None, ()
+                    inventory = _inventory(source, disabled, origins)
+                scope = inventory.stamp
+                if cached and before[:3] == cached.files[:3] and scope == cached.scope:
+                    return before, inventory, scope, None, None
+                if not inventory.versions:
+                    return before, inventory, scope, None, ()
+                current = _scope(db, inventory.access, digest([scope, before[1]]))
+                records = tuple(_sessions(db)) if current is not None else ()
+                return before, inventory, scope, current, records
+    return None
+
+
 def _read(support, archive, *, include_rows):
     global _last
     path = support / "TiMem/sessions/reading.sqlite3"
-    for _ in range(2):
+    previous = None
+    for _ in range(3):
         before = _generation(support, archive, path)
         cached = None if include_rows else _last
         if cached and before == cached.files:
             return cached.value, []
+        captured = _capture(support, archive, path, before, cached)
+        if captured is None:
+            continue
+        before, inventory, scope, current, records = captured
         model = before[1]
-        inventory = state(support, archive)
-        if inventory.access == "paused" or not inventory.versions:
-            return "", []
-        scope = inventory.stamp
-        rows = []
-        if cached and before[:3] == cached.files[:3] and scope == cached.scope:
-            # An audit or unrelated original changed without changing the
-            # manifest. Reuse only the digest of the unchanged L2 database.
-            result = cached.value
+        inputs = scope, model, current, records
+        if records is None:
+            # Revalidate unrelated audit writes without keeping any session text in memory.
+            result, rows = cached.value, []
+        elif previous and inputs == previous[0]:
+            # A second verified snapshot proves all inputs to this projection still match.
+            result, rows = previous[1:]
         else:
-            with closing(readonly(path)) as db:
-                db.execute("begin")
-                current = read_scope(db, inventory, model)
-                if current is None:
-                    return "", []
-                rows = list(readings(db, inventory, model, current))
-            # L3, retries and heartbeats do not change the public stamp.
+            rows = list(readings(records, inventory, model, current)) if records else []
             result = digest([scope, model, rows]) if rows else ""
-        if before == _generation(support, archive, path):
-            _last = _Stamp(before, scope, result)
-            return result, rows if include_rows else []
+            if before != _generation(support, archive, path):
+                previous = inputs, result, rows
+                continue
+        _last = _Stamp(before, scope, result)
+        return result, rows if include_rows else []
     raise ReadingChanged("Reading sources changed during enumeration")
 
 
 def _checked(support, archive, *, include_rows):
     try:
         return _read(support, archive, include_rows=include_rows)
-    except ReadingChanged:
-        if include_rows:
-            raise
+    except sqlite3.Error as error:
+        # The system Python before 3.11 only exposes SQLite's error message.
+        code = getattr(error, "sqlite_errorcode", None)
+        if code is None:
+            busy = str(error).startswith(("database is locked", "database table is locked", "database schema is locked"))
+        else:
+            busy = code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+        if busy:
+            raise ReadingChanged("Session database is busy") from error
         return "", []
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
         # Missing installations, unsupported schemas and revoked sources all
         # withdraw previous results. Never log private data or reuse a stale index.
         return "", []

@@ -390,6 +390,12 @@ struct InsightsMemoryView: View {
         return owner.memoryTab
     }
     @ObservedObject private var knowledge: KnowledgeShelf
+    @State private var methodPreference: Bool?
+    private var hasMethods: Bool { owner.canPresent && !readings.snapshot.methods.isEmpty }
+    private var showsMethods: Bool {
+        hasMethods && knowledge.outline == nil && knowledge.targetCard == nil &&
+            (methodPreference ?? (knowledge.catalog.isEmpty && knowledge.libraries.isEmpty))
+    }
     private let search: POInsightSearch
     private let open: (String) -> Void
     @ObservedObject private var file: POInsightFile<[MemoryEntry]>
@@ -548,7 +554,20 @@ struct InsightsMemoryView: View {
                 TimelineReadings(owner: owner, store: readings, layer: tab == .summaries ? .summaries : .changes)
                     .id(tab)
             case .knowledge:
-                KnowledgeCardCollection(shelf: knowledge, lens: owner.readingLens)
+                KnowledgeCardCollection(shelf: knowledge, lens: owner.readingLens,
+                    methods: hasMethods ? ResearchMethods(readings.snapshot.methods, before: owner.readingLens.interval?.end) : nil,
+                    showingMethods: Binding(get: { showsMethods }, set: { show in
+                        if show { knowledge.targetCard = nil }
+                        methodPreference = show
+                    })) { reference in
+                        guard owner.canPresent, readings.snapshot.methods.contains(where: {
+                            $0.refs.contains(reference) && $0.date < (owner.readingLens.interval?.end ?? .distantFuture)
+                        }) else { return }
+                        owner.open(reference.originalID, attachment: false, citation: reference)
+                    }
+                    .onChange(of: knowledge.targetCard) {
+                        if knowledge.targetCard != nil { methodPreference = false }
+                    }
             case .stories:
                 TimeStoriesView(model: timeStories, open: open, compose: { owner.compose() },
                                 connect: { owner.route(.sources) }, prepare: prepare, lens: owner.readingLens)
@@ -669,7 +688,7 @@ struct InsightsMemoryView: View {
                         insightReload += 1
                     }
                 case .knowledge:
-                    KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil)
+                    if !showsMethods { KnowledgeCardActions(shelf: knowledge).disabled(knowledge.outline != nil) }
                 case .manual(let kind):
                     if (kind == .person || kind == .profile) && !owner.localAccess.personalHost.remoteView {
                         Button(AttributionText.value("跨平台画像"), systemImage: "person.2") {

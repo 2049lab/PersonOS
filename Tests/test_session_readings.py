@@ -122,6 +122,190 @@ class Readings(unittest.TestCase):
             self.db.execute("insert into parts(id,fingerprint,position) values('a','pending',-1)")
         self.empty()
 
+    def test_audit_and_heartbeat_during_each_projection_preserve_verified_rows(self):
+        self.finish()
+        expected = self.snapshot()
+        self.policy.execute("create table audit(message text)")
+        original = reader.readings
+
+        def maintenance(*args):
+            yield from original(*args)
+            with self.policy, self.db:
+                self.policy.execute("insert into audit values('test')")
+                self.db.execute("update state set checked=checked+1")
+
+        with patch.object(reader, "readings", side_effect=maintenance) as project:
+            self.assertEqual(self.snapshot(), expected)
+            self.assertEqual(project.call_count, 1)
+            with self.db:
+                self.db.execute("update state set checked=checked+1")
+            self.assertEqual(self.stamp(), expected[0])
+
+    def test_new_answer_after_raw_read_wins_and_projection_holds_no_reader_lock(self):
+        self.finish()
+        self.db.execute("pragma journal_mode=delete")
+        self.db.execute("pragma busy_timeout=50")
+        original = reader.readings
+
+        def replace(*args):
+            yield from original(*args)
+            with self.db:
+                self.db.execute("update parts set answer=replace(answer,'蓝色','紫色') where id='a'")
+
+        with patch.object(reader, "readings", side_effect=replace):
+            stamp, rows = self.snapshot()
+        self.assertTrue(stamp)
+        self.assertIn("紫色", rows[0]["summary"])
+        self.assertEqual((stamp, rows), self.snapshot())
+
+    def test_maintenance_during_every_sql_scan_preserves_complete_readings(self):
+        self.finish()
+        expected = self.snapshot()
+        sessions = reader._sessions
+
+        def maintenance(*args):
+            yield from sessions(*args)
+            with self.policy, self.db:
+                self.policy.execute("insert into policy values('unrelated','on')")
+                self.db.execute("update state set checked=checked+1")
+
+        with patch.object(reader, "_sessions", side_effect=maintenance):
+            self.assertEqual(self.snapshot(), expected)
+        self.assertEqual(self.stamp(), expected[0])
+
+    def test_database_busy_cannot_replace_a_verified_catalog_with_empty_rows(self):
+        self.finish()
+        expected = self.snapshot()
+        self.db.execute("pragma journal_mode=delete")
+        self.db.execute("begin exclusive")
+        readonly = reader.readonly
+
+        def impatient(path):
+            db = readonly(path)
+            db.execute("pragma busy_timeout=10")
+            return db
+
+        try:
+            with patch.object(reader, "readonly", side_effect=impatient):
+                with self.assertRaises(reader.ReadingChanged):
+                    self.snapshot()
+        finally:
+            self.db.rollback()
+        self.assertEqual(self.snapshot(), expected)
+
+    def test_temporary_pause_requires_a_checked_empty_snapshot(self):
+        self.finish()
+        expected = self.snapshot()
+        with self.policy:
+            self.policy.execute("insert into policy values('agents','off')")
+        original = reader._registry
+
+        def resume(*args):
+            inventory = original(*args)
+            with self.policy:
+                self.policy.execute("delete from policy where key='agents'")
+            return inventory
+
+        with patch.object(reader, "_registry", side_effect=resume):
+            self.assertEqual(self.snapshot(), expected)
+
+    def test_unstable_empty_source_is_not_a_withdrawal(self):
+        with self.policy:
+            self.policy.execute("insert into policy values('agents','off')")
+        generation = reader._generation
+        with patch.object(reader, "_generation", side_effect=lambda *args: (*generation(*args), object())):
+            with self.assertRaises(reader.ReadingChanged):
+                self.snapshot()
+            with self.assertRaises(reader.ReadingChanged):
+                self.stamp()
+
+    def publish_timeline(self):
+        self.finish()
+        for name in ("timeline.enabled", "l3.enabled"):
+            (self.folder / name).touch(mode=0o600)
+        worker.timeline.publish(
+            self.db, self.folder / "timeline.js", "a" * 64,
+            [item([msg(1, "蓝色方案用 Cedarleaf。")], key=k) for k in ("a", "b")],
+            worker.lookup, lambda: True,
+        )
+
+    def desktop_projection(self, conflict=None):
+        import contextlib
+        import io
+        import textwrap
+
+        swift = (worker.ROOT / "Mac/App/SessionReadings.swift").read_text()
+        script = textwrap.dedent(swift.split('let projection = #"""', 1)[1].split('"""#', 1)[0])
+        readings = reader.readings
+
+        def changing(*args):
+            yield from readings(*args)
+            if conflict:
+                conflict()
+
+        output = io.StringIO()
+        args = ["-", str(worker.LIB), str(self.support), str(self.archive), "Asia/Shanghai"]
+        with (
+            patch.object(sys, "path", list(sys.path)),
+            patch.object(sys, "argv", args),
+            patch.object(reader, "readings", changing),
+            contextlib.redirect_stdout(output),
+        ):
+            exec(script, {})
+        return json.loads(output.getvalue() or "{}")
+
+    def test_desktop_projection_during_incremental_processing(self):
+        """Audit and unrelated pending work can race a read. Revocations must still win."""
+        self.publish_timeline()
+
+        def concurrent():
+            with self.policy, self.db:
+                self.policy.execute("insert into policy values('unrelated', 'on')")
+                self.db.execute("update state set checked=checked+1")
+
+        def revoke():
+            with self.policy:
+                self.policy.execute("insert into policy values('agents', 'off')")
+
+        self.assertEqual(len(self.desktop_projection()["sessions"]), 1)
+        self.assertEqual(len(self.desktop_projection(concurrent)["sessions"]), 1)
+        self.assertEqual(self.desktop_projection(revoke), {})
+
+    def test_desktop_requires_current_and_published_structure_evidence(self):
+        self.publish_timeline()
+        session = self.desktop_projection()["sessions"][0]
+        refs = [[session["id"], *session["turns"][0]]]
+        method = dict(id="structure-m", kind="method", title="Test exposure", topic="Coast",
+                      purpose="Photograph at dusk", steps=["Measure light", "Compare shadows"],
+                      checks=["Verify exposure"], refs=refs)
+        link = dict(id="structure-l", kind="serves", source="Coast", target="Album",
+                    reason="Photos for an album", refs=refs)
+
+        def publish(methods):
+            worker.timeline.write(self.folder / "changes.js", "b" * 64, dict(relations=[link], methods=methods),
+                                  lambda: True, variable="personosChanges")
+
+        publish([method])
+        self.assertEqual(self.desktop_projection()["methods"], [])
+        with self.db:
+            for table, record in (("session_structure", method), ("session_assignments", link)):
+                self.db.execute(f"create table {table}(id text, version integer, state text, events text)")
+                self.db.execute(f"insert into {table} values('a',1,'done',?)", (json.dumps([record]),))
+        result = self.desktop_projection()
+        self.assertEqual(result["methods"], [method])
+        self.assertEqual(result["relations"], [link])
+        publish([dict(method, title="Edited")])
+        self.assertEqual(self.desktop_projection()["methods"], [])
+        publish(None)
+        self.assertEqual(self.desktop_projection()["relations"], [link])
+        publish([method])
+        with self.db:
+            self.db.execute("update session_structure set version=2")
+            self.db.execute("update session_assignments set state='pending'")
+        result = self.desktop_projection()
+        self.assertEqual(result["methods"], [])
+        self.assertEqual(result["relations"], [])
+
     def test_stale_session_versions_devices_and_recipe_are_removed_individually(self):
         self.finish()
         self.finish("b")

@@ -74,6 +74,9 @@ private struct KnowledgeImportConfirmation: View {
 struct KnowledgeCardCollection: View {
     @ObservedObject var shelf: KnowledgeShelf
     var lens = MemoryLens()
+    let methods: ResearchMethods?
+    @Binding var showingMethods: Bool
+    let openReference: (SessionReadings.Reference) -> Void
     @State private var pending: KnowledgeImport?
     @State private var browsing = false
     @State private var readerFindFocus = 0
@@ -88,29 +91,34 @@ struct KnowledgeCardCollection: View {
                 KnowledgeLibraryEditor(shelf: shelf, original: outline.original, draft: outline)
                     .id(outline.id).posCanvas()
             } else {
-                if !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
-                    KnowledgeLibraryBar(shelf: shelf, window: window) { browsing = $0 }
-                    if let window, window.visible > 0 {
+                if methods != nil || !shelf.catalog.isEmpty || !shelf.libraries.isEmpty {
+                    KnowledgeLibraryBar(shelf: shelf, window: window,
+                                        methodCount: methods?.series.count, showingMethods: $showingMethods) { browsing = $0 }
+                    if !showingMethods, let window, window.visible > 0 {
                         Text(window.undated == 0 ? String(localized: "截至所选日期已收录 · 正文为当前版本") :
                              String(localized: "截至所选日期已收录 · 正文为当前版本，另有 \(window.undated.formatted()) 张收录时间未知，可在「全部」中查看。"))
                             .font(.posMeta).foregroundStyle(POS.posTextMuted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, POS.posSpace8)
                     }
                 }
-                if let error = shelf.cardsError, shelf.cardsJSON != nil {
+                if !showingMethods, let error = shelf.cardsError, shelf.cardsJSON != nil {
                     HStack(spacing: POS.posSpace12) {
                         Text(error).foregroundStyle(POS.posTextDanger).textSelection(.enabled)
                         Spacer()
                         reload
                     }.font(.posControl).padding(.horizontal, POS.posSpace8)
                 }
-                reader(window).frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
+                if showingMethods, let methods {
+                    ResearchMethodReader(methods: methods, findFocus: shelf.findFocus, open: openReference)
+                } else {
+                    reader(window).frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
+                }
             }
         }
         .sheet(item: $pending) { KnowledgeImportConfirmation(shelf: shelf, input: $0) }
         .task { if shelf.cardsJSON == nil && shelf.outline == nil { await shelf.loadCards() } }
         .onChange(of: shelf.findFocus) {
-            if shelf.outline == nil && !browsing { readerFindFocus += 1 }
+            if shelf.outline == nil && !browsing && !showingMethods { readerFindFocus += 1 }
         }
         .onDisappear { shelf.targetCard = nil }
     }

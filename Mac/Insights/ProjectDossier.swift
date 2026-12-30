@@ -26,7 +26,7 @@ struct ProjectBrief {
         }
         // A shared subject is a navigation aid. A goal cannot supersede project progress.
         let shared = lane.isTopic && lane.hasPath
-        let history = shared ? lane.steps.filter { $0.change?.kind == "project" } : lane.steps
+        let history = lane.steps.filter { !$0.isLink && (!shared || $0.change?.kind == "project") }
         let first = history.first
         let last = history.last
         if let entry = lane.entry {
@@ -152,7 +152,7 @@ private struct ProjectPage: View {
                         let clues = lane.kind == .goal ? String(localized: "目标线索") : String(localized: "项目线索")
                         Text(lane.entry == nil ? (lane.isTopic ? String(localized: "同主题线索") : clues) :
                                 lane.kind?.name ?? "").foregroundStyle(lane.tint)
-                        if lane.hasPath { Text(String(localized: "自动整理 · 待核对")) }
+                        if lane.hasPath || !lane.links.isEmpty { Text(String(localized: "自动整理 · 待核对")) }
                         if let fact = lane.entry?.latest {
                             Text(verbatim: fact.displayState)
                             if let horizon = fact.horizon { Text(verbatim: horizon.title) }
@@ -246,8 +246,37 @@ private struct ProjectPage: View {
                     Text(verbatim: field.text).font(.posReading).lineSpacing(4).textSelection(.enabled)
                 }
             }
-            if brief.fields.isEmpty {
+            if brief.fields.isEmpty && lane.links.isEmpty {
                 Text(String(localized: "还没有背景说明")).font(.posBody).foregroundStyle(POS.posTextSecond)
+            }
+            if !lane.links.isEmpty {
+                if !brief.fields.isEmpty { Rule() }
+                ForEach(lane.links) { link in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(link.label).font(.posControl.weight(.medium))
+                            Spacer()
+                            Button { reveal(link.stepID) } label: {
+                                HStack(spacing: 4) {
+                                    Text(verbatim: Dates.day(link.date)).font(.posTime)
+                                    Image(systemName: "arrow.right").font(.caption)
+                                }
+                            }.buttonStyle(.plain).help(String(localized: "查看关系依据"))
+                                .accessibilityLabel(String(localized: "查看\(link.title)的关系依据"))
+                        }.foregroundStyle(lane.tint)
+                        if let target = link.destination, let record = board.timeline.lanes[target] {
+                            Button { follow(target) } label: {
+                                Label {
+                                    Text(verbatim: record.goalTitle ?? record.title).multilineTextAlignment(.leading)
+                                } icon: {
+                                    Image(systemName: record.icon).foregroundStyle(record.tint)
+                                }
+                            }.buttonStyle(.plain).font(.posReading).help(String(localized: "打开\(record.title)"))
+                        } else {
+                            Text(verbatim: link.title).font(.posReading).textSelection(.enabled)
+                        }
+                    }
+                }
             }
             if !brief.related.isEmpty {
                 Rule()
@@ -295,7 +324,8 @@ private struct ProjectPage: View {
                     if lane.isTopic && change.path != nil {
                         Text(change.kind == "goal" ? String(localized: "目标线索") : String(localized: "项目线索")).foregroundStyle(POS.posTextSecond)
                     }
-                    Text(change.path?.displayStage ?? (change.reviewed ? change.displayKind : String(localized: "待核对"))).foregroundStyle(lane.tint)
+                    Text(step.isLink ? String(localized: "关系依据") :
+                         change.path?.displayStage ?? (change.reviewed ? change.displayKind : String(localized: "待核对"))).foregroundStyle(lane.tint)
                 }
             }.font(.posControl.weight(.medium))
             if let fact = step.fact {

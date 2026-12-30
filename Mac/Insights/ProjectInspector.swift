@@ -16,6 +16,7 @@ extension ProjectBoard {
 struct ProjectInspector: View {
     let board: ProjectBoard
     let lane: ProjectTimeline.Lane
+    let origins: [String: String]
     let showHistory: () -> Void
 
     var body: some View {
@@ -24,7 +25,11 @@ struct ProjectInspector: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
                     Image(systemName: lane.icon).foregroundStyle(lane.tint)
-                    Text(verbatim: step.fact?.name ?? lane.title).font(.posTitle).lineLimit(1)
+                    let origin = origins[step.id].flatMap { board.timeline.lanes[$0] }
+                    Text(verbatim: step.fact?.name ?? origin?.title ?? lane.title).font(.posTitle).lineLimit(1)
+                    if origin != nil {
+                        Text(verbatim: String(localized: "来自 \(lane.title)")).font(.posMeta).foregroundStyle(Color.muted).lineLimit(1)
+                    }
                     if let date = step.date {
                         Button {
                             board.owner.readingLens.selectDay(date)

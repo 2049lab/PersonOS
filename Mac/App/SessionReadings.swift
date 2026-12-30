@@ -103,18 +103,36 @@ enum SessionReadings {
         }
     }
 
+    struct Relation: Identifiable, Sendable, Hashable {
+        let id, kind, source, target, reason: String
+        let date: Date
+        let refs: [Reference]
+    }
+
+    struct Method: Identifiable, Sendable, Hashable {
+        let id, title, topic, purpose: String
+        let steps, checks: [String]
+        let date: Date
+        let refs: [Reference]
+    }
+
     struct Snapshot: Sendable {
         let id = UUID()
         let sessions: [Session]
         let changes: [Change]
         let perspectives: [Change]
+        let relations: [Relation]
+        let methods: [Method]
         let directory: PerspectiveIndex
         let changeSeries: TimelineSeries?
 
-        init(sessions: [Session], changes: [Change], perspectives: [Change] = []) {
+        init(sessions: [Session], changes: [Change], perspectives: [Change] = [],
+             relations: [Relation] = [], methods: [Method] = []) {
             self.sessions = sessions
             self.changes = changes
             self.perspectives = perspectives
+            self.relations = relations
+            self.methods = methods
             directory = PerspectiveIndex(perspectives: perspectives, changes: changes)
             let dates = changes.compactMap { $0.reviewed ? $0.date.timeIntervalSince1970 : nil }
             changeSeries = dates.isEmpty ? nil : TimelineSeries(kind: .change, times: dates)
@@ -200,9 +218,16 @@ enum SessionReadings {
             let refs: [[String]]
             let stage, background, next: String?
         }
+        struct Structure: Decodable {
+            let id, kind: String
+            let source, target, reason, title, topic, purpose: String?
+            let steps, checks: [String]?
+            let refs: [[String]]
+        }
         let sessions: [Row]
         let reviewed, automatic: [Event]
         let perspectives: [Event]?
+        let relations, methods: [Structure]?
     }
 
     /// L2 citation labels can be renumbered by a merge. L3 must resolve against the
@@ -284,6 +309,15 @@ enum SessionReadings {
         }
         sessions.sort { ($0.end, $0.id) > ($1.end, $1.id) }
         changes.sort { ($0.date, $0.id) > ($1.date, $1.id) }
+        func citations(_ tuples: [[String]], maximum: Int) -> [Reference]? {
+            guard (1...maximum).contains(tuples.count) else { return nil }
+            let refs = tuples.compactMap { resolve($0) }.sorted { $0.date < $1.date }
+            guard let last = refs.last, refs.count == tuples.count,
+                  let session = byID[last.sessionID], Set(refs.map(\.label)).count == refs.count,
+                  refs.allSatisfy({ $0.sessionID == last.sessionID && $0.date.timeIntervalSince1970 >= floor(session.first)
+                      && $0.date.timeIntervalSince1970 <= session.end }) else { return nil }
+            return refs
+        }
         let perspectives = (input.perspectives ?? []).compactMap { row -> Change? in
             if row.id.hasPrefix("path-") {
                 guard row.id.count > 5, ["project", "goal"].contains(row.kind),
@@ -292,11 +326,7 @@ enum SessionReadings {
                       ["起因", "目标", "决定", "进展", "调整", "暂停", "完成", "待办", "约束"].contains(stage),
                       (1...3).contains(row.refs.count) else { return nil }
                 // Generated paths cite the original timeline ordinals, never renumbered L2 labels.
-                let refs = row.refs.compactMap { resolve($0) }.sorted { $0.date < $1.date }
-                guard let last = refs.last, refs.count == row.refs.count,
-                      let session = byID[last.sessionID], Set(refs.map(\.label)).count == refs.count,
-                      refs.allSatisfy({ $0.sessionID == last.sessionID && $0.date.timeIntervalSince1970 >= floor(session.first)
-                          && $0.date.timeIntervalSince1970 <= session.end }),
+                guard let refs = citations(row.refs, maximum: 3), let last = refs.last,
                       seen.insert(row.id).inserted else { return nil }
                 return Change(id: row.id, topic: row.topic, kind: row.kind, title: row.title, summary: row.summary,
                               date: last.date, reviewed: false, refs: refs,
@@ -308,7 +338,31 @@ enum SessionReadings {
             return Change(id: row.id, topic: row.topic, kind: row.kind, title: row.title,
                           summary: row.summary, date: ref.date, reviewed: false, refs: [ref])
         }
-        return Snapshot(sessions: sessions, changes: changes, perspectives: perspectives.sorted { $0.date > $1.date })
+        func present(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let relations = (input.relations ?? []).compactMap { row -> Relation? in
+            guard row.id.hasPrefix("structure-"), ["alias", "partOf", "serves"].contains(row.kind),
+                  let source = row.source, let target = row.target, let reason = row.reason,
+                  [source, target, reason].allSatisfy(present), source != target || row.kind == "serves",
+                  let refs = citations(row.refs, maximum: row.kind == "serves" ? 6 : 4), let last = refs.last,
+                  seen.insert(row.id).inserted else { return nil }
+            return Relation(id: row.id, kind: row.kind, source: source, target: target,
+                            reason: reason, date: last.date, refs: refs)
+        }
+        let methods = (input.methods ?? []).compactMap { row -> Method? in
+            guard row.id.hasPrefix("structure-"), row.kind == "method",
+                  let title = row.title, let purpose = row.purpose, let topic = row.topic,
+                  let steps = row.steps, let checks = row.checks, (2...7).contains(steps.count),
+                  Set(steps).count == steps.count, checks.count <= 4, [title, purpose].allSatisfy(present),
+                  steps.allSatisfy(present), checks.allSatisfy(present),
+                  let refs = citations(row.refs, maximum: 7), let last = refs.last,
+                  seen.insert(row.id).inserted else { return nil }
+            return Method(id: row.id, title: title, topic: topic, purpose: purpose,
+                          steps: steps, checks: checks, date: last.date, refs: refs)
+        }
+        return Snapshot(sessions: sessions, changes: changes, perspectives: perspectives.sorted { $0.date > $1.date },
+                        relations: relations, methods: methods)
     }
 
     // Import only the packaged read-only module, never the installed job. Read the
@@ -384,6 +438,35 @@ enum SessionReadings {
                     and len(event["refs"]) <= 3 and all(r[0] == sid for r in event["refs"])):
                 yield event
 
+    def structures(raw, sid):
+        try:
+            values = json.loads(raw)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(values, list):
+            return
+        for entry in values:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                continue
+            refs = entry.get("refs")
+            if not isinstance(refs, list) or not refs or not all(
+                    isinstance(r, list) and len(r)==4 and r[0]==sid and all(isinstance(v,str) for v in r)
+                    for r in refs):
+                continue
+            kind = entry.get("kind")
+            if kind == "method":
+                if not all(isinstance(entry.get(k), list) and all(isinstance(t,str) for t in entry[k])
+                           for k in ("steps","checks")):
+                    continue
+                fields = ("title","topic","purpose")
+                keep = fields + ("steps","checks")
+            elif kind in ("partOf","serves","alias"):
+                fields = keep = ("source","target","reason")
+            else:
+                continue
+            if all(isinstance(entry.get(k), str) for k in fields):
+                yield {k: entry[k] for k in keep + ("kind","id","refs")}
+
     def project(row, card, source):
         version, last, turns, _, schema = source
         if version != row["item_version"] or row["mode"] not in ("maas", "reviewed_snapshot"):
@@ -441,13 +524,15 @@ enum SessionReadings {
                 join timeline_inputs t on s.id=t.id and s.version=t.version and t.schema_version in (1,2)
                 left join session_changes c on c.id=s.id and c.version=s.version and c.state='done'
             """, (allowed,))}
-            # Older workers have no path table. Keep their summaries and reviewed history readable.
-            if l3 and db.execute("select 1 from sqlite_master where type='table' and name='session_paths'").fetchone():
-                path_rows = dict(db.execute("""
-                    select p.id, p.events from json_each(?) a join session_paths p
+            # Earlier workers may have only some of these tables.
+            for table in ("session_paths", "session_structure", "session_assignments") if l3 else ():
+                if not db.execute("select 1 from sqlite_master where type='table' and name=?", (table,)).fetchone():
+                    continue
+                path_rows.update({(table, key): raw for key, raw in db.execute(f"""
+                    select p.id, p.events from json_each(?) a join {table} p
                         on p.id=json_extract(a.value,'$[0]') and p.version=json_extract(a.value,'$[2]')
                     where p.state='done' and p.events!='[]'
-                """, (allowed,)))
+                """, (allowed,))})
         return rows, sources, path_rows
 
     def load():
@@ -488,9 +573,11 @@ enum SessionReadings {
                 for event in json.loads(source[3] or "[]"):
                     if all(ref[0] == row["id"] for ref in event["refs"]):
                         accepted[event["id"]] = event
-                if row["key"] in path_rows:
-                    for event in paths(path_rows[row["key"]], row["id"]):
-                        accepted_paths[row["id"], event["id"]] = event
+                for table, parse in (("session_paths", paths), ("session_structure", structures),
+                                     ("session_assignments", structures)):
+                    if raw := path_rows.get((table, row["key"])):
+                        for event in parse(raw, row["id"]):
+                            accepted_paths[row["id"], event["id"]] = event
         exported = read("changes.js", "personosChanges") if l3 else {}
         automatic = [e for e in events(exported) if accepted.get(e["id"]) == e]
         current = {s["id"] for s in sessions}
@@ -498,7 +585,16 @@ enum SessionReadings {
         perspectives = [e for e in views if all(r[0] in current for r in e["refs"])]
         perspectives.extend(e for e in events(exported, "perspectives")
                             if accepted_paths.get((e["refs"][0][0], e["id"])) == e)
-        payload = json.dumps(dict(sessions=sessions, automatic=automatic, reviewed=reviewed, perspectives=perspectives),
+        def published(field):
+            values = exported.get(field)
+            if not isinstance(values, list):
+                return []
+            return [e for e in values if isinstance(e,dict) and isinstance(e.get("id"),str)
+                    and (isinstance(e.get("refs"),list) and e["refs"] and isinstance(e["refs"][0],list)
+                         and e["refs"][0] and isinstance(e["refs"][0][0],str))
+                    and accepted_paths.get((e["refs"][0][0], e["id"])) == e]
+        payload = json.dumps(dict(sessions=sessions, automatic=automatic, reviewed=reviewed, perspectives=perspectives,
+                                  relations=published("relations"), methods=published("methods")),
                              ensure_ascii=False, separators=(",",":"), allow_nan=False)
         # Model audits and not-yet-published results may commit continuously during a backfill.
         # If the WAL moved, check the actual inputs again, including withdrawals and edits.

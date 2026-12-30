@@ -78,8 +78,6 @@ struct QuickSearch: View {
         }
     }
 
-    @State private var messages = [WeChatSearch.Hit]()
-    @State private var messagesFor: Request?
     @State private var messagesOnly = false
     @State private var query = ""
     @State private var category = Category.all
@@ -107,14 +105,14 @@ struct QuickSearch: View {
                 generation: generation, chatRevision: category == .all ? wechat.report.updated : nil,
                 chatEnabled: category == .all && wechat.connected && !wechat.paused)
     }
-    private var ready: Bool { !term.isEmpty && (completed == request || hasMessages) }
-    private var hasMessages: Bool { messagesFor == request && !messages.isEmpty }
+    private var ready: Bool { !term.isEmpty && completed == request }
+    private var hasMessages: Bool { results.contains { $0.message != nil } }
     private var previews: [Preview] {
-        let events = completed == request ? results.map(Preview.original) : []
-        guard hasMessages else { return events }
-        let chats = messages.map(Preview.message)
-        if messagesOnly || events.isEmpty { return chats }
-        return Array(events.prefix(2)) + chats.prefix(2) + events.dropFirst(2) + chats.dropFirst(2)
+        guard ready else { return [] }
+        return results.compactMap { event in
+            if let hit = event.message { return .message(hit) }
+            return messagesOnly ? nil : .original(event)
+        }
     }
     private var count: Int { previews.count }
 
@@ -193,16 +191,6 @@ struct QuickSearch: View {
     private var matches: some View {
         searchResults
             .task(id: request) { [request] in await search(request) }
-            .task(id: request) { [request] in
-                guard request.category == .all, !request.term.isEmpty else { return }
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                let hits = await WeChatSearch.search(request.term, limit: 12)
-                guard !Task.isCancelled, self.request == request else { return }
-                keepSelection {
-                    messages = hits
-                    messagesFor = request
-                }
-            }
     }
 
     private var searchResults: some View {
@@ -240,14 +228,14 @@ struct QuickSearch: View {
                 Spacer()
                 if ready && count > 0 {
                     Text(String(localized: "↑ ↓  选择     ↩  打开"))
-                    if hasMessages && !results.isEmpty {
+                    if hasMessages && results.contains(where: { $0.message == nil }) {
                         Button(messagesOnly ? String(localized: "全部来源") : String(localized: "只看微信")) {
                             messagesOnly.toggle()
                             selected = 0
                         }.foregroundStyle(Color.iris)
                     }
                     if !messagesOnly && !results.isEmpty {
-                        Button(hasMessages ? String(localized: "查看原件") : String(localized: "查看全部")) {
+                        Button(String(localized: "查看全部")) {
                             if ready { reveal() }
                         }.foregroundStyle(Color.iris)
                     }
@@ -368,8 +356,6 @@ struct QuickSearch: View {
     private func resetResults() {
         completed = nil
         results = []
-        messages = []
-        messagesFor = nil
         messagesOnly = false
         selected = 0
         failure = false
