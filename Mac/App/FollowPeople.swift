@@ -17,18 +17,18 @@ extension SourceDirectory {
             SELECT o.id,o.title,o.department,o.contact FROM owners o
             JOIN preferences p USING(id) WHERE p.listed AND p.mode!='excluded' ORDER BY o.title
             """)
-        guard try account() == pin else { throw LocalFailure("账号已切换，请重新打开。") }
+        guard try account() == pin else { throw LocalFailure(String(localized: "账号已切换，请重新打开。")) }
         return rows.map { DirectoryPerson(id: $0["id"], title: $0["title"],
                                       department: $0["department"], contact: $0["contact"]) }
     }
 
     func follow(_ people: [DirectoryPerson], enabled: Bool, pin: String) throws {
         guard source == .redoc, people.allSatisfy({ $0.id.hasPrefix("owner:") }), try account() == pin else {
-            throw LocalFailure("账号已切换，请重新打开。")
+            throw LocalFailure(String(localized: "账号已切换，请重新打开。"))
         }
         let db = try SQL(database(pin))
         try db.write {
-            guard try account() == pin else { throw LocalFailure("账号已切换，请重新打开。") }
+            guard try account() == pin else { throw LocalFailure(String(localized: "账号已切换，请重新打开。")) }
             for person in people {
                 if enabled {
                     try db.run("""
@@ -77,36 +77,36 @@ struct FollowPeopleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack {
-                Text("关注的人").font(.posPage)
+                Text(String(localized: "关注的人")).font(.posPage)
                 Spacer()
-                POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("同步对方拥有且你能读取的文档，包括他人转交的文档。与已选空间合并去重。取消关注保留本机记录。")
+            Text(String(localized: "同步对方拥有且你能读取的文档，包括他人转交的文档。与已选空间合并去重。取消关注保留本机记录。"))
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: POS.posSpace8) {
-                TextField("姓名、昵称或邮箱", text: $query)
+                TextField(String(localized: "姓名、昵称或邮箱"), text: $query)
                     .textFieldStyle(.roundedBorder).onSubmit { search() }
-                Button("搜索") { search() }.buttonStyle(POSChoice()).disabled(term.isEmpty)
+                Button(String(localized: "搜索")) { search() }.buttonStyle(POSChoice()).disabled(term.isEmpty)
             }.disabled(loading || saving)
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
             if submitted.isEmpty {
                 department
             }
             if !showFollowing && results.partialList == true {
-                Text("仅列出部分搜索结果，批量关注只处理下方候选。")
+                Text(String(localized: "仅列出部分搜索结果，批量关注只处理下方候选。"))
                     .font(.posMeta).foregroundStyle(POS.posTextWarning)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if showFollowing {
-                        if followed.isEmpty { Text("还没有关注同事").foregroundStyle(Color.hint) }
+                        if followed.isEmpty { Text(String(localized: "还没有关注同事")).foregroundStyle(Color.hint) }
                         ForEach(followed) { row($0, on: true) }
                     } else if loading {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity)
                     } else {
                         let ids = following
                         if candidates.isEmpty && issue.isEmpty {
-                            Text(submitted.isEmpty ? "暂无其他同部门候选，可直接搜索同事。" : "未找到匹配的同事")
+                            Text(submitted.isEmpty ? String(localized: "暂无其他同部门候选，可直接搜索同事。") : String(localized: "未找到匹配的同事"))
                                 .foregroundStyle(Color.hint).padding(.vertical, POS.posSpace12)
                         }
                         ForEach(candidates) { row($0, on: ids.contains($0.id)) }
@@ -114,7 +114,7 @@ struct FollowPeopleView: View {
                 }
             }.id(submitted + String(includeChildren) + String(showFollowing))
             if !submitted.isEmpty {
-                Button("返回同部门") { query = ""; search() }
+                Button(String(localized: "返回同部门")) { query = ""; search() }
                     .buttonStyle(POSChoice()).disabled(loading || saving)
             }
         }
@@ -125,7 +125,7 @@ struct FollowPeopleView: View {
                 pin = try directory.account()
                 followed = try directory.followedPeople()
                 search()
-            } catch { issue = "暂时无法读取关注列表，请同步后重试。" }
+            } catch { issue = String(localized: "暂时无法读取关注列表，请同步后重试。") }
         }
     }
 
@@ -136,11 +136,11 @@ struct FollowPeopleView: View {
                     .lineLimit(2).truncationMode(.middle).help(organization)
             }
             HStack {
-                POSSegments(labels: ["同部门", "已关注"], selected: showFollowing ? 1 : 0, width: 76) {
+                POSSegments(labels: [String(localized: "同部门"), String(localized: "已关注")], selected: showFollowing ? 1 : 0, width: 76) {
                     showFollowing = $0 == 1
                 }
                 if !showFollowing && (results.people ?? []).contains(where: { $0.descendant == true }) {
-                    Toggle("包含下级部门", isOn: $includeChildren).toggleStyle(.checkbox).disabled(saving)
+                    Toggle(String(localized: "包含下级部门"), isOn: $includeChildren).toggleStyle(.checkbox).disabled(saving)
                 }
                 Spacer()
                 if !showFollowing { bulkButton }
@@ -149,13 +149,13 @@ struct FollowPeopleView: View {
     }
 
     private var bulkButton: some View {
-        Button("一键关注") { confirmBatch = true }
+        Button(String(localized: "一键关注")) { confirmBatch = true }
             .buttonStyle(POSChoice()).disabled(saving || loading || candidates.isEmpty || !term.isEmpty)
-            .alert("关注这 \(candidates.count) 位同事？", isPresented: $confirmBatch) {
-                Button("取消", role: .cancel) {}
-                Button("确认关注") { change(candidates, enabled: true) }
+            .alert(String(localized: "关注这 \(candidates.count.formatted()) 位同事？"), isPresented: $confirmBatch) {
+                Button(String(localized: "取消"), role: .cancel) {}
+                Button(String(localized: "确认关注")) { change(candidates, enabled: true) }
             } message: {
-                Text("仅关注当前列出的同事，分批同步他们拥有且你能读取的普通文档。人员变动后不会自动增减关注。")
+                Text(String(localized: "仅关注当前列出的同事，分批同步他们拥有且你能读取的普通文档。人员变动后不会自动增减关注。"))
             }
     }
 
@@ -165,7 +165,7 @@ struct FollowPeopleView: View {
                 Text(person.title).lineLimit(1)
                 Text(person.department).font(.posMeta).foregroundStyle(Color.hint).lineLimit(1)
                 Spacer()
-                Button(on ? "取消关注" : "关注") { change([person], enabled: !on) }
+                Button(on ? String(localized: "取消关注") : String(localized: "关注")) { change([person], enabled: !on) }
                     .buttonStyle(POSChoice()).disabled(saving || loading)
             }.frame(minHeight: 48)
             Rule()
@@ -185,7 +185,7 @@ struct FollowPeopleView: View {
             do {
                 results = try await connector.findPeople(submitted, pin: pin)
                 if submitted.isEmpty { peers = results }
-            } catch { issue = (error as? LocalFailure)?.message ?? "查询失败，请重试。" }
+            } catch { issue = (error as? LocalFailure)?.message ?? String(localized: "查询失败，请重试。") }
         }
     }
 
@@ -204,7 +204,7 @@ struct FollowPeopleView: View {
                     if people.count > 1 { showFollowing = true }
                     connector.schedule(refresh: true)
                 }
-            } catch { issue = (error as? LocalFailure)?.message ?? "保存失败，请重试。" }
+            } catch { issue = (error as? LocalFailure)?.message ?? String(localized: "保存失败，请重试。") }
         }
     }
 }

@@ -266,7 +266,7 @@ private struct RecordCard: View {
         let snippet = Self.excerpt(e)
         return Button { m.open(e.id) } label: {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
-                Text(verbatim: e.title.isEmpty ? e.kind.title : e.title)
+                Text(verbatim: e.displayTitle)
                     .font(.posTitle).lineLimit(2)
                     .foregroundStyle(hover ? Color.iris : Color.ink)
                 if !snippet.isEmpty && snippet != e.title {
@@ -283,7 +283,7 @@ private struct RecordCard: View {
     }
 
     static func excerpt(_ e: Event) -> String {
-        guard let c = e.capture else { return e.subtitle }
+        guard let c = e.capture else { return e.displaySubtitle }
         if !c.note.isEmpty { return String(c.note.prefix(280)) }
         if e.kind == .journal { return e.subtitle }
         let lines = c.text.split(whereSeparator: \.isNewline).map(String.init)

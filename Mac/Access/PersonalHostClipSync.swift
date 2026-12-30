@@ -8,7 +8,7 @@ enum PersonalHostClipSync {
     static let desktop = Library.support.appendingPathComponent("Clips")
 
     static func configure(_ scope: PersonalHostClipScope?, peer: inout PersonalHostPeer, root: URL) throws {
-        guard peer.rights.contains(.collect) else { throw LinkFailure("请先授权此设备向主机同步。") }
+        guard peer.rights.contains(.collect) else { throw LinkFailure(String(localized: "请先授权此设备向主机同步。")) }
         if let scope {
             let manifest = try Manifest(peer.id, root: root)
             if let token = peer.clipApproval, try manifest.read(scope, token) != nil {
@@ -38,14 +38,14 @@ enum PersonalHostClipSync {
 
         var message: String {
             switch self {
-            case .approval: "请重新选择剪藏同步范围。"
-            case .archive: "请检查本机的浏览器剪藏权限和原件库。"
-            case .storage: "无法打开剪藏回执库，请检查本机存储。"
-            case .permission: "请检查主机版本、浏览器剪藏开关和本设备的剪藏权限。"
-            case .offline: "主机暂时离线，恢复连接后自动重试。"
-            case .invalid: "剪藏已变化、附件无效或整条超过 8 MiB，其他剪藏会继续同步。"
-            case .receipt: "主机未确认，请检查主机连接及该剪藏是否已被编辑或删除。"
-            case .withdrawal: "撤回尚未获准，请更新主机并重新开启此设备的剪藏权限。"
+            case .approval: String(localized: "请重新选择剪藏同步范围。")
+            case .archive: String(localized: "请检查本机的浏览器剪藏权限和原件库。")
+            case .storage: String(localized: "无法打开剪藏回执库，请检查本机存储。")
+            case .permission: String(localized: "请检查主机版本、浏览器剪藏开关和本设备的剪藏权限。")
+            case .offline: String(localized: "主机暂时离线，恢复连接后自动重试。")
+            case .invalid: String(localized: "剪藏已变化、附件无效或整条超过 8 MiB，其他剪藏会继续同步。")
+            case .receipt: String(localized: "主机未确认，请检查主机连接及该剪藏是否已被编辑或删除。")
+            case .withdrawal: String(localized: "撤回尚未获准，请更新主机并重新开启此设备的剪藏权限。")
             }
         }
     }

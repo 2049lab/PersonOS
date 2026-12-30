@@ -20,9 +20,9 @@ struct PerspectiveReader: View {
     private var profile: Bool { category == .profile || category == .person }
     private var status: String {
         switch category {
-        case .profile: "推测"
-        case .goal: "待确认"
-        default: "项目线索"
+        case .profile: String(localized: "推测")
+        case .goal: String(localized: "待确认")
+        default: String(localized: "项目线索")
         }
     }
 
@@ -52,7 +52,7 @@ struct PerspectiveReader: View {
             id = entry.id.uuidString
             label = fact.name
             text = fact.summary.isEmpty ? fact.focus : fact.summary
-            state = fact.state
+            state = fact.displayState
             date = fact.savedAt ?? fact.date
             track = nil
             saved = entry
@@ -86,7 +86,7 @@ struct PerspectiveReader: View {
         let related = snapshot.directory.tracks(for: category.rawValue, reviewedOnly: true, in: span, query: query)
         let result = entries.map(Topic.init)
             + inferred.map { Topic($0, state: status, prefix: "view/") }
-            + related.map { Topic($0, state: $0.steps.first!.kind, prefix: "change/") }
+            + related.map { Topic($0, state: $0.steps.first!.displayKind, prefix: "change/") }
         guard onlyActive, let span else { return result }
         return result.filter { $0.date >= span.start }
     }
@@ -143,33 +143,33 @@ struct PerspectiveReader: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 if profile {
-                    POSSegments(labels: ["本人", "其他人"], selected: category == .profile ? 0 : 1,
+                    POSSegments(labels: [String(localized: "本人"), String(localized: "其他人")], selected: category == .profile ? 0 : 1,
                                 width: 61, onPaper: true) { index in
                         owner.memoryTab = .manual(index == 0 ? .profile : .person)
                     }
                 } else if category == .cognition {
-                    Button("知识库") { owner.memoryTab = .knowledge }
+                    Button(String(localized: "知识库")) { owner.memoryTab = .knowledge }
                     Text(MemoryTab.manual(.cognition).title).font(.posControl.weight(.semibold))
                 } else {
-                    Text(category == .project ? "项目与线索" : "目标与意向")
+                    Text(category == .project ? String(localized: "项目与线索") : String(localized: "目标与意向"))
                         .font(.posTitle)
                 }
                 Text("\(count)").font(.posControl.monospacedDigit()).foregroundStyle(Color.muted)
                 Spacer(minLength: 0)
                 if let explore {
-                    Button("从原件发现", action: explore).buttonStyle(.plain)
+                    Button(String(localized: "从原件发现"), action: explore).buttonStyle(.plain)
                         .font(.posControl).foregroundStyle(TimelinePlot.ink)
                 }
             }.frame(height: 28)
             HStack(spacing: 10) {
-                MemorySearchField(title: "查找" + category.noun, query: $query, findFocus: owner.memoryFindFocus)
+                MemorySearchField(title: category.searchTitle, query: $query, findFocus: owner.memoryFindFocus)
                 if readingRange != nil {
                     Menu {
-                        Button("全部主题") { onlyActive = false }
-                        Button("仅看本期有变化的主题") { onlyActive = true }
+                        Button(String(localized: "全部主题")) { onlyActive = false }
+                        Button(String(localized: "仅看本期有变化的主题")) { onlyActive = true }
                     } label: {
                         HStack(spacing: 4) {
-                            Text(onlyActive ? "本期" : "全部").font(.posControl)
+                            Text(onlyActive ? String(localized: "本期") : String(localized: "全部")).font(.posControl)
                             Image(systemName: "chevron.down").font(.caption2)
                         }
                     }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -185,14 +185,14 @@ struct PerspectiveReader: View {
                     Text(verbatim: item.label).font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(selected ? TimelinePlot.ink : POS.posTextMain).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(verbatim: Dates.day(item.date)).font(.posTime).foregroundStyle(Color.muted)
+                    Text(item.date, format: .dateTime.year().month().day()).font(.posTime).foregroundStyle(Color.muted)
                 }
                 if !item.text.isEmpty {
                     Text(verbatim: item.text).font(.posControl).lineLimit(2).lineSpacing(3)
                         .multilineTextAlignment(.leading).foregroundStyle(POS.posTextSecond)
                 }
                 HStack(spacing: 8) {
-                    Text(item.saved != nil ? "已保存" : item.state)
+                    Text(item.saved != nil ? String(localized: "已保存") : item.state)
                         .font(.posMeta).foregroundStyle(TimelinePlot.ink)
                     Spacer()
                     if item.occurrences > 1 {
@@ -200,7 +200,7 @@ struct PerspectiveReader: View {
                         if bars.contains(where: { $0 > 0 }) {
                             MemoryPulse(bars: bars).frame(width: 86, height: 14)
                         }
-                        Text("\(item.occurrences) 条").font(.posMeta).foregroundStyle(Color.muted)
+                        Text(String(localized: "\(item.occurrences.formatted()) 条")).font(.posMeta).foregroundStyle(Color.muted)
                     } else if let source = item.track?.steps.first?.refs.first?.agent {
                         Text(verbatim: source).font(.posMeta).foregroundStyle(Color.muted)
                     }
@@ -218,7 +218,7 @@ struct PerspectiveReader: View {
             Text(verbatim: name).font(.posControl.weight(.semibold)).foregroundStyle(TimelinePlot.ink)
             Text(state).font(.posMeta).foregroundStyle(POS.posTextSecond)
             Spacer()
-            Text(verbatim: Dates.day(date)).font(.posTime).foregroundStyle(Color.muted).fixedSize()
+            Text(date, format: .dateTime.year().month().day()).font(.posTime).foregroundStyle(Color.muted).fixedSize()
         }
     }
 
@@ -236,7 +236,7 @@ struct PerspectiveReader: View {
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         if let span, last.date < span.start {
-            Text(ranged ? "这段时间没有新的记录，沿用此前的判断。" : "当天没有新记录，沿用此前的判断。")
+            Text(ranged ? String(localized: "这段时间没有新的记录，沿用此前的判断。") : String(localized: "当天没有新记录，沿用此前的判断。"))
                 .font(.posControl).foregroundStyle(Color.muted)
         }
         if !last.refs.isEmpty {
@@ -245,24 +245,24 @@ struct PerspectiveReader: View {
         if track.steps.count > 1 {
             Rule()
             HStack {
-                Text(ranged && fullHistory != historyID ? "这段时间的变化" : "此前的记录").font(.posTitle)
+                Text(ranged && fullHistory != historyID ? String(localized: "这段时间的变化") : String(localized: "此前的记录")).font(.posTitle)
                 Spacer()
                 if path.count < track.steps.count || fullHistory == historyID {
-                    Button(fullHistory == historyID ? "只看所选时段" : "查看全部经过") {
+                    Button(fullHistory == historyID ? String(localized: "只看所选时段") : String(localized: "查看全部经过")) {
                         fullHistory = fullHistory == historyID ? nil : historyID
                     }.buttonStyle(.plain).font(.posControl).foregroundStyle(TimelinePlot.ink)
                 }
             }
             ForEach(path.dropFirst()) { step in
                 let baseline = ranged && fullHistory != historyID && step.date < (span?.start ?? .distantPast)
-                MemoryEvidence(owner: owner, step: step, stage: baseline ? "期初" : "", current: false)
+                MemoryEvidence(owner: owner, step: step, stage: baseline ? String(localized: "期初") : "", current: false)
             }
         }
     }
 
     @ViewBuilder private func saved(_ entry: MemoryEntry) -> some View {
         let fact = entry.latest
-        label("已保存", fact.state, fact.savedAt ?? fact.date)
+        label(String(localized: "已保存"), fact.displayState, fact.savedAt ?? fact.date)
         Text(verbatim: fact.name).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
         if !fact.summary.isEmpty { Text(verbatim: fact.summary).font(.posReading).lineSpacing(5).textSelection(.enabled) }
         if let period = fact.horizon { Text(period.title).font(.posControl).foregroundStyle(TimelinePlot.ink) }
@@ -277,7 +277,7 @@ struct PerspectiveReader: View {
         if let span = readingRange, MemoryPeriod(entry, during: span).revisionCount > 0 {
             MemoryPeriodSummary(entry: entry, interval: span)
         }
-        Button(owner.memoryAsOf == nil ? "完整记录与编辑" : "查看历史记录") { select(entry) }
+        Button(owner.memoryAsOf == nil ? String(localized: "完整记录与编辑") : String(localized: "查看历史记录")) { select(entry) }
             .buttonStyle(POSChoice())
     }
 
@@ -285,16 +285,16 @@ struct PerspectiveReader: View {
         VStack(spacing: 14) {
             if owner.sessionReadingStore.loading { ProgressView().controlSize(.small) }
             else if !query.isEmpty {
-                Text("没有匹配的记录")
-                Button("清除搜索") { query = "" }
+                Text(String(localized: "没有匹配的记录"))
+                Button(String(localized: "清除搜索")) { query = "" }
             } else if onlyActive && readingRange != nil {
-                Text("这一段没有新记录")
-                Button("查看全部主题") { onlyActive = false }
+                Text(String(localized: "这一段没有新记录"))
+                Button(String(localized: "查看全部主题")) { onlyActive = false }
             } else if readingRange != nil {
-                Text("截至这一天，没有可核对的记录")
-                Button("回到最新", action: owner.showCurrentMemory)
+                Text(String(localized: "截至这一天，没有可核对的记录"))
+                Button(String(localized: "回到最新"), action: owner.showCurrentMemory)
             } else {
-                Text("还没有" + category.noun).font(.posSection)
+                Text(category.emptyTitle).font(.posSection)
                 Text(category.prompt).foregroundStyle(Color.muted)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -330,10 +330,10 @@ private struct MemoryEvidence: View {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 9) {
                         Circle().fill(Color(po: 0x9AB7AB)).frame(width: 7, height: 7)
-                        Text(verbatim: Dates.day(step.date)).font(.posTime).foregroundStyle(Color.muted)
+                        Text(step.date, format: .dateTime.year().month().day()).font(.posTime).foregroundStyle(Color.muted)
                         if !stage.isEmpty { Text(stage).font(.posMeta).foregroundStyle(TimelinePlot.ink) }
                         Spacer()
-                        Text(expanded ? "收起" : "看原话").font(.posControl).foregroundStyle(TimelinePlot.ink)
+                        Text(expanded ? String(localized: "收起") : String(localized: "看原话")).font(.posControl).foregroundStyle(TimelinePlot.ink)
                         Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption2)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -347,11 +347,11 @@ private struct MemoryEvidence: View {
                 ForEach(expanded ? step.refs[...] : step.refs.suffix(1)) { ref in
                     VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 6) {
-                            Text(verbatim: ref.agent + " · 我的原话").foregroundStyle(Color.muted)
-                            Text(verbatim: String(Dates.sql.string(from: ref.date).dropFirst(5).prefix(11))
-                                .replacingOccurrences(of: "T", with: " ")).font(.posTime).foregroundStyle(Color.muted)
+                            Text(verbatim: String(localized: "\(ref.agent) · 我的原话")).foregroundStyle(Color.muted)
+                            Text(ref.date, format: .dateTime.month().day().hour().minute())
+                                .font(.posTime).foregroundStyle(Color.muted)
                             Spacer()
-                            Button("查看原件") { owner.open(ref.originalID, attachment: false, citation: ref) }
+                            Button(String(localized: "查看原件")) { owner.open(ref.originalID, attachment: false, citation: ref) }
                                 .buttonStyle(.plain).foregroundStyle(TimelinePlot.ink)
                         }.font(.posControl)
                         Text(verbatim: ref.quote).font(.posReading).lineSpacing(5)
@@ -361,7 +361,7 @@ private struct MemoryEvidence: View {
                 }
             }
             if current && (step.refs.count > 1 || (step.refs.last?.quote.count ?? 0) > 105) {
-                Button(expanded ? "收起原话" : step.refs.count > 1 ? "展开全部 \(step.refs.count) 条原话" : "展开原话") {
+                Button(expanded ? String(localized: "收起原话") : step.refs.count > 1 ? String(localized: "展开全部 \(step.refs.count.formatted()) 条原话") : String(localized: "展开原话")) {
                     expanded.toggle()
                 }.buttonStyle(.plain).foregroundStyle(TimelinePlot.ink).font(.posControl)
             }

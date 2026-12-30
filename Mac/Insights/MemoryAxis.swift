@@ -115,9 +115,9 @@ struct MemoryAxis: View {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
             .overlay { TimelineSurface { input($0, plot) } }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("记忆时间分布")
+            .accessibilityLabel(String(localized: "记忆时间分布"))
             .accessibilityValue(lens.title)
-            .accessibilityHint("点选一天，拖选多天。双指上下滑动缩放，左右滑动平移。")
+            .accessibilityHint(String(localized: "点选一天，拖选多天。双指上下滑动缩放，左右滑动平移。"))
             .accessibilityAdjustableAction { direction in
                 lens.selectDay(Dates.shift(lens.anchor, direction == .increment ? 1 : -1))
             }
@@ -138,11 +138,11 @@ struct MemoryAxis: View {
                 HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: item.0.kind == .change ? 4 : 2)
                         .fill(item.0.kind.color).frame(width: 8, height: 8)
-                    Text(verbatim: item.0.kind.title + " " + item.1.formatted()).monospacedDigit()
+                    Text(verbatim: item.0.kind.displayTitle + " " + item.1.formatted()).monospacedDigit()
                 }
             }
-            if unavailable { Text("本机原件暂时无法读取") }
-            else if counts.isEmpty && !lines.isEmpty { Text("此时段暂无记录") }
+            if unavailable { Text(String(localized: "本机原件暂时无法读取")) }
+            else if counts.isEmpty && !lines.isEmpty { Text(String(localized: "此时段暂无记录")) }
         }.font(.posMeta).foregroundStyle(POS.posTextSecond).lineLimit(1).fixedSize()
         return HStack(spacing: 10) {
             ViewThatFits(in: .horizontal) {
@@ -151,15 +151,17 @@ struct MemoryAxis: View {
             }
             Spacer(minLength: 0)
             if let showDay {
+                let fullDate = date.formatted(.dateTime.year().month().day())
                 Button {
                     showDay(date)
                 } label: {
                     HStack(spacing: 3) {
-                        Text("查看 \(Dates.cal.component(.month, from: date))/\(Dates.cal.component(.day, from: date)) 原件").font(.posControl)
+                        let day = date.formatted(.dateTime.month(.abbreviated).day())
+                        Text(String(localized: "查看 \(day) 原件")).font(.posControl)
                         Image(systemName: "chevron.right").font(.caption2)
                     }
                 }.buttonStyle(.plain).foregroundStyle(TimelinePlot.ink).fixedSize()
-                    .help("打开 " + Dates.day(date) + " 的原件")
+                    .help(String(localized: "打开 \(fullDate) 的原件"))
             }
         }.frame(height: 18)
     }

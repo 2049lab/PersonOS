@@ -79,11 +79,11 @@ enum KristalLibrary {
                 .appendingPathComponent("Resources/Kristal/bridge.py")
         #endif
         guard let script, FileManager.default.isReadableFile(atPath: script.path) else {
-            throw LocalFailure("缺少本机知识卡片组件，请重新安装 PersonOS。")
+            throw LocalFailure(String(localized: "缺少本机知识卡片组件，请重新安装 PersonOS。"))
         }
         let python = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: python.path) else {
-            throw LocalFailure("知识卡片运行环境不完整，请重新安装 PersonOS。")
+            throw LocalFailure(String(localized: "知识卡片运行环境不完整，请重新安装 PersonOS。"))
         }
         let process = Process(), request = Pipe(), response = Pipe()
         process.executableURL = python
@@ -107,9 +107,68 @@ enum KristalLibrary {
         let data = try response.fileHandleForReading.readToEnd() ?? Data()
         process.waitUntilExit()
         guard process.terminationStatus == 0, let result = try? JSONDecoder().decode(Output.self, from: data)
-        else { throw LocalFailure("本机知识卡片未能完成读取，请重新载入。") }
-        if let message = result.error { throw LocalFailure(message) }
+        else { throw LocalFailure(String(localized: "本机知识卡片未能完成读取，请重新载入。")) }
+        if let message = result.error { throw LocalFailure(displayError(message)) }
         return result
+    }
+
+    // Match only errors emitted by the bundled library worker. Its wire format and
+    // diagnostic identifiers are shared with other readers and must stay intact.
+    private static func displayError(_ message: String) -> String {
+        switch message {
+        case "请重新构建 PersonOS 的本地知识库环境。": return String(localized: "请重新构建 PersonOS 的本地知识库环境。")
+        case "无法识别知识库目录，未覆盖原文件。": return String(localized: "无法识别知识库目录，未覆盖原文件。")
+        case "知识库目录损坏，未覆盖原文件。": return String(localized: "知识库目录损坏，未覆盖原文件。")
+        case "所选知识库已更名或不存在，请重新选择知识库。": return String(localized: "所选知识库已更名或不存在，请重新选择知识库。")
+        case "主题目录与卡片不一致。": return String(localized: "主题目录与卡片不一致。")
+        case "卡片主题或关联不完整。": return String(localized: "卡片主题或关联不完整。")
+        case "请输入不超过 80 个字的知识库名称。": return String(localized: "请输入不超过 80 个字的知识库名称。")
+        case "这个知识库名称已使用。": return String(localized: "这个知识库名称已使用。")
+        case "请从当前可见卡片中选择，不能重复添加。": return String(localized: "请从当前可见卡片中选择，不能重复添加。")
+        case "未找到该知识库，请重新读取。": return String(localized: "未找到该知识库，请重新读取。")
+        case "卡片或知识库已更新，请重新读取后再试。": return String(localized: "卡片或知识库已更新，请重新读取后再试。")
+        case "部分卡片暂不可读，未导出。": return String(localized: "部分卡片暂不可读，未导出。")
+        case "请选择知识库。": return String(localized: "请选择知识库。")
+        case "知识来源不完整。": return String(localized: "知识来源不完整。")
+        case "卡片和原件不匹配。": return String(localized: "卡片和原件不匹配。")
+        case "知识原件与卡片不一致，请先核对来源。": return String(localized: "知识原件与卡片不一致，请先核对来源。")
+        case "原件写入不完整。": return String(localized: "原件写入不完整。")
+        case "知识建模超时。": return String(localized: "知识建模超时。")
+        case "本机知识目录无效。": return String(localized: "本机知识目录无效。")
+        case "请选择知识卡片 JSONL 文件。": return String(localized: "请选择知识卡片 JSONL 文件。")
+        case "当前有原件不可读，已停止导入，原有卡片未变。": return String(localized: "当前有原件不可读，已停止导入，原有卡片未变。")
+        case "卡片与已有标题重合。请为修订指定原 ID，为新卡指定独立 ID。": return String(localized: "卡片与已有标题重合。请为修订指定原 ID，为新卡指定独立 ID。")
+        case "文件或卡片已有变化，请重新确认导入。": return String(localized: "文件或卡片已有变化，请重新确认导入。")
+        case "没有可导入的知识卡片。": return String(localized: "没有可导入的知识卡片。")
+        default: break
+        }
+        func field(_ prefix: String, _ suffix: String) -> String? {
+            guard message.hasPrefix(prefix), message.hasSuffix(suffix),
+                  message.count > prefix.count + suffix.count else { return nil }
+            return String(message.dropFirst(prefix.count).dropLast(suffix.count))
+        }
+        if let line = field("第 ", " 行卡片格式错误，请检查标题、正文和旧版字段。"), line.allSatisfy(\.isNumber) {
+            return String(localized: "第 \(line) 行卡片格式错误，请检查标题、正文和旧版字段。")
+        }
+        if let line = field("第 ", " 行的卡片 ID 重复。"), line.allSatisfy(\.isNumber) {
+            return String(localized: "第 \(line) 行的卡片 ID 重复。")
+        }
+        if let id = field("知识原件或正文校验失败。", "") {
+            return String(localized: "知识原件或正文校验失败。\(id)")
+        }
+        if let progress = field("知识及来源校验失败，读取到 ", " 条。") {
+            let counts = progress.components(separatedBy: " / ")
+            if counts.count == 2, counts.allSatisfy({ Int($0) != nil }) {
+                return String(localized: "知识及来源校验失败，读取到 \(counts[0]) / \(counts[1]) 条。")
+            }
+        }
+        if let code = field("本机知识库操作未完成（", "）。") {
+            return String(localized: "本机知识库操作未完成（\(code)）。")
+        }
+        if let code = field("无法读取资料，请检查目录、文件格式和权限（", "）。") {
+            return String(localized: "无法读取资料，请检查目录、文件格式和权限（\(code)）。")
+        }
+        return message
     }
 }
 
@@ -139,7 +198,7 @@ struct KnowledgeCardWindow: Sendable {
     func filter(_ json: String) throws -> String {
         try Task.checkCancellation()
         guard let cards = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else {
-            throw LocalFailure("无法读取卡片内容。")
+            throw LocalFailure(String(localized: "无法读取卡片内容。"))
         }
         try Task.checkCancellation()
         let selected = cards.filter { card in
@@ -147,7 +206,7 @@ struct KnowledgeCardWindow: Sendable {
             return ids.contains(id)
         }
         try Task.checkCancellation()
-        guard selected.count == visible else { throw LocalFailure("卡片目录有变化，请重新读取。") }
+        guard selected.count == visible else { throw LocalFailure(String(localized: "卡片目录有变化，请重新读取。")) }
         return String(decoding: try JSONSerialization.data(withJSONObject: selected), as: UTF8.self)
     }
 }
@@ -204,7 +263,7 @@ final class KnowledgeShelf: ObservableObject {
     func export(_ book: KristalLibrary.Book, to url: URL) async {
         await perform {
             let value = try await KristalLibrary.read(.init(action: "export_library", libraryID: book.id, revision: revision))
-            guard let text = value.exportJSONL else { throw LocalFailure("未能导出卡片。") }
+            guard let text = value.exportJSONL else { throw LocalFailure(String(localized: "未能导出卡片。")) }
             try Data(text.utf8).write(to: url, options: .atomic)
         }
     }
@@ -213,7 +272,7 @@ final class KnowledgeShelf: ObservableObject {
         var plan: KristalLibrary.ImportPlan?
         await perform {
             plan = try await KristalLibrary.read(.init(action: "plan_import", path: url.path)).plan
-            if plan == nil { throw LocalFailure("无法检查导入文件。") }
+            if plan == nil { throw LocalFailure(String(localized: "无法检查导入文件。")) }
         }
         return plan
     }
@@ -244,7 +303,7 @@ final class KnowledgeShelf: ObservableObject {
         let result = try await KristalLibrary.read(input)
         guard let count = result.count, let data = result.cardJSON, let books = result.libraries,
               let summaries = result.catalog, let token = result.revision
-        else { throw LocalFailure("知识卡片读取不完整。") }
+        else { throw LocalFailure(String(localized: "知识卡片读取不完整。")) }
         revision = token
         libraries = books
         catalog = summaries

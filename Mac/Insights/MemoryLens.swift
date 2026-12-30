@@ -6,15 +6,23 @@ enum MemoryScale: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .all: "全部"
-        case .year: "年"
-        case .month: "月"
-        case .week: "周"
-        case .day: "日"
+        case .all: String(localized: "全部")
+        case .year: String(localized: "年")
+        case .month: String(localized: "月")
+        case .week: String(localized: "周")
+        case .day: String(localized: "日")
         }
     }
 
-    var goalLabel: String { self == .all ? "人生目标" : title + "目标" }
+    var goalLabel: String {
+        switch self {
+        case .all: String(localized: "人生目标")
+        case .year: String(localized: "年目标")
+        case .month: String(localized: "月目标")
+        case .week: String(localized: "周目标")
+        case .day: String(localized: "日目标")
+        }
+    }
 
     var component: Calendar.Component? {
         switch self {
@@ -120,23 +128,26 @@ struct MemoryLens: Equatable, Sendable {
         guard let interval else { return scale.rawValue }
         return "\(scale.rawValue)/\(interval.start.timeIntervalSince1970)/\(interval.end.timeIntervalSince1970)"
     }
+    /// Only presentation uses localized civil dates. Feed keys and comparisons stay in ISO order.
+    static func dateRange(from first: Date, through last: Date) -> String {
+        if calendar.isDate(first, inSameDayAs: last) {
+            return first.formatted(.dateTime.year().month().day())
+        }
+        return (min(first, last)..<max(first, last)).formatted(.interval.year().month().day())
+    }
+
     var title: String {
         if let selection = selection ?? (chartWindow != nil ? displayedDays : nil) {
-            let first = Dates.day(selection.start)
-            let last = Dates.day(selection.end.addingTimeInterval(-1))
-            if first == last { return first }
-            return first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
+            return Self.dateRange(from: selection.start, through: selection.end.addingTimeInterval(-0.001))
         }
-        let day = Dates.day(anchor)
         switch scale {
-        case .all: return "全部时间"
-        case .year: return day.prefix(4) + "年"
-        case .month: return day.prefix(7).replacingOccurrences(of: "-", with: "年") + "月"
+        case .all: return String(localized: "全部时间")
+        case .year: return anchor.formatted(.dateTime.year())
+        case .month: return anchor.formatted(.dateTime.year().month(.wide))
         case .week:
-            guard let interval else { return day }
-            let first = Dates.day(interval.start), last = Dates.day(interval.end.addingTimeInterval(-1))
-            return first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
-        case .day: return day
+            guard let interval else { return anchor.formatted(.dateTime.year().month().day()) }
+            return Self.dateRange(from: interval.start, through: interval.end.addingTimeInterval(-0.001))
+        case .day: return anchor.formatted(.dateTime.year().month().day())
         }
     }
 
@@ -187,6 +198,21 @@ struct GoalHorizon: Codable, Equatable {
 
     var lens: MemoryLens { MemoryLens(scale: scale, anchor: anchor) }
     var title: String { scale == .all ? scale.goalLabel : scale.goalLabel + " · " + lens.title }
+
+    // Companion payloads include the original horizon string in their content digest.
+    var storageTitle: String {
+        let day = Dates.day(anchor)
+        switch scale {
+        case .all: return "人生目标"
+        case .year: return "年目标 · " + String(day.prefix(4)) + "年"
+        case .month: return "月目标 · " + day.prefix(7).replacingOccurrences(of: "-", with: "年") + "月"
+        case .week:
+            guard let interval = lens.interval else { return "周目标 · " + day }
+            let first = Dates.day(interval.start), last = Dates.day(interval.end.addingTimeInterval(-1))
+            return "周目标 · " + first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
+        case .day: return "日目标 · " + day
+        }
+    }
 
     func overlaps(_ interval: DateInterval) -> Bool {
         guard let own = lens.interval else { return true }

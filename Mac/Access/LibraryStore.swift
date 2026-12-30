@@ -10,7 +10,7 @@ extension LocalStore {
         let actor = "Mac \(reader) · 资料库"
         switch request {
         case let .search(scope, term, limit, offset):
-            guard (1...24).contains(limit), scope.utf8.count <= 64 else { throw LinkFailure("请缩小检索范围。") }
+            guard (1...24).contains(limit), scope.utf8.count <= 64 else { throw LinkFailure(String(localized: "请缩小检索范围。")) }
             let page = try await phonePage(scope: scope, query: term, limit: limit, offset: offset, allowRefresh: false)
             try Task.checkCancellation()
             let a = try archive()
@@ -32,7 +32,7 @@ extension LocalStore {
             else { throw LibrarySnapshot.unavailable }
             let a = try archive()
             let snapshot = try LibrarySnapshot(id: ref.id, archive: a)
-            guard snapshot.item.ref == ref else { throw LinkFailure("资料已更新，请重新打开。") }
+            guard snapshot.item.ref == ref else { throw LinkFailure(String(localized: "资料已更新，请重新打开。")) }
             let bytes = try snapshot.bytes(part: part, offset: offset)
             try Task.checkCancellation()
             try a.refresh()
@@ -56,7 +56,7 @@ extension LocalStore {
 /// The stored relative path never crosses the wire. Open only immutable archive
 /// blobs. Pin the file identity as well as the Kristal item version across blocks.
 struct LibrarySnapshot {
-    static let unavailable = LinkFailure("原件不存在或已停止共享。")
+    static let unavailable = LinkFailure(String(localized: "原件不存在或已停止共享。"))
     let item: LibraryItem
     private let file: FileHandle?
     private let text: String

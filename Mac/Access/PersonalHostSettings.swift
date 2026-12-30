@@ -5,8 +5,8 @@ struct PersonalHostRow: View {
     @ObservedObject var personalHost: PersonalHostGateway
     var body: some View {
         POSFormGroup {
-            POSNavigationRow(title: "个人主机", icon: "desktopcomputer",
-                             value: personalHost.config.upstream?.name ?? (personalHost.config.hosting ? "这台 Mac" : "未连接")) {
+            POSNavigationRow(title: String(localized: "个人主机"), icon: "desktopcomputer",
+                             value: personalHost.config.upstream?.name ?? (personalHost.config.hosting ? String(localized: "这台 Mac") : String(localized: "未连接"))) {
                 personalHost.presenting = true
             }
         }
@@ -42,12 +42,12 @@ struct PersonalHostSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("个人主机").font(.posPage)
+                Text(String(localized: "个人主机")).font(.posPage)
                 Spacer()
-                Button("完成") { personalHost.presenting = false }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "完成")) { personalHost.presenting = false }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
             }
             if !host && upstream == nil && personalHost.config.peers.isEmpty && personalHost.joining == nil {
-                POSSegments(labels: ["连接已有主机", "使用这台 Mac 托管"], selected: mode, width: 170) {
+                POSSegments(labels: [String(localized: "连接已有主机"), String(localized: "使用这台 Mac 托管")], selected: mode, width: 170) {
                     mode = $0
                     message = ""
                 }
@@ -82,17 +82,17 @@ struct PersonalHostSettings: View {
         .onChange(of: background) { _, _ in changed = false }
         .onChange(of: phone) { _, _ in changed = false }
         .onDisappear { if personalHost.joining != nil { personalHost.cancelPairing() }; if copied { AgentClipboard.clear() } }
-        .alert("停止连接这台主机？", isPresented: $disconnect) {
-            Button("停止连接", role: .destructive) { perform { try personalHost.disconnect() } }
-            Button("取消", role: .cancel) {}
+        .alert(String(localized: "停止连接这台主机？"), isPresented: $disconnect) {
+            Button(String(localized: "停止连接"), role: .destructive) { perform { try personalHost.disconnect() } }
+            Button(String(localized: "取消"), role: .cancel) {}
         } message: {
-            Text("本机将停止传输并丢弃这次配对的待发队列密钥。主机已保存的资料保留。若主机离线，请在主机另行移除设备。")
+            Text(String(localized: "本机将停止传输并丢弃这次配对的待发队列密钥。主机已保存的资料保留。若主机离线，请在主机另行移除设备。"))
         }
-        .alert("移除这台设备？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .alert(String(localized: "移除这台设备？"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { peer in
-            Button("移除", role: .destructive) { perform { try personalHost.revoke(peer.id) } }
-            Button("取消", role: .cancel) {}
-        } message: { peer in Text("停止 \(peer.name) 的连接，保留已同步的资料。") }
+            Button(String(localized: "移除"), role: .destructive) { perform { try personalHost.revoke(peer.id) } }
+            Button(String(localized: "取消"), role: .cancel) {}
+        } message: { peer in Text(String(localized: "停止 \(peer.name) 的连接，保留已同步的资料。")) }
     }
 
     private func load() {
@@ -132,27 +132,29 @@ struct PersonalHostSettings: View {
     }
 
     @ViewBuilder private var addressField: some View {
-        POSFormRow(title: "主机地址", icon: "network") {
-            TextField("主机的 .local 名称、专网 IP 或 .ts.net 名称", text: $address)
+        POSFormRow(title: String(localized: "主机地址"), icon: "network") {
+            TextField(String(localized: "主机的 .local 名称、专网 IP 或 .ts.net 名称"), text: $address)
                 .textFieldStyle(.plain).multilineTextAlignment(.trailing).frame(width: 265)
         }
         POSFormRow(title: "Tailscale", icon: "point.3.connected.trianglepath.dotted") {
             if let discovery, !discovery.peers.isEmpty {
                 Menu {
                     ForEach(discovery.peers) { device in
-                        Button(device.name + " · " + device.address + (device.online ? "" : "（离线）")) {
+                        let label = device.online ? device.name + " · " + device.address :
+                            String(localized: "\(device.name) · \(device.address)（离线）")
+                        Button(label) {
                             address = device.address
                             message = ""
                         }
                     }
                     Divider()
-                    Button("刷新设备") { findNetwork() }
+                    Button(String(localized: "刷新设备")) { findNetwork() }
                 } label: {
-                    Text(discovery.peers.first { $0.address == address }?.name ?? "选择设备")
+                    Text(discovery.peers.first { $0.address == address }?.name ?? String(localized: "选择设备"))
                         .lineLimit(1)
                 }.frame(width: 218, alignment: .trailing)
             } else {
-                Button("查找专网设备") { findNetwork() }.buttonStyle(POSChoice())
+                Button(String(localized: "查找专网设备")) { findNetwork() }.buttonStyle(POSChoice())
             }
         }
     }
@@ -161,7 +163,7 @@ struct PersonalHostSettings: View {
         perform {
             let network = try await PersonalHostNetwork.discover()
             discovery = network
-            if network.peers.isEmpty { message = "未找到其他设备，请检查它们是否已加入同一专网。" }
+            if network.peers.isEmpty { message = String(localized: "未找到其他设备，请检查它们是否已加入同一专网。") }
         }
     }
 
@@ -169,20 +171,20 @@ struct PersonalHostSettings: View {
         VStack(alignment: .leading, spacing: 20) {
             Image(systemName: "laptopcomputer.and.arrow.down").font(.system(size: 32)).foregroundStyle(Color.iris)
                 .padding(.top, 18)
-            Text("连接你的资料库").font(.posTitle)
-            note("让两台 Mac 接入同一局域网或专网。在存放资料的 Mac 上开启托管，再输入它的地址。")
+            Text(String(localized: "连接你的资料库")).font(.posTitle)
+            note(String(localized: "让两台 Mac 接入同一局域网或专网。在存放资料的 Mac 上开启托管，再输入它的地址。"))
             POSFormGroup { addressField }
-            Button("生成配对请求") {
+            Button(String(localized: "生成配对请求")) {
                 perform { try personalHost.join(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
             }.buttonStyle(POSChoice(primary: true)).disabled(address.isEmpty)
-            note("已有本机资料保持原样。连接后再选择要同步的来源和历史范围。")
+            note(String(localized: "已有本机资料保持原样。连接后再选择要同步的来源和历史范围。"))
         }
     }
 
     @ViewBuilder private func joining(_ request: ComputerRequest) -> some View {
         VStack(spacing: 14) {
-            Text("用已连接主机的 iPhone 扫码").font(.posTitle)
-            note("在「设备与设置」选择「批准新 Mac 接入」。主机需已解锁。")
+            Text(String(localized: "用已连接主机的 iPhone 扫码")).font(.posTitle)
+            note(String(localized: "在「设备与设置」选择「批准新 Mac 接入」。主机需已解锁。"))
             if let filter = CIFilter(name: "CIQRCodeGenerator", parameters: [
                 "inputMessage": Data(request.code.utf8), "inputCorrectionLevel": "M"]),
                let qr = filter.outputImage, let image = CIContext().createCGImage(qr, from: qr.extent) {
@@ -191,10 +193,10 @@ struct PersonalHostSettings: View {
             }
             Text(timerInterval: Date()...max(Date().addingTimeInterval(1), request.expires), countsDown: true)
                 .monospacedDigit().font(.posMeta).frame(width: 56)
-            note("也可在主机粘贴配对请求。两分钟内有效，仅交给自己的设备。")
+            note(String(localized: "也可在主机粘贴配对请求。两分钟内有效，仅交给自己的设备。"))
             HStack {
-                Button("取消") { personalHost.cancelPairing() }.buttonStyle(POSChoice())
-                Button(copied ? "已复制" : "复制配对请求") { copied = AgentClipboard.copy(request.code) }
+                Button(String(localized: "取消")) { personalHost.cancelPairing() }.buttonStyle(POSChoice())
+                Button(copied ? String(localized: "已复制") : String(localized: "复制配对请求")) { copied = AgentClipboard.copy(request.code) }
                     .buttonStyle(POSChoice(primary: true))
             }
         }.frame(maxWidth: .infinity)
@@ -205,15 +207,15 @@ struct PersonalHostSettings: View {
             POSFormRow(title: personalHost.name, icon: "desktopcomputer") {
                 Text(bindAddress ?? PersonalHostGateway.hostname).textSelection(.enabled).foregroundStyle(Color.hint)
             }
-            POSFormRow(title: "Mac 接入范围", icon: "network") {
+            POSFormRow(title: String(localized: "Mac 接入范围"), icon: "network") {
                 Menu {
-                    Button("所有接口") { bindAddress = nil; changed = false }
+                    Button(String(localized: "所有接口")) { bindAddress = nil; changed = false }
                     ForEach(addresses) { local in
                         Button(local.title) { bindAddress = local.address; changed = false }
                     }
                     Divider()
-                    Button("刷新本机地址") { addresses = PersonalHostNetwork.localAddresses() }
-                    Button("查找本机 Tailscale 地址") {
+                    Button(String(localized: "刷新本机地址")) { addresses = PersonalHostNetwork.localAddresses() }
+                    Button(String(localized: "查找本机 Tailscale 地址")) {
                         perform {
                             let network = try await PersonalHostNetwork.discover()
                             addresses = PersonalHostNetwork.localAddresses()
@@ -222,39 +224,39 @@ struct PersonalHostSettings: View {
                         }
                     }
                 } label: {
-                    Text(addresses.first { $0.address == bindAddress }?.title ?? bindAddress ?? "所有接口")
+                    Text(addresses.first { $0.address == bindAddress }?.title ?? bindAddress ?? String(localized: "所有接口"))
                 }.frame(width: 230, alignment: .trailing)
             }
-            option("允许已配对的 iPhone 批准新 Mac", icon: "iphone", flag: $phone)
-            option("桌面锁定后继续提供服务", icon: "lock", flag: $background)
+            option(String(localized: "允许已配对的 iPhone 批准新 Mac"), icon: "iphone", flag: $phone)
+            option(String(localized: "桌面锁定后继续提供服务"), icon: "lock", flag: $background)
         }
         if bindAddress != nil {
-            note("新配对和已配对 Mac 都只通过所选地址接入。局域网、ZeroTier 或 Tailscale 离线时不会改用其他接口。")
+            note(String(localized: "新配对和已配对 Mac 都只通过所选地址接入。局域网、ZeroTier 或 Tailscale 离线时不会改用其他接口。"))
         } else {
-            note("所有接口均需配对。也可只选本机局域网、ZeroTier 或 Tailscale 的私网 IPv4 地址。")
+            note(String(localized: "所有接口均需配对。也可只选本机局域网、ZeroTier 或 Tailscale 的私网 IPv4 地址。"))
         }
         if background {
-            note("系统锁屏时仍允许已授权的读写，并在本机整理记忆。手动锁定 PersonOS、退出、重启后首次解锁前及休眠时不可用。")
+            note(String(localized: "系统锁屏时仍允许已授权的读写，并在本机整理记忆。手动锁定 PersonOS、退出、重启后首次解锁前及休眠时不可用。"))
         }
         HStack {
             if host {
-                Button("停止托管") { perform {
+                Button(String(localized: "停止托管")) { perform {
                     try personalHost.host(enabled: false, background: false, phone: false)
                     load()
                 } }.buttonStyle(POSChoice())
             }
             Spacer()
-            Button(host ? "保存设置" : "开启托管") {
+            Button(host ? String(localized: "保存设置") : String(localized: "开启托管")) {
                 perform {
-                    try await personalHost.authenticate("允许已配对的 Mac 使用这台个人主机")
+                    try await personalHost.authenticate(String(localized: "允许已配对的 Mac 使用这台个人主机"))
                     try personalHost.host(enabled: true, background: background, phone: phone, bindAddress: bindAddress)
                     changed = true
                 }
             }.buttonStyle(POSChoice(primary: true))
         }
-        if changed { note("设置已保存。") }
+        if changed { note(String(localized: "设置已保存。")) }
         if !personalHost.config.peers.isEmpty {
-            Text("已配对的设备").font(.posSection)
+            Text(String(localized: "已配对的设备")).font(.posSection)
             POSFormGroup {
                 ForEach(personalHost.config.peers) { device in
                     HStack(spacing: 12) {
@@ -266,16 +268,16 @@ struct PersonalHostSettings: View {
                         }
                         Spacer()
                         if let date = personalHost.seen[device.id] { Text(date, style: .relative).font(.posMeta) }
-                        else { Text(personalHost.active.contains(device.id) ? "等待连接" : "已暂停").font(.posMeta) }
-                        Button("移除") { removing = device }.buttonStyle(POSChoice())
+                        else { Text(personalHost.active.contains(device.id) ? String(localized: "等待连接") : String(localized: "已暂停")).font(.posMeta) }
+                        Button(String(localized: "移除")) { removing = device }.buttonStyle(POSChoice())
                     }.padding(.vertical, 10)
                     if host && device.rights.contains(.collect) {
-                        option("接收 \(device.name) 的手动剪藏", icon: "bookmark", flag: Binding(
+                        option(String(localized: "接收 \(device.name) 的手动剪藏"), icon: "bookmark", flag: Binding(
                             get: { device.acceptsClips == true },
                             set: { enabled in
                                 perform {
                                     if enabled {
-                                        try await personalHost.authenticate("允许该设备发送手动剪藏和撤回未编辑的副本")
+                                        try await personalHost.authenticate(String(localized: "允许该设备发送手动剪藏和撤回未编辑的副本"))
                                     }
                                     try personalHost.allowClips(from: device.id, enabled: enabled)
                                 }
@@ -285,7 +287,7 @@ struct PersonalHostSettings: View {
                         PersonalHostSourceGrants(device: device) { grants in
                             perform {
                                 if !grants.isSubset(of: device.acceptedSources ?? []) {
-                                    try await personalHost.authenticate("允许这台 Mac 同步所选来源")
+                                    try await personalHost.authenticate(String(localized: "允许这台 Mac 同步所选来源"))
                                 }
                                 try personalHost.acceptSources(grants, from: device)
                             }
@@ -294,23 +296,23 @@ struct PersonalHostSettings: View {
                 }
             }
             if host && personalHost.config.peers.contains(where: { $0.rights.contains(.collect) }) {
-                note("接收含附件的剪藏，允许原设备撤回未编辑的副本。双方都需开启浏览器剪藏。关闭接收会保留已有副本。")
+                note(String(localized: "接收含附件的剪藏，允许原设备撤回未编辑的副本。双方都需开启浏览器剪藏。关闭接收会保留已有副本。"))
             }
         }
         if host {
-            Text("添加 Mac").font(.posSection)
+            Text(String(localized: "添加 Mac")).font(.posSection)
             if let pending = personalHost.pairingName {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text("等待 \(pending) 连接").font(.posControl)
+                    Text(String(localized: "等待 \(pending) 连接")).font(.posControl)
                     Spacer()
-                    Button("取消") { personalHost.cancelPairing() }.buttonStyle(POSChoice())
+                    Button(String(localized: "取消")) { personalHost.cancelPairing() }.buttonStyle(POSChoice())
                 }
             } else {
                 POSFormGroup {
-                    SecureField("粘贴新 Mac 上的配对请求", text: $code).textFieldStyle(.plain).frame(height: 46)
+                    SecureField(String(localized: "粘贴新 Mac 上的配对请求"), text: $code).textFieldStyle(.plain).frame(height: 46)
                     if let request = try? ComputerRequest.parse(code) {
-                        POSFormRow(title: request.name, icon: "laptopcomputer") { Text("待批准") }
+                        POSFormRow(title: request.name, icon: "laptopcomputer") { Text(String(localized: "待批准")) }
                         ForEach(PersonalHostRight.allCases, id: \.self) { right in
                             option(right.title, icon: right == .browse ? "book" : "arrow.up.doc",
                                    flag: Binding(get: { permissions.contains(right) }, set: { on in
@@ -320,11 +322,11 @@ struct PersonalHostSettings: View {
                     }
                 }
                 if !code.isEmpty {
-                    if (try? ComputerRequest.parse(code)) == nil { note("配对请求无效或已过期。") }
+                    if (try? ComputerRequest.parse(code)) == nil { note(String(localized: "配对请求无效或已过期。")) }
                     else {
-                        Button("允许接入") {
+                        Button(String(localized: "允许接入")) {
                             perform {
-                                try await personalHost.authenticate("批准这台 Mac 按勾选的范围接入")
+                                try await personalHost.authenticate(String(localized: "批准这台 Mac 按勾选的范围接入"))
                                 try await personalHost.approve(code: code, rights: permissions)
                                 code = ""
                                 permissions = [.browse]
@@ -341,12 +343,12 @@ struct PersonalHostSettings: View {
         POSFormGroup {
             addressField
             if peer.rights.contains(.browse) {
-                option("本机 AI 向这台主机申请摘录", icon: "doc.text", flag: $mcp)
+                option(String(localized: "本机 AI 向这台主机申请摘录"), icon: "doc.text", flag: $mcp)
             }
         }
         PersonalHostSourceSettings(client: personalHost.client, scopes: $sourceScopes)
         if peer.rights.contains(.collect) {
-            Text("同步到 \(peer.name)").font(.posSection)
+            Text(String(localized: "同步到 \(peer.name)")).font(.posSection)
             POSFormGroup {
                 ForEach(LocalAgent.allCases) { agent in
                     option(agent.name, icon: "terminal", flag: Binding(get: { sources.contains(agent) }, set: { enabled in
@@ -355,13 +357,13 @@ struct PersonalHostSettings: View {
                 }
             }
             POSFormGroup { AgentIntervalRow(sync: sync) }
-            note("所选来源的历史和新会话将发送到主机，原日志保留在本机。其他来源仍按本机设置处理。")
+            note(String(localized: "所选来源的历史和新会话将发送到主机，原日志保留在本机。其他来源仍按本机设置处理。"))
             PersonalHostClipSettings(personalHost: personalHost, peer: peer, scope: $clipScope)
         }
         HStack {
-            Button("停止连接") { disconnect = true }.buttonStyle(POSChoice())
+            Button(String(localized: "停止连接")) { disconnect = true }.buttonStyle(POSChoice())
             Spacer()
-            Button("应用并完成") {
+            Button(String(localized: "应用并完成")) {
                 perform {
                     var updated = peer
                     updated.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -369,7 +371,7 @@ struct PersonalHostSettings: View {
                     updated.mcp = mcp
                     let scopeChanged = sourceScopes != (peer.sourceSelections?.mapValues(\.scope) ?? [:])
                     if updated.mcp != peer.mcp || updated.sources != peer.sources || scopeChanged || (clipScope != nil && clipScope != peer.clipScope) {
-                        try await personalHost.authenticate("更新本机向个人主机开放的权限")
+                        try await personalHost.authenticate(String(localized: "更新本机向个人主机开放的权限"))
                     }
                     if clipScope != peer.clipScope {
                         updated = try await PersonalHostClipSync.preparing(clipScope, for: updated)
@@ -395,13 +397,14 @@ private struct PersonalHostConnection: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(name, systemImage: "desktopcomputer").font(.posSection)
-                Text(client.connected ? "已连接" : "等待主机").foregroundStyle(Color.hint)
+                Text(client.connected ? String(localized: "已连接") : String(localized: "等待主机")).foregroundStyle(Color.hint)
                 Spacer()
-                if client.pending > 0 { Text("\(client.pending) 份会话待同步").font(.posControl) }
-                Button("立即同步") { client.flush() }.buttonStyle(POSChoice())
+                if client.pending > 0 { Text(String(localized: "\(client.pending.formatted()) 份会话待同步")).font(.posControl) }
+                Button(String(localized: "立即同步")) { client.flush() }.buttonStyle(POSChoice())
             }
             if let date = client.lastContact {
-                Text("上次连接 " + date.formatted(date: .abbreviated, time: .shortened)).font(.posMeta).foregroundStyle(Color.hint)
+                let stamp = date.formatted(date: .abbreviated, time: .shortened)
+                Text(String(localized: "上次连接 \(stamp)")).font(.posMeta).foregroundStyle(Color.hint)
             }
             if !client.issue.isEmpty { Text(client.issue).font(.posControl).foregroundStyle(POS.posTextWarning) }
         }

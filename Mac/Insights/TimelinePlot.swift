@@ -45,17 +45,15 @@ struct TimelinePlot {
     var legendPeriod: DateInterval { hovered ?? range ?? window }
     var legendLabel: String {
         let period = legendPeriod
-        let cal = MemoryLens.calendar
-        let date = cal.dateComponents([.month, .day, .hour, .minute], from: period.start)
-        let day = "\(date.month!)/\(date.day!)"
+        let day = period.start.formatted(.dateTime.month(.abbreviated).day())
         if period.duration < 86400, hovered != nil || (range == nil && close) {
-            let end = cal.dateComponents([.hour, .minute], from: period.end)
-            func clock(_ c: DateComponents) -> String { String(format: "%02d:%02d", c.hour!, c.minute!) }
-            return day + " " + clock(date) + " – " + clock(end)
+            let start = period.start.formatted(.dateTime.hour().minute())
+            let end = period.end.formatted(.dateTime.hour().minute())
+            return day + " " + start + " – " + end
         }
         if period.isSingleCalendarDay { return day }
-        let last = cal.dateComponents([.month, .day], from: period.end.addingTimeInterval(-0.001))
-        return day + " – \(last.month!)/\(last.day!)"
+        let last = period.end.addingTimeInterval(-0.001)
+        return day + " – " + last.formatted(.dateTime.month(.abbreviated).day())
     }
 
     private func drawSeries(_ context: inout GraphicsContext, floor: Double) {
@@ -100,7 +98,7 @@ struct TimelinePlot {
             let xx = x(date)
             box(xx, 4, 0.7, floor - 4, POS.posLineLight)
             context.draw(Text(label).font(.system(size: 11.5)).foregroundColor(muted),
-                         at: CGPoint(x: min(span - 21, max(20, xx)), y: floor + 13), anchor: .center)
+                         at: CGPoint(x: min(span - 28, max(28, xx)), y: floor + 13), anchor: .center)
         }
         drawSeries(&context, floor: floor)
         let domain = viewport.domain
@@ -109,8 +107,8 @@ struct TimelinePlot {
         let start = cal.component(.year, from: domain.start)
         let end = cal.component(.year, from: lastDay)
         let y = bottom + 8
-        let left = start == end ? "\(cal.component(.month, from: domain.start))月" : String(start)
-        let right = start == end ? "\(cal.component(.month, from: lastDay))月" : String(end)
+        let left = start == end ? domain.start.formatted(.dateTime.month(.abbreviated)) : String(start)
+        let right = start == end ? lastDay.formatted(.dateTime.month(.abbreviated)) : String(end)
         for (value, xx) in [(left, 15.0), (right, span - 15)] {
             context.draw(Text(value).font(.system(size: 10.5)).foregroundColor(muted),
                          at: CGPoint(x: xx, y: y), anchor: .center)
@@ -169,15 +167,15 @@ struct TimelinePlot {
         var result = [(Date, String)](), previous = -Double.infinity
         while date < window.end && result.count < 100 {
             let point = x(date)
-            if date >= window.start && point - previous >= 45 {
+            if date >= window.start && point - previous >= 56 {
                 let c = cal.dateComponents([.year,.month,.day,.hour,.minute], from: date)
                 let label: String
                 if unit == .month {
-                    label = c.month == 1 || stride >= 12 ? "\(c.year!)年" : "\(c.month!)月"
+                    label = c.month == 1 || stride >= 12 ? date.formatted(.dateTime.year()) : date.formatted(.dateTime.month(.abbreviated))
                 } else if unit == .day || (window.duration > 86400 && c.hour == 0 && c.minute == 0) {
-                    label = "\(c.month!)/\(c.day!)"
+                    label = date.formatted(.dateTime.month(.defaultDigits).day())
                 } else {
-                    label = String(format: "%02d:%02d", c.hour!, c.minute!)
+                    label = date.formatted(.dateTime.hour().minute())
                 }
                 result.append((date, label))
                 previous = point

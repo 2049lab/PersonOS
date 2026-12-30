@@ -12,8 +12,11 @@ struct LinkedItem: Codable, Identifiable, Hashable, Sendable {
     var durationSeconds: Double?
 
     var displayTitle: String {
-        !title.isEmpty ? title : (source.isEmpty ? "无标题" : source)
+        !title.isEmpty ? title : (source.isEmpty ? String(localized: "无标题") : source)
     }
+
+    // Keep receipts stable when the system language changes.
+    var receiptTitle: String { !title.isEmpty ? title : (source.isEmpty ? "无标题" : source) }
 
     /// Compact review only. Expanded review and delivery always use the unmodified text.
     var preview: String {
@@ -35,9 +38,9 @@ struct LinkedRequest: Codable, Identifiable, Sendable {
     var signedApplication: String?
 
     func selectionSummary(_ ids: Set<String>) -> String {
-        guard !ids.isEmpty else { return "共 \(items.count) 条，勾选后仅允许本次读取" }
+        guard !ids.isEmpty else { return String(localized: "共 \(items.count.formatted()) 条，勾选后仅允许本次读取") }
         let count = items.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.text.count }
-        return "已选 \(ids.count)/\(items.count) 条 · 正文 \(count) 字"
+        return String(localized: "已选 \(ids.count.formatted())/\(items.count.formatted()) 条 · 正文 \(count.formatted()) 字")
     }
 }
 
@@ -54,12 +57,30 @@ struct LinkedAudit: Codable, Identifiable, Sendable {
     var expires: Double?
     var signedApplication: String?
 
-    var resultLabel: String {
-        if (outcome == "已允许" || outcome == "自动允许"), let candidates {
-            return "\(outcome) \(titles.count)/\(candidates) 条"
+    // Outcome values are part of the receipt format. Only localize their presentation.
+    static func outcomeLabel(_ value: String) -> String {
+        switch value {
+        case "已允许": String(localized: "已允许")
+        case "自动允许": String(localized: "自动允许")
+        case "已拒绝": String(localized: "已拒绝")
+        case "已撤销": String(localized: "已撤销")
+        case "已领取": String(localized: "已领取")
+        case "已取消": String(localized: "已取消")
+        case "已断开": String(localized: "已断开")
+        case "已超时": String(localized: "已超时")
+        case "未交付": String(localized: "未交付")
+        case "已告知无结果": String(localized: "已告知无结果")
+        default: value
         }
-        if outcome == "已领取" { return "已领取 \(titles.count) 条" }
-        return outcome
+    }
+
+    var resultLabel: String {
+        let label = Self.outcomeLabel(outcome)
+        if (outcome == "已允许" || outcome == "自动允许"), let candidates {
+            return String(localized: "\(label) \(titles.count.formatted())/\(candidates.formatted()) 条")
+        }
+        if outcome == "已领取" { return String(localized: "已领取 \(titles.count.formatted()) 条") }
+        return label
     }
 
     func matches(term: String, outcome filter: String) -> Bool {
@@ -88,7 +109,7 @@ struct ComputerRequest: Codable, Identifiable, Sendable {
               value.secret.count == 32, value.port >= 49152, value.expires > Date(),
               value.expires.timeIntervalSinceNow <= 150, (1...100).contains(value.name.utf8.count),
               value.name.unicodeScalars.allSatisfy({ !$0.properties.isBidiControl && !CharacterSet.controlCharacters.contains($0) })
-        else { throw LinkFailure("配对请求无效或已过期，请在新 Mac 上重新生成。") }
+        else { throw LinkFailure(String(localized: "配对请求无效或已过期，请在新 Mac 上重新生成。")) }
         return value
     }
 }
@@ -134,7 +155,7 @@ struct LinkReply: Codable, Sendable {
 struct LinkFailure: LocalizedError, Sendable {
     let reason: String
     var errorDescription: String? { reason }
-    init(_ message: String = "无法连接 Mac，请检查网络并确认 Mac 上的 PersonOS 已解锁。") {
+    init(_ message: String = String(localized: "无法连接 Mac，请检查网络并确认 Mac 上的 PersonOS 已解锁。")) {
         reason = message
     }
 }
@@ -179,11 +200,11 @@ struct LinkedMac: Codable, Sendable {
               let data = Data(base64Encoded: String(code.dropFirst(prefix.count))),
               let invitation = try? JSONDecoder().decode(Self.self, from: data), invitation.valid,
               invitation.relay == nil, invitation.privateHost == nil else {
-            throw LinkFailure("请扫描 PersonOS 在 Mac 上显示的配对码。")
+            throw LinkFailure(String(localized: "请扫描 PersonOS 在 Mac 上显示的配对码。"))
         }
         guard let link = try await invitation.call(.init(action: .pair)).link, link.valid,
               link.privateHost == nil, link.relay == nil, invitation.host == link.host, invitation.key != link.key else {
-            throw LinkFailure("配对码已失效，请在 Mac 上重新生成。")
+            throw LinkFailure(String(localized: "配对码已失效，请在 Mac 上重新生成。"))
         }
         return link
     }
@@ -230,7 +251,7 @@ struct LinkedMac: Codable, Sendable {
     }
     func review(receipt: String, position: Int) async throws -> LinkedItem {
         let reply = try await call(.init(action: .review, id: receipt, position: position))
-        guard let items = reply.items, items.count == 1 else { throw LinkFailure("无法核对这份摘录。") }
+        guard let items = reply.items, items.count == 1 else { throw LinkFailure(String(localized: "无法核对这份摘录。")) }
         return items[0]
     }
     func healthDestination(progress: HealthSyncProgress? = nil) async throws -> UUID {
@@ -243,7 +264,7 @@ struct LinkedMac: Codable, Sendable {
             try Task.checkCancellation()
             let reply = try await call(.init(action: .health, health: piece, healthProgress: progress))
             guard reply.healthGeneration == generation, reply.received == piece.offset + piece.bytes.count else {
-                throw LinkFailure("Mac 未确认健康记录。")
+                throw LinkFailure(String(localized: "Mac 未确认健康记录。"))
             }
         }
     }
@@ -277,7 +298,7 @@ struct LinkedMac: Codable, Sendable {
         return result
     }
     func updatePush(token: String?, sandbox: Bool) async throws {
-        guard let relay else { throw LinkFailure("请先在 Mac 上开启跨网络连接。") }
+        guard let relay else { throw LinkFailure(String(localized: "请先在 Mac 上开启跨网络连接。")) }
         try await RelayClient(relay, key: key).updatePush(token: token, sandbox: sandbox)
     }
 
@@ -410,7 +431,7 @@ enum LinkWire {
 
     static func send<T: Encodable>(_ value: T, over connection: NWConnection, isReply: Bool = false) async throws {
         let body = try JSONEncoder().encode(value)
-        guard body.count <= maxReply else { throw LinkFailure("内容过长，请缩小范围。") }
+        guard body.count <= maxReply else { throw LinkFailure(String(localized: "内容过长，请缩小范围。")) }
         var length = UInt32(body.count).bigEndian
         let packet = withUnsafeBytes(of: &length) { Data($0) } + body
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

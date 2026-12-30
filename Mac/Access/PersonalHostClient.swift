@@ -21,7 +21,7 @@ import Foundation
     private var epoch = UUID()
     private var dirty = false
     private var peer: PersonalHostPeer?
-    private static let outboxIssue = "待同步队列无法打开，将自动重试。"
+    private static let outboxIssue = String(localized: "待同步队列无法打开，将自动重试。")
     var queueUnavailable: Bool { issue == Self.outboxIssue }
 
     private nonisolated static func openOutbox(_ peer: PersonalHostPeer) throws -> PersonalHostOutbox {
@@ -116,12 +116,12 @@ import Foundation
                 issue = ""
                 guard let box, count > 0 else { return }
                 guard status.acceptsSessions != false else {
-                    issue = "主机未开放会话同步，请检查设备授权和会话权限。"
+                    issue = String(localized: "主机未开放会话同步，请检查设备授权和会话权限。")
                     return
                 }
                 var after = 0
                 for index in 0..<32 {
-                    guard try await gateway.local.agentsAllowed() else { issue = "已暂停同步"; return }
+                    guard try await gateway.local.agentsAllowed() else { issue = String(localized: "已暂停同步"); return }
                     let enabled = try await gateway.local.activeAgents().intersection(peer.sources)
                     guard let item = try await box.next(sources: enabled, after: after) else { break }
                     guard token == epoch, gateway.current else { return }
@@ -150,7 +150,7 @@ import Foundation
                 permissions = nil
                 if let failure = error as? LinkFailure {
                     issue = failure.reason == PersonalHostWire.incompatible
-                        ? PersonalHostWire.incompatible : "主机暂不可用，待同步内容保留在本机。"
+                        ? PersonalHostWire.incompatible : String(localized: "主机暂不可用，待同步内容保留在本机。")
                 } else { issue = Self.outboxIssue }
                 flushSources(peer, accepted: nil)
             }
@@ -207,7 +207,7 @@ import Foundation
             } catch {
                 guard token == epoch, !Task.isCancelled else { return }
                 sourceStatus = peer.sourceSelections?.mapValues {
-                    PersonalHostSourceStatus(scope: $0.scope, issue: "无法核对本机资料，将自动重试。")
+                    PersonalHostSourceStatus(scope: $0.scope, issue: String(localized: "无法核对本机资料，将自动重试。"))
                 } ?? [:]
             }
         }

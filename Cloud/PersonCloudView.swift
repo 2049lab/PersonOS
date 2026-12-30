@@ -27,7 +27,7 @@ struct PersonCloudView: View {
                     else if let reading {
                         if let row = cloud.record(reading) {
                             ScrollView { CloudRecordBody(row: row).padding(22) }
-                        } else { ContentUnavailableView("资料已不可用", systemImage: "doc") }
+                        } else { ContentUnavailableView(String(localized: "资料已不可用"), systemImage: "doc") }
                     } else { library }
                 }
             }
@@ -39,11 +39,11 @@ struct PersonCloudView: View {
         .sheet(item: $approval) { request in
             CloudApprovalView(cloud: cloud, request: request).id(request.id).cloudSheetSize()
         }
-        .alert("删除本机草稿？", isPresented: Binding(
+        .alert(String(localized: "删除本机草稿？"), isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { item in
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) { cloud.discard(item) }
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "删除"), role: .destructive) { cloud.discard(item) }
         } message: { item in Text(verbatim: item.draft.title) }
         .onChange(of: cloud.signedIn) { _, connected in
             if !connected {
@@ -59,10 +59,10 @@ struct PersonCloudView: View {
     private var header: some View {
         HStack(spacing: 14) {
             if access || reading != nil {
-                Button { access = false; reading = nil } label: { Label("返回", systemImage: "chevron.left") }
+                Button { access = false; reading = nil } label: { Label(String(localized: "返回"), systemImage: "chevron.left") }
                     .labelStyle(.iconOnly)
             }
-            Text(access ? "访问管理" : "自建资料库").font(.headline)
+            Text(access ? String(localized: "访问管理") : String(localized: "自建资料库")).font(.headline)
             Spacer()
             if cloud.busy || refreshing { ProgressView().controlSize(.small) }
             if cloud.signedIn {
@@ -73,14 +73,14 @@ struct PersonCloudView: View {
                         await cloud.refresh(full: true)
                         if access { await cloud.loadAccess() }
                     }
-                } label: { Label("刷新", systemImage: "arrow.clockwise") }.labelStyle(.iconOnly).disabled(refreshing)
+                } label: { Label(String(localized: "刷新"), systemImage: "arrow.clockwise") }.labelStyle(.iconOnly).disabled(refreshing)
                 if !access && reading == nil {
                     Button { access = true } label: {
-                        Label("访问管理", systemImage: "person.crop.circle")
+                        Label(String(localized: "访问管理"), systemImage: "person.crop.circle")
                     }.labelStyle(.iconOnly)
                 }
             }
-            if !embedded { Button("完成") { dismiss() } }
+            if !embedded { Button(String(localized: "完成")) { dismiss() } }
         }.buttonStyle(.plain).disabled(cloud.busy).padding(.horizontal, 20).padding(.vertical, 16)
     }
 
@@ -99,9 +99,9 @@ struct PersonCloudView: View {
         VStack(spacing: 0) {
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索资料或 #标签", text: $search).textFieldStyle(.plain)
+                TextField(String(localized: "搜索资料或 #标签"), text: $search).textFieldStyle(.plain)
                 if !search.isEmpty {
-                    Button { search = "" } label: { Label("清除", systemImage: "xmark.circle.fill") }
+                    Button { search = "" } label: { Label(String(localized: "清除"), systemImage: "xmark.circle.fill") }
                         .foregroundStyle(.secondary).labelStyle(.iconOnly).buttonStyle(.plain)
                 }
             }.padding(.horizontal, 20).padding(.vertical, 12)
@@ -112,14 +112,14 @@ struct PersonCloudView: View {
                     Text(cloud.syncStatus).font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     if cloud.connectionIssue != nil {
-                        Button("重试") { Task { await cloud.refresh(full: true) } }
+                        Button(String(localized: "重试")) { Task { await cloud.refresh(full: true) } }
                     }
                 }
                 if let error = cloud.errorMessage {
                     Text(verbatim: error).foregroundStyle(.secondary).font(.subheadline)
                 }
                 if !cloud.requests.isEmpty {
-                    Section("待处理") {
+                    Section(String(localized: "待处理")) {
                         ForEach(cloud.requests) { request in
                             Button { approval = request } label: {
                                 HStack {
@@ -136,7 +136,7 @@ struct PersonCloudView: View {
                     }
                 }
                 if !cloud.drafts.isEmpty {
-                    Section("本机草稿 · 不自动上传") {
+                    Section(String(localized: "本机草稿 · 不自动上传")) {
                         ForEach(cloud.drafts) { item in
                             HStack(spacing: 12) {
                                 Button { composing = item.draft } label: {
@@ -148,17 +148,17 @@ struct PersonCloudView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                 Button(role: .destructive) { removing = item } label: {
-                                    Label("删除草稿", systemImage: "trash")
+                                    Label(String(localized: "删除草稿"), systemImage: "trash")
                                 }.buttonStyle(.borderless).labelStyle(.iconOnly)
                             }
                         }
                     }
                 }
-                Section("资料") {
+                Section(String(localized: "资料")) {
                     let rows = matches
                     if !cloud.loaded && cloud.connectionIssue == nil { ProgressView().controlSize(.small) }
                     else if rows.isEmpty && cloud.loaded {
-                        Text(search.isEmpty ? "还没有云端资料" : "没有匹配的资料").foregroundStyle(.secondary)
+                        Text(search.isEmpty ? String(localized: "还没有云端资料") : String(localized: "没有匹配的资料")).foregroundStyle(.secondary)
                     }
                     ForEach(rows) { row in
                         Button { reading = row.id } label: {
@@ -182,14 +182,14 @@ struct PersonCloudView: View {
                 Button { access = true } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: cloud.username).lineLimit(1)
-                        Text("访问管理").font(.caption).foregroundStyle(.secondary)
+                        Text(String(localized: "访问管理")).font(.caption).foregroundStyle(.secondary)
                     }
                 }.buttonStyle(.plain)
                 Spacer()
                 Button {
                     composing = CloudDraft(title: "", text: "", source: "PersonOS")
                 } label: {
-                    Label("新建", systemImage: "square.and.pencil")
+                    Label(String(localized: "新建"), systemImage: "square.and.pencil")
                 }.buttonStyle(.borderedProminent)
             }.padding(.horizontal, 20).padding(.vertical, 14)
         }
@@ -207,30 +207,30 @@ private struct CloudLoginView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Image(systemName: "icloud").font(.largeTitle).foregroundStyle(.tint)
-                Text("跨设备使用资料").font(.title2.weight(.semibold))
-                Text("登录后可在 Mac 和 iPhone 查看云端资料并审批读取申请。此设备的本地资料不会自动上传。")
+                Text(String(localized: "跨设备使用资料")).font(.title2.weight(.semibold))
+                Text(String(localized: "登录后可在 Mac 和 iPhone 查看云端资料并审批读取申请。此设备的本地资料不会自动上传。"))
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Picker("账号", selection: $register) {
-                    Text("登录").tag(false)
-                    Text("注册").tag(true)
+                Picker(String(localized: "账号"), selection: $register) {
+                    Text(String(localized: "登录")).tag(false)
+                    Text(String(localized: "注册")).tag(true)
                 }.pickerStyle(.segmented).labelsHidden()
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("服务地址").font(.subheadline)
+                    Text(String(localized: "服务地址")).font(.subheadline)
                     TextField("https://", text: $address)
                         #if os(iOS)
                         .textInputAutocapitalization(.never).keyboardType(.URL)
                         #endif
                         .autocorrectionDisabled()
-                    Text("请仅使用受信任的服务。托管服务可处理你保存的明文。")
+                    Text(String(localized: "请仅使用受信任的服务。托管服务可处理你保存的明文。"))
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                TextField("账号", text: $username)
+                TextField(String(localized: "账号"), text: $username)
                     .textContentType(.username)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
                     .autocorrectionDisabled()
-                SecureField(register ? "密码，至少 12 个字符" : "密码", text: $password)
+                SecureField(register ? String(localized: "密码，至少 12 个字符") : String(localized: "密码"), text: $password)
                     .textContentType(register ? .newPassword : .password)
                 if let message = cloud.errorMessage {
                     Text(verbatim: message).font(.subheadline).foregroundStyle(.secondary)
@@ -241,7 +241,7 @@ private struct CloudLoginView: View {
                         password = ""
                     }
                 } label: {
-                    Text(register ? "创建云端账号" : "登录云端").frame(maxWidth: .infinity)
+                    Text(register ? String(localized: "创建云端账号") : String(localized: "登录云端")).frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).disabled(address.isEmpty || username.isEmpty || password.isEmpty)
             }.frame(maxWidth: 408).padding(24).frame(maxWidth: .infinity)
                 .textFieldStyle(.roundedBorder).controlSize(.large).disabled(cloud.busy)
@@ -282,59 +282,59 @@ private struct CloudComposer: View {
 
     private var issue: String? {
         if row.title.unicodeScalars.count > 200 || row.source.unicodeScalars.count > 200 {
-            return "标题和来源分别限 200 字。"
+            return String(localized: "标题和来源分别限 200 字。")
         }
-        if row.text.unicodeScalars.count > 100_000 { return "正文超过 10 万字，请缩短后再上传。" }
+        if row.text.unicodeScalars.count > 100_000 { return String(localized: "正文超过 10 万字，请缩短后再上传。") }
         return nil
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Button("取消") {
+                Button(String(localized: "取消")) {
                     if dirty { discardChanges = true }
                     else { dismiss() }
                 }
                 Spacer()
-                Text("保存到云端").font(.headline)
+                Text(String(localized: "保存到云端")).font(.headline)
                 Spacer()
-                Button("上传") { confirm = true }
+                Button(String(localized: "上传")) { confirm = true }
                     .buttonStyle(.borderedProminent)
                     .disabled(incomplete || !cloud.loaded || cloud.connectionIssue != nil)
             }
             Text("\(cloud.username) · \(cloud.server)").font(.caption).foregroundStyle(.secondary)
-            TextField("标题", text: $row.title).font(.headline)
-            TextField("来源", text: $row.source)
+            TextField(String(localized: "标题"), text: $row.title).font(.headline)
+            TextField(String(localized: "来源"), text: $row.source)
             TextEditor(text: $row.text).font(.body).lineSpacing(4).frame(minHeight: 110)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
             CloudTagBar(text: $row.text, paths: cloud.paths)
-            Picker("分类", selection: $category) {
-                Text("文档").tag("document")
-                Text("记忆").tag("memory")
-                Text("身份").tag("identity")
-                Text("待办").tag("todo")
+            Picker(String(localized: "分类"), selection: $category) {
+                Text(String(localized: "文档")).tag("document")
+                Text(String(localized: "记忆")).tag("memory")
+                Text(String(localized: "身份")).tag("identity")
+                Text(String(localized: "待办")).tag("todo")
             }.pickerStyle(.segmented)
-            Picker("密级", selection: $level) {
-                Text("请选择").tag(-1)
+            Picker(String(localized: "密级"), selection: $level) {
+                Text(String(localized: "请选择")).tag(-1)
                 ForEach(0...3, id: \.self) { value in Text(cloudLevel(value)).tag(value) }
             }
             HStack {
-                Button("存为本机草稿") {
+                Button(String(localized: "存为本机草稿")) {
                     do {
                         try cloud.keep(row, category: category, level: level, replacing: prior)
                         dismiss()
                     } catch { localIssue = CloudFailure.describe(error) }
                 }.disabled(incomplete)
-                Text("加密保存在此设备，不自动上传。").font(.caption).foregroundStyle(.secondary)
+                Text(String(localized: "加密保存在此设备，不自动上传。")).font(.caption).foregroundStyle(.secondary)
                 if cloud.connectionIssue != nil {
-                    Button("重试") { Task { await cloud.refresh(full: true) } }
+                    Button(String(localized: "重试")) { Task { await cloud.refresh(full: true) } }
                 }
             }
             if let issue = issue ?? localIssue ?? cloud.errorMessage {
                 Text(verbatim: issue).font(.footnote).foregroundStyle(.secondary)
             }
             if cloud.conflictingDraft == row.id || localIssue != nil {
-                Button("另存为新的本机草稿") {
+                Button(String(localized: "另存为新的本机草稿")) {
                     do {
                         let copy = CloudDraft(title: row.title, text: row.text, source: row.source)
                         try cloud.keep(copy, category: category, level: level)
@@ -345,17 +345,17 @@ private struct CloudComposer: View {
         }
         .padding(20).disabled(cloud.busy)
         .interactiveDismissDisabled(cloud.busy || dirty)
-        .alert("放弃本次编辑？", isPresented: $discardChanges) {
-            Button("放弃", role: .destructive) { dismiss() }
-            Button("继续编辑", role: .cancel) {}
+        .alert(String(localized: "放弃本次编辑？"), isPresented: $discardChanges) {
+            Button(String(localized: "放弃"), role: .destructive) { dismiss() }
+            Button(String(localized: "继续编辑"), role: .cancel) {}
         }
-        .confirmationDialog("保存到 \(cloud.username) 的云空间？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("确认上传") {
+        .confirmationDialog(String(localized: "保存到 \(cloud.username) 的云空间？"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(String(localized: "确认上传")) {
                 Task { if await cloud.save(row, category: category, level: level, replacing: prior) { dismiss() } }
             }
-            Button("取消", role: .cancel) {}
+            Button(String(localized: "取消"), role: .cancel) {}
         } message: {
-            Text("仅发送本页的文字与分类信息。托管服务可以处理明文，已生效的会话授权可能涵盖新增资料。若上次上传中断，请先确认云端是否已有副本。")
+            Text(String(localized: "仅发送本页的文字与分类信息。托管服务可以处理明文，已生效的会话授权可能涵盖新增资料。若上次上传中断，请先确认云端是否已有副本。"))
         }
     }
 }
@@ -398,7 +398,7 @@ struct CloudTagBar: View {
                     }.padding(.bottom, 6)
                 }
             } else if !searching {
-                Text("用 / 添加子标签，例如 #读书/小说").font(.caption).foregroundStyle(.secondary)
+                Text(String(localized: "用 / 添加子标签，例如 #读书/小说")).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

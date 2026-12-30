@@ -28,22 +28,22 @@ enum WeChatSearch {
         func account() throws -> String {
             let pin = try directory.account()
             let marker = WorkerSource.wechat.folder.appendingPathComponent("enabled")
-            guard try String(contentsOf: marker, encoding: .utf8) == pin else { throw LocalFailure("微信同步已暂停。") }
+            guard try String(contentsOf: marker, encoding: .utf8) == pin else { throw LocalFailure(String(localized: "微信同步已暂停。")) }
             return pin
         }
         let active = imported ? "" : try account()
         let url = imported ? WeChatImport.database : directory.database(active)
         guard FileManager.default.fileExists(atPath: url.path),
               url.resolvingSymlinksInPath().path.hasPrefix(Library.support.resolvingSymlinksInPath().path + "/")
-        else { throw LocalFailure("没有可用的本机微信记录。") }
+        else { throw LocalFailure(String(localized: "没有可用的本机微信记录。")) }
         let db = try SQL(url, readOnly: true)
         let version = try db.run("PRAGMA data_version").first?["data_version"]
         let pin = imported ? try db.run("SELECT account FROM owner WHERE id=1").first?["account"] ?? "" : active
-        guard pin.count == 64, pin.allSatisfy(\.isHexDigit) else { throw LocalFailure("无法核对微信账号。") }
+        guard pin.count == 64, pin.allSatisfy(\.isHexDigit) else { throw LocalFailure(String(localized: "无法核对微信账号。")) }
         let result = try block(db, pin)
         guard try (imported || account() == active),
               try db.run("PRAGMA data_version").first?["data_version"] == version else {
-            throw LocalFailure("微信记录已变化，请重新搜索。")
+            throw LocalFailure(String(localized: "微信记录已变化，请重新搜索。"))
         }
         return result
     }
@@ -71,7 +71,7 @@ enum WeChatSearch {
                   let message = try WeChatMessage.select(db, imported: hit.imported,
                     where: "m.chat=? AND m.mid=?", [hit.chat, hit.mid]).first,
                   Hit(message, term: hit.term, imported: hit.imported, pin: pin) == hit
-            else { throw LocalFailure("这条微信消息已变化或不再可见。") }
+            else { throw LocalFailure(String(localized: "这条微信消息已变化或不再可见。")) }
             func nearby(before: Bool) throws -> [WeChatMessage] {
                 let order = before ? "DESC" : "ASC"
                 return try WeChatMessage.select(db, imported: hit.imported, where: """
@@ -93,7 +93,7 @@ struct WeChatMessageText: View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             Text(verbatim: sentence).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if sentence != row.body {
-                DisclosureGroup("完整消息") {
+                DisclosureGroup(String(localized: "完整消息")) {
                     Text(verbatim: row.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -111,14 +111,14 @@ struct WeChatSearchDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack {
-                Text(rows.first?.title ?? "微信消息").font(.posPage).lineLimit(1)
-                Text(hit.imported ? "本机导入" : "微信同步").font(.posMeta).foregroundStyle(Color.muted)
+                Text(rows.first?.title ?? String(localized: "微信消息")).font(.posPage).lineLimit(1)
+                Text(hit.imported ? String(localized: "本机导入") : String(localized: "微信同步")).font(.posMeta).foregroundStyle(Color.muted)
                 Spacer()
-                POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if rows.isEmpty {
                 Group {
-                    if failed { Text("消息已变化或无法读取，请重新搜索。").foregroundStyle(Color.muted) }
+                    if failed { Text(String(localized: "消息已变化或无法读取，请重新搜索。")).foregroundStyle(Color.muted) }
                     else { ProgressView().controlSize(.small) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -130,7 +130,7 @@ struct WeChatSearchDetail: View {
                                 VStack(alignment: .leading, spacing: POS.posSpace8) {
                                     HStack {
                                         Text(row.sender).font(.posTitle).lineLimit(1)
-                                        if focused { Text("定位消息").foregroundStyle(Color.iris) }
+                                        if focused { Text(String(localized: "定位消息")).foregroundStyle(Color.iris) }
                                         Spacer()
                                         Text(Date(timeIntervalSince1970: Double(row.sent) / 1000),
                                              format: .dateTime.year().month().day().hour().minute().second())

@@ -19,12 +19,13 @@ struct TagWorkspace: View {
     @State private var confirming = false
 
     var body: some View {
+        let editCount = (preview?.edits.count ?? 0).formatted()
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(preview == nil ? "整理标签" : "确认变更").font(.headline)
+                Text(preview == nil ? String(localized: "整理标签") : String(localized: "确认变更")).font(.headline)
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                Button(outcome == nil ? "关闭" : "完成") { close() }
+                Button(outcome == nil ? String(localized: "关闭") : String(localized: "完成")) { close() }
             }.padding(18)
             Divider()
             if let preview { review(preview) } else { editor }
@@ -33,14 +34,14 @@ struct TagWorkspace: View {
             actions.padding(18)
         }.disabled(busy)
             .interactiveDismissDisabled(busy || outcome != nil)
-            .alert("更新 \(preview?.edits.count ?? 0) 条资料？", isPresented: $confirming) {
-                Button("取消", role: .cancel) {}
-                Button("确认更新") {
+            .alert(String(localized: "更新 \(editCount) 条资料？"), isPresented: $confirming) {
+                Button(String(localized: "取消"), role: .cancel) {}
+                Button(String(localized: "确认更新")) {
                     guard let preview else { return }
                     perform { outcome = try await apply(preview) }
                 }
             } message: {
-                Text("包括所选分支的全部下级。只修改预览中的本机资料，遇到版本冲突会停止。")
+                Text(String(localized: "包括所选分支的全部下级。只修改预览中的本机资料，遇到版本冲突会停止。"))
             }
             #if os(macOS)
             .frame(width: 580, height: 600)
@@ -50,15 +51,15 @@ struct TagWorkspace: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(scope).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Picker("整理方式", selection: $kind) {
-                ForEach(TagOperation.Kind.allCases) { item in Text(item.rawValue).tag(item) }
+            Picker(String(localized: "整理方式"), selection: $kind) {
+                ForEach(TagOperation.Kind.allCases) { item in Text(operationTitle(item)).tag(item) }
             }.pickerStyle(.segmented).labelsHidden()
                 .onChange(of: kind) { _, next in
                     target = ""
                     error = ""
                     if next == .rename && choices.count > 1 { choices.removeAll() }
                 }
-            TextField("查找标签", text: $filter).textFieldStyle(.roundedBorder)
+            TextField(String(localized: "查找标签"), text: $filter).textFieldStyle(.roundedBorder)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     let term = ContextTags.directoryTerm(filter)
@@ -80,7 +81,7 @@ struct TagWorkspace: View {
             }
             Divider()
             Text(destinationTitle).font(.subheadline.weight(.medium))
-            TextField(kind == .move ? "留空移到顶层" : kind == .rename ? "新的末级名称" : "已有标签路径", text: $target)
+            TextField(kind == .move ? String(localized: "留空移到顶层") : kind == .rename ? String(localized: "新的末级名称") : String(localized: "已有标签路径"), text: $target)
                 .textFieldStyle(.roundedBorder).autocorrectionDisabled()
                 .onChange(of: target) { _, _ in error = "" }
             if kind != .rename {
@@ -99,11 +100,19 @@ struct TagWorkspace: View {
         }.padding(18)
     }
 
+    private func operationTitle(_ kind: TagOperation.Kind) -> String {
+        switch kind {
+        case .rename: String(localized: "重命名")
+        case .move: String(localized: "移动")
+        case .merge: String(localized: "合并")
+        }
+    }
+
     private var destinationTitle: String {
         switch kind {
-        case .rename: "保留原有层级"
-        case .move: "移到以下标签内"
-        case .merge: "合并到已有标签"
+        case .rename: String(localized: "保留原有层级")
+        case .move: String(localized: "移到以下标签内")
+        case .merge: String(localized: "合并到已有标签")
         }
     }
 
@@ -125,7 +134,7 @@ struct TagWorkspace: View {
                 ForEach(value.operation.rules) { rule in
                     Text(verbatim: "#" + rule.path + " → #" + rule.destination).font(.headline)
                 }
-                Text("涉及 \(value.edits.count) 条本机资料").font(.subheadline).foregroundStyle(.secondary)
+                Text(String(localized: "涉及 \(value.edits.count.formatted()) 条本机资料")).font(.subheadline).foregroundStyle(.secondary)
                 ForEach(value.edits) { edit in
                     Divider()
                     Text(verbatim: edit.before.title.isEmpty ? edit.before.source : edit.before.title)
@@ -136,7 +145,7 @@ struct TagWorkspace: View {
                             .font(.subheadline).foregroundStyle(.tint)
                     }
                     if edit.before.text != edit.after.text || edit.before.annotation != edit.after.annotation {
-                        DisclosureGroup("查看修改后的文字") {
+                        DisclosureGroup(String(localized: "查看修改后的文字")) {
                             Text(verbatim: [edit.after.text, edit.after.annotation].filter { !$0.isEmpty }.joined(separator: "\n"))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled).padding(.vertical, 6)
@@ -151,20 +160,20 @@ struct TagWorkspace: View {
         HStack {
             if outcome != nil {
                 Spacer()
-                Button("完成") { close() }.buttonStyle(.borderedProminent)
+                Button(String(localized: "完成")) { close() }.buttonStyle(.borderedProminent)
             } else if let preview {
-                Button("返回修改") { self.preview = nil; error = "" }
+                Button(String(localized: "返回修改")) { self.preview = nil; error = "" }
                 Spacer()
-                Button("更新 \(preview.edits.count) 条") { confirming = true }
+                Button(String(localized: "更新 \(preview.edits.count.formatted()) 条")) { confirming = true }
                     .buttonStyle(.borderedProminent).disabled(preview.edits.isEmpty)
             } else {
-                Text("已选 \(choices.count) 个分支").font(.subheadline).foregroundStyle(.secondary)
+                Text(String(localized: "已选 \(choices.count.formatted()) 个分支")).font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                Button("预览变更") {
+                Button(String(localized: "预览变更")) {
                     perform {
                         let action = try TagOperation(kind: kind, sources: choices, target: target, directory: paths)
                         let result = try await load(action)
-                        guard !result.edits.isEmpty else { throw TagOperation.Problem("没有可修改的本机资料。") }
+                        guard !result.edits.isEmpty else { throw TagOperation.Problem(String(localized: "没有可修改的本机资料。")) }
                         preview = result
                     }
                 }.buttonStyle(.borderedProminent).disabled(choices.isEmpty)
@@ -225,11 +234,11 @@ struct TagProjectBrowser: View {
             HStack {
                 if selected != nil {
                     Button { selected = nil; rows = []; issue = ""; loading = false } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("返回目录")
+                        .accessibilityLabel(String(localized: "返回目录"))
                 }
-                Text(verbatim: selected.map { "#" + $0 } ?? "跨空间浏览").font(.headline).lineLimit(2)
+                Text(verbatim: selected.map { "#" + $0 } ?? String(localized: "跨空间浏览")).font(.headline).lineLimit(2)
                 Spacer()
-                Button("关闭") { dismiss() }
+                Button(String(localized: "关闭")) { dismiss() }
             }.padding(18)
             Divider()
             if let selected {
@@ -238,7 +247,7 @@ struct TagProjectBrowser: View {
                     if loading { ProgressView().controlSize(.small) }
                     if !issue.isEmpty { Text(verbatim: issue).foregroundStyle(.secondary) }
                     ForEach(Dictionary(grouping: items, by: \.source).sorted(by: { $0.key < $1.key }), id: \.key) { group in
-                        Section(group.key + " · " + String(group.value.count)) {
+                        Section(group.key + " · " + group.value.count.formatted()) {
                             ForEach(group.value) { item in
                                 DisclosureGroup {
                                     Text(verbatim: item.text)
@@ -249,14 +258,14 @@ struct TagProjectBrowser: View {
                             }
                         }
                     }
-                    if items.isEmpty && !loading { Text("暂无匹配资料").foregroundStyle(.secondary) }
+                    if items.isEmpty && !loading { Text(String(localized: "暂无匹配资料")).foregroundStyle(.secondary) }
                 }
                 if localPaths.contains(where: { $0.lowercased() == selected.lowercased() }) {
-                    Button("在时间线查看原件") { browse(selected); dismiss() }
+                    Button(String(localized: "在时间线查看原件")) { browse(selected); dismiss() }
                         .buttonStyle(.bordered).padding(14)
                 }
             } else {
-                TextField("查找标签", text: $query).textFieldStyle(.roundedBorder).padding(14)
+                TextField(String(localized: "查找标签"), text: $query).textFieldStyle(.roundedBorder).padding(14)
                 List(paths, id: \.self) { path in
                     Button { selected = path } label: {
                         HStack {
@@ -266,7 +275,7 @@ struct TagProjectBrowser: View {
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
-                Text("按标签查看本机与已打开云空间的资料。各处副本分开展示。")
+                Text(String(localized: "按标签查看本机与已打开云空间的资料。各处副本分开展示。"))
                     .font(.footnote).foregroundStyle(.secondary).padding(14)
             }
         }
@@ -277,7 +286,7 @@ struct TagProjectBrowser: View {
                 let entries = try await local(selected)
                 if !Task.isCancelled { rows = entries.items; issue = entries.notice }
             } catch {
-                if !Task.isCancelled { issue = "部分本机资料暂不可用，请返回时间线重试。" }
+                if !Task.isCancelled { issue = String(localized: "部分本机资料暂不可用，请返回时间线重试。") }
             }
             if !Task.isCancelled { loading = false }
         }

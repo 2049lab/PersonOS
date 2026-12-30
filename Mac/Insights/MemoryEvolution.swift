@@ -8,6 +8,9 @@ struct EvolutionGroup: Decodable, Identifiable, Sendable {
         let offset: Int
         let original: String?
 
+        var displayKind: String { SessionReadings.displayKind(kind) }
+        var displaySource: String { DesktopLabels.source(name) }
+
         var citation: DecisionCitation {
             DecisionCitation(id: source, title: name, source: name, at: at, offset: offset,
                              original: original, anchor: quote)
@@ -19,12 +22,41 @@ struct EvolutionGroup: Decodable, Identifiable, Sendable {
         let start, end: Double
         let purpose: String?
         let events: [Event]
+
+        var displayTitle: String {
+            guard let event = events.first(where: { title.hasPrefix($0.kind + " · ") }) else { return title }
+            return event.displayKind + String(title.dropFirst(event.kind.count))
+        }
+
+        var displayPurpose: String? {
+            let prefix = "原话里的用意 · "
+            guard let purpose, purpose.hasPrefix(prefix) else { return purpose }
+            let quote = String(purpose.dropFirst(prefix.count))
+            return String(localized: "原话里的用意 · \(quote)")
+        }
     }
 
     let id, title, state: String
     let start, end: Double
     let count: Int
     let stages: [Stage]
+
+    var displayState: String {
+        switch state {
+        case "表达意向": String(localized: "表达意向")
+        case "提到用意": String(localized: "提到用意")
+        case "提到重启": String(localized: "提到重启")
+        case "提到暂停": String(localized: "提到暂停")
+        case "提到调整": String(localized: "提到调整")
+        case "表达取舍": String(localized: "表达取舍")
+        case "提到计划": String(localized: "提到计划")
+        case "提到尝试": String(localized: "提到尝试")
+        case "提到进展": String(localized: "提到进展")
+        case "暂停后再提意向": String(localized: "暂停后再提意向")
+        case "先有尝试，后述意向": String(localized: "先有尝试，后述意向")
+        default: state
+        }
+    }
 
     var intention: Event? {
         for stage in stages.reversed() {
@@ -74,7 +106,7 @@ struct EvolutionRow: View {
                     if let intent, !intent.horizon.isEmpty {
                         Text(verbatim: intent.horizon).lineLimit(1)
                     } else {
-                        Text(verbatim: group.state == "已校正" ? AttributionText.value("已校正") : group.state)
+                        Text(verbatim: group.state == "已校正" ? AttributionText.value("已校正") : group.displayState)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -126,16 +158,16 @@ struct EvolutionDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let prepareGoal, let event = group.intention {
                     Spacer(minLength: POS.posSpace8)
-                    Button("整理为目标") { prepareGoal(group.draftGoal(from: event)) }
-                        .buttonStyle(POSChoice()).fixedSize().help("先核对原话和时间，再决定是否保存")
+                    Button(String(localized: "整理为目标")) { prepareGoal(group.draftGoal(from: event)) }
+                        .buttonStyle(POSChoice()).fixedSize().help(String(localized: "先核对原话和时间，再决定是否保存"))
                 }
             }
             if prepareGoal != nil, let intent = group.intention {
                 HStack(spacing: POS.posSpace8) {
-                    Text(intent.horizon.isEmpty ? "未提及预期时间" : "预期时间 · " + intent.horizon)
+                    Text(intent.horizon.isEmpty ? String(localized: "未提及预期时间") : String(localized: "预期时间 · \(intent.horizon)"))
                         .foregroundStyle(POS.posTextAccent)
                     Button { selected = intent } label: {
-                        Label("查看原话", systemImage: "arrow.up.right")
+                        Label(String(localized: "查看原话"), systemImage: "arrow.up.right")
                     }.buttonStyle(.plain).foregroundStyle(POS.posTextSecond)
                 }.font(.posControl)
                 if group.title != intent.quote {
@@ -144,13 +176,13 @@ struct EvolutionDetail: View {
                 }
             }
             HStack {
-                Text("\(group.stages.count) 个阶段 · \(group.count) 次表达")
+                Text(String(localized: "\(group.stages.count.formatted()) 个阶段 · \(group.count.formatted()) 次表达"))
                     .font(.posMeta).foregroundStyle(POS.posTextMuted)
                 Spacer(minLength: POS.posSpace4)
                 if group.count > 1 {
-                    Picker("阅读顺序", selection: $newest) {
-                        Text("从头看").tag(false)
-                        Text("看最近").tag(true)
+                    Picker(String(localized: "阅读顺序"), selection: $newest) {
+                        Text(String(localized: "从头看")).tag(false)
+                        Text(String(localized: "看最近")).tag(true)
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
             }
@@ -158,8 +190,8 @@ struct EvolutionDetail: View {
                 if group.state == "已校正" {
                     Text(verbatim: AttributionText.value("你指定了这些原话的项目归属。可在「核对人物与项目」中修改。"))
                 } else {
-                    Text(prepareGoal == nil ? "根据你的表达推测关联，选取部分原话。方向和进展仍需你确认。" :
-                         "从你的原话中发现的意向。是否仍想做、进展如何，都由你确认。")
+                    Text(prepareGoal == nil ? String(localized: "根据你的表达推测关联，选取部分原话。方向和进展仍需你确认。") :
+                         String(localized: "从你的原话中发现的意向。是否仍想做、进展如何，都由你确认。"))
                 }
             }.font(.posMeta).foregroundStyle(POS.posTextMuted).fixedSize(horizontal: false, vertical: true)
         }
@@ -175,14 +207,14 @@ struct EvolutionDetail: View {
                 HStack(spacing: POS.posSpace8) {
                     Image(systemName: hidden ? "chevron.right" : "chevron.down")
                         .font(.posMeta).foregroundStyle(POS.posTextMuted)
-                    Text(verbatim: stage.title).font(.posTitle).lineLimit(2)
+                    Text(verbatim: stage.displayTitle).font(.posTitle).lineLimit(2)
                     Spacer(minLength: 0)
                     Text(verbatim: range(stage)).font(.posTime).foregroundStyle(POS.posTextMuted)
                         .lineLimit(1).fixedSize()
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityValue(hidden ? "已收起" : "已展开")
+            }.buttonStyle(.plain).accessibilityValue(hidden ? String(localized: "已收起") : String(localized: "已展开"))
             if !hidden {
-                if let purpose = stage.purpose, !purpose.isEmpty {
+                if let purpose = stage.displayPurpose, !purpose.isEmpty {
                     Text(verbatim: purpose).font(.posControl).foregroundStyle(POS.posTextSecond)
                         .lineSpacing(3).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, POS.posSpace16)
@@ -195,16 +227,13 @@ struct EvolutionDetail: View {
     }
 
     private func range(_ stage: EvolutionGroup.Stage) -> String {
-        let first = Dates.day(Date(timeIntervalSince1970: stage.start))
-        let last = Dates.day(Date(timeIntervalSince1970: stage.end))
-        guard first != last else { return first }
-        return first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
+        MemoryLens.dateRange(from: Date(timeIntervalSince1970: stage.start), through: Date(timeIntervalSince1970: stage.end))
     }
 
     private func evidence(_ event: EvolutionGroup.Event) -> some View {
         VStack(alignment: .leading, spacing: POS.posSpace4) {
             HStack(spacing: POS.posSpace8) {
-                Text(verbatim: event.kind == "本人发言" ? AttributionText.value("本人发言") : event.kind)
+                Text(verbatim: event.kind == "本人发言" ? AttributionText.value("本人发言") : event.displayKind)
                     .fontWeight(.medium).foregroundStyle(POS.posTextAccent)
                 if !event.horizon.isEmpty { Text(verbatim: event.horizon).lineLimit(1) }
                 Text(Date(timeIntervalSince1970: event.at), format: .dateTime.month().day().hour().minute())
@@ -212,11 +241,11 @@ struct EvolutionDetail: View {
                 Spacer(minLength: 0)
                 Button { selected = event } label: {
                     HStack(spacing: POS.posSpace4) {
-                        Text(verbatim: AttributionText.sourceName(event.name)).lineLimit(1)
+                        Text(verbatim: event.displaySource).lineLimit(1)
                         Image(systemName: "arrow.up.right")
                     }
-                }.buttonStyle(.plain).foregroundStyle(POS.posTextAccent).help("查看原话和上下文")
-                    .accessibilityLabel("查看\(event.name)原文")
+                }.buttonStyle(.plain).foregroundStyle(POS.posTextAccent).help(String(localized: "查看原话和上下文"))
+                    .accessibilityLabel(String(localized: "查看\(event.displaySource)原文"))
             }.font(.posMeta).foregroundStyle(POS.posTextMuted)
             Text(verbatim: event.quote).font(.posBody).lineSpacing(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)

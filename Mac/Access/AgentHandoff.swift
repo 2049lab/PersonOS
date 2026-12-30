@@ -154,7 +154,7 @@ struct AgentHandoff {
             try Task.checkCancellation()
             guard let writer = Self.writers.first(where: { $0.name == row["source"] }) else { continue }
             let turns = try archive.dialogue(row["id"])
-            guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+            guard archive.revision == revision else { throw LinkFailure(String(localized: "会话已变化，请重新申请。")) }
             guard let index = latest(turns, writer: writer), let stamp = turns[index].at else { continue }
             var source = writer.name
             if row["id"].hasPrefix("studio-") {
@@ -171,7 +171,7 @@ struct AgentHandoff {
                                     text: turns[index].text, source: source, created: stamp))
         }
         try archive.refresh()
-        guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
+        guard archive.revision == revision else { throw LinkFailure(String(localized: "会话已变化，请重新申请。")) }
         let ordered = items.sorted { $0.created == $1.created ? $0.id < $1.id : $0.created > $1.created }
         var seen = Set<String>(), result = [LinkedItem]()
         for item in ordered {

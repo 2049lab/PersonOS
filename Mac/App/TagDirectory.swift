@@ -45,14 +45,14 @@ struct TagDirectoryButton: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-                    TextField("查找标签", text: $filter).textFieldStyle(.plain)
+                    TextField(String(localized: "查找标签"), text: $filter).textFieldStyle(.plain)
                 }.font(.posBody).padding(10).background(Color.soft, in: RoundedRectangle(cornerRadius: 9))
                 if loading { ProgressView().controlSize(.small) }
                 else if rows.isEmpty {
-                    Text(issue.isEmpty ? "在手记中输入 #项目/进展 来添加标签。" : issue)
+                    Text(issue.isEmpty ? String(localized: "在手记中输入 #项目/进展 来添加标签。") : issue)
                         .font(.posBody).foregroundStyle(Color.hint).padding(.vertical, 12)
                 } else if visible.isEmpty {
-                    Text("没有匹配的标签").foregroundStyle(Color.hint)
+                    Text(String(localized: "没有匹配的标签")).foregroundStyle(Color.hint)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
@@ -62,9 +62,9 @@ struct TagDirectoryButton: View {
                 }
                 Divider()
                 HStack {
-                    Button("跨空间浏览") { showing = false; projects = true }.buttonStyle(POSChoice())
+                    Button(String(localized: "跨空间浏览")) { showing = false; projects = true }.buttonStyle(POSChoice())
                     Spacer()
-                    Button("整理标签") { showing = false; managing = true }.buttonStyle(POSChoice())
+                    Button(String(localized: "整理标签")) { showing = false; managing = true }.buttonStyle(POSChoice())
                         .disabled(loading || rows.isEmpty)
                 }
             }.padding(14).frame(width: 330).task {
@@ -74,16 +74,16 @@ struct TagDirectoryButton: View {
                         $0.id.split(separator: "/").lexicographicallyPrecedes($1.id.split(separator: "/"))
                     }
                     issue = ""
-                } catch { issue = "无法读取标签。" }
+                } catch { issue = String(localized: "无法读取标签。") }
                 loading = false
             }.onDisappear { filter = "" }
         }
         .sheet(isPresented: $managing) {
             TagWorkspace(paths: rows.map(\.path),
-                         scope: "修改本机手记、个人批注和剪藏标签。保留导入正文及其他设备上的副本。",
+                         scope: String(localized: "修改本机手记、个人批注和剪藏标签。保留导入正文及其他设备上的副本。"),
                          load: { try await m.local.previewTags($0) },
                          apply: { value in
-                             guard m.canPresent else { throw LocalFailure("请先解锁。") }
+                             guard m.canPresent else { throw LocalFailure(String(localized: "请先解锁。")) }
                              let result = try await m.local.applyTags(value)
                              m.reload()
                              return result
@@ -107,7 +107,7 @@ struct TagDirectoryButton: View {
         return HStack(spacing: 5) {
             if hasChildren {
                 POSIconButton(symbol: folded.contains(row.id) ? "chevron.right" : "chevron.down",
-                              label: "展开或折叠 " + row.path) {
+                              label: String(localized: "展开或折叠 \(row.path)")) {
                     if !folded.insert(row.id).inserted { folded.remove(row.id) }
                 }
             } else { Color.clear.frame(width: POS.posSizeBadge, height: 1) }
@@ -160,7 +160,7 @@ extension LocalStore {
                 try Task.checkCancellation()
                 guard var record = try store.get(edit.id), record.itemVersion == Int(edit.before.revision),
                       let channel = try store.db.run("SELECT channel FROM originals WHERE id=?", [edit.id]).first?["channel"]
-                else { throw LocalFailure("原件已变更，请重新预览。") }
+                else { throw LocalFailure(String(localized: "原件已变更，请重新预览。")) }
                 if channel == "manual" && record.kind == "journal" {
                     if record.text != edit.after.text {
                         let body = edit.after.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,7 +175,7 @@ extension LocalStore {
                 _ = try store.save(record, channel: channel, annotation: true)
                 saved += 1
             } catch {
-                return TagOutcome(saved: saved, problem: "已停止。请刷新并核对原件后重新预览。")
+                return TagOutcome(saved: saved, problem: String(localized: "已停止。请刷新并核对原件后重新预览。"))
             }
         }
         return TagOutcome(saved: saved, problem: nil)
@@ -202,7 +202,7 @@ private struct MacProjectDirectory: View {
                           local: {
                               let items = try await m.local.tagProject($0)
                               return TagProjectPage(items: items, notice: items.count == 200 ?
-                                  "本机仅列出最近 200 条摘要。请在时间线查看原件。" : "")
+                                  String(localized: "本机仅列出最近 200 条摘要。请在时间线查看原件。") : "")
                           },
                           other: { apple.projectItems($0, hosted: cloud) }, browse: browse)
     }

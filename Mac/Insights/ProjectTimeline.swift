@@ -28,16 +28,23 @@ struct ProjectTimeline {
             fact = nil
         }
 
+        var displayLabel: String {
+            if let fact { return fact.displayState }
+            if let change { return change.path?.displayStage ?? (change.reviewed ? change.displayKind : label) }
+            return label
+        }
+
         func matches(_ term: String) -> Bool {
             if let fact {
-                return [fact.name, fact.state, fact.summary, fact.focus, fact.context, fact.pending,
+                return [fact.name, fact.state, fact.displayState, fact.summary, fact.focus, fact.context, fact.pending,
                         fact.completedStep ?? ""].contains { $0.localizedStandardContains(term) } ||
                     fact.links.contains { $0.title.localizedStandardContains(term) }
             }
             guard let change else { return false }
             if let path = change.path, path.background.localizedStandardContains(term)
                 || path.next.localizedStandardContains(term) { return true }
-            return label.localizedStandardContains(term) || change.title.localizedStandardContains(term) ||
+            return label.localizedStandardContains(term) || displayLabel.localizedStandardContains(term) ||
+                change.title.localizedStandardContains(term) ||
                 change.summary.localizedStandardContains(term) ||
                 change.refs.contains { $0.quote.localizedStandardContains(term) }
         }

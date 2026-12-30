@@ -8,14 +8,14 @@ enum GraphFeed: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .mail: "收件箱邮件"
-        case .calendar: "未来两周日程"
-        case .contacts: "联系人姓名"
-        case .drive: "OneDrive 根目录文件"
-        case .notes: "OneNote 页面标题"
-        case .todo: "To Do 默认列表"
-        case .planner: "我的 Planner 任务"
-        case .teams: "指定 Teams 聊天"
+        case .mail: String(localized: "收件箱邮件")
+        case .calendar: String(localized: "未来两周日程")
+        case .contacts: String(localized: "联系人姓名")
+        case .drive: String(localized: "OneDrive 根目录文件")
+        case .notes: String(localized: "OneNote 页面标题")
+        case .todo: String(localized: "To Do 默认列表")
+        case .planner: String(localized: "我的 Planner 任务")
+        case .teams: String(localized: "指定 Teams 聊天")
         }
     }
 
@@ -58,7 +58,7 @@ struct GraphLogin {
         defer { session.finishTasksAndInvalidate() }
         let (body, reply) = try await session.data(for: request)
         guard let http = reply as? HTTPURLResponse, [200, 400].contains(http.statusCode), body.count <= 65_536 else {
-            throw LocalFailure("Microsoft 登录失败，请检查网络和租户设置。")
+            throw LocalFailure(String(localized: "Microsoft 登录失败，请检查网络和租户设置。"))
         }
         return body
     }
@@ -75,7 +75,7 @@ struct GraphLogin {
     private func request(_ action: String, _ fields: Fields) async throws -> Response {
         let tenant = fields["tenant"] ?? "common"
         guard tenant == "common" || UUID(uuidString: tenant) != nil,
-              UUID(uuidString: fields["client_id"] ?? "") != nil else { throw LocalFailure("请检查应用 ID 和租户 ID。") }
+              UUID(uuidString: fields["client_id"] ?? "") != nil else { throw LocalFailure(String(localized: "请检查应用 ID 和租户 ID。")) }
         var request = URLRequest(url: URL(string: "https://login.microsoftonline.com/\(tenant)/oauth2/v2.0/\(action)")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -87,14 +87,14 @@ struct GraphLogin {
 
     func authorize(client: String, tenant: String, feeds: Set<GraphFeed>, chat: String,
                    showCode: @MainActor (String) -> Void) async throws -> Fields {
-        guard !feeds.isEmpty else { throw LocalFailure("请至少选一项。") }
+        guard !feeds.isEmpty else { throw LocalFailure(String(localized: "请至少选一项。")) }
         let base = ["client_id": client, "tenant": tenant.isEmpty ? "common" : tenant]
         var start = base
         start["scope"] = Self.scopes(feeds)
         let challenge = try await request("devicecode", start)
         guard let code = challenge.user_code, !code.isEmpty, code.count <= 24,
               let device = challenge.device_code, let lifetime = challenge.expires_in, lifetime > 0
-        else { throw LocalFailure("请检查应用 ID、租户和公共客户端流设置。") }
+        else { throw LocalFailure(String(localized: "请检查应用 ID、租户和公共客户端流设置。")) }
         await showCode(code)
         var wait = max(5, challenge.interval ?? 5)
         let end = ContinuousClock.now.advanced(by: .seconds(min(900, lifetime)))
@@ -108,12 +108,12 @@ struct GraphLogin {
             if response.error == "slow_down" { wait = min(60, wait + 5); continue }
             guard let refresh = response.refresh_token, !refresh.isEmpty,
                   let access = response.access_token, !access.isEmpty else {
-                throw LocalFailure("Microsoft 未完成授权，请重试。")
+                throw LocalFailure(String(localized: "Microsoft 未完成授权，请重试。"))
             }
             var me = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me?$select=id")!)
             me.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
             let profile = try JSONDecoder().decode(Fields.self, from: await send(me))
-            guard let id = profile["id"], !id.isEmpty else { throw LocalFailure("无法确认 Microsoft 账号。") }
+            guard let id = profile["id"], !id.isEmpty else { throw LocalFailure(String(localized: "无法确认 Microsoft 账号。")) }
             var saved = base
             saved["feeds"] = feeds.map(\.rawValue).sorted().joined(separator: ",")
             saved["account"] = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
@@ -121,20 +121,20 @@ struct GraphLogin {
             saved["refreshToken"] = refresh
             return saved
         }
-        throw LocalFailure("登录码已过期，请重试。")
+        throw LocalFailure(String(localized: "登录码已过期，请重试。"))
     }
 
     func renew(_ grant: Fields) async throws -> (payload: Fields, replacement: Fields?) {
         guard let client = grant["client_id"], let tenant = grant["tenant"], let owner = grant["account"],
               let refresh = grant["refreshToken"], let values = grant["feeds"] else {
-            throw LocalFailure("请重新连接 Microsoft 365。")
+            throw LocalFailure(String(localized: "请重新连接 Microsoft 365。"))
         }
         let keys = values.split(separator: ",")
         let feeds = Set(keys.compactMap { GraphFeed(rawValue: String($0)) })
-        guard !feeds.isEmpty, feeds.count == keys.count else { throw LocalFailure("请重新选择采集范围。") }
+        guard !feeds.isEmpty, feeds.count == keys.count else { throw LocalFailure(String(localized: "请重新选择采集范围。")) }
         let result = try await request("token", ["tenant": tenant, "client_id": client, "refresh_token": refresh,
                                                  "grant_type": "refresh_token", "scope": Self.scopes(feeds)])
-        guard let bearer = result.access_token, !bearer.isEmpty else { throw LocalFailure("请重新连接 Microsoft 365。") }
+        guard let bearer = result.access_token, !bearer.isEmpty else { throw LocalFailure(String(localized: "请重新连接 Microsoft 365。")) }
         var replacement: Fields?
         if let next = result.refresh_token, !next.isEmpty && next != refresh {
             var updated = grant
@@ -167,18 +167,18 @@ struct MicrosoftSetup: View {
             do {
                 let grant = try await GraphLogin().authorize(client: client, tenant: tenant, feeds: feeds, chat: chat) { code = $0 }
                 try Task.checkCancellation()
-                guard !hub.busy else { throw LocalFailure("市场正在更新，请重试。") }
+                guard !hub.busy else { throw LocalFailure(String(localized: "市场正在更新，请重试。")) }
                 let options = item.mailOptions(selected: feeds.contains(.mail), includeSender: includeSender)
                 hub.connectSnapshot(item, options: options, credentials: grant)
                 if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
             } catch is CancellationError { return }
-            catch { issue = (error as? LocalFailure)?.message ?? "无法登录 Microsoft，请检查网络和授权。" }
+            catch { issue = (error as? LocalFailure)?.message ?? String(localized: "无法登录 Microsoft，请检查网络和授权。") }
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("连接 Microsoft 365").font(.system(size: 21, weight: .semibold))
+            Text(String(localized: "连接 Microsoft 365")).font(.system(size: 21, weight: .semibold))
             if code.isEmpty {
                 HubSheetContent(limit: 485) {
                     VStack(alignment: .leading, spacing: 14) {
@@ -187,24 +187,24 @@ struct MicrosoftSetup: View {
                             Rule()
                             HubCollectionPreview(item: item, feeds: Set(feeds.map(\.rawValue)), includeSender: includeSender)
                             if feeds.contains(.mail) && item.offersMailFields {
-                                Toggle("同时保存发件人", isOn: $includeSender).toggleStyle(.checkbox).disabled(login != nil)
+                                Toggle(String(localized: "同时保存发件人"), isOn: $includeSender).toggleStyle(.checkbox).disabled(login != nil)
                             }
                         }
                     }
                 }
             } else {
-                Text("在 Microsoft 登录页面输入下方代码，确认账号和读取权限。")
+                Text(String(localized: "在 Microsoft 登录页面输入下方代码，确认账号和读取权限。"))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(code).font(.title.monospaced()).textSelection(.enabled)
-                Link("前往 Microsoft 登录", destination: URL(string: "https://microsoft.com/devicelogin")!)
+                Link(String(localized: "前往 Microsoft 登录"), destination: URL(string: "https://microsoft.com/devicelogin")!)
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack {
                 if login != nil { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("取消") { login?.cancel(); dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "取消")) { login?.cancel(); dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 if login == nil {
-                    Button("登录并允许采集", action: start).buttonStyle(POSChoice(primary: true))
+                    Button(String(localized: "登录并允许采集"), action: start).buttonStyle(POSChoice(primary: true))
                         .disabled(feeds.isEmpty || (feeds.contains(.teams) && chat.isEmpty) || UUID(uuidString: client) == nil ||
                                   (!tenant.isEmpty && UUID(uuidString: tenant) == nil) || hub.busy)
                 }
@@ -216,8 +216,8 @@ struct MicrosoftSetup: View {
 
     @ViewBuilder private var options: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField("应用程序（客户端）ID", text: $client)
-            TextField("目录（租户）ID，多租户应用可留空", text: $tenant)
+            TextField(String(localized: "应用程序（客户端）ID"), text: $client)
+            TextField(String(localized: "目录（租户）ID，多租户应用可留空"), text: $tenant)
             LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 10) {
                 ForEach(GraphFeed.allCases, id: \.self) { feed in
                     Toggle(feed.title, isOn: Binding(get: { feeds.contains(feed) }, set: { enabled in
@@ -226,9 +226,9 @@ struct MicrosoftSetup: View {
                 }
             }
             if feeds.contains(.teams) {
-                TextField("工作或学校账号的 Teams 聊天 ID", text: $chat)
+                TextField(String(localized: "工作或学校账号的 Teams 聊天 ID"), text: $chat)
             }
         }.disabled(login != nil)
-        Link("查看应用注册和只读权限", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/microsoft-365")!)
+        Link(String(localized: "查看应用注册和只读权限"), destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/microsoft-365")!)
     }
 }

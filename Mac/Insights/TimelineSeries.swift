@@ -20,16 +20,21 @@ struct TimelineSeries: Sendable {
             default: "tray"
             }
         }
+        // Connector lookups still use the original name, even in a localized interface.
         var title: String {
+            if case .connector(let name) = self { return name }
+            return displayTitle
+        }
+        var displayTitle: String {
             switch self {
-            case .change: "变化"
-            case .summary: "会话摘要"
-            case .connector(let name): name
-            case .original(.session): "AI 输入"
-            case .original(.photo): "影像"
-            case .original(.file): "资料"
-            case .original(let kind): kind.rawValue
-            case .activity: "原件"
+            case .change: String(localized: "变化")
+            case .summary: String(localized: "会话摘要")
+            case .connector(let name): DesktopLabels.source(name)
+            case .original(.session): String(localized: "AI 输入")
+            case .original(.photo): String(localized: "影像")
+            case .original(.file): String(localized: "资料")
+            case .original(let kind): kind.title
+            case .activity: String(localized: "原件")
             }
         }
         var color: Color {

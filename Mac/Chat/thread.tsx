@@ -13,6 +13,7 @@ import './assistant-ui/theme.css'
 import { MarkdownText } from './assistant-ui/markdown-text'
 import { post, type TranscriptLine } from './host'
 import './style.css'
+import { ui } from './language'
 
 function AnswerBody({ plain }: { plain?: string }) {
   if (plain !== undefined) return plain ? <div className="plain reply-bubble">{plain}</div> : null
@@ -30,21 +31,21 @@ function TranscriptImages({ line }: { line: TranscriptLine }) {
       {previews.map((src, i) => (
         <button
           key={i}
-          aria-label={`放大图片 ${i + 1}`}
+          aria-label={ui.zoomImage(i + 1)}
           onClick={() => {
             setSelected(src)
             dialog.current?.showModal()
           }}
         >
-          <img src={src} alt={`图片 ${i + 1}`} loading="lazy" />
+          <img src={src} alt={ui.image(i + 1)} loading="lazy" />
         </button>
       ))}
       {unavailable > 0 && (
-        <span><ImageOff size={14} />{unavailable === 1 ? '图片暂不可用' : `${unavailable} 张图片暂不可用`}</span>
+        <span><ImageOff size={14} />{ui.unavailable(unavailable)}</span>
       )}
-      <dialog ref={dialog} aria-label="图片预览" onClose={() => setSelected('')}>
-        <button aria-label="关闭图片预览" onClick={() => dialog.current?.close()}>
-          {selected && <img src={selected} alt="放大查看" />}
+      <dialog ref={dialog} aria-label={ui.preview} onClose={() => setSelected('')}>
+        <button aria-label={ui.closePreview} onClick={() => dialog.current?.close()}>
+          {selected && <img src={selected} alt={ui.zoomed} />}
         </button>
       </dialog>
     </div>
@@ -96,11 +97,11 @@ const TranscriptMessage = memo(function TranscriptMessage() {
 
 function readingRows(lines: TranscriptLine[], source: string, match: number, term: string): ThreadMessageLike[] {
   let previous: Date | undefined
-  const day = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long' })
-  const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const day = new Intl.DateTimeFormat(ui.locale, { dateStyle: 'long' })
+  const time = new Intl.DateTimeFormat(ui.locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
   return lines.map((message, i) => {
     const user = message.role === 'user'
-    const speaker = user ? '我' : message.role === 'unknown' ? '会话' : source
+    const speaker = user ? ui.me : message.role === 'unknown' ? ui.chat : source
     let stamp: string | undefined
     if (message.at != null) {
       const date = new Date(message.at * 1000)
@@ -144,14 +145,14 @@ function Transcript({ lines, source, query }: { lines: TranscriptLine[]; source:
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="thread transcript">
-        <div className="viewport" tabIndex={0} aria-label={source + ' 对话'}>
+        <div className="viewport" tabIndex={0} aria-label={ui.transcript(source)}>
           <div className="messages">
             {start > 0 && (
-              <button className="earlier" onClick={() => setStart(Math.max(0, start - pageSize))}>查看更早消息</button>
+              <button className="earlier" onClick={() => setStart(Math.max(0, start - pageSize))}>{ui.earlier}</button>
             )}
             <ThreadPrimitive.Messages>{() => <TranscriptMessage />}</ThreadPrimitive.Messages>
             {limit < lines.length && (
-              <button className="earlier" ref={next} onClick={() => setLimit(limit + pageSize)}>继续阅读</button>
+              <button className="earlier" ref={next} onClick={() => setLimit(limit + pageSize)}>{ui.more}</button>
             )}
           </div>
         </div>

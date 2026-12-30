@@ -78,12 +78,23 @@ extension LocalStore {
                 try Task.checkCancellation()
                 try await LocalStore.shared.checkImport("files")
                 try Task.checkCancellation()
-                status = granted ? "" : "请在系统设置的「隐私与安全性」中允许完全访问。"
+                status = granted ? "" : String(localized: "请在系统设置的「隐私与安全性」中允许完全访问。")
                 refreshLists()
                 if granted && enabled { schedule() }
             } catch {
-                if !Task.isCancelled { status = error.localizedDescription }
+                if !Task.isCancelled { status = Self.feedback(error) }
             }
+        }
+    }
+
+    // The Hub reader exposes its private error type through LocalizedError.
+    private static func feedback(_ error: Error) -> String {
+        let message = error.localizedDescription
+        switch message {
+        case "请在系统设置中允许 PersonOS 读取所选来源。": return String(localized: "请在系统设置中允许 PersonOS 读取所选来源。")
+        case "选中的日历或清单已不可用，请重新选择。": return String(localized: "选中的日历或清单已不可用，请重新选择。")
+        case "本次读取未完成，请稍后重试。": return String(localized: "本次读取未完成，请稍后重试。")
+        default: return message
         }
     }
 
@@ -143,7 +154,7 @@ extension LocalStore {
         var result = [String]()
         for kind in PlannerKind.allCases {
             guard let ids = selections[kind], !ids.isEmpty else { continue }
-            let name = kind == .events ? "日历" : "提醒事项"
+            let name = kind == .events ? String(localized: "日历") : String(localized: "提醒事项")
             do {
                 try Task.checkCancellation()
                 try await LocalStore.shared.checkImport("files")
@@ -154,13 +165,13 @@ extension LocalStore {
                 let writes = try await LocalStore.shared.savePlanner(rows, kind: kind)
                 try Task.checkCancellation()
                 if writes > 0 { onChanged?() }
-                let message = writes == 0 ? "已检查 \(rows.count) 条" : "新增或更新 \(writes) 条"
+                let message = writes == 0 ? String(localized: "已检查 \(rows.count.formatted()) 条") : String(localized: "新增或更新 \(writes.formatted()) 条")
                 result.append(name + " " + message)
             } catch is CancellationError { return }
             catch {
                 if Task.isCancelled { return }
                 if !authorized(kind) { lists[kind] = [] }
-                result.append(name + " · " + error.localizedDescription)
+                result.append(name + " · " + Self.feedback(error))
             }
         }
         status = ([now.formatted(date: .omitted, time: .shortened)] + result).joined(separator: " · ")

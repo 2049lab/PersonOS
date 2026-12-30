@@ -31,7 +31,7 @@ struct PersonalHostNetwork: Sendable {
     init(status: Data) throws {
         guard status.count <= 8 * 1024 * 1024, let info = try? JSONDecoder().decode(Status.self, from: status),
               info.BackendState == "Running", let local = info.Self?.address
-        else { throw LinkFailure("请先在 Tailscale 中登录并连接专网。") }
+        else { throw LinkFailure(String(localized: "请先在 Tailscale 中登录并连接专网。")) }
         address = local
         var seen = Set([local])
         peers = (info.Peer ?? [:]).values.compactMap { machine -> Device? in
@@ -48,7 +48,7 @@ struct PersonalHostNetwork: Sendable {
             let paths = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale",
                          "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
             guard let path = paths.first(where: FileManager.default.isExecutableFile(atPath:))
-            else { throw LinkFailure("未找到 Tailscale。也可直接输入主机的专网地址。") }
+            else { throw LinkFailure(String(localized: "未找到 Tailscale。也可直接输入主机的专网地址。")) }
             let process = Process(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: path)
             process.arguments = ["status", "--json"]
@@ -65,7 +65,7 @@ struct PersonalHostNetwork: Sendable {
             }
             var bytes = Data()
             while let chunk = try output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-                guard bytes.count + chunk.count <= 8 * 1024 * 1024 else { throw LinkFailure("设备列表过大，请手动输入地址。") }
+                guard bytes.count + chunk.count <= 8 * 1024 * 1024 else { throw LinkFailure(String(localized: "设备列表过大，请手动输入地址。")) }
                 bytes.append(chunk)
             }
             process.waitUntilExit()

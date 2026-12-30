@@ -57,7 +57,12 @@ function knowledgeGraph(cards) {
   return {nodes,edges,hubs,byID};
 }
 
-function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
+// Keep graph grouping keyed by the original topic even when displaying its fallback name.
+function knowledgeTopic(topic, ui) {
+  return topic === '其他' ? ui.other ?? topic : topic;
+}
+
+function knowledgeSky({cards,ui = {},lookup,read,dismiss,occupied}) {
   const $=id=>document.getElementById(id);
   const root=$('sky'), canvas=$('stars'), ctx=canvas.getContext('2d'), dust=$('dust');
   const sheet=$('sheet'), field=$('finder').querySelector('input'), list=$('suggestions');
@@ -81,10 +86,11 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
   const locator=$('locator');
   const stats=document.createElement('div');
   stats.className='sky-stats';
-  for(const [value,unit] of [[hubs.length,'主题'],[nodes.length,'卡片'],[edges.length,'关联']]) {
-    const count=document.createElement('b');
-    count.textContent=value.toLocaleString();
-    stats.append(count,unit);
+  const totals = [[hubs.length, ui.topics ?? '主题'], [nodes.length, ui.items ?? '卡片'], [edges.length, ui.links ?? '关联']];
+  for (const [value, unit] of totals) {
+    const count = document.createElement('b');
+    count.textContent = value.toLocaleString();
+    stats.append(unit + ' ', count, ' ');
   }
   root.append(stats);
 
@@ -153,7 +159,7 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
     if(!p.visible||alpha<.08||p.v<50||p.v>height-6||p.u<6||p.u>width-6) return;
     const major=!!p.group;
     if(labels.some(l=>l.p===p))return;
-    const text=p.name||p.card.title;
+    const text=knowledgeTopic(p.name,ui)||p.card.title;
     ctx.font=(major&&priority?'600 15px':major?'550 13px':priority?'550 13px':'450 12.5px')+' -apple-system,"PingFang SC",sans-serif';
     const w=Math.min(width-32,ctx.measureText(text).width+16);
     const x=clamp(p.u,w/2+6,width-w/2-6),y=p.v+(p.v>height-42?-19:major?19:15);
@@ -254,8 +260,9 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
     }
     const scale=Math.min(42/rx,26/ry);
     const cx=49-ox*scale,cy=31-oy*scale;
-    const text=v.zoom.toFixed(1)+'×  ·  '+((drag?.pan??closeUp)?'平移':'旋转');
-    if(regionName.textContent!==topic.name)regionName.textContent=topic.name;
+    const text=v.zoom.toFixed(1)+'×  ·  '+((drag?.pan??closeUp)?(ui.pan ?? '平移'):(ui.rotate ?? '旋转'));
+    const name=knowledgeTopic(topic.name,ui);
+    if(regionName.textContent!==name)regionName.textContent=name;
     if(regionMode.textContent!==text)regionMode.textContent=text;
     const map=overview;
     map.setTransform(2,0,0,2,0,0);
@@ -622,7 +629,7 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
     document.documentElement.style.colorScheme=day?'light':'dark';
     if(selected)sheet.style.setProperty('--accent',accent(selected));
     const button=$('spin');
-    button.title=spinning?'暂停旋转':'开始旋转';
+    button.title=spinning?(ui.pause ?? '暂停旋转'):(ui.spin ?? '开始旋转');
     button.setAttribute('aria-label',button.title);
     button.children[0].toggleAttribute('hidden',!spinning);
     button.children[1].toggleAttribute('hidden',spinning);
@@ -658,11 +665,11 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
     field.removeAttribute('aria-activedescendant');
     list.replaceChildren();
     if(matches) {
-      if(!matches.length) list.textContent='没有匹配的知识';
+      if(!matches.length) list.textContent=(ui.noMatch ?? '没有匹配的知识');
       matches.forEach((card,i)=>{
         const row=document.createElement('div'), sub=document.createElement('small');
         row.textContent=card.title;row.dataset.id=card.id;
-        sub.textContent=card.reviewGroup;
+        sub.textContent=knowledgeTopic(card.reviewGroup,ui);
         row.id='result-'+i; row.setAttribute('role','option');row.append(sub);
         row.onpointerenter=()=>highlight(i);
         row.onpointerdown=e=>e.preventDefault();
@@ -722,7 +729,7 @@ function knowledgeSky({cards,lookup,read,dismiss,occupied}) {
     if(drawDust===undefined) drawDust=makeStardust(dust);
     last=0;
     hover=null;drag=null;
-    document.title='知识星云';
+    document.title=ui.galaxy ?? '知识星云';
     resize();
     switches();
   }

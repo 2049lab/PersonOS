@@ -18,6 +18,11 @@ struct POReference: Identifiable, Codable, Equatable {
     let source: String
     let date: Date
 
+    var displaySource: String { DesktopLabels.source(source) }
+    var displayTitle: String {
+        title == "未命名原件" ? String(localized: "未命名原件") : title
+    }
+
     init(_ hit: POEvidence) {
         id = hit.id
         title = hit.title.isEmpty ? "未命名原件" : String(hit.title.prefix(150))
@@ -90,7 +95,7 @@ final class POInsightFile<Value: Codable & Sendable>: ObservableObject {
         do {
             if let saved = try result.get() { value = saved }
         } catch {
-            readFailure = "无法读取 \(file.lastPathComponent)。已保留原文件，请检查本地资料后重新打开。"
+            readFailure = String(localized: "无法读取 \(file.lastPathComponent)。已保留原文件，请检查本地资料后重新打开。")
             issue = readFailure
         }
         loaded = true
@@ -110,7 +115,7 @@ final class POInsightFile<Value: Codable & Sendable>: ObservableObject {
             issue = nil
             return true
         } catch {
-            issue = "未能保存。\(error.localizedDescription)"
+            issue = String(localized: "未能保存。\(error.localizedDescription)")
             return false
         }
     }
@@ -150,8 +155,8 @@ struct POReferenceLabel: View {
         HStack(spacing: 13) {
             icon
             VStack(alignment: .leading, spacing: 7) {
-                Text(reference.title).font(.posControl)
-                Text("\(reference.source)  ·  \(reference.date.formatted(.dateTime.month().day()))")
+                Text(reference.displayTitle).font(.posControl)
+                Text("\(reference.displaySource)  ·  \(reference.date.formatted(.dateTime.month().day()))")
                     .font(.posMeta).foregroundStyle(Palette.muted)
             }
             .lineLimit(1)
@@ -177,7 +182,7 @@ struct POReferenceCards: View {
                     .overlay(RoundedRectangle(cornerRadius: 13).stroke(Palette.line))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("打开原件 · " + ref.title)
+                .buttonStyle(.plain).help(String(localized: "打开原件 · \(ref.displayTitle)"))
             }
         }
     }
@@ -196,16 +201,16 @@ struct POReferencePicker: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack {
-                Text("引用原件").font(.posSection)
+                Text(String(localized: "引用原件")).font(.posSection)
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(POSChoice())
+                Button(String(localized: "取消")) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(POSChoice())
             }
-            TextField("按标题或正文查找", text: $query)
+            TextField(String(localized: "按标题或正文查找"), text: $query)
                 .textFieldStyle(.roundedBorder).controlSize(.regular)
             if loading {
                 Spacer(); ProgressView().controlSize(.small); Spacer()
             } else if results.isEmpty {
-                Spacer(); Text(query.isEmpty ? "暂无可引用的原件" : "未找到匹配原件").foregroundStyle(Palette.muted); Spacer()
+                Spacer(); Text(query.isEmpty ? String(localized: "暂无可引用的原件") : String(localized: "未找到匹配原件")).foregroundStyle(Palette.muted); Spacer()
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {

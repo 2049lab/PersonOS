@@ -90,7 +90,7 @@ import LocalAuthentication
         self.verifyPlugin = verifyPlugin
         self.ruleStore = ruleStore ?? (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
             ? PAKeychain(account: "verified-plugin-rules-v1", service: "com.personos.local.automatic-reads",
-                         label: "PersonOS · 免确认读取") : nil)
+                         label: String(localized: "PersonOS · 免确认读取")) : nil)
         self.authenticate = authenticate
         self.local = local
         self.preferences = preferences
@@ -177,13 +177,13 @@ import LocalAuthentication
     func automaticScopes(for plugin: LocalAgent) -> Set<ContextScope> { automaticReads[plugin] ?? [] }
 
     func setAutomaticScopes(_ scopes: Set<ContextScope>, for plugin: LocalAgent) async throws {
-        guard sessionActive(), plugin.hasPlugin, !scopes.contains(.all) else { throw LinkFailure("请解锁后重试。") }
+        guard sessionActive(), plugin.hasPlugin, !scopes.contains(.all) else { throw LinkFailure(String(localized: "请解锁后重试。")) }
         let previous = automaticScopes(for: plugin)
         guard previous != scopes else { return }
         let version = ruleRevision
         if !scopes.isSubset(of: previous) {
-            try await confirm("允许 \(plugin.name) 在所选范围内免确认读取")
-            guard version == ruleRevision else { throw LinkFailure("设置已变化，请重新选择。") }
+            try await confirm(String(localized: "允许 \(plugin.name) 在所选范围内免确认读取"))
+            guard version == ruleRevision else { throw LinkFailure(String(localized: "设置已变化，请重新选择。")) }
         }
         var next = automaticReads
         next[plugin] = scopes.isEmpty ? nil : scopes
@@ -206,7 +206,7 @@ import LocalAuthentication
             do { try persistRules(next) }
             catch {
                 automaticReads = next
-                issue = "已暂停免确认读取，未能从钥匙串移除规则。请在重新连接前核对设置。"
+                issue = String(localized: "已暂停免确认读取，未能从钥匙串移除规则。请在重新连接前核对设置。")
                 reportFailure(issue)
             }
         }
@@ -396,7 +396,7 @@ import LocalAuthentication
             let original = ["all", "note", "web", "file", "audio", "session"].contains(preview.scope)
             let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
                 query: ticket.query.query, scope: ticket.query.scope, device: device, outcome: outcome ?? label,
-                created: Date().timeIntervalSince1970, titles: items.map(\.displayTitle),
+                created: Date().timeIntervalSince1970, titles: items.map(\.receiptTitle),
                 candidates: preview.items.count, characters: items.reduce(0) { $0 + $1.text.count },
                 canReview: original && !items.isEmpty, identity: ticket.identity?.label,
                 grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
@@ -405,7 +405,7 @@ import LocalAuthentication
                 revision += 1
                 issue = ""
             } catch {
-                issue = "授权记录写入失败，已停止交付。"
+                issue = String(localized: "授权记录写入失败，已停止交付。")
                 reportFailure(issue)
                 result = .unavailable
             }
@@ -440,7 +440,7 @@ import LocalAuthentication
     }
 
     private func confirm(_ reason: String, id: String? = nil) async throws {
-        guard prompt == nil, sessionActive(), enabled else { throw LinkFailure("请解锁后重试。") }
+        guard prompt == nil, sessionActive(), enabled else { throw LinkFailure(String(localized: "请解锁后重试。")) }
         let context = LAContext()
         context.localizedFallbackTitle = ""
         context.touchIDAuthenticationAllowableReuseDuration = 0
@@ -451,11 +451,11 @@ import LocalAuthentication
             context.invalidate()
         }
         guard try await authenticate(context, reason), prompt === context, sessionActive(), enabled
-            else { throw LinkFailure("未授权。") }
+            else { throw LinkFailure(String(localized: "未授权。")) }
     }
 
     func createIdentity(name: String) async throws -> String {
-        try await confirm("创建本机 AI 专用凭据")
+        try await confirm(String(localized: "创建本机 AI 专用凭据"))
         let token = try vault.create(name: name)
         identities = vault.identities
         return token
@@ -476,7 +476,7 @@ import LocalAuthentication
 
     func revokeGrant(id: String, device: String = "Mac") throws {
         guard sessionActive(), let index = permissions.firstIndex(where: { $0.summary.id == id }) else {
-            throw LinkFailure("授权已结束。")
+            throw LinkFailure(String(localized: "授权已结束。"))
         }
         let retired = permissions.remove(at: index)
         for ticket in tickets where ticket.autoID == id { finish(ticket, .denied, device: device) }
@@ -489,18 +489,22 @@ import LocalAuthentication
             query: grant.query, scope: grant.scope, device: device, outcome: "已撤销",
             created: Date().timeIntervalSince1970, titles: [], identity: grant.identity, grantID: grant.id)
         do { try AccessHistory.record(event, items: []); revision += 1 }
-        catch { issue = "授权已撤销，未能写入撤销记录。"; reportFailure(issue) }
+        catch { issue = String(localized: "授权已撤销，未能写入撤销记录。"); reportFailure(issue) }
     }
 
     func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0) async throws {
         if !allowed.isEmpty || reportEmpty {
-            guard first?.id == id else { throw LinkFailure("申请已结束。") }
-            let recipient = first?.identity ?? first?.signedApplication ?? "自称「\(first?.client ?? "")」的本机应用"
-            var reason = reportEmpty ? "告知\(recipient)没有匹配的资料" : "仅这一次向\(recipient)发送 \(allowed.count) 条摘录"
+            guard first?.id == id else { throw LinkFailure(String(localized: "申请已结束。")) }
+            let client = first?.client ?? ""
+            let recipient = first?.identity ?? first?.signedApplication ?? String(localized: "自称「\(client)」的本机应用")
+            let count = allowed.count.formatted()
+            var reason = reportEmpty
+                ? String(localized: "告知\(recipient)没有匹配的资料")
+                : String(localized: "仅这一次向\(recipient)发送 \(count) 条摘录")
             if duration != 0 {
                 guard let period = RepeatDuration(rawValue: duration), !allowed.isEmpty, let identity = first?.identity,
-                      canRepeat(id, selected: allowed) else { throw LinkFailure("本次申请仅支持单次授权。") }
-                reason = "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(allowed.count) 条摘录"
+                      canRepeat(id, selected: allowed) else { throw LinkFailure(String(localized: "本次申请仅支持单次授权。")) }
+                reason = String(localized: "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(count) 条摘录")
             }
             try await confirm(reason, id: id)
         }
@@ -509,12 +513,12 @@ import LocalAuthentication
 
     private func decide(id: String, allowed: Set<String>, device: String, reportEmpty: Bool = false,
                         duration: Int = 0) async throws {
-        let ended = LinkFailure("申请已过期或已在另一台设备处理。")
+        let ended = LinkFailure(String(localized: "申请已过期或已在另一台设备处理。"))
         guard let ticket = tickets.first(where: { $0.id == id }), valid(ticket),
               let preview = ticket.preview, !ticket.deciding else { throw ended }
         let selected = preview.items.filter { allowed.contains($0.id) }
-        guard selected.count == allowed.count else { throw LinkFailure("选择的资料不在本次申请内。") }
-        guard !reportEmpty || preview.items.isEmpty else { throw LinkFailure("本次申请有匹配的资料。") }
+        guard selected.count == allowed.count else { throw LinkFailure(String(localized: "选择的资料不在本次申请内。")) }
+        guard !reportEmpty || preview.items.isEmpty else { throw LinkFailure(String(localized: "本次申请有匹配的资料。")) }
         // An earlier concurrent decision may already have granted the same
         // request. A later explicit decision supersedes that permission.
         if let identity = ticket.identity {
@@ -533,7 +537,7 @@ import LocalAuthentication
             guard device == "Mac" || phone.generation == generation else { throw ended }
             guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
                   selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
-                throw LinkFailure("资料已变化，请重新申请。")
+                throw LinkFailure(String(localized: "资料已变化，请重新申请。"))
             }
             var grant: AgentGrant?
             if duration != 0 {
@@ -553,7 +557,7 @@ import LocalAuthentication
             }
         } catch {
             if finish(ticket, .unavailable, device: device) {
-                reportFailure((error as? LinkFailure)?.reason ?? "未能核对资料，已停止交付。")
+                reportFailure((error as? LinkFailure)?.reason ?? String(localized: "未能核对资料，已停止交付。"))
             }
             throw error
         }
@@ -564,7 +568,7 @@ import LocalAuthentication
         if let proof = try AccessHistory.remoteHandoff(receipt: receipt, position: position) {
             let rows = try await personalHost.remoteHandoffs(proof.query, host: proof.host)
             guard sessionActive(), let item = rows.first(where: { $0.id == proof.id }),
-                  try AccessHistory.digest(item) == proof.digest else { throw LinkFailure("交接已变化或已撤回。") }
+                  try AccessHistory.digest(item) == proof.digest else { throw LinkFailure(String(localized: "交接已变化或已撤回。")) }
             return item
         }
         return try await local.reviewExcerpt(receipt: receipt, position: position)

@@ -133,7 +133,7 @@ extension LocalStore {
     -> AgentProgress
   {
     guard file.url == Library.agentHome.appendingPathComponent(LocalAgent.opencode.directory) else {
-      throw LocalFailure("OpenCode 会话目录已变化。")
+      throw LocalFailure(String(localized: "OpenCode 会话目录已变化。"))
     }
     let checkpoints = try await openCodeCheckpoints(file)
     let complete = Set(checkpoints.lazy.filter { $0["stamp"] == file.stamp }.map { $0["session_hash"] })
@@ -147,7 +147,7 @@ extension LocalStore {
       let batch = Array(ids[start..<min(start + pageSize, ids.count)])
       let result = try openCodePage(batch, file: file, previous: previous)
       state.failed += result.failed
-      if result.failed > 0 { state.issue = "部分 OpenCode 会话无法解析，将单独重试" }
+      if result.failed > 0 { state.issue = String(localized: "部分 OpenCode 会话无法解析，将单独重试") }
       for entry in result.entries {
         do {
           if try await commitOpenCode(entry, file: file) { state.saved += 1 }
@@ -157,7 +157,7 @@ extension LocalStore {
           throw failure
         } catch {
           state.failed += 1
-          state.issue = "部分 OpenCode 会话未保存，将单独重试"
+          state.issue = String(localized: "部分 OpenCode 会话未保存，将单独重试")
         }
       }
       state.pending -= batch.count

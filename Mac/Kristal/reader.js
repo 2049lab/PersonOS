@@ -1,5 +1,8 @@
 "use strict";
 const panel = document.querySelector("dialog")
+document.documentElement.lang = readerLocale
+panel.setAttribute("aria-label", readerText("放大图表","Enlarged chart"))
+panel.querySelector("button").textContent = readerText("关闭","Close")
 const article = document.querySelector("article")
 const charts = new Map()
 const palette = ["#4266ae","#179881","#bd6a35","#8165bc","#c0526e","#557c8e","#998034","#4396bb"]
@@ -125,8 +128,8 @@ panel.addEventListener("cancel", closeFull)
 
 function draw(node, f) {
   const header = el("header")
-  const enlarge = el("button","放大")
-  enlarge.setAttribute("aria-label","放大图表 " + f.title)
+  const enlarge = el("button",readerText("放大","Enlarge"))
+  enlarge.setAttribute("aria-label",readerText("放大图表 ","Enlarge chart · ") + f.title)
   header.append(el("strong",f.title),enlarge)
   const area = el("div")
   area.className = "chart"
@@ -134,11 +137,11 @@ function draw(node, f) {
   area.setAttribute("role","img")
   area.setAttribute("aria-label",f.title)
   const note = el("figcaption")
-  const label = f.status === "real_data_ready" ? "历史数据" : "教学示意"
+  const label = f.status === "real_data_ready" ? readerText("历史数据","Historical data") : readerText("教学示意","Illustration")
   const caption = (f.caption || "").replace(/^(教学示意|口径)[：:]\s*/,"")
   if (caption.length>130) {
     const details = el("details")
-    details.append(el("summary",label + " · 查看来源与口径"),document.createTextNode(caption))
+    details.append(el("summary",label + readerText(" · 查看来源与口径"," · Sources and methods")),document.createTextNode(caption))
     note.append(details)
   } else note.append(el("span",label),document.createTextNode(caption))
   node.replaceChildren(header,area,note)
@@ -182,7 +185,7 @@ function showPage(title, markup, text, json, size) {
       if (!id) continue
       const figure = figures.get(id)
       if (!figure) {
-        node.textContent = "请从课程来源更新数据，再查看这张图。"
+        node.textContent = readerText("请从课程来源更新数据，再查看这张图。","Refresh the course data to see this chart.")
         continue
       }
       try {
@@ -191,7 +194,7 @@ function showPage(title, markup, text, json, size) {
         const area = node.querySelector(".chart")
         if (area) unmount(area)
         node.dataset.failed = id
-        node.textContent = figure.title + " · 暂时无法绘制，请检查图表数据和本机组件。"
+        node.textContent = figure.title + readerText(" · 暂时无法绘制，请检查图表数据和本机组件。"," · Can’t draw this chart. Check the source data and local components.")
         console.warn(id,err.message)
       }
     }

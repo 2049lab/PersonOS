@@ -25,10 +25,7 @@ struct MemoryReflection: Decodable, Identifiable, Sendable {
     var period: String { Self.period(start, end) }
 
     static func period(_ start: Double, _ end: Double) -> String {
-        let first = Dates.day(Date(timeIntervalSince1970: start))
-        let last = Dates.day(Date(timeIntervalSince1970: end))
-        if first == last { return first }
-        return first + " – " + (first.prefix(4) == last.prefix(4) ? String(last.suffix(5)) : last)
+        MemoryLens.dateRange(from: Date(timeIntervalSince1970: start), through: Date(timeIntervalSince1970: end))
     }
 }
 
@@ -77,9 +74,9 @@ struct ReflectionRow: View {
         Button(action: select) {
             HStack(spacing: POS.posSpace8) {
                 Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(POS.posTextAccent)
-                Text("阶段推演").font(.posControl.weight(.medium))
+                Text(String(localized: "阶段推演")).font(.posControl.weight(.medium))
                 Spacer()
-                Text("\(count) 条").font(.posMeta).foregroundStyle(POS.posTextMuted)
+                Text(String(localized: "\(count.formatted()) 条")).font(.posMeta).foregroundStyle(POS.posTextMuted)
             }
             .padding(POS.posSpace12).posSelection(selected, sliding: true)
         }.buttonStyle(POSNavigationButton()).accessibilityAddTraits(selected ? .isSelected : [])
@@ -111,9 +108,9 @@ struct ReflectionDetail: View {
                     }
                     if !ongoing.isEmpty && !singles.isEmpty {
                         Button { showSingles.toggle() } label: {
-                            Label("仅有一次记录 · \(singles.count) 条", systemImage: showSingles ? "chevron.down" : "chevron.right")
+                            Label(String(localized: "仅有一次记录 · \(singles.count.formatted()) 条"), systemImage: showSingles ? "chevron.down" : "chevron.right")
                                 .font(.posControl).foregroundStyle(POS.posTextAccent)
-                        }.buttonStyle(.plain).accessibilityValue(showSingles ? "已展开" : "已收起")
+                        }.buttonStyle(.plain).accessibilityValue(showSingles ? String(localized: "已展开") : String(localized: "已收起"))
                     }
                     if ongoing.isEmpty || showSingles {
                         ForEach(singles) { stage in
@@ -137,16 +134,16 @@ struct ReflectionDetail: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             HStack {
-                Text("阶段推演").font(.posSection)
+                Text(String(localized: "阶段推演")).font(.posSection)
                 Spacer()
                 if stages.count > 1 {
-                    Picker("阅读顺序", selection: $newest) {
-                        Text("从头看").tag(false)
-                        Text("看最近").tag(true)
+                    Picker(String(localized: "阅读顺序"), selection: $newest) {
+                        Text(String(localized: "从头看")).tag(false)
+                        Text(String(localized: "看最近")).tag(true)
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
             }
-            Text("由本机模型根据可用片段推测。请结合原文判断动机和关联。")
+            Text(String(localized: "由本机模型根据可用片段推测。请结合原文判断动机和关联。"))
                 .font(.posMeta).foregroundStyle(POS.posTextMuted).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -156,7 +153,8 @@ struct ReflectionDetail: View {
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
             Rule()
             VStack(alignment: .leading, spacing: POS.posSpace4) {
-                Text("持续问题  ·  \(MemoryReflection.period(track.start, track.end))  ·  \(track.stages.count) 次记录")
+                let period = MemoryReflection.period(track.start, track.end)
+                Text(String(localized: "持续问题  ·  \(period)  ·  \(track.stages.count.formatted()) 次记录"))
                     .font(.posTime).foregroundStyle(POS.posTextAccent)
                 if let question = track.question {
                     Text(verbatim: question).font(.posSection).textSelection(.enabled)
@@ -177,19 +175,19 @@ struct ReflectionDetail: View {
                                     Text(verbatim: stage.title).font(.posTitle)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 0)
-                                    Text(verbatim: Dates.day(Date(timeIntervalSince1970: stage.end)))
+                                    Text(Date(timeIntervalSince1970: stage.end), format: .dateTime.year().month().day())
                                         .font(.posTime).foregroundStyle(POS.posTextMuted).fixedSize()
                                     Image(systemName: current ? "chevron.down" : "chevron.right")
                                         .font(.posMeta).foregroundStyle(POS.posTextMuted)
                                 }.multilineTextAlignment(.leading).contentShape(Rectangle())
-                            }.buttonStyle(.plain).accessibilityValue(current ? "已展开" : "已收起")
+                            }.buttonStyle(.plain).accessibilityValue(current ? String(localized: "已展开") : String(localized: "已收起"))
                             if current {
                                 if let previous = track.previous(for: stage) {
                                     Button {
                                         focused[track.id] = previous.id
                                         reader.scrollTo(previous.id, anchor: .top)
                                     } label: {
-                                        Label("回看此前判断 · " + previous.title, systemImage: "arrow.turn.up.left")
+                                        Label(String(localized: "回看此前判断 · \(previous.title)"), systemImage: "arrow.turn.up.left")
                                             .font(.posMeta).foregroundStyle(POS.posTextAccent)
                                             .multilineTextAlignment(.leading)
                                     }.buttonStyle(.plain)
@@ -216,7 +214,7 @@ struct ReflectionDetail: View {
     @ViewBuilder
     private func relation(_ stage: MemoryReflection) -> some View {
         if let label = stage.relation, !label.isEmpty {
-            Text(verbatim: label).font(.posControl.weight(.medium)).fixedSize()
+            Text(verbatim: SessionReadings.displayKind(label)).font(.posControl.weight(.medium)).fixedSize()
                 .foregroundStyle(label == "反证" || label == "约束" ? POS.posTextWarning : POS.posTextAccent)
         }
     }
@@ -245,24 +243,24 @@ struct ReflectionDetail: View {
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
             Text(verbatim: stage.what).font(.posBody).lineSpacing(4).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-            observation("可能的动机", stage.why)
-            observation("前后变化", stage.change)
-            observation("仍待核实", stage.uncertainty)
+            observation(String(localized: "可能的动机"), stage.why)
+            observation(String(localized: "前后变化"), stage.change)
+            observation(String(localized: "仍待核实"), stage.uncertainty)
             Button {
                 if !expanded.insert(stage.id).inserted { expanded.remove(stage.id) }
             } label: {
                 HStack(spacing: POS.posSpace4) {
                     Image(systemName: showing ? "chevron.down" : "chevron.right")
-                    Text("查看 \(stage.events.count) 段原文")
+                    Text(String(localized: "查看 \(stage.events.count.formatted()) 段原文"))
                 }.font(.posControl).foregroundStyle(POS.posTextAccent).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityValue(showing ? "已展开" : "已收起")
+            }.buttonStyle(.plain).accessibilityValue(showing ? String(localized: "已展开") : String(localized: "已收起"))
             if showing {
                 ForEach(stage.events) { event in
                     Button { selected = event } label: {
                         VStack(alignment: .leading, spacing: POS.posSpace4) {
                             HStack(spacing: POS.posSpace8) {
-                                Text(verbatim: event.kind).fontWeight(.medium)
-                                Text(verbatim: event.name).lineLimit(1)
+                                Text(verbatim: event.displayKind).fontWeight(.medium)
+                                Text(verbatim: event.displaySource).lineLimit(1)
                                 Text(Date(timeIntervalSince1970: event.at), format: .dateTime.year().month().day())
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
@@ -272,7 +270,7 @@ struct ReflectionDetail: View {
                         }
                         .multilineTextAlignment(.leading)
                         .padding(.leading, POS.posSpace16).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("查看原文和上下文")
+                    }.buttonStyle(.plain).help(String(localized: "查看原文和上下文"))
                 }
             }
         }
@@ -283,7 +281,7 @@ struct ReflectionDetail: View {
         if !text.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: POS.posSpace12) {
                 Text(verbatim: label).font(.posControl).foregroundStyle(POS.posTextMuted)
-                    .frame(width: 68, alignment: .leading)
+                    .frame(width: 98, alignment: .leading)
                 Text(verbatim: text).font(.posBody).lineSpacing(4).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

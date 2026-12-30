@@ -87,9 +87,9 @@ struct OriginalView: View {
     }
     private var title: String { e.title.isEmpty ? e.kind.rawValue : e.title }
     private var stamp: String {
-        guard e.dated else { return "时间待定" }
-        return (e.timeSource.isEmpty ? "" : e.timeSource + "  ") +
-            e.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month(.wide).day().hour().minute())
+        guard e.dated else { return String(localized: "时间待定") }
+        return (e.timeSource.isEmpty ? "" : e.displayTimeSource + "  ") +
+            e.date.formatted(.dateTime.year().month(.wide).day().hour().minute())
     }
     private var webURL: URL? {
         guard let c = e.capture, let url = URL(string: c.url),
@@ -144,8 +144,8 @@ struct OriginalView: View {
         }
         .padding(.horizontal, 28).padding(.vertical, 22).frame(width: 808, height: 572)
         .foregroundStyle(Color.ink).background(Color.white).buttonStyle(.plain).tint(Color.iris)
-        .alert("未能完成操作", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
-            Button("好") { error = "" }
+        .alert(String(localized: "未能完成操作"), isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+            Button(String(localized: "好")) { error = "" }
         } message: { Text(error) }
         .sheet(item: $cloudDraft) { draft in
             PersonCloudView(cloud: m.hosted, draft: draft).frame(width: 640, height: 620)
@@ -165,15 +165,15 @@ struct OriginalView: View {
         HStack(spacing: 14) {
             POIcon(icon: e.kind.icon, fill: e.kind.fill, size: 47)
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.posSection).lineLimit(e.kind == .web ? 2 : 1).textSelection(.enabled)
+                Text(e.displayTitle).font(.posSection).lineLimit(e.kind == .web ? 2 : 1).textSelection(.enabled)
                 HStack(spacing: 11) {
-                    Text(e.source).lineLimit(1)
+                    Text(e.displaySource).lineLimit(1)
                     Text("·")
                     Text(stamp)
                 }.font(.posMeta).foregroundStyle(Color.muted)
             }
             Spacer()
-            POSIconButton(symbol: "xmark", label: "关闭  Esc") { dismiss() }
+            POSIconButton(symbol: "xmark", label: String(localized: "关闭  Esc")) { dismiss() }
         }
     }
 
@@ -201,22 +201,22 @@ struct OriginalView: View {
                         .frame(maxWidth: .infinity).frame(height: height)
                         .background(Color.soft, in: RoundedRectangle(cornerRadius: 14))
                         .clipShape(RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
-                }.help("打开原图")
+                }.help(String(localized: "打开原图"))
             } else {
                 HStack(spacing: 15) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: file.path)).resizable().frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(e.kind == .file ? title : e.path).font(.posControl).lineLimit(1).truncationMode(.middle)
+                        Text(e.kind == .file ? e.displayTitle : e.path).font(.posControl).lineLimit(1).truncationMode(.middle)
                         if let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).foregroundStyle(Color.muted)
                         }
                     }
                     Spacer()
-                    Button("导出文件…") { exportOriginal(e, model: m) }.foregroundStyle(Color.iris)
+                    Button(String(localized: "导出文件…")) { exportOriginal(e, model: m) }.foregroundStyle(Color.iris)
                 }.padding(16).background(Color.soft, in: RoundedRectangle(cornerRadius: 14))
             }
         } else {
-            Label("找不到本机文件，请检查原件是否已移动。", systemImage: "exclamationmark.triangle")
+            Label(String(localized: "找不到本机文件，请检查原件是否已移动。"), systemImage: "exclamationmark.triangle")
                 .foregroundStyle(Color.muted).frame(maxWidth: .infinity).padding(22)
         }
     }
@@ -226,19 +226,19 @@ struct OriginalView: View {
             HStack(spacing: 12) {
                 Image(systemName: "link")
                 if let timestamp = e.momentLink {
-                    Button { open(timestamp) } label: { Label("跳到视频时间点", systemImage:"play.circle") }
+                    Button { open(timestamp) } label: { Label(String(localized: "跳到视频时间点"), systemImage:"play.circle") }
                 } else if let webURL {
                     Button { open(webURL) } label: {
                         Text(c.url).lineLimit(1).truncationMode(.middle)
-                    }.help("在浏览器中打开原网页")
+                    }.help(String(localized: "在浏览器中打开原网页"))
                 } else { Text(c.url).lineLimit(2).textSelection(.enabled) }
                 Spacer()
-                Button { copy(c.url, "链接已复制") } label: { Image(systemName: "doc.on.doc") }.help("复制链接")
+                Button { copy(c.url, String(localized: "链接已复制")) } label: { Image(systemName: "doc.on.doc") }.help(String(localized: "复制链接"))
             }.foregroundStyle(Color.iris).font(.posBody)
         }
         if !c.note.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Label("我的备注", systemImage: "square.and.pencil").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.iris)
+                Label(String(localized: "我的备注"), systemImage: "square.and.pencil").font(.system(size: 13, weight: .medium)).foregroundStyle(Color.iris)
                 Text(OriginalPassage.marked(c.note, query: query)).font(.posBody).lineSpacing(6).textSelection(.enabled)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.lavender, in: RoundedRectangle(cornerRadius: 14))
@@ -258,37 +258,37 @@ struct OriginalView: View {
         }
         if !c.text.isEmpty {
             if e.kind == .web, WebArticle.read(c) == nil {
-                Text("剪藏原文").font(.posReading).foregroundStyle(Color.muted)
+                Text(String(localized: "剪藏原文")).font(.posReading).foregroundStyle(Color.muted)
             }
         } else if e.path.isEmpty && c.note.isEmpty && c.url.isEmpty {
-            Text("这条原件没有文字内容。").foregroundStyle(Color.muted)
+            Text(String(localized: "这条原件没有文字内容。")).foregroundStyle(Color.muted)
         }
     }
 
     private var actions: some View {
         HStack(spacing: 12) {
             if e.dated {
-                Button { goToDay() } label: { Label("查看当天", systemImage: "calendar") }.buttonStyle(POSChoice())
+                Button { goToDay() } label: { Label(String(localized: "查看当天"), systemImage: "calendar") }.buttonStyle(POSChoice())
             }
             if let capture = e.capture, !capture.text.isEmpty, m.hosted.signedIn || m.appleSync.enabled {
                 Menu {
                     if m.hosted.signedIn {
-                        Button("保存到 自建资料库…") {
+                        Button(String(localized: "保存到 自建资料库…")) {
                             cloudDraft = CloudDraft(title: title, text: capture.text, source: e.source)
                         }
                     }
                     if m.appleSync.enabled {
-                        Button("加入 iCloud 同步…") {
+                        Button(String(localized: "加入 iCloud 同步…")) {
                             appleDraft = CloudDraft(title: title, text: capture.text, source: e.source)
                         }
                     }
                 } label: { Image(systemName: "icloud.and.arrow.up").frame(width: 24, height: 24) }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-                .help("保存文字到云空间").accessibilityLabel("保存文字到云空间")
-                POSIconButton(symbol: "doc.on.doc", label: "复制原文") { copy(capture.text, "原文已复制") }
+                .help(String(localized: "保存文字到云空间")).accessibilityLabel(String(localized: "保存文字到云空间"))
+                POSIconButton(symbol: "doc.on.doc", label: String(localized: "复制原文")) { copy(capture.text, String(localized: "原文已复制")) }
             }
             if raw != nil {
-                POSIconButton(symbol: "square.and.arrow.up", label: "导出文件") { exportOriginal(e, model: m) }
+                POSIconButton(symbol: "square.and.arrow.up", label: String(localized: "导出文件")) { exportOriginal(e, model: m) }
             }
             if !feedback.isEmpty { Text(feedback).font(.posMeta).foregroundStyle(Color.iris) }
             Spacer()
@@ -303,13 +303,13 @@ struct OriginalView: View {
         m.choose(e.date)
     }
     private func open(_ url: URL) {
-        if !NSWorkspace.shared.open(url) { error = "无法打开，请检查文件或链接。" }
+        if !NSWorkspace.shared.open(url) { error = String(localized: "无法打开，请检查文件或链接。") }
     }
     private func copy(_ text: String, _ message: String) {
         let board = NSPasteboard.general
         board.clearContents()
         if board.setString(text, forType: .string) { feedback = message }
-        else { error = "无法写入剪贴板。" }
+        else { error = String(localized: "无法写入剪贴板。") }
     }
 }
 
@@ -322,7 +322,7 @@ private struct OriginalPlayer: View {
     var body: some View {
         ZStack {
             Color.black
-            if failed { Text("这台 Mac 无法播放此文件。").foregroundStyle(Color.white) }
+            if failed { Text(String(localized: "这台 Mac 无法播放此文件。")).foregroundStyle(Color.white) }
             else if let player { VideoPlayer(player: player) }
             else { ProgressView() }
         }

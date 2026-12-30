@@ -171,7 +171,7 @@ extension LinkCall.Action {
         let link = try await listener.start(host: host, name: "PersonOS") { [weak self, weak listener] call in
             guard let self, let listener, self.invitation === listener, call.action == .pair,
                   self.sessionActive(), let deadline = self.deadline, deadline > Date(), self.code != nil else {
-                throw LinkFailure("配对码已失效。")
+                throw LinkFailure(String(localized: "配对码已失效。"))
             }
             self.code = nil
             self.busy = true
@@ -205,7 +205,7 @@ extension LinkCall.Action {
 
     private func authorize(_ action: LinkCall.Action) throws {
         guard action.allowsLockedSync || sessionActive() else {
-            throw LinkFailure("Mac 已锁定，解锁后可浏览其他资料。")
+            throw LinkFailure(String(localized: "Mac 已锁定，解锁后可浏览其他资料。"))
         }
     }
 
@@ -218,7 +218,7 @@ extension LinkCall.Action {
             self?.issue = String(localized: "手机连接已中断。")
         }
         do {
-            let saved = try await listener.start(host: host, name: link?.name ?? "我的 Mac") { [weak self, weak listener] call in
+            let saved = try await listener.start(host: host, name: link?.name ?? String(localized: "我的 Mac")) { [weak self, weak listener] call in
                 guard let self, let listener, self.device === listener, self.paired else {
                     throw LinkFailure()
                 }
@@ -281,7 +281,7 @@ extension LinkCall.Action {
         _ = try await client.enroll(invitation)
         do {
             guard version == generation, sessionActive(), paired, linked?.key == link.key, !Task.isCancelled else {
-                throw LinkFailure("配对已变化，请重新连接。")
+                throw LinkFailure(String(localized: "配对已变化，请重新连接。"))
             }
             link.relay = endpoint
             try store.write(link)

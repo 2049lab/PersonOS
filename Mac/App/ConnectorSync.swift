@@ -17,13 +17,14 @@ struct SyncCadence: Decodable {
     func interval(_ source: WorkerSource) -> Int { source.isChat ? hi : redoc }
 
     func label(_ source: WorkerSource) -> String {
-        let base = "每 \(interval(source) / 60) 分钟"
-        return source.isChat ? base + " · 星标每 \(starred / 60) 分钟" : base
+        let minutes = (interval(source) / 60).formatted()
+        let starredMinutes = (starred / 60).formatted()
+        return source.isChat ? String(localized: "每 \(minutes) 分钟 · 星标每 \(starredMinutes) 分钟") : String(localized: "每 \(minutes) 分钟")
     }
 
     func agentLabel(plugin: Bool = false, minutes: Int? = nil) -> String {
-        let label = "每 \(minutes ?? agent / 60) 分钟"
-        return plugin ? "每轮对话结束时 · " + label + "复查" : label
+        let interval = (minutes ?? agent / 60).formatted()
+        return plugin ? String(localized: "每轮对话结束时 · 每 \(interval) 分钟复查") : String(localized: "每 \(interval) 分钟")
     }
 
     func delay(for source: WorkerSource, report: LibraryConnector.Report, now: TimeInterval) -> Int {
@@ -46,19 +47,19 @@ struct ConnectorSyncRows: View {
     @State private var requested = false
 
     private var buttonTitle: String {
-        guard requested else { return "立即同步" }
-        if queued { return "已排队" }
-        return running ? "同步中" : "立即同步"
+        guard requested else { return String(localized: "立即同步") }
+        if queued { return String(localized: "已排队") }
+        return running ? String(localized: "同步中") : String(localized: "立即同步")
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            POSFormRow(title: "同步频率", icon: "timer") {
+            POSFormRow(title: String(localized: "同步频率"), icon: "timer") {
                 Text(frequency).foregroundStyle(Color.hint)
             }
             Rule()
-            POSFormRow(title: "上次同步", icon: "clock") {
-                Text(lastSuccess.map { Self.timestamp.string(from: $0) } ?? "尚未同步")
+            POSFormRow(title: String(localized: "上次同步"), icon: "clock") {
+                Text(lastSuccess.map { Self.timestamp.string(from: $0) } ?? String(localized: "尚未同步"))
                     .monospacedDigit().foregroundStyle(Color.hint)
                 Button(buttonTitle) {
                     requested = true
@@ -80,9 +81,10 @@ struct ConnectorSyncRows: View {
 
     private static let timestamp: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.locale = .autoupdatingCurrent
         formatter.timeZone = .autoupdatingCurrent
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        formatter.dateStyle = .short
+        formatter.timeStyle = .medium
         return formatter
     }()
 }
@@ -91,12 +93,12 @@ struct AgentIntervalRow: View {
     @ObservedObject var sync: AgentSync
 
     var body: some View {
-        POSFormRow(title: "所有 Agent 的复查间隔", icon: "timer") {
+        POSFormRow(title: String(localized: "所有 Agent 的复查间隔"), icon: "timer") {
             Menu {
                 ForEach(AgentSync.intervals, id: \.self) { value in
-                    Button("每 \(value) 分钟") { sync.setInterval(value) }
+                    Button(String(localized: "每 \(value.formatted()) 分钟")) { sync.setInterval(value) }
                 }
-            } label: { Text("每 \(sync.minutes) 分钟") }.frame(width: 132, alignment: .trailing)
+            } label: { Text(String(localized: "每 \(sync.minutes.formatted()) 分钟")) }.frame(width: 132, alignment: .trailing)
         }
     }
 }

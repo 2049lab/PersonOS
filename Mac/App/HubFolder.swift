@@ -10,11 +10,11 @@ struct HubFolder: Codable {
         let fm = FileManager.default
         guard folder.isFileURL, folder.path != "/", ImportChoice.folder.allowsSelection(folder),
               canonical.path != FolderFiles.diskURL(fm.homeDirectoryForCurrentUser).path,
-              fm.isReadableFile(atPath: canonical.path) else { throw LocalFailure("请选择普通文件夹。") }
+              fm.isReadableFile(atPath: canonical.path) else { throw LocalFailure(String(localized: "请选择普通文件夹。")) }
         let info = try fm.attributesOfItem(atPath: canonical.path)
         guard (info[.type] as? FileAttributeType) == .typeDirectory,
               let dev = info[.systemNumber] as? NSNumber, let ino = info[.systemFileNumber] as? NSNumber
-        else { throw LocalFailure("找不到文件夹。") }
+        else { throw LocalFailure(String(localized: "找不到文件夹。")) }
         path = canonical.path
         device = dev.uint64Value
         inode = ino.uint64Value
@@ -51,8 +51,10 @@ struct HubFolder: Codable {
         var failures = 0
         var summary: String {
             let time = Date().formatted(date: .omitted, time: .shortened)
-            let detail = failures > 0 ? "，\(failures) 个文件需要检查" : ""
-            return "\(time) 已检查 · 新增或更新 \(writes) 条\(detail)"
+            if failures > 0 {
+                return String(localized: "\(time) 已检查 · 新增或更新 \(writes.formatted()) 条，\(failures.formatted()) 个文件需要检查")
+            }
+            return String(localized: "\(time) 已检查 · 新增或更新 \(writes.formatted()) 条")
         }
     }
 
@@ -64,7 +66,7 @@ struct HubFolder: Codable {
               let extensions = item.installedExtensions, !extensions.isEmpty,
               let format = ImportFormat.allCases.first(where: { candidate in
                   candidate != .sms && candidate != .health && Set(extensions).isSubset(of: candidate.extensions)
-              }) else { throw LocalFailure("原文件夹或授权已变化，请重新选择。") }
+              }) else { throw LocalFailure(String(localized: "原文件夹或授权已变化，请重新选择。")) }
         try await store.checkImport("files")
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),

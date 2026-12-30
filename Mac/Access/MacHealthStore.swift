@@ -42,14 +42,14 @@ actor MacHealthStore {
             return k
         }
         guard status == errSecItemNotFound, !FileManager.default.fileExists(atPath: file.path) else {
-            throw LinkFailure("无法打开本机健康记录密钥。")
+            throw LinkFailure(String(localized: "无法打开本机健康记录密钥。"))
         }
         let k = SymmetricKey(size: .bits256)
         var entry = query
         entry[kSecValueData as String] = k.withUnsafeBytes { Data($0) }
         entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(entry as CFDictionary, nil) == errSecSuccess else {
-            throw LinkFailure("无法保存健康记录密钥。")
+            throw LinkFailure(String(localized: "无法保存健康记录密钥。"))
         }
         secret = k
         return k
@@ -84,19 +84,19 @@ actor MacHealthStore {
 
     private func seal(_ value: Data, context: String) throws -> String {
         guard let box = try AES.GCM.seal(value, using: key(), authenticating: Data(context.utf8)).combined else {
-            throw LinkFailure("健康记录加密失败。")
+            throw LinkFailure(String(localized: "健康记录加密失败。"))
         }
         return box.base64EncodedString()
     }
 
     private func open(_ value: String, context: String) throws -> Data {
-        guard let bytes = Data(base64Encoded: value) else { throw LinkFailure("健康记录不完整。") }
+        guard let bytes = Data(base64Encoded: value) else { throw LinkFailure(String(localized: "健康记录不完整。")) }
         return try AES.GCM.open(.init(combined: bytes), using: key(), authenticating: Data(context.utf8))
     }
 
     private func destination(_ sql: SQL) throws -> UUID {
         guard let text = try sql.run("SELECT id FROM destination").first?["id"], let id = UUID(uuidString: text) else {
-            throw LinkFailure("健康资料库无法打开。")
+            throw LinkFailure(String(localized: "健康资料库无法打开。"))
         }
         return id
     }
@@ -117,7 +117,7 @@ actor MacHealthStore {
               piece.offset <= piece.total - piece.bytes.count else { throw LinkFailure() }
         if piece.offset == 0 { partial = (peer, piece.batch, piece.total, Data()) }
         guard partial?.peer == peer, partial?.batch == piece.batch, partial?.total == piece.total,
-              partial?.data.count == piece.offset else { throw LinkFailure("请从头重试本批健康数据。") }
+              partial?.data.count == piece.offset else { throw LinkFailure(String(localized: "请从头重试本批健康数据。")) }
         partial?.data.append(piece.bytes)
         let count = piece.offset + piece.bytes.count
         if count == piece.total, let data = partial?.data {

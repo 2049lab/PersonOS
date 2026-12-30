@@ -55,7 +55,7 @@ struct PAModel: Identifiable, Sendable {
   }
 
   static func catalog(_ data: Data) throws -> [PAModel] {
-    let invalid = LocalFailure("无法导入模型配置。请检查模型 ID、接口格式和 HTTPS 地址。本机服务可使用 HTTP。")
+    let invalid = LocalFailure(String(localized: "无法导入模型配置。请检查模型 ID、接口格式和 HTTPS 地址。本机服务可使用 HTTP。"))
     guard let config = try? JSONDecoder().decode(Configuration.self, from: data) else {
       throw invalid
     }
@@ -104,7 +104,7 @@ struct PAModel: Identifiable, Sendable {
     guard value.hasPrefix("$") else { return value }
     let key = String(value.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "{}"))
     guard let resolved = ProcessInfo.processInfo.environment[key], !resolved.isEmpty else {
-      throw LocalFailure("找不到模型所需的环境变量。请检查供应商配置。")
+      throw LocalFailure(String(localized: "找不到模型所需的环境变量。请检查供应商配置。"))
     }
     return resolved
   }
@@ -116,7 +116,7 @@ struct PAModel: Identifiable, Sendable {
       guard
         !["host", "content-length", "transfer-encoding", "connection", "cookie"].contains(label),
         !key.contains(where: \.isNewline)
-      else { throw LocalFailure("模型请求头不可用。") }
+      else { throw LocalFailure(String(localized: "模型请求头不可用。")) }
       fields[label] = try credential(value)
     }
     let secret = try credential(key)
@@ -131,7 +131,7 @@ struct PAModel: Identifiable, Sendable {
     }
     fields["content-type"] = "application/json"
     guard !fields.values.contains(where: { $0.contains(where: \.isNewline) }) else {
-      throw LocalFailure("模型凭据格式错误。")
+      throw LocalFailure(String(localized: "模型凭据格式错误。"))
     }
     return [
       "input": min(max(1, maxInputTokens ?? contextWindow), contextWindow),

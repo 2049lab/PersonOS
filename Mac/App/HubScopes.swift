@@ -32,7 +32,7 @@ extension HubEntry {
 enum GitLabServer {
     static func normalized(_ raw: String) throws -> String {
         if raw.isEmpty { return "https://gitlab.com" }
-        let error = LocalFailure("请填写 GitLab 的 HTTPS 实例地址，不含账号、查询参数或 /api/v4。")
+        let error = LocalFailure(String(localized: "请填写 GitLab 的 HTTPS 实例地址，不含账号、查询参数或 /api/v4。"))
         guard raw.utf8.count <= 512, raw.utf8.allSatisfy({ (33...126).contains($0) }),
               raw.lowercased().hasPrefix("https://") else { throw error }
         var parts = raw.dropFirst(8).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
@@ -111,12 +111,12 @@ enum HubDirectory {
               let attrs = try? fm.attributesOfItem(atPath: path),
               attrs[.type] as? FileAttributeType == .typeDirectory,
               let disk = attrs[.systemNumber] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber
-        else { throw LocalFailure("请选择具体资料目录，避开链接、个人主目录和受保护的位置。") }
+        else { throw LocalFailure(String(localized: "请选择具体资料目录，避开链接、个人主目录和受保护的位置。")) }
         return Library.hash("\(path)/\(disk):\(inode)")
     }
 
     static func verify(_ payload: inout [String: String]) throws {
         guard let path = payload["input"], let grant = payload.removeValue(forKey: "directoryGrant"),
-              try fingerprint(path) == grant else { throw LocalFailure("所选目录已变化，请重新连接。") }
+              try fingerprint(path) == grant else { throw LocalFailure(String(localized: "所选目录已变化，请重新连接。")) }
     }
 }

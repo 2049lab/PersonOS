@@ -11,6 +11,23 @@ enum PersonalHostSource: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
+        case .journals: return String(localized: "手记")
+        case .imports: return String(localized: "普通文件")
+        case .audio: return String(localized: "录音")
+        case .photos: return String(localized: "照片与实况照片")
+        case .videos: return String(localized: "视频")
+        case .activity: return String(localized: "应用使用时长")
+        case .events: return String(localized: "Apple 日历")
+        case .reminders: return String(localized: "Apple 提醒事项")
+        default:
+            let format = ImportFormat(rawValue: rawValue)?.displayTitle ?? rawValue
+            return String(localized: "导入的\(format)")
+        }
+    }
+
+    // Received records and access logs use the original source identifiers across locales.
+    var storageTitle: String {
+        switch self {
         case .journals: "手记"
         case .imports: "普通文件"
         case .audio: "录音"
@@ -60,9 +77,9 @@ enum PersonalHostSourceScope: String, CaseIterable, Codable, Sendable {
     case off, new, all
     var title: String {
         switch self {
-        case .off: "关闭"
-        case .new: "仅新增"
-        case .all: "历史和新增"
+        case .off: String(localized: "关")
+        case .new: String(localized: "仅新增")
+        case .all: String(localized: "历史和新增")
         }
     }
 }
@@ -99,15 +116,15 @@ struct PersonalHostSourceContent: Codable, Sendable {
               title.utf8.count <= 65_536, (timeSource?.utf8.count ?? 0) <= 256,
               [created, updated, occurred].compactMap({ $0 }).allSatisfy({ (-62135510400...253402214399).contains($0) }),
               (0...315360000).contains(duration ?? 0), !motion || source == .photos
-        else { throw LinkFailure("资料格式无效。") }
+        else { throw LinkFailure(String(localized: "资料格式无效。")) }
         if hasFile {
             guard filename.utf8.count <= 255, !filename.hasPrefix("."),
                   !filename.contains("/"), !filename.contains(":"), !filename.contains("\\"),
                   !filename.unicodeScalars.contains(where: { $0.properties.isBidiControl || CharacterSet.controlCharacters.contains($0) }),
                   source == .journals || PersonalHostSource.fileType(filename) == (motion ? .videos : source)
-            else { throw LinkFailure("附件名称或类型无效。") }
+            else { throw LinkFailure(String(localized: "附件名称或类型无效。")) }
         } else if source.gallery || source == .audio || motion {
-            throw LinkFailure("原件缺少附件。")
+            throw LinkFailure(String(localized: "原件缺少附件。"))
         }
     }
 }
@@ -134,7 +151,7 @@ struct PersonalHostSourceManifest: Codable, Equatable, Sendable {
               id.wholeMatch(of: #/[a-f0-9]{64}/#) != nil,
               contentHash.wholeMatch(of: #/[a-f0-9]{64}/#) != nil,
               fileBytes == 0 ? fileHash.isEmpty : fileHash.wholeMatch(of: #/[a-f0-9]{64}/#) != nil
-        else { throw LinkFailure("资料清单无效。") }
+        else { throw LinkFailure(String(localized: "资料清单无效。")) }
     }
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -151,7 +168,7 @@ struct PersonalHostSourcePacket: Codable, Sendable {
         try manifest.validate()
         guard (0..<manifest.size).contains(offset), offset.isMultiple(of: Self.chunk),
               data.count == min(Self.chunk, manifest.size - offset)
-        else { throw LinkFailure("资料分块无效。") }
+        else { throw LinkFailure(String(localized: "资料分块无效。")) }
     }
 }
 
@@ -166,6 +183,6 @@ struct PersonalHostSourceReceipt: Codable, Sendable {
         guard source == file.source, id == file.id, digest == file.digest,
               committed == (next == file.size), committed || !changed,
               committed || ((0..<file.size).contains(next) && next.isMultiple(of: PersonalHostSourcePacket.chunk)),
-              next != packet.offset else { throw LinkFailure("主机回执无效。") }
+              next != packet.offset else { throw LinkFailure(String(localized: "主机回执无效。")) }
     }
 }

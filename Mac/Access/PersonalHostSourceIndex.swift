@@ -110,7 +110,7 @@ extension LocalStore {
         guard !fresh.isEmpty else { return result }
         let a = try sourceDatabase()
         for source in fresh where try !sourceEnabled(source, in: a) {
-            throw LinkFailure("请先恢复\(source.title)的本机访问权限，再设置仅新增。")
+            throw LinkFailure(String(localized: "请先恢复\(source.title)的本机访问权限，再设置仅新增。"))
         }
         let index = try sourceItems(fresh, in: a)
         try a.db.write {
@@ -148,7 +148,7 @@ extension LocalStore {
         for (source, selection) in selections where selection.scope != .off {
             var status = PersonalHostSourceStatus(scope: selection.scope)
             guard available.contains(source), !galleryIssue || !source.gallery else {
-                status.issue = available.contains(source) ? "照片索引暂时不可用。" : "本机来源已暂停。"
+                status.issue = available.contains(source) ? String(localized: "照片索引暂时不可用。") : String(localized: "本机来源已暂停。")
                 plans[source] = .init(status: status)
                 continue
             }
@@ -158,7 +158,7 @@ extension LocalStore {
                     skipped = Set(try a.db.run("SELECT item FROM host_source_baseline WHERE token=?", [token.uuidString]).map { $0["item"] })
                 }
                 guard skipped.contains(source.rawValue) else {
-                    status.issue = "无法核对新增范围，请关闭后重新选择。"
+                    status.issue = String(localized: "无法核对新增范围，请关闭后重新选择。")
                     plans[source] = .init(status: status)
                     continue
                 }
@@ -219,7 +219,7 @@ extension LocalStore {
     /// every block. No stale path is opened when an item is hidden or withdrawn.
     func checkSource(_ item: PersonalHostSourceItem) throws -> DBRow {
         let a = try archive()
-        guard try sourceEnabled(item.source, in: a) else { throw LinkFailure("来源已暂停。") }
+        guard try sourceEnabled(item.source, in: a) else { throw LinkFailure(String(localized: "来源已暂停。")) }
         if item.media {
             if let row = try sourceMedia(id: item.original).first,
                PersonalHostSourceItem(media: row, motion: item.motion).stamp == item.stamp { return row }
@@ -229,6 +229,6 @@ extension LocalStore {
             let current = PersonalHostSourceItem(original: row), current.stamp == item.stamp, current.source == item.source {
             return row
         }
-        throw LinkFailure("原件已更新或停止共享。")
+        throw LinkFailure(String(localized: "原件已更新或停止共享。"))
     }
 }

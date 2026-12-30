@@ -11,14 +11,14 @@ struct AgentHandoffRead: Codable, Sendable {
 
     func request() throws -> AgentHandoff {
         guard selector.utf8.count <= 1024, (1...20).contains(limit),
-              let value = AgentHandoff(selector) else { throw LinkFailure("交接项目或条数无效。") }
+              let value = AgentHandoff(selector) else { throw LinkFailure(String(localized: "交接项目或条数无效。")) }
         return value
     }
 
     func checked(_ reply: PersonalHostReply) throws -> [LinkedItem] {
         let request = try request()
         guard let rows = reply.handoffs, rows.count <= limit, Set(rows.map(\.id)).count == rows.count
-        else { throw LinkFailure("请检查主机版本和交接权限。") }
+        else { throw LinkFailure(String(localized: "请检查主机版本和交接权限。")) }
         return try rows.map { item in
             guard item.kind == "session", item.created.isFinite, item.created > request.since,
                   item.id.wholeMatch(of: #/(session|studio)-[0-9a-f]{64}/#) != nil,
@@ -29,7 +29,7 @@ struct AgentHandoffRead: Codable, Sendable {
                   item.source == writer.name || item.source.hasPrefix(writer.name + " · 节点 "),
                   item.source.utf16.count <= 64,
                   !item.text[item.text.index(after: split)...].contains("#handoff/")
-            else { throw LinkFailure("主机交接内容与申请不符。") }
+            else { throw LinkFailure(String(localized: "主机交接内容与申请不符。")) }
             return LinkedItem(id: item.id, kind: item.kind, title: item.title, text: item.text,
                               source: "个人主机 · " + item.source, created: item.created)
         }
@@ -48,13 +48,13 @@ extension PersonalHostGateway {
     func handoff(_ read: AgentHandoffRead, from peer: PersonalHostPeer) async throws -> PersonalHostReply {
         func authorize() throws -> Set<UUID> {
             guard serving, let current = config.peers.first(where: { $0.id == peer.id && $0.key == peer.key })
-            else { throw LinkFailure("主机已停止共享。") }
+            else { throw LinkFailure(String(localized: "主机已停止共享。")) }
             switch read.route {
             case .mcp:
                 guard peer.rights.contains(.browse), current.rights.contains(.browse) else { throw LinkFailure() }
             case .node:
                 guard peer.readsLibrary == true, current.readsLibrary == true else {
-                    throw LinkFailure("主机未开放资料读取权限，或此设备的授权已撤销。")
+                    throw LinkFailure(String(localized: "主机未开放资料读取权限，或此设备的授权已撤销。"))
                 }
             }
             return Set(config.peers.filter { $0.rights.contains(.collect) }.map(\.id))

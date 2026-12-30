@@ -50,9 +50,9 @@ struct DayActivity {
         let first = index * Self.hours
         let time = String(format: "%02d:00–%02d:00", first, first + Self.hours)
         let detail = kinds.compactMap { kind in
-            periods[index].counts[kind].map { "\(kind.rawValue) \($0)" }
+            periods[index].counts[kind].map { "\(kind.title) \($0)" }
         }
-        return time + "   " + (detail.isEmpty ? "0 条" : detail.joined(separator: " · "))
+        return time + "   " + (detail.isEmpty ? String(localized: "0 条") : detail.joined(separator: " · "))
     }
 }
 
@@ -68,7 +68,7 @@ struct DayHistogram: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     private var title: String {
-        date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month(.wide).day().weekday(.abbreviated))
+        date.formatted(.dateTime.month(.wide).day().weekday(.abbreviated))
     }
 
     var body: some View {
@@ -79,7 +79,8 @@ struct DayHistogram: View {
                 if let hovered {
                     Text(String(format: "%02d–%02d", hovered, hovered + 1)).font(.posTime).foregroundStyle(Color.hint)
                 }
-                Text("\(hovered.map { data.periods[$0].total } ?? card.items.count) 条")
+                let total = hovered.map { data.periods[$0].total } ?? card.items.count
+                Text(String(localized: "\(total.formatted()) 条"))
                     .font(.posTime).foregroundStyle(Color.hint)
             }
             VStack(spacing: POS.posSpace4) {
@@ -114,15 +115,15 @@ struct DayHistogram: View {
                     ForEach(data.kinds) { kind in
                         HStack(spacing: POS.posSpace4) {
                             Image(systemName: kind.icon).foregroundStyle(kind.marker)
-                            if data.kinds.count <= 3 { Text(kind.rawValue).lineLimit(1) }
-                        }.help(kind.rawValue)
+                            if data.kinds.count <= 3 { Text(kind.title).lineLimit(1) }
+                        }.help(kind.title)
                     }
                     Spacer(minLength: 0)
                     Button { review = true } label: {
                         Image(systemName: "book").frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(POSNavigationButton()).help("当天回顾").accessibilityLabel("当天回顾")
+                    .buttonStyle(POSNavigationButton()).help(String(localized: "当天回顾")).accessibilityLabel(String(localized: "当天回顾"))
                     .popover(isPresented: $review) { recap }
                 }.font(.posMeta).foregroundStyle(Color.hint)
             }
@@ -162,12 +163,12 @@ struct DayHistogram: View {
 
     private var recap: some View {
         VStack(alignment: .leading, spacing: POS.posSpace12) {
-            Text("当天回顾").font(.posTitle)
+            Text(String(localized: "当天回顾")).font(.posTitle)
             ForEach(data.kinds) { kind in
                 HStack {
-                    Label(kind.rawValue, systemImage: kind.icon).foregroundStyle(kind.marker)
+                    Label(kind.title, systemImage: kind.icon).foregroundStyle(kind.marker)
                     Spacer()
-                    Text("\(card.counts[kind] ?? 0) 条").monospacedDigit()
+                    Text(String(localized: "\(card.counts[kind, default: 0].formatted()) 条")).monospacedDigit()
                 }
             }
             ForEach(Array(card.items.lazy.filter { !$0.media }.prefix(3))) { item in
@@ -175,7 +176,7 @@ struct DayHistogram: View {
                     review = false
                     open(item.id)
                 } label: {
-                    Text(item.clock + "   " + item.title).lineLimit(1).foregroundStyle(Color.iris)
+                    Text(item.clock + "   " + item.displayTitle).lineLimit(1).foregroundStyle(Color.iris)
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }

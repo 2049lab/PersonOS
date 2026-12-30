@@ -11,11 +11,11 @@ struct QuickSurface: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2) {
-                tab("记录", selected: recording) { m.actionPanel = .record }
-                tab("搜索", selected: !recording) { m.openSearch() }
+                tab(String(localized: "记录"), selected: recording) { m.actionPanel = .record }
+                tab(String(localized: "搜索"), selected: !recording) { m.openSearch() }
                 Spacer()
                 if !recording {
-                    Label("本机原件", systemImage: "internaldrive")
+                    Label(String(localized: "本机原件"), systemImage: "internaldrive")
                         .font(.posMeta).foregroundStyle(Color.muted).padding(.trailing, 18)
                 }
             }
@@ -131,11 +131,11 @@ struct QuickSearch: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Color.muted)
-                QuickField(text: query, placeholder: "搜索标题、正文、来源或 #标签", canSubmit: ready && count > 0,
+                QuickField(text: query, placeholder: String(localized: "搜索标题、正文、来源或 #标签"), canSubmit: ready && count > 0,
                            focus: m.searchFocus, navigate: move, change: updateQuery, submit: { open(selected) },
                            leave: { m.actionPanel = .closed }, switchMode: { m.actionPanel = .record })
                 if !query.isEmpty {
-                    POSIconButton(symbol: "xmark.circle.fill", label: "清除搜索") { updateQuery("") }
+                    POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清除搜索")) { updateQuery("") }
                 }
             }.padding(.horizontal, 19).padding(.vertical, 10)
             if !term.isEmpty { matches }
@@ -211,7 +211,7 @@ struct QuickSearch: View {
                 ForEach(Category.allCases) { scope in
                     let active = scope == category
                     Button { category = scope } label: {
-                        Text(scope.rawValue).font(.system(size: 12, weight: active ? .semibold : .regular))
+                        Text(scope.title).font(.system(size: 12, weight: active ? .semibold : .regular))
                             .padding(.horizontal, 10).frame(height: 25)
                             .foregroundStyle(active ? Color.ink : Color.muted)
                             .background(active ? Color.soft : Color.clear, in: Capsule())
@@ -227,27 +227,27 @@ struct QuickSearch: View {
                 HStack {
                     if !ready { ProgressView().controlSize(.small) }
                     else if failure {
-                        Text("暂时无法读取本机原件")
-                        Button("重试") { generation += 1 }.foregroundStyle(Color.iris)
+                        Text(String(localized: "暂时无法读取本机原件"))
+                        Button(String(localized: "重试")) { generation += 1 }.foregroundStyle(Color.iris)
                     } else {
-                        Text("没有匹配的原件，试试更短的关键词或其他类型。")
+                        Text(String(localized: "没有匹配的原件，试试更短的关键词或其他类型。"))
                     }
                 }.frame(height: 84).font(.posControl).foregroundStyle(Color.muted)
             }
             Rule()
             HStack(spacing: 12) {
-                Text(ready && refining ? "正在查找相关原件…" : "搜索结果")
+                Text(ready && refining ? String(localized: "正在查找相关原件…") : String(localized: "搜索结果"))
                 Spacer()
                 if ready && count > 0 {
-                    Text("↑ ↓  选择     ↩  打开")
+                    Text(String(localized: "↑ ↓  选择     ↩  打开"))
                     if hasMessages && !results.isEmpty {
-                        Button(messagesOnly ? "全部来源" : "只看微信") {
+                        Button(messagesOnly ? String(localized: "全部来源") : String(localized: "只看微信")) {
                             messagesOnly.toggle()
                             selected = 0
                         }.foregroundStyle(Color.iris)
                     }
                     if !messagesOnly && !results.isEmpty {
-                        Button(hasMessages ? "查看原件" : "查看全部") {
+                        Button(hasMessages ? String(localized: "查看原件") : String(localized: "查看全部")) {
                             if ready { reveal() }
                         }.foregroundStyle(Color.iris)
                     }
@@ -293,7 +293,7 @@ struct QuickSearch: View {
             VStack(alignment: .leading, spacing: 4) {
                 marked(hit.title).font(.system(size: 14, weight: .medium))
                 HStack(spacing: 6) {
-                    Text("微信").fixedSize()
+                    Text(String(localized: "微信")).fixedSize()
                     if !hit.sender.isEmpty { marked(hit.sender).frame(maxWidth: 90, alignment: .leading) }
                     marked(hit.excerpt).layoutPriority(1)
                 }.font(.posMeta).foregroundStyle(Color.muted)
@@ -318,10 +318,10 @@ struct QuickSearch: View {
                     .background(item.kind.fill, in: RoundedRectangle(cornerRadius: 9))
             }
             VStack(alignment: .leading, spacing: 4) {
-                marked(item.title.isEmpty ? item.kind.rawValue : item.title).font(.system(size: 14, weight: .medium))
+                marked(item.displayTitle).font(.system(size: 14, weight: .medium))
                 HStack(spacing: 6) {
                     if let hit = item.searchMatch { Text(hit.label).fixedSize() }
-                    marked(item.source.isEmpty ? item.kind.rawValue : item.source).layoutPriority(1)
+                    marked(item.source.isEmpty ? item.kind.title : item.displaySource).layoutPriority(1)
                     let excerpt = excerpt(for: item)
                     if !excerpt.isEmpty && excerpt != item.title {
                         Text("·")
@@ -466,8 +466,8 @@ private struct TitlebarField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = Field()
         field.focused = { [weak coordinator = context.coordinator] in coordinator?.owner.beginEditing() }
-        field.placeholderString = "搜索本机原件"
-        field.setAccessibilityLabel("搜索本机原件")
+        field.placeholderString = String(localized: "搜索本机原件")
+        field.setAccessibilityLabel(String(localized: "搜索本机原件"))
         field.controlSize = .large
         field.font = .systemFont(ofSize: POS.posFontControl)
         field.maximumRecents = 0

@@ -4,7 +4,7 @@ extension PersonalHostGateway {
     private func check(_ device: PersonalHostPeer, _ right: PersonalHostRight) throws {
         guard serving, device.rights.contains(right),
               device.id == config.owner || config.peers.contains(where: { $0.id == device.id && $0.rights.contains(right) })
-        else { throw LinkFailure("这台设备未获授权或主机已锁定。") }
+        else { throw LinkFailure(String(localized: "这台设备未获授权或主机已锁定。")) }
     }
 
     private func allowsUpload(_ peer: PersonalHostPeer, _ grant: KeyPath<PersonalHostPeer, Bool?>) -> Bool {
@@ -29,7 +29,7 @@ extension PersonalHostGateway {
             func authorize() throws {
                 guard serving, config.peers.contains(where: {
                     $0.id == device && $0.key == peer.key && $0.readsLibrary == true
-                }) else { throw LinkFailure("主机未开放资料读取权限，或此设备的授权已撤销。") }
+                }) else { throw LinkFailure(String(localized: "主机未开放资料读取权限，或此设备的授权已撤销。")) }
             }
             try authorize()
             let result = try await local.readLibrary(request, reader: source)
@@ -60,10 +60,10 @@ extension PersonalHostGateway {
         case .clip, .withdrawClip:
             let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
                 guard self?.allowsUpload(peer, \.acceptsClips) == true else {
-                    throw LinkFailure("主机未授权此设备同步剪藏。")
+                    throw LinkFailure(String(localized: "主机未授权此设备同步剪藏。"))
                 }
                 if case .withdrawClip = call, self?.allowsUpload(peer, \.acceptsClipRemovals) != true {
-                    throw LinkFailure("主机未授权此设备撤回剪藏。")
+                    throw LinkFailure(String(localized: "主机未授权此设备撤回剪藏。"))
                 }
             }
             try authorize()
@@ -74,7 +74,7 @@ extension PersonalHostGateway {
         case let .source(packet):
             let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
                 guard self?.sourceGrants(peer).contains(packet.manifest.source) == true else {
-                    throw LinkFailure("主机未授权此设备同步该来源。")
+                    throw LinkFailure(String(localized: "主机未授权此设备同步该来源。"))
                 }
             }
             try authorize()
@@ -83,7 +83,7 @@ extension PersonalHostGateway {
             if receipt.changed { changed() }
             return PersonalHostReply(sourceReceipt: receipt)
         case let .connection(packet):
-            guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure("主机未授权此设备上传连接器资料。") }
+            guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure(String(localized: "主机未授权此设备上传连接器资料。")) }
             let receipt = try await local.acceptConnection(packet, from: device)
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure() }
             if receipt.changed { changed() }
@@ -91,7 +91,7 @@ extension PersonalHostGateway {
         case let .folder(packet):
             let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
                 guard self?.allowsUpload(peer, \.acceptsFiles) == true
-                else { throw LinkFailure("主机未授权此设备上传文件。") }
+                else { throw LinkFailure(String(localized: "主机未授权此设备上传文件。")) }
             }
             try authorize()
             let receipt = try await PersonalHostFolderReceiver.shared.receive(packet, from: device, into: local, authorize: authorize)
@@ -104,7 +104,7 @@ extension PersonalHostGateway {
             return PersonalHostReply(receipt: receipt)
         case let .page(scope, term, offset, limit, literalOnly):
             try check(peer, .browse)
-            guard (1...24).contains(limit) else { throw LinkFailure("请减少条数。") }
+            guard (1...24).contains(limit) else { throw LinkFailure(String(localized: "请减少条数。")) }
             let page = try await local.phonePage(scope: scope, query: term, limit: limit, offset: offset,
                                                  literalOnly: literalOnly == true)
             try await local.logDeviceAccess("Mac \(source) · \(page.title) · \(page.items.count) 条")
@@ -121,7 +121,7 @@ extension PersonalHostGateway {
         if let upstream = config.upstream {
             reply = try await upstream.call(call)
         } else {
-            guard serving else { throw LinkFailure("请先连接个人主机。") }
+            guard serving else { throw LinkFailure(String(localized: "请先连接个人主机。")) }
             let owner = PersonalHostPeer(id: config.owner, name: name, port: 0, key: Data(), rights: [.browse])
             reply = try await handle(call, peer: owner)
         }

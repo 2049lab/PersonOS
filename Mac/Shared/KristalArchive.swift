@@ -58,7 +58,7 @@ enum WorkerRuntime {
 }
 
 struct IndexRevisionChanged: LocalizedError {
-    var errorDescription: String? { "原件正在更新，请稍后刷新。" }
+    var errorDescription: String? { String(localized: "原件正在更新，请稍后刷新。") }
 }
 
 final class KristalArchive {
@@ -150,7 +150,7 @@ final class KristalJSONPipe {
         let runtime = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               FileManager.default.isReadableFile(atPath: script.path) else {
-            throw LocalFailure("找不到 Kristal 本机原件组件，请重新安装 PersonOS。")
+            throw LocalFailure(String(localized: "找不到 Kristal 本机原件组件，请重新安装 PersonOS。"))
         }
         let p = Process(), request = Pipe(), reply = Pipe()
         p.executableURL = runtime
@@ -193,7 +193,7 @@ final class KristalJSONPipe {
         defer { deadline.finish() }
         var reply = Data()
         do {
-            guard let input, let output else { throw LocalFailure("原件库未就绪") }
+            guard let input, let output else { throw LocalFailure(String(localized: "原件库未就绪")) }
             do { try input.write(contentsOf: body) }
             catch { throw ArchiveHealth.Fault.writePipe }
             // FileHandle.read(upToCount:) can wait for a full buffer on Darwin pipes.

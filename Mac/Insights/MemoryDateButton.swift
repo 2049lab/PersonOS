@@ -12,12 +12,9 @@ struct MemoryDateButton: View {
     static func label(_ span: DateInterval) -> String {
         let cal = MemoryLens.calendar
         let a = span.start, b = span.end.addingTimeInterval(-0.001)
-        func date(_ value: Date, year: Bool) -> String {
-            (year ? "\(cal.component(.year, from: value))年" : "") +
-                "\(cal.component(.month, from: value))月\(cal.component(.day, from: value))日"
-        }
-        if cal.isDate(a, inSameDayAs: b) { return "截至 " + date(b, year: true) }
-        return date(a, year: true) + " – " + date(b, year: !cal.isDate(a, equalTo: b, toGranularity: .year))
+        let dates = MemoryLens.dateRange(from: a, through: b)
+        if cal.isDate(a, inSameDayAs: b) { return String(localized: "截至 \(dates)") }
+        return dates
     }
 
     var body: some View {
@@ -33,16 +30,16 @@ struct MemoryDateButton: View {
                 }
             }.foregroundStyle(focus == nil ? POS.posTextMain : TimelinePlot.ink)
                 .frame(height: POS.posSizeButton).contentShape(Rectangle())
-        }.buttonStyle(.plain).help("定位到某一天")
-            .accessibilityLabel(iconOnly ? "按日期回看" : Self.label(focus ?? window))
+        }.buttonStyle(.plain).help(String(localized: "定位到某一天"))
+            .accessibilityLabel(iconOnly ? String(localized: "按日期回看") : Self.label(focus ?? window))
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(spacing: 12) {
-                    DatePicker("截至日期", selection: $draft, in: ...Date(), displayedComponents: .date)
+                    DatePicker(String(localized: "截至日期"), selection: $draft, in: ...Date(), displayedComponents: .date)
                         .datePickerStyle(.graphical).labelsHidden()
                     HStack {
-                        Button("最新") { lens = MemoryLens(); showing = false }.foregroundStyle(TimelinePlot.ink)
+                        Button(String(localized: "最新")) { lens = MemoryLens(); showing = false }.foregroundStyle(TimelinePlot.ink)
                         Spacer()
-                        Button("查看这天") {
+                        Button(String(localized: "查看这天")) {
                             var value = lens
                             value.frame(window, focus: draft)
                             value.selectDay(draft)

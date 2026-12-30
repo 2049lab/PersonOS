@@ -27,24 +27,24 @@ struct MediaEvidenceControls: View {
 
     private func name(_ kind: String) -> String {
         switch kind {
-        case "speech": MediaCopy.text("转写", "Transcript")
-        case "description": MediaCopy.text("图片描述", "Description")
-        default: MediaCopy.text("画面文字", "Image text")
+        case "speech": String(localized: "转写")
+        case "description": String(localized: "图片描述")
+        default: String(localized: "画面文字")
         }
     }
 
     private func action(_ kind: String, removing: Bool = false) -> String {
         let replace = kinds?.contains(kind) == true
-        let verb = removing ? MediaCopy.text("移除", "Remove") :
-            (replace ? MediaCopy.text("替换", "Replace") : MediaCopy.text("添加", "Add"))
+        let verb = removing ? String(localized: "移除") :
+            (replace ? String(localized: "替换") : String(localized: "添加"))
         return verb + (MediaCopy.english ? " " : "") + name(kind)
     }
 
     private func status(_ kinds: Set<String>) -> String {
         let names = options.filter(kinds.contains).map(name)
-        if !names.isEmpty { return MediaCopy.text("已附加", "Attached") + " · " + names.joined(separator: " · ") }
-        return event.kind == .audio ? MediaCopy.text("暂无转写", "No transcript")
-                                    : MediaCopy.text("未附加文字", "No attached text")
+        if !names.isEmpty { return String(localized: "已附加") + " · " + names.joined(separator: " · ") }
+        return event.kind == .audio ? String(localized: "暂无转写")
+                                    : String(localized: "未附加文字")
     }
 
     var body: some View {
@@ -56,7 +56,7 @@ struct MediaEvidenceControls: View {
                             .id(capture.id + "-" + String(capture.itemVersion ?? 0))
                     }
                     Text(status(kinds)).foregroundStyle(Color.muted)
-                    Menu(MediaCopy.text("本机文字", "Local text")) {
+                    Menu(String(localized: "本机文字")) {
                         ForEach(options, id: \.self) { kind in
                             Button(action(kind) + "…") {
                                 select(kind, capture: capture)
@@ -74,35 +74,29 @@ struct MediaEvidenceControls: View {
                 let current = try? await model.local.mediaKinds(capture)
                 if !Task.isCancelled { kinds = current }
             }
-            .confirmationDialog(MediaCopy.text("移除所选文字？原文件会保留。", "Remove the attached text? The original file will be kept."), isPresented: Binding(
+            .confirmationDialog(String(localized: "移除所选文字？原文件会保留。"), isPresented: Binding(
                 get: { removal != nil }, set: { if !$0 { removal = nil } }
             ), titleVisibility: .visible, presenting: removal) { kind in
-                Button(action(kind, removing: true), role: .destructive) {
+                Button(String(localized: "移除\(name(kind))"), role: .destructive) {
                     save(kind, from: nil, capture: capture)
                 }
-                Button(MediaCopy.text("取消", "Cancel"), role: .cancel) {}
+                Button(String(localized: "取消"), role: .cancel) {}
             }
-            .alert(MediaCopy.text("无法更新原件文字", "Couldn’t update the attached text"), isPresented: Binding(
+            .alert(String(localized: "无法更新原件文字"), isPresented: Binding(
                 get: { !failure.isEmpty }, set: { if !$0 { failure = "" } }
-            )) { Button(MediaCopy.text("好", "OK")) { failure = "" } } message: { Text(failure) }
+            )) { Button(String(localized: "好")) { failure = "" } } message: { Text(failure) }
         }
     }
 
     private func select(_ kind: String, capture: Capture) {
         let picker = NSOpenPanel()
         let audio = kind == "speech"
-        picker.message = audio
-            ? MediaCopy.text("选取这段录音的 SRT、VTT 或 TXT 转写。仅在这台 Mac 上保存。",
-                             "Choose an SRT, VTT or TXT transcript for this recording. It stays on this Mac.")
-            : MediaCopy.text("选取这张图片的 UTF-8 TXT 文件。仅在这台 Mac 上保存。",
-                             "Choose a UTF-8 TXT file for this image. It stays on this Mac.")
-        picker.prompt = action(kind)
+        picker.message = audio ? String(localized: "选取这段录音的 SRT、VTT 或 TXT 转写。仅在这台 Mac 上保存。")
+                              : String(localized: "选取这张图片的\(name(kind))（UTF-8 TXT）。仅在这台 Mac 上保存。")
+        picker.prompt = kinds?.contains(kind) == true ? String(localized: "替换\(name(kind))") : String(localized: "添加\(name(kind))")
         picker.allowedContentTypes = (audio ? ["srt", "vtt", "txt"] : ["txt"]).compactMap { UTType(filenameExtension: $0) }
         guard picker.runModal() == .OK, let file = picker.url else { return }
-        guard ImportChoice.files.allowsSelection(file) else {
-            failure = MediaCopy.text("请选择可读取的本机文字文件。", "Choose a readable local text file.")
-            return
-        }
+        guard ImportChoice.files.allowsSelection(file) else { failure = String(localized: "请选择可读取的本机文字文件。"); return }
         save(kind, from: file, capture: capture)
     }
 
@@ -131,7 +125,7 @@ struct MediaEvidenceControls: View {
                     model.detail = updated
                 }
                 model.reload()
-            } catch { failure = error.localizedDescription }
+            } catch { failure = ImportMessages.display(error.localizedDescription) }
         }
     }
 }
@@ -147,11 +141,11 @@ private struct PhotoRecognitionControls: View {
 
     private var label: String {
         switch status {
-        case "ocr": MediaCopy.text("已识别画面文字", "Image text recognized")
-        case "noText": MediaCopy.text("未识别到文字", "No text detected")
-        case "failed": MediaCopy.text("文字识别失败", "Text recognition failed")
-        case "missing": MediaCopy.text("原图不可用", "Image unavailable")
-        default: MediaCopy.text("尚未识别", "Not analyzed yet")
+        case "ocr": String(localized: "已识别画面文字")
+        case "noText": String(localized: "未识别到文字")
+        case "failed": String(localized: "文字识别失败")
+        case "missing": String(localized: "原图不可用")
+        default: String(localized: "尚未识别")
         }
     }
 
@@ -159,15 +153,15 @@ private struct PhotoRecognitionControls: View {
         VStack(alignment: .leading, spacing: 6) {
             if running == nil {
                 Text(label).foregroundStyle(Color.muted)
-                Menu(MediaCopy.text("本机识别", "On-device recognition")) {
-                    Button(MediaCopy.text("识别这张图片", "Analyze this image")) { start(batch: false) }
-                    Button(MediaCopy.text("补全未识别的导入图片", "Index remaining imported images")) { start(batch: true) }
+                Menu(String(localized: "本机识别")) {
+                    Button(String(localized: "识别这张图片")) { start(batch: false) }
+                    Button(String(localized: "补全未识别的导入图片")) { start(batch: true) }
                 }.fixedSize()
             } else {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(MediaCopy.text("已处理", "Processed") + " " + String(progress)).monospacedDigit()
-                    Button(MediaCopy.text("停止", "Stop")) { running?.cancel() }.foregroundStyle(Color.iris)
+                    Text(String(localized: "已处理") + " " + String(progress)).monospacedDigit()
+                    Button(String(localized: "停止")) { running?.cancel() }.foregroundStyle(Color.iris)
                 }
             }
             if !message.isEmpty { Text(message).foregroundStyle(Color.muted) }
@@ -193,12 +187,12 @@ private struct PhotoRecognitionControls: View {
                     progress = 1
                 }
                 try Task.checkCancellation()
-                message = progress == 0 ? MediaCopy.text("没有待处理图片", "No images pending")
-                                         : MediaCopy.text("已处理", "Processed") + " " + String(progress)
+                message = progress == 0 ? String(localized: "没有待处理图片")
+                                         : String(localized: "已处理") + " " + String(progress)
             } catch is CancellationError {
-                message = MediaCopy.text("已停止，保留已完成的结果", "Stopped. Completed results were kept.")
+                message = String(localized: "已停止，保留已完成的结果")
             } catch {
-                message = MediaCopy.text("暂时无法识别，请重试", "Couldn’t analyze images. Try again.")
+                message = String(localized: "暂时无法识别，请重试")
             }
             status = try? await model.local.photoRecognitionStatus(capture)
             if !Task.isCancelled, model.showingSearch, model.appLock == nil || model.canPresent { model.lookup() }

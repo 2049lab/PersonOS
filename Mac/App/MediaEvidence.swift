@@ -79,9 +79,9 @@ struct MediaMatch: Sendable {
     }
 
     init?(_ row: DBRow, words: [String], publication: String? = nil, generation: String? = nil) {
-        guard let label = ["scene": MediaCopy.text("画面分类", "Scene"), "ocr": MediaCopy.text("画面文字", "Image text"),
-                           "speech": MediaCopy.text("语音转写", "Transcript"), "color": MediaCopy.text("主色", "Dominant color"),
-                           "subtitle": MediaCopy.text("字幕", "Subtitles"), "description": MediaCopy.text("画面描述", "Description")][row["match_kind"]] else { return nil }
+        guard let label = ["scene": String(localized: "画面分类"), "ocr": String(localized: "画面文字"),
+                           "speech": String(localized: "语音转写"), "color": String(localized: "主色"),
+                           "subtitle": String(localized: "字幕"), "description": String(localized: "画面描述")][row["match_kind"]] else { return nil }
         let text = row["match_text"]
         guard let first = words.first, let hit = text.range(of: first, options: .caseInsensitive) else { return nil }
         let start = text.index(hit.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
@@ -168,7 +168,7 @@ extension Archive {
         guard let item = capture.itemID, let version = capture.itemVersion,
               try mediaKinds(id: capture.id, item: item, version: version) != nil,
               var current = try get(capture.id), current.itemID == item, current.itemVersion == version
-        else { throw LocalFailure(MediaCopy.text("原件已变化或暂停访问，请重新打开。", "The original changed or access is paused. Reopen it to continue.")) }
+        else { throw LocalFailure(String(localized: "原件已变化或暂停访问，请重新打开。")) }
         current.updated = Date().timeIntervalSince1970
         return try save(current, channel: "files", annotation: true, mediaEdit: edit)
     }
@@ -185,20 +185,20 @@ extension MediaEdit {
                 let times = lines.first?.components(separatedBy: " --> ") ?? []
                 guard lines.count == 2, times.count == 2,
                       let start = milliseconds(times[0]), let end = milliseconds(times[1]), start < end
-                else { throw ImportFormatError(MediaCopy.text("请检查每段转写的起止时间。", "Check the start and end of each cue.")) }
+                else { throw ImportFormatError(String(localized: "请检查每段转写的起止时间。")) }
                 if let duration, duration.isFinite, duration > 0,
                    Double(start) >= duration * 1000 || Double(end) > duration * 1000 + 50 {
-                    throw ImportFormatError(MediaCopy.text("转写超出录音时长，请检查是否选对文件。", "The transcript extends beyond this recording. Check the selected file."))
+                    throw ImportFormatError(String(localized: "转写超出录音时长，请检查是否选对文件。"))
                 }
                 return Segment(text: String(lines[1]), time_ms: [start, end])
             }
             return MediaEdit(kind: kind, segments: segments)
         }
         guard file.isFileURL, ext == "txt", ["description", "ocr", "speech"].contains(kind) else {
-            throw ImportFormatError(MediaCopy.text("请选取 UTF-8 纯文本文件。", "Choose a UTF-8 plain text file."))
+            throw ImportFormatError(String(localized: "请选取 UTF-8 纯文本文件。"))
         }
         let fd = open(FolderFiles.diskURL(file).path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
-        guard fd >= 0 else { throw ImportFormatError(MediaCopy.text("无法打开文字文件。", "Couldn’t open the text file.")) }
+        guard fd >= 0 else { throw ImportFormatError(String(localized: "无法打开文字文件。")) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat(), after = stat()
@@ -208,9 +208,9 @@ extension MediaEdit {
               fstat(fd, &after) == 0, info.st_size == after.st_size,
               info.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
               info.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
-        else { throw ImportFormatError(MediaCopy.text("请选取不超过 512 KiB 的非空普通文件。", "Choose a nonempty regular file up to 512 KiB.")) }
+        else { throw ImportFormatError(String(localized: "请选取不超过 512 KiB 的非空普通文件。")) }
         let text = try ImportFormat.utf8(data).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw ImportFormatError(MediaCopy.text("文件里没有可用的文字。", "No usable text in this file.")) }
+        guard !text.isEmpty else { throw ImportFormatError(String(localized: "文件里没有可用的文字。")) }
         if kind == "speech" { return MediaEdit(kind: kind, segments: [Segment(text: text, time_ms: nil)]) }
         return MediaEdit(kind: kind, text: text)
     }

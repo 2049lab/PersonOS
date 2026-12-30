@@ -54,7 +54,7 @@ struct AgentReference: Codable, Equatable, Sendable {
             sources.append(Evidence(index: index, role: source.role, at: at,
                                     digest: Library.hash(source.text), quote: quote))
         }
-        guard !sources.isEmpty else { throw LinkFailure("无法核对会话引文。") }
+        guard !sources.isEmpty else { throw LinkFailure(String(localized: "无法核对会话引文。")) }
         item = hit.item
         version = hit.version
         turn = nil
@@ -238,7 +238,7 @@ extension LocalStore {
                    body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
             FROM originals WHERE \(agentScope(scope)) AND item_id IN (\(marks))
             """, items)
-        guard rows.count == items.count else { throw LinkFailure("原件已变化或已停止共享。") }
+        guard rows.count == items.count else { throw LinkFailure(String(localized: "原件已变化或已停止共享。")) }
         return Dictionary(uniqueKeysWithValues: rows.map { ($0["item_id"], $0) })
     }
 }

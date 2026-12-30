@@ -11,12 +11,12 @@ struct StoreUpgrade {
 
         var errorDescription: String? {
             switch self {
-            case .newer: "此资料由新版 PersonOS 管理。请更新应用后再打开。"
-            case .invalid: "资料格式或文件位置异常。请保留原文件，检查资料目录和权限。"
-            case .space: "可用空间不足，升级已暂停。请释放磁盘空间后重试。"
-            case .backup: "无法创建或核验升级备份。请检查磁盘空间和目录权限后重试。"
-            case .missing: "找不到原资料库。已暂停创建空库，请检查原目录及升级备份。"
-            case .interrupted: "未找到原资料库，可从本次中断前的备份恢复。"
+            case .newer: String(localized: "此资料由新版 PersonOS 管理。请更新应用后再打开。")
+            case .invalid: String(localized: "资料格式或文件位置异常。请保留原文件，检查资料目录和权限。")
+            case .space: String(localized: "可用空间不足，升级已暂停。请释放磁盘空间后重试。")
+            case .backup: String(localized: "无法创建或核验升级备份。请检查磁盘空间和目录权限后重试。")
+            case .missing: String(localized: "找不到原资料库。已暂停创建空库，请检查原目录及升级备份。")
+            case .interrupted: String(localized: "未找到原资料库，可从本次中断前的备份恢复。")
             }
         }
     }
@@ -63,7 +63,7 @@ struct StoreUpgrade {
 
     private func lock(_ lease: FileHandle, _ mode: Int32) throws {
         guard flock(lease.fileDescriptor, mode | LOCK_NB) == 0 else {
-            throw LocalFailure("资料库正在使用。请退出其他版本的 PersonOS 或稍后重试。", databaseBusy: true)
+            throw LocalFailure(String(localized: "资料库正在使用。请退出其他版本的 PersonOS 或稍后重试。"), databaseBusy: true)
         }
     }
 

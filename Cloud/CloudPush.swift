@@ -14,13 +14,13 @@ struct CloudPushStatus: Equatable, Sendable {
     let registered, available: Bool
     let reason: String
     var summary: String {
-        guard registered else { return "此设备尚未登记云端通知。" }
+        guard registered else { return String(localized: "此设备尚未登记云端通知。") }
         guard available else {
-            if reason == "not_configured" { return "此设备已登记，云服务尚未配置 Apple 推送。" }
-            if reason == "storage_unavailable" { return "云端通知暂不可用，请稍后重试。" }
-            return "此设备已登记，请检查云服务的 Apple 推送配置。"
+            if reason == "not_configured" { return String(localized: "此设备已登记，云服务尚未配置 Apple 推送。") }
+            if reason == "storage_unavailable" { return String(localized: "云端通知暂不可用，请稍后重试。") }
+            return String(localized: "此设备已登记，请检查云服务的 Apple 推送配置。")
         }
-        return "此设备已登记，云端推送服务可用。"
+        return String(localized: "此设备已登记，云端推送服务可用。")
     }
 }
 
@@ -84,7 +84,7 @@ extension CloudAPI {
         struct Registration: Decodable { let registered, pushAvailable: Bool; let reason: String }
         guard (32...1024).contains(token.utf8.count), token.utf8.count.isMultiple(of: 2),
               token.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
-            throw CloudFailure.input("推送令牌格式无效，请重新登记。")
+            throw CloudFailure.input(String(localized: "推送令牌格式无效，请重新登记。"))
         }
         let registration = try await read(Self.pushPath, Registration.self, method: "POST", body: [
             "deviceId": device.deviceID, "apnsToken": token.lowercased(),

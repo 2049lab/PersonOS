@@ -71,7 +71,7 @@ enum PicoHarness {
   }
 
   static func insight(_ agent: PicoAgent, instructions: String, prompt: String) async throws -> String {
-    guard agent.kind == .codex else { throw LocalFailure("请选择 Codex。") }
+    guard agent.kind == .codex else { throw LocalFailure(String(localized: "请选择 Codex。")) }
     let input: [String: Any] = [
       "engine": "codex", "executable": agent.executable, "home": root.path, "temporary": true,
       "instructions": instructions, "prompt": prompt,
@@ -115,8 +115,8 @@ enum PicoHarness {
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
-    do { try process.run() } catch { throw LocalFailure("无法启动分析服务，请检查应用安装。") }
-    let failed = LocalFailure("\(route.name) 未能完成分析。请检查连接、登录或模型权限。")
+    do { try process.run() } catch { throw LocalFailure(String(localized: "无法启动分析服务，请检查应用安装。")) }
+    let failed = LocalFailure(String(localized: "\(route.name) 未能完成分析。请检查连接、登录或模型权限。"))
     return try await withTaskCancellationHandler {
       defer {
         try? input.fileHandleForWriting.close()
@@ -137,7 +137,7 @@ enum PicoHarness {
           return Result(text: text, session: session)
         case "error":
           if let code = row["status"] as? Int, code > 0 {
-            throw LocalFailure("\(route.name) 请求失败（\(code)），请检查模型配置和可用额度。")
+            throw LocalFailure(String(localized: "\(route.name) 请求失败（\(String(code))），请检查模型配置和可用额度。"))
           }
           throw failed
         default: throw failed
@@ -169,7 +169,7 @@ extension PicoHarness {
     let packet = try JSONSerialization.data(withJSONObject: input)
     let result = try await run(packet, route: .provider(model), progress: progress)
     guard let report = try? JSONDecoder().decode(FolderReport.self, from: Data(result.text.utf8))
-    else { throw LocalFailure("整理方案不完整，请重新分析。") }
+    else { throw LocalFailure(String(localized: "整理方案不完整，请重新分析。")) }
     return report
   }
 }
@@ -179,7 +179,7 @@ extension LocalStore {
   func allowsExternalAnalysis() -> Bool { (try? archive().allowed("chat")) == true }
 
   func logFolderReview(_ model: String, sourceCount: Int) throws {
-    guard allowsExternalAnalysis() else { throw LocalFailure("外部资料分析已暂停") }
+    guard allowsExternalAnalysis() else { throw LocalFailure(String(localized: "外部资料分析已暂停")) }
     try archive().log("chat", "文件夹整理 · \(model) · 已选 \(sourceCount) 份资料，按需摘录", "")
   }
 }

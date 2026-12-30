@@ -16,9 +16,9 @@ struct HealthRowDetails: View {
     var body: some View {
         HealthRowLabel(row: row)
         if row.start != 0 {
-            LabeledContent("开始", value: row.date.formatted(date: .abbreviated, time: .standard))
+            LabeledContent(String(localized: "开始"), value: row.date.formatted(date: .abbreviated, time: .standard))
             if row.end > row.start {
-                LabeledContent("结束", value: Date(timeIntervalSince1970: row.end).formatted(date: .abbreviated, time: .standard))
+                LabeledContent(String(localized: "结束"), value: Date(timeIntervalSince1970: row.end).formatted(date: .abbreviated, time: .standard))
             }
         }
         if let fields = row.details {
@@ -27,7 +27,7 @@ struct HealthRowDetails: View {
             }
         }
         if let data = row.document {
-            LabeledContent("文档", value: ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))
+            LabeledContent(String(localized: "文档"), value: ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file))
             if let text = String(data: data, encoding: .utf8) {
                 Text(text).font(.caption.monospaced()).textSelection(.enabled)
             }
@@ -46,7 +46,8 @@ struct HealthRowDetails: View {
             }
         }
         if let points = row.points {
-            Text("\(points.count) 个读数 · " + (row.columns ?? []).joined(separator: " · ")).font(.caption)
+            let columns = (row.columns ?? []).joined(separator: " · ")
+            Text(String(localized: "\(points.count.formatted()) 个读数 · \(columns)")).font(.caption)
             ForEach(points.indices, id: \.self) { index in
                 Text(points[index].map { String($0) }.joined(separator: " · ")).font(.caption.monospacedDigit())
             }
