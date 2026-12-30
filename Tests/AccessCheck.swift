@@ -956,6 +956,78 @@ import SwiftUI
         func remove() throws { data = nil }
     }
 
+    /// Run the optional helper exactly as an agent would, from a synthetic
+    /// workspace. The helper itself never opens a session or writes a note.
+    private static func handoffTool(_ root: URL, _ command: [String], body: String = "") throws -> Data {
+        let job = Process(), input = Pipe(), output = Pipe()
+        job.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        job.arguments = ["-IB", "Scripts/personos-handoff/handoff.py", "--root", root.path] + command
+        job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin"]
+        job.standardInput = input
+        job.standardOutput = output
+        try job.run()
+        try input.fileHandleForWriting.write(contentsOf: Data(body.utf8))
+        try input.fileHandleForWriting.close()
+        let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
+        job.waitUntilExit()
+        try verify(job.terminationStatus == 0)
+        return bytes
+    }
+
+    private static func hermesHandoff(_ access: LocalAccess) async throws {
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == Library.support.path else { throw LinkFailure() }
+        let local = LocalStore.shared, fm = FileManager.default
+        let root = Library.agentHome.appendingPathComponent("海岸图")
+        // Keep Git from walking up to the checkout that contains this smoke test.
+        try fm.createDirectory(at: root.appendingPathComponent(".git/refs"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: root.appendingPathComponent(".git/HEAD"))
+        let update = try handoffTool(root, ["prepare", "hermes"], body: "浮标已校准，待补北侧航线。")
+        let text = String(decoding: update, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let args = try handoffTool(root, ["request"])
+        guard let request = try JSONSerialization.jsonObject(with: args) as? [String: Any] else { throw LinkFailure() }
+        let file = Library.agentHome.appendingPathComponent(LocalAgent.hermes.directory)
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard !fm.fileExists(atPath: file.path) else { throw LinkFailure() }
+        do {
+            let db = try SQL(file)
+            try db.run("CREATE TABLE sessions(id,started_at,parent_session_id)")
+            try db.run("CREATE TABLE messages(id,session_id,role,content,timestamp)")
+            try db.run("INSERT INTO sessions VALUES('bay',1750000000,NULL)")
+            try db.run("INSERT INTO messages VALUES(1,'bay','user','请交接进展',1750000000)")
+            try db.run("INSERT INTO messages VALUES(2,'bay','assistant',?,1750000010)", [text])
+        }
+        guard let log = AgentFile(file) else { throw LinkFailure() }
+        let captures = try log.captures(from: .hermes)
+        try verify(try await local.commitAgentFile(log, captures: captures, for: .hermes) == 1)
+        try verify(try await local.commitAgentFile(log, captures: captures, for: .hermes) == 0)
+        let codex = try Plugin(.codex, token: try await access.createIdentity(name: "交接测试"))
+        defer { codex.client.terminate() }
+        try codex.call("context_read", request)
+        try await wait { access.first?.identity != nil }
+        guard let ticket = access.first, let item = ticket.items.first else { throw LinkFailure() }
+        try verify(item.text == text && item.source == "Hermes" && item.id == captures.first?.id)
+        try await access.respond(id: ticket.id, allowed: [item.id], duration: 5)
+        try verify(try await codex.answer().items == [item])
+        guard let grant = access.grants.first else { throw LinkFailure() }
+        try codex.call("context_read", request)
+        try verify(try await codex.answer().items == [item])
+        try verify(try await local.auditHistory().first?.grantID == grant.id)
+        var other = request
+        other["query"] = "@personos/handoff:reef"
+        try codex.call("context_read", other)
+        try await wait { access.first != nil }
+        try verify(access.first?.items.contains(item) == false)
+        try await access.respond(id: access.first!.id, allowed: [])
+        try await codex.expect("denied")
+        try access.revokeGrant(id: grant.id)
+        try codex.call("context_read", request)
+        try await wait { access.first != nil }
+        try await access.respond(id: access.first!.id, allowed: [])
+        try await codex.expect("denied")
+        print("PASS helper → Hermes database → import → Codex MCP, exact repeat grant, project switch and revoke")
+    }
+
     private static func handoffCheck(_ preferences: UserDefaults) async throws {
         let local = LocalStore.shared
         for key in ["agents", "sync:codex", "sync:claude", "sync:hermes"] {
@@ -1016,6 +1088,7 @@ import SwiftUI
         try verify(subset.items.map(\.source) == ["Claude Code", "Codex"])
         try await access.respond(id: subset.id, allowed: [id])
         try verify(try await hermes.answer().items == [item])
+        try await hermesHandoff(access)
         try await access.setAutomaticScopes([], for: .claude)
         try claude.call("context_read", request("reef/test"))
         try await wait { access.first != nil }
