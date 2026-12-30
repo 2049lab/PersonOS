@@ -283,6 +283,6 @@ private final class SourceTestVault: PAConfigurationStore {
               ('b','video','2020-01-01T12:00:00','b.mp4','',20,20,1900),
               ('c','photo','2020-01-01T12:00:00','hidden.jpg','',20,20,0)
             """)
-        try SQL(Library.database).run("INSERT INTO media_edits VALUES('c','','',1)")
+        try Archive.openRegistry().run("INSERT INTO media_edits VALUES('c','','',1)")
     }
 }
