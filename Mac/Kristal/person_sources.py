@@ -63,6 +63,13 @@ def _wechat(db, name, pin, wanted):
     live = name == "WeChat"
     relation = "eligible" if live else "chats"
     fields = "raw" if live else "direction,category"
+    # Old timeline-only caches lack a speaker direction. Never guess from
+    # display strings ("我", a peer name or a chat title), or block other apps.
+    columns = {r[1] for r in db.execute("pragma table_info(messages)")}
+    if not {"chat", "sent", "mid", "sender", "body", *fields.split(",")} <= columns:
+        return
+    if not {"id", "title", "kind"} <= {r[1] for r in db.execute(f"pragma table_info({relation})")}:
+        return
     for chat, title in db.execute(f"select id,title from {relation} where cast(kind as text)='1'"):
         if not chat or not isinstance(chat, str):
             continue

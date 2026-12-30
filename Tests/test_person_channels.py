@@ -267,6 +267,23 @@ class CrossPlatform(unittest.TestCase):
         self.assertNotIn("untrusted edit", str(changed))
         self.assertEqual(self.call("person_original", id=event["source"])["status"], "changed")
 
+    def test_legacy_without_authorship_and_revocation_during_profile_read(self):
+        import attribution_review
+        render = attribution_review.describe
+
+        def revoke(*args):
+            result = render(*args)
+            (self.root / "WeChat/enabled").unlink()
+            return result
+
+        with patch("attribution_review.describe", side_effect=revoke):
+            self.assertEqual(self.call(), {"status": "changed"})
+        (self.root / "WeChat/enabled").write_text("c" * 64)
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute("alter table messages rename column raw to historic")
+        self.assertCountEqual([p["name"] for p in self.page()["people"]], ["Hi", "Hi"])
+        self.assertEqual(len(self.call("person_list", id=None, query="天香")["items"]), 2)
+
     def test_wechat_pins_two_sided_direction_and_import_are_independent(self):
         page = self.page()
         old = next(p["id"] for p in page["people"] if p["name"] == "WeChat")
