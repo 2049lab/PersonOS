@@ -1,4 +1,3 @@
-Mac/Access/AccessHistory.swift	audit-log	guard saved.event.canReview == true, ["已允许", "自动允许"].contains(saved.event.outcome),
 Mac/Access/AccessHistory.swift	audit-log	if rawAction.hasPrefix("生成洞察") { channel = <UI> }
 Mac/Access/AccessHistory.swift	audit-log	else if rawAction.hasPrefix("文件夹整理") { channel = <UI> }
 Mac/Access/AccessHistory.swift	audit-log	original = row["item"].isEmpty || rawAction == "移除" ? nil : row["item"]
@@ -1306,3 +1305,9 @@ Mac/Insights/MemoryEvolution.swift	attribution-bundle	Text(verbatim: event.kind 
 Mac/App/Model.swift	metadata	source = "微信"
 Mac/Insights/ProjectTimeline.swift	state	let goal = steps.last { $0.change?.kind == "goal" && $0.change?.path?.stage == "目标" }
 Mac/Insights/ProjectTimeline.swift	protocol	if let prefix = ["项目 · ", "目标 · "].first(where: title.hasPrefix) {
+Mac/Access/AccessHistory.swift	audit-log	["已允许", "自动允许"].contains(saved.event.outcome),
+Mac/Access/AccessHistory.swift	audit-log	saved.event.outcome == "已允许", saved.event.grantID == nil else { throw LinkFailure() }
+Mac/Access/AccessPanel.swift	protocol	let label = source.hasPrefix("微信导入") ? <UI> : <UI>
+Mac/App/SourceEvidence.swift	protocol	static let labels = ["scene": "画面分类", "ocr": "画面文字", "speech": "语音转写", "color": "主色",
+Mac/App/SourceEvidence.swift	protocol	"subtitle": "字幕", "description": "画面描述", "title": "标题", "note": "备注"]
+Mac/App/SourceEvidence.swift	protocol	let origin = (imported ? "微信导入" : "微信同步") + " · " + message.sender

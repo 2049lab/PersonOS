@@ -362,5 +362,10 @@
   "PersonOS · 分析模型": "PersonOS · Analysis Model",
   "无法核对微信引文。": "Couldn’t verify the WeChat excerpt.",
   "查看这段时间内最近有记录的一天 · %@": "Show the latest day with records in this period · %@",
-  "正在读取…": "Loading…"
+  "正在读取…": "Loading…",
+  "图库原件已变化或不再可见。": "The original in the photo library has changed or is no longer available.",
+  "无法核对图库原件。": "Couldn’t verify the original in the photo library.",
+  "图库照片": "Photo Library Photo",
+  "图库视频": "Photo Library Video",
+  "微信导入": "WeChat Import"
 }

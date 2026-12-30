@@ -305,7 +305,7 @@ actor LocalStore {
         if rows?.isEmpty == false { return true }
         // Only the worker checks account, visibility and whether any evidence
         // is present. Missing or disabled sources never start its encoder.
-        return [WeChatImport.database, HiSource.wechat.folder.appendingPathComponent("enabled"), Library.imported]
+        return [WeChatImport.database, WorkerSource.wechat.folder.appendingPathComponent("enabled"), Library.imported]
             .contains { FileManager.default.fileExists(atPath: $0.path) }
     }
     private var photos: SQL?
@@ -345,7 +345,7 @@ actor LocalStore {
         let modified = attributes.contentModificationDate
         if photos == nil || mediaTime != modified || mediaFile != identity {
             // Keep the imported index read-only. Apply local edits before counting, sorting or limiting.
-            let db = try SQL(file, readOnly: true)
+            let db = try SQL(file, readOnly: true, noFollow: true)
             try db.run("ATTACH DATABASE ? AS library", [Library.database.path])
             let fields = try db.run("PRAGMA table_info(timeline_media)").map { $0["name"] }
             let origin = fields.contains("time_source") ? "t.time_source" : "''"
