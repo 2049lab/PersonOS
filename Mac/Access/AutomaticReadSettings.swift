@@ -69,7 +69,7 @@ private struct AutomaticReadSettings: View {
             if access.enabled {
                 note(String(localized: "可读取所选类别的现有和新增摘录。选齐五类原件后也可跨类搜索。锁定 PersonOS 时暂停，每次读取都记入审计。"))
             } else {
-                note(String(localized: "本机 AI 读取已关闭。可在「授权」中重新开启，现在仍可缩小范围。"))
+                note(String(localized: "本机 AI 读取已关闭。可在「设置 → AI 与设备」中重新开启，现在仍可缩小范围。"))
             }
             if !warning.isEmpty { Text(warning).foregroundStyle(POS.posTextWarning) }
             HStack {

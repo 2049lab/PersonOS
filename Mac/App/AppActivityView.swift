@@ -27,7 +27,7 @@ struct AppActivityView: View {
             }
             if !filesAllowed {
                 if store.issue.isEmpty {
-                    Text(String(localized: "请先在「授权 → 访问权限」中打开「文件与录音」。"))
+                    Text(String(localized: "请先在「设置 → 访问权限」中打开「文件与录音」。"))
                         .font(.posReading).foregroundStyle(Color.hint)
                 }
             } else if !store.today.isEmpty {

@@ -17,7 +17,7 @@ struct HealthConnectorDetail: View {
             POSFormGroup {
                 POSFormRow(title: "iPhone", icon: "iphone") {
                     if !phone.paired {
-                        Button(String(localized: "前往配对")) { dismiss(); m.route(.access) }.buttonStyle(POSChoice())
+                        Button(String(localized: "前往配对")) { dismiss(); m.openSettings(.devices) }.buttonStyle(POSChoice())
                     } else {
                         if direct { Circle().fill(POS.posTextSuccess).frame(width: 6, height: 6) }
                         Text(direct ? String(localized: "已直连") : phone.online ? String(localized: "已配对，等待直连") : String(localized: "连接已中断"))
@@ -101,7 +101,7 @@ struct HealthConnectorDetail: View {
         if summary.hasRecords {
             return String(localized: "iPhone 上的 PersonOS 在前台时每 3 分钟检查更新。Mac 端锁定后仍可接收。")
         }
-        if !phone.online { return String(localized: "请在「授权」检查 iPhone 配对状态，恢复连接后再同步。") }
+        if !phone.online { return String(localized: "请在「设置 → AI 与设备」检查 iPhone 配对状态，恢复连接后再同步。") }
         if summary.lastContact == nil {
             return String(localized: "在 iPhone 的 PersonOS 中，点「记录」左上角的筛选按钮，选择「Apple 健康」。确认读取权限后，打开「同步到 Mac」。")
         }

@@ -104,7 +104,7 @@ extension LocalStore {
         }
         let store = try archive()
         guard try store.allowed("chat") else {
-            throw LocalFailure(String(localized: "外部资料分析已暂停。可在「授权 → 访问权限」中开启。"))
+            throw LocalFailure(String(localized: "外部资料分析已暂停。可在「设置 → 访问权限」中开启。"))
         }
         try store.log("chat", "生成洞察 · \(route.name) · \(samples.count) 条摘录", "")
     }

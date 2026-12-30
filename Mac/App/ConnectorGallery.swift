@@ -314,9 +314,9 @@ struct ConnectorGallery: View {
                 CloudAccountMenu(cloud: cloud)
                 categoryMenu
                 Divider().frame(height: POS.posSpace16)
-                Button { m.route(.access) } label: {
+                Button { m.openSettings(.permissions) } label: {
                     HStack(spacing: 5) {
-                        Text(SectionID.access.title)
+                        Text(SettingsPane.permissions.title)
                         Image(systemName: "arrow.up.right").font(.caption)
                     }.font(.posControl).foregroundStyle(Color.hint)
                 }

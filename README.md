@@ -71,7 +71,7 @@ Install with `brew install 2049lab/tap/personos`. For later updates, run `brew u
 
 ### Using more than one Mac?
 
-Install PersonOS on each Mac and open **授权 → AI 与设备 → 个人主机**. Choose **使用这台 Mac 托管** on the Mac that holds your library and **连接已有主机** on the others. On the host, approve browsing and search separately from AI conversation uploads. [Pair your Macs](docs/personal-host.md#使用桌面-app)
+Install PersonOS on each Mac and open **设置 → AI 与设备 → 个人主机**. Choose **使用这台 Mac 托管** on the Mac that holds your library and **连接已有主机** on the others. On the host, approve browsing and search separately from AI conversation uploads. [Pair your Macs](docs/personal-host.md#使用桌面-app)
 
 Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. New builds include [background sync](docs/node.md#background-sync-in-the-app). The [terminal tools](docs/node.md#install-and-pair-the-optional-terminal-tools) are optional. Enable each source in one place.
 

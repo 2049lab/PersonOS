@@ -582,12 +582,11 @@ Mac/App/Lifecycle.swift	state	} else if start == "洞察" {
 Mac/App/Model.swift	state	case timeline = "时间线"
 Mac/App/Model.swift	state	case memory = "记忆"
 Mac/App/Model.swift	state	case sources = "连接器"
-Mac/App/Model.swift	state	case access = "授权"
 Mac/App/Model.swift	state	case audit = "审计"
 Mac/App/Model.swift	state	case settings = "设置"
 Mac/App/Model.swift	state	case "采集来源", "智能硬件": self = .sources
 Mac/App/Model.swift	state	case "知识库", "洞察": self = .memory
-Mac/App/Model.swift	state	case "使用与授权": self = .access
+Mac/App/Model.swift	state	case "使用与授权", "授权": self = .settings
 Mac/App/Model.swift	state	case all = "全部"
 Mac/App/Model.swift	state	case journal = "手记"
 Mac/App/Model.swift	state	case web = "剪藏"

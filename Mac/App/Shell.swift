@@ -193,7 +193,7 @@ struct POShell: View {
     case .memory:
       InsightsMemoryView(
         m: m, file: m.memory, search: { await LocalStore.shared.evidence($0) }, open: m.open)
-    case .sources, .access, .audit, .settings: ControlCenterView(m: m).id(m.page)
+    case .sources, .audit, .settings: ControlCenterView(m: m).id(m.page)
     }
   }
   private func resizeSidebar() {
@@ -234,8 +234,9 @@ struct POShell: View {
           }.help(remote ? String(localized: "管理个人主机") : String(localized: "查看主机资料"))
         }
         ConnectorSidebarItem(compact: compact, selected: m.page == .sources) { m.route(.sources) }
-        nav(.access)
-        nav(.audit)
+        AuditSidebarItem(access: m.localAccess, compact: compact, selected: m.page == .audit) {
+          m.route(.audit)
+        }
       }.railGroup()
       Spacer(minLength: POS.posSpace12)
       VStack(spacing: POS.posSpace8) {
@@ -254,9 +255,42 @@ struct POShell: View {
 
   private func nav(_ id: SectionID, help: String? = nil) -> some View {
     SidebarItem(title: id.title, icon: id.icon, compact: compact, selected: m.page == id && !remote) {
-      if id == .settings { m.settingsKey = 0 }
-      m.route(id)
+      if id == .settings { m.openSettings(.general) }
+      else { m.route(id) }
     }.help(help ?? id.title)
+  }
+}
+
+private struct AuditSidebarItem: View {
+  @ObservedObject var access: LocalAccess
+  let compact: Bool
+  let selected: Bool
+  let action: () -> Void
+
+  var body: some View {
+    let section = SectionID.audit
+    let count = access.pendingReviews.count
+    let status = count > 0 ? String(localized: "\(count.formatted()) 条待审批") : ""
+    SidebarItem(title: section.title, icon: section.icon, compact: compact, selected: selected, action: action)
+      .overlay(alignment: compact ? .topTrailing : .trailing) {
+        if count > 0 {
+          Group {
+            if compact {
+              Circle().fill(POS.posTextAccent)
+                .frame(width: POS.posSpace8, height: POS.posSpace8)
+                .padding(POS.posSpace4)
+            } else {
+              Text(count.formatted()).font(.posMeta.monospacedDigit()).foregroundStyle(POS.posTextAccent)
+                .padding(.horizontal, POS.posSpace4)
+                .frame(minWidth: POS.posSpace20, minHeight: POS.posSpace20)
+                .background(POS.posSurfaceWash, in: Capsule())
+                .padding(.trailing, POS.posSpace12)
+            }
+          }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+      }
+      .accessibilityValue(status)
+      .help(count > 0 ? section.title + " · " + status : section.title)
   }
 }
 

@@ -101,7 +101,7 @@ import WebKit
         let width = ControlCenterView.tabWidth
         let height = POS.posSizeHeader
         var hits = [Int]()
-        let control = POSSegments(labels: ControlCenterView.accessTabs, selected: 0, width: width) { hits.append($0) }
+        let control = POSSegments(labels: ControlCenterView.auditTabs, selected: 0, width: width) { hits.append($0) }
         let window = show(NSHostingView(rootView: control), width: width * 2, height: height)
         defer { window.orderOut(nil) }
         click(window, x: width - 2, top: 3)
@@ -413,10 +413,25 @@ import WebKit
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
         try await browse()
         try screenshot("market-discover")
-        for (row, page) in [(4, SectionID.access), (5, .audit), (2, .memory)] {
+        for (row, page) in [(4, SectionID.audit), (2, .memory)] {
             try await click(w, x: 96, top: railY + step * CGFloat(row))
             guard m.page == page else { print("Unreachable sidebar row", page); return false }
         }
+        m.openSettings(.devices)
+        guard m.page == .settings, m.settingsPane == .devices else { return false }
+        try await Task.sleep(for: .milliseconds(200))
+        try screenshot("settings-devices")
+        m.openSettings(.permissions)
+        guard m.page == .settings, m.settingsPane == .permissions else { return false }
+        try await Task.sleep(for: .milliseconds(200))
+        try screenshot("settings-permissions")
+        m.route(.audit)
+        try await Task.sleep(for: .milliseconds(250))
+        try screenshot("audit")
+        m.showingAccessLog = true
+        m.route(.audit)
+        guard !m.showingAccessLog else { print("Audit did not return to approvals"); return false }
+        m.route(.memory)
         for section in MemoryTab.sections {
             for tab in section.tabs {
                 m.memoryTab = tab

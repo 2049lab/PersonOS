@@ -36,7 +36,7 @@ struct FolderConnectorView: View {
                 }
             }
             if connector.paused && connector.issue.isEmpty {
-                Text(String(localized: "文件访问已暂停，可在「授权 → 访问权限」中开启。")).foregroundStyle(.secondary)
+                Text(String(localized: "文件访问已暂停，可在「设置 → 访问权限」中开启。")).foregroundStyle(.secondary)
             }
             if !connector.issue.isEmpty {
                 Text(connector.issue).foregroundStyle(.secondary).textSelection(.enabled)

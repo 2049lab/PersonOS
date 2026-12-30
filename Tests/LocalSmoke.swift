@@ -852,8 +852,9 @@ enum LocalSmoke {
                   "Card citations must open the knowledge view in memory")
         try check(SectionID(storedTitle: "知识库") == .memory && SectionID(rawValue: "知识库") == nil &&
                   SectionID(storedTitle: "洞察") == .memory && SectionID(rawValue: "洞察") == nil &&
-                  SectionID(storedTitle: "使用与授权") == .access &&
-                  SectionID.allCases == [.timeline, .memory, .sources, .access, .audit, .settings] &&
+                  SectionID(storedTitle: "使用与授权") == .settings &&
+                  SectionID(storedTitle: "授权") == .settings && SectionID.audit.icon == "checkmark.shield" &&
+                  SectionID.allCases == [.timeline, .memory, .sources, .audit, .settings] &&
                   MemoryTab.sections.map(\.title) == ["项目与目标","画像","知识"], "Memory and knowledge navigation")
         for original in [Perspective.idea, .change, .cognition, .profile] {
             var item = MemoryEntry(original)

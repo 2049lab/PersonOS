@@ -416,7 +416,7 @@ import WebKit
         print("PASS  standalone walkthrough, connector sheets, device roles, replay and close")
         print("PASS  first-run navigation opens settings and search without connecting any agent")
         desktop.settings()
-        desktop.model?.settingsKey = 3
+        desktop.model?.settingsPane = .privacy
         try await capture(shell, name: "privacy")
         if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
             let preview = NSHostingView(rootView: LockPolicyEditor(current: timeout.policy, selection: .convenient) { _ in

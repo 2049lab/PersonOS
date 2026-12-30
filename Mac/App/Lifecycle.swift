@@ -270,6 +270,7 @@ private final class QuickPanel: NSPanel {
         if isTest, let start = ProcessInfo.processInfo.environment["PO_SCREEN"],
            let page = SectionID(storedTitle: start) {
             m.page = page
+            if page == .settings, start != page.rawValue { m.settingsPane = .devices }
             if start == "知识库" {
                 m.memoryTab = .knowledge
             } else if start == "洞察" {
@@ -723,13 +724,9 @@ private final class QuickPanel: NSPanel {
         }
     }
     @objc func showSources() { enter { $0.route(.sources) } }
-    @objc func showAccess() { enter { $0.route(.access) } }
     @objc func showAudit() { enter { $0.route(.audit) } }
     @objc func settings() {
-        enter { m in
-            m.settingsKey = 0
-            m.route(.settings)
-        }
+        enter { $0.openSettings(.general) }
     }
     func menuEntry(_ text: String, _ action: Selector, _ key: String = "", target: AnyObject? = nil) -> NSMenuItem
     {
@@ -741,7 +738,6 @@ private final class QuickPanel: NSPanel {
         menu.addItem(menuEntry(SectionID.timeline.title, #selector(showTimeline), shortcuts ? "1" : ""))
         menu.addItem(menuEntry(SectionID.memory.title, #selector(showMemory), shortcuts ? "2" : ""))
         menu.addItem(menuEntry(SectionID.sources.title, #selector(showSources)))
-        menu.addItem(menuEntry(SectionID.access.title, #selector(showAccess)))
         menu.addItem(menuEntry(SectionID.audit.title, #selector(showAudit)))
     }
     func buildMenu() {

@@ -2,15 +2,37 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-private let controls: [(String, String)] = [
-    (String(localized: "通用"), "gearshape"),
-    (String(localized: "快捷键"), "command"),
-    (String(localized: "数据与存储"), "internaldrive"),
-    (String(localized: "隐私"), "lock"),
-    (String(localized: "分析模型"), "slider.horizontal.3"),
-    (String(localized: "高级"), "wrench.and.screwdriver"),
-    (String(localized: "关于"), "info.circle"),
-]
+enum SettingsPane: CaseIterable {
+    case general, shortcuts, storage, privacy, devices, permissions, analysis, advanced, about
+
+    var title: String {
+        switch self {
+        case .general: String(localized: "通用")
+        case .shortcuts: String(localized: "快捷键")
+        case .storage: String(localized: "数据与存储")
+        case .privacy: String(localized: "隐私")
+        case .devices: String(localized: "AI 与设备")
+        case .permissions: String(localized: "访问权限")
+        case .analysis: String(localized: "分析模型")
+        case .advanced: String(localized: "高级")
+        case .about: String(localized: "关于")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: "gearshape"
+        case .shortcuts: "command"
+        case .storage: "internaldrive"
+        case .privacy: "lock"
+        case .devices: "desktopcomputer"
+        case .permissions: "hand.raised"
+        case .analysis: "slider.horizontal.3"
+        case .advanced: "wrench.and.screwdriver"
+        case .about: "info.circle"
+        }
+    }
+}
 
 private struct FileVaultStatus: View {
     @Environment(\.appearsActive) private var active
@@ -38,15 +60,12 @@ private struct FileVaultStatus: View {
 }
 
 struct ControlCenterView: View {
-    static let assistantIndex = 4
-    static let accessTabs = [String(localized: "AI 与设备"), String(localized: "访问权限")]
-    static let auditTabs = [String(localized: "授权记录"), String(localized: "访问记录")]
+    static let auditTabs = [String(localized: "审批记录"), String(localized: "访问记录")]
     static let tabWidth: CGFloat = 88
     @EnvironmentObject private var pa: PASettings
     @ObservedObject var m: PersonModel
     @State private var detailPosition = ScrollPosition(edge: .top)
     @State private var permissions = [String: Bool]()
-    @State private var selectedTab = 0
     @State private var login = SMAppService.mainApp.status == .enabled
     @AppStorage("poShortcut") private var hot = 0
 
@@ -78,8 +97,8 @@ struct ControlCenterView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if m.page == .access || m.page == .audit {
-                accessAndAudit
+            if m.page == .audit {
+                audit
             } else if m.page == .sources {
                 ConnectorGallery(m: m, folders: m.folders, appActivity: m.appActivity, planner: m.planner,
                                  sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc,
@@ -95,7 +114,7 @@ struct ControlCenterView: View {
                     }
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollPosition($detailPosition)
-                    .onChange(of: m.settingsKey) { _, _ in
+                    .onChange(of: m.settingsPane) { _, _ in
                         detailPosition.scrollTo(edge: .top)
                     }
                 }
@@ -105,53 +124,43 @@ struct ControlCenterView: View {
 
     private var side: some View {
         POSDirectoryRows {
-            ForEach(controls.indices, id: \.self) { i in
+            ForEach(SettingsPane.allCases, id: \.self) { pane in
                 Button {
-                    m.settingsKey = i
+                    m.settingsPane = pane
                 } label: {
                     HStack(spacing: POS.posSpace12) {
-                        Image(systemName: controls[i].1).font(.posTitle).frame(width: POS.posSizeButton)
-                        Text(controls[i].0)
+                        Image(systemName: pane.icon).font(.posTitle).frame(width: POS.posSizeButton)
+                        Text(pane.title)
                         Spacer()
                     }
-                    .font(.posControl).foregroundStyle(m.settingsKey == i ? Color.ink : Color.hint)
+                    .font(.posControl).foregroundStyle(m.settingsPane == pane ? Color.ink : Color.hint)
                     .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeHeader)
-                    .posSelection(m.settingsKey == i, sliding: true)
-                }.buttonStyle(POSNavigationButton()).accessibilityAddTraits(m.settingsKey == i ? .isSelected : [])
+                    .posSelection(m.settingsPane == pane, sliding: true)
+                }.buttonStyle(POSNavigationButton()).accessibilityAddTraits(m.settingsPane == pane ? .isSelected : [])
             }
         }
     }
 
-    private var accessAndAudit: some View {
-        let audit = m.page == .audit
-        return VStack(alignment: .leading, spacing: POS.posSpace12) {
-            POSPageHeader(m.page.title) {
-                POSSegments(labels: audit ? Self.auditTabs : Self.accessTabs, selected: selectedTab, width: Self.tabWidth) {
-                    selectedTab = $0
+    private var audit: some View {
+        VStack(alignment: .leading, spacing: POS.posSpace12) {
+            POSPageHeader(SectionID.audit.title) {
+                POSSegments(labels: Self.auditTabs, selected: m.showingAccessLog ? 1 : 0, width: Self.tabWidth) {
+                    m.showingAccessLog = $0 == 1
                 }
             } actions: {
-                Button(audit ? String(localized: "管理授权") : String(localized: "查看审计")) { m.route(audit ? .access : .audit) }
+                Button(String(localized: "管理授权")) { m.openSettings(.devices) }
                     .buttonStyle(POSChoice())
             }
             ScrollView {
-                if audit {
-                    if selectedTab == 0 {
-                        AccessHistoryView(access: m.localAccess, cloud: m.hosted, findFocus: m.auditFindFocus)
-                    } else {
-                        AccessLogView(access: m.localAccess, revision: m.revision, findFocus: m.auditFindFocus, open: m.open)
-                    }
-                } else if selectedTab == 0 {
-                    VStack(spacing: POS.posSpace16) {
-                        SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)
-                        AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
-                    }
+                if m.showingAccessLog {
+                    AccessLogView(access: m.localAccess, revision: m.revision, findFocus: m.auditFindFocus, open: m.open)
                 } else {
-                    sourceControls
+                    AccessHistoryView(access: m.localAccess, cloud: m.hosted, findFocus: m.auditFindFocus)
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollPosition($detailPosition)
-            .onChange(of: selectedTab) { _, _ in detailPosition.scrollTo(edge: .top) }
+            .onChange(of: m.showingAccessLog) { _, _ in detailPosition.scrollTo(edge: .top) }
             .onChange(of: m.auditFindFocus) { _, _ in detailPosition.scrollTo(edge: .top) }
             .padding(POS.posSpace24).posCanvas()
         }
@@ -183,37 +192,27 @@ struct ControlCenterView: View {
         .padding(.vertical, POS.posSpace12)
     }
 
-    private var accessLinks: some View {
-        Group {
-            POSNavigationRow(title: SectionID.access.title, icon: SectionID.access.icon) { m.route(.access) }
-            POSNavigationRow(title: SectionID.audit.title, icon: SectionID.audit.icon) { m.route(.audit) }
-        }
-    }
-
     @ViewBuilder private var preferences: some View {
-        if m.settingsKey != Self.assistantIndex {
+        if m.settingsPane != .analysis {
             HStack(spacing: POS.posSpace12) {
-                POIcon(icon: controls[m.settingsKey].1, fill: POS.posSurfaceSubtle, size: POS.posSizeHeader)
-                Text(controls[m.settingsKey].0).font(.posSection)
+                POIcon(icon: m.settingsPane.icon, fill: POS.posSurfaceSubtle, size: POS.posSizeHeader)
+                Text(m.settingsPane.title).font(.posSection)
             }
         }
-        switch m.settingsKey {
-        case 0:
+        switch m.settingsPane {
+        case .general:
             POSFormGroup {
                 POSFormRow(title: String(localized: "登录时启动"), icon: "power") {
                     Toggle(String(localized: "登录时启动"), isOn: Binding(get: { login }, set: setLogin))
                         .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
-                ApprovalStyleRow(access: m.localAccess)
-                AutomaticReadRow(access: m.localAccess)
             }
             POSFormGroup {
-                POSNavigationRow(title: String(localized: "快捷浮窗"), icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
-                POSNavigationRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2", value: String(localized: "隐私选项")) { m.settingsKey = 3 }
+                POSNavigationRow(title: String(localized: "快捷浮窗"), icon: "command", value: HotKeys.names[hot]) { m.settingsPane = .shortcuts }
+                POSNavigationRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2", value: String(localized: "隐私选项")) { m.settingsPane = .privacy }
                 POSNavigationRow(title: SectionID.sources.title, icon: SectionID.sources.icon) { m.route(.sources) }
-                accessLinks
             }
-        case 1:
+        case .shortcuts:
             POSFormGroup {
                 POSFormRow(title: String(localized: "全局记录与搜索"), icon: "command") {
                     POSValueMenu(label: String(localized: "全局记录与搜索"), choices: HotKeys.names, current: HotKeys.names[hot]) {
@@ -230,7 +229,7 @@ struct ControlCenterView: View {
                 shortcut(String(localized: "保存记录"), "checkmark", "⌘ Return")
                 shortcut(String(localized: "时间线缩放"), "plus.magnifyingglass", "⌘ + / −")
             }
-        case 2:
+        case .storage:
             POSFormGroup {
                 POSFormRow(title: String(localized: "本机原件库"), icon: "internaldrive") {
                     Button(String(localized: "在访达中显示")) { m.openOriginals() }.buttonStyle(POSChoice())
@@ -247,10 +246,7 @@ struct ControlCenterView: View {
                 }.help(String(localized: "只读取已导入这台 Mac 的本地副本。"))
             }
             sessionIndex
-            POSFormGroup {
-                accessLinks
-            }
-        case 3:
+        case .privacy:
             if let lock = m.appLock {
                 MacLockSettings(timeout: lock.timeout)
             }
@@ -269,15 +265,23 @@ struct ControlCenterView: View {
                 POSFormRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2") {
                     Text(String(localized: "仅显示数量和时段")).foregroundStyle(Color.hint)
                 }
-                accessLinks
             }
-        case Self.assistantIndex:
+        case .devices:
+            POSFormGroup {
+                ApprovalStyleRow(access: m.localAccess)
+                AutomaticReadRow(access: m.localAccess)
+            }
+            SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)
+            AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
+        case .permissions:
+            sourceControls
+        case .analysis:
             PAConfigurationView()
-        case 5:
+        case .advanced:
             AdvancedRetrievalSettings {
                 try await m.local.sourcePermissions()["chat"] == true
             }
-        default:
+        case .about:
             AppUpdateSettings()
         }
     }
@@ -308,7 +312,7 @@ struct ControlCenterView: View {
                     }
                 }
             }
-            Text(String(localized: "在时间线显示本机 AI 会话的标题和时间。打开会话时才读取正文。"))
+            Text(String(localized: "索引只在时间线显示会话标题和时间。要让 AI 检索正文，请在连接器中同步会话或手动导入。"))
                 .font(.posControl).foregroundStyle(Color.hint).padding(.horizontal, POS.posSpace16)
         }
     }

@@ -15,6 +15,7 @@ import SwiftUI
             verify(section.title)
         }
         LocalizationProbe.require(SectionID(storedTitle: "知识库") == .memory, "Legacy section not recognized")
+        for pane in SettingsPane.allCases { verify(pane.title) }
         for source in PersonalHostSource.allCases {
             verify(source.title)
             LocalizationProbe.require(DesktopLabels.source(source.storageTitle) == source.title, "Personal host label mismatch")

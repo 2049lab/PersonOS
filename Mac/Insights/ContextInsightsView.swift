@@ -244,8 +244,7 @@ struct InsightDetail: View {
                     }.buttonStyle(POSChoice()).help(String(localized: "先预览，再决定是否发给 \(route.name)"))
                 } else if pa.loaded && !InsightReading.onDeviceAvailable {
                     Button(String(localized: "选择生成模型")) {
-                        owner.settingsKey = ControlCenterView.assistantIndex
-                        owner.route(.settings)
+                        owner.openSettings(.analysis)
                     }.buttonStyle(POSChoice())
                 }
                 if InsightReading.onDeviceAvailable && reading == nil {

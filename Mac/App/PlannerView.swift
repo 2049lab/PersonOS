@@ -25,7 +25,7 @@ struct PlannerView: View {
     }
 
     private var feedback: String {
-        if !filesAllowed { return String(localized: "请先在「授权 → 访问权限」中打开「文件与录音」。") }
+        if !filesAllowed { return String(localized: "请先在「设置 → 访问权限」中打开「文件与录音」。") }
         if !store.status.isEmpty { return store.status }
         return store.enabled ? String(localized: "仅同步已勾选的项目") : String(localized: "尚未选择同步范围")
     }

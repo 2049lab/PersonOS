@@ -12,7 +12,7 @@ Send selected conversations and files from a Mac to your own PersonOS archive. T
 
 For browsing, searching and selected AI conversations, install [PersonOS for Mac](https://github.com/2049lab/PersonOS/releases) on both machines. This flow works without the standalone Node tools.
 
-1. Open **授权 → AI 与设备 → 个人主机** on both Macs. On the Mac that holds your library select **使用这台 Mac 托管**. Leave it awake with PersonOS running.
+1. Open **设置 → AI 与设备 → 个人主机** on both Macs. On the Mac that holds your library select **使用这台 Mac 托管**. Leave it awake with PersonOS running.
 2. On the other Mac select **连接已有主机**. Find the host or enter its private address. Create a request and approve it on the host within two minutes.
 3. Allow **浏览与搜索资料** for remote browsing and search. Enable **同步 AI 会话及另行授权的来源** separately to upload selected conversations. On the sending Mac review the sources and click **应用并完成**. This can include past conversations.
 4. Test search with a sample note. If you enabled uploads, confirm that a test conversation arrives once. Remote search needs an available host. Local work can continue offline.
@@ -21,7 +21,7 @@ For [manual browser clips](#manual-browser-clips), grant access on the host and 
 
 ## Background sync in the app
 
-Move PersonOS to Applications. Open **授权 → AI 与设备 → 个人主机 → 后台同步**. The signed helper is included. Opening this section checks the local job and previous scan without reading the login Keychain, collecting data or contacting another Mac.
+Move PersonOS to Applications. Open **设置 → AI 与设备 → 个人主机 → 后台同步**. The signed helper is included. Opening this section checks the local job and previous scan without reading the login Keychain, collecting data or contacting another Mac.
 
 - **New sender.** Enter a private host address, choose sources and create a separate two-minute request. On the receiving desktop approve only **同步 AI 会话**. After pairing, confirm **开启**. Every five minutes the worker looks for new conversations from those sources, including while the app is closed. The ordinary desktop connection can still browse. Keep each upload source enabled in one place.
 - **New inbox.** Choose **将这台 Mac 设为后台接收端**, select a local private IPv4 address, paste the sender’s private request and confirm. Then enable the worker. Use **接收地址与设备** for later changes. Each sender receives upload permission only.

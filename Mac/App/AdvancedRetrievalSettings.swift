@@ -312,7 +312,7 @@ struct AdvancedRetrievalSettings: View {
             route = model.historyID
             let outputs = try await RetrievalLab.generate(report, replies: replies) { job in
                 guard try await canSend() else {
-                    throw LocalFailure(String(localized: "外部资料分析已暂停。可在「授权 → 访问权限」中开启。"))
+                    throw LocalFailure(String(localized: "外部资料分析已暂停。可在「设置 → 访问权限」中开启。"))
                 }
                 guard revision == pa.revision, pa.active?.historyID == model.historyID else {
                     throw LocalFailure(String(localized: "分析模型已更改，请重新评测。"))

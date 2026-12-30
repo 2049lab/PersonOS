@@ -75,7 +75,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 ### 有多台 Mac？
 
-每台 Mac 都安装 PersonOS，打开「授权 → AI 与设备 → 个人主机」。保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。在主机上分别授权「浏览与搜索资料」和「同步 AI 会话」。[查看配对步骤](docs/personal-host.md#使用桌面-app)
+每台 Mac 都安装 PersonOS，打开「设置 → AI 与设备 → 个人主机」。保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。在主机上分别授权「浏览与搜索资料」和「同步 AI 会话」。[查看配对步骤](docs/personal-host.md#使用桌面-app)
 
 预览版 4 的 Chrome 剪藏保存在当前 Mac。从此分支构建的版本支持在两台 Mac 分别开启[手动剪藏同步](docs/personal-host.md#手动剪藏)。新构建已内置 [Node 后台同步](docs/personal-host.md#后台同步)，[终端工具](docs/node.md#install-and-pair-the-optional-terminal-tools)按需安装。同一来源只在一处开启。
 

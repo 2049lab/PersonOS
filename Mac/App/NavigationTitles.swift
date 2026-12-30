@@ -8,7 +8,6 @@ extension SectionID {
         case .timeline: String(localized: "时间线")
         case .memory: String(localized: "记忆")
         case .sources: String(localized: "连接器")
-        case .access: String(localized: "授权")
         case .audit: String(localized: "审计")
         case .settings: String(localized: "设置")
         }

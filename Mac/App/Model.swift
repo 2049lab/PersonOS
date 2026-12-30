@@ -9,14 +9,13 @@ enum SectionID: String, CaseIterable, Identifiable {
     case timeline = "时间线"
     case memory = "记忆"
     case sources = "连接器"
-    case access = "授权"
     case audit = "审计"
     case settings = "设置"
     init?(storedTitle: String) {
         switch storedTitle {
         case "采集来源", "智能硬件": self = .sources
         case "知识库", "洞察": self = .memory
-        case "使用与授权": self = .access
+        case "使用与授权", "授权": self = .settings
         default: self.init(rawValue: storedTitle)
         }
     }
@@ -26,8 +25,7 @@ enum SectionID: String, CaseIterable, Identifiable {
         case .timeline: return "clock"
         case .memory: return "square.2.layers.3d"
         case .sources: return "powerplug"
-        case .access: return "checkmark.shield"
-        case .audit: return "doc.text.magnifyingglass"
+        case .audit: return "checkmark.shield"
         case .settings: return "gearshape"
         }
     }
@@ -1034,7 +1032,8 @@ final class PersonModel: ObservableObject {
     @Published var connectorFindFocus = 0
     @Published var requestedConnector: Connector?
     @Published var auditFindFocus = 0
-    @Published var settingsKey = 0
+    @Published var settingsPane: SettingsPane = .general
+    @Published var showingAccessLog = false
     @Published var revision = 0
     @Published var shortcuts = 0
     @Published var fetching = false
@@ -1247,6 +1246,11 @@ final class PersonModel: ObservableObject {
     func openMedia() {
         if !NSWorkspace.shared.open(Library.media) { error = String(localized: "无法打开照片目录，请检查本机导入位置。") }
     }
+    func openSettings(_ pane: SettingsPane) {
+        settingsPane = pane
+        route(.settings)
+    }
+
     func route(_ p: SectionID) {
         // Menu commands and deep links can navigate while the walkthrough is open.
         if setupStage != nil { setupStage = nil }
@@ -1254,6 +1258,7 @@ final class PersonModel: ObservableObject {
         detail = nil
         wechatDetail = nil
         editor = nil
+        if p == .audit { showingAccessLog = false }
         page = p
     }
     @Published private(set) var searchFocus = 0
