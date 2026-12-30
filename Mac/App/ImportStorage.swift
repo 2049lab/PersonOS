@@ -100,7 +100,12 @@ enum ImportFile {
             stamp = time
         }
         let row = capture(copy, name: url.lastPathComponent, id: id, source: source, time: stamp)
-        return try await store.storeImported(row, file: copy, digest: digest, batch: batch)
+        let added = try await store.storeImported(row, file: copy, digest: digest, batch: batch)
+        if added, UTType(filenameExtension: copy.pathExtension)?.conforms(to: .image) == true {
+            // Recognition reads the committed blob. Failure must not turn a saved original into a failed import.
+            _ = try? await store.scanPhoto(id)
+        }
+        return added
     }
 }
 
@@ -149,7 +154,11 @@ extension LocalStore {
         }.value
         try Task.checkCancellation()
         guard try archive().allowed("restore:" + id) else { return false }
-        return try storeImported(row, file: file, digest: digest, batch: nil)
+        let added = try storeImported(row, file: file, digest: digest, batch: nil)
+        if added, UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true {
+            _ = try? await scanPhoto(id)
+        }
+        return added
     }
 
     func importStatus(_ row: Capture, digest: String) throws -> ImportDisposition {

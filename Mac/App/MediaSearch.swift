@@ -7,8 +7,18 @@ extension LocalStore {
         let parts = OriginalText.components(term)
         let words = parts.isEmpty ? [term] : parts
         let matching = OriginalText(words: words).predicate(in: ["json_extract(p.value,'$.text')"])
-        let sql = Archive.fileMediaQuery(scope: scope, matching: matching, limit: limit)
-        return try archive().db.cancellableRead(sql, words).compactMap { row in
+        let a = try archive()
+        func query(_ indexed: Bool) throws -> [DBRow] {
+            let sql = Archive.fileMediaQuery(scope: scope, matching: matching, limit: limit, indexed: indexed)
+            return try a.db.cancellableRead(sql, words)
+        }
+        let rows: [DBRow]
+        do { rows = try a.withPhotoCache { try query($0) } }
+        catch {
+            try Task.checkCancellation()
+            rows = try query(false)
+        }
+        return rows.compactMap { row in
             guard let match = MediaMatch(row, words: words) else { return nil }
             var event = Event(Archive.decode(row))
             event.mediaMatch = match
@@ -58,6 +68,9 @@ extension LocalStore {
     func currentMediaMatch(_ match: MediaMatch, for id: String) throws -> Bool {
         if let file = match.file {
             guard match.id == id else { return false }
+            if let token = match.visionToken {
+                return try archive().photoState(id: id, item: file.item, version: file.version)?["token"] == token
+            }
             return try archive().mediaKinds(id: id, item: file.item, version: file.version) != nil
         }
         guard match.id == id, let db = try mediaDB(),

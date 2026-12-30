@@ -37,4 +37,4 @@ node "$source_dir/bundle-models.mjs" "$dest"
 
 mkdir -p "$1/Helpers"
 xcrun swiftc -swift-version 5 -O -suppress-warnings -target "$(uname -m)-apple-macosx26.0" \
-  Scripts/StoryVision.swift Scripts/StoryTerms.swift -o "$1/Helpers/PersonOSVision"
+  Scripts/StoryVision.swift Scripts/StoryTerms.swift Mac/App/PhotoVision.swift -o "$1/Helpers/PersonOSVision"
