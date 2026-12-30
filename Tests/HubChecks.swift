@@ -99,9 +99,23 @@ enum HubChecks {
         try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
                              localGit.allSatisfy { !$0.needsExport && !$0.snapshotUsesFile && $0.matchesMarket("本地仓库") },
                              "Repository picker misclassified as an export")
-        for term in ["浏览器历史", "微信读书"] {
-            try LocalSmoke.check(hub.entries.contains { $0.native == .browser && $0.matchesMarket(term) },
-                                 "Website visits missing from market search")
+        try LocalSmoke.check(hub.entries.contains { $0.native == .browser && $0.matchesMarket("浏览器历史") },
+                             "Website visits missing from market search")
+        for term in ["微信读书", "WeRead"] {
+            try LocalSmoke.check(!hub.entries.contains { $0.native == .browser && $0.matchesMarket(term) },
+                                 "Retired reading watcher returned in browser search")
+        }
+        let secondary: Set<String> = ["googlemeet", "box-live", "dropbox-live"]
+        let featured = home.groups.values.joined()
+        try LocalSmoke.check(!featured.contains { secondary.contains($0.package.id) || $0.needsExport },
+                             "Metadata-only or file-import sources returned to recommendations")
+        let complete = HubBrowser().listing(hub.entries, query: "", forCategoryMenu: true)
+        try LocalSmoke.check(complete.categories.contains(.imports) && !home.categories.contains(.imports),
+                             "File imports must stay reachable from the category menu")
+        for id in secondary {
+            let hits = HubBrowser().listing(hub.entries, query: id)
+            try LocalSmoke.check(hits.groups.values.joined().contains { $0.package.id == id },
+                                 "Metadata source missing from explicit search: " + id)
         }
         let automatic = HubBrowser().listing(hub.entries, query: "账号直连").groups.values.flatMap { $0 }
         try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile },

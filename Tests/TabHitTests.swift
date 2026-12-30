@@ -221,7 +221,7 @@ import WebKit
         // No extra tab click is required to reach the default market.
         let hub = HubStore.shared
         await hub.start()?.value
-        let homeList = HubBrowser().listing(hub.entries, query: "")
+        let homeList = HubBrowser().listing(hub.entries, query: "", forCategoryMenu: true)
         let cards = homeList.groups.values.flatMap { $0 } + homeList.updates + homeList.unavailable
         guard homeList.agents.count == LocalAgent.allCases.count, homeList.devices.count == 4,
               Set(cards.map(\.id)) == Set(hub.entries.filter { $0.package.id != "agent-sessions" }.map(\.id)),

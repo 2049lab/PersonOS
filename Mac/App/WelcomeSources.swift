@@ -206,14 +206,14 @@ struct WelcomeCatalog {
   let featured: [HubEntry]
 
   static func supports(_ item: HubEntry) -> Bool {
-    item.source.isDefault && item.snapshotProfile && !item.snapshotUsesFile
+    item.source.isDefault && item.snapshotProfile && !item.limitedMetadata && !item.snapshotUsesFile
       && item.package.permissions.contains("network") && (item.installed || item.canInstall)
   }
 
   init(entries: [HubEntry]) {
     let available = entries.filter(Self.supports)
     self.entries = available
-    let preferred = ["gmail", "notion", "todoist", "dropbox-live", "googledrive", "googlecalendar"]
+    let preferred = ["gmail", "notion", "todoist", "readwise", "github", "googlecalendar"]
     let primary = preferred.compactMap { id in available.first { $0.package.id == id } }
     featured = primary + available.filter { !preferred.contains($0.package.id) }.prefix(6 - primary.count)
   }
@@ -320,8 +320,8 @@ struct WelcomeCloud: View {
     case "gmail": "预订确认 · 海边民宿，周六入住"
     case "notion": "周末出游清单 · 灯塔步行路线"
     case "todoist": "出发前给相机充电"
-    case "dropbox-live": "海边两日行程单.pdf"
-    case "googledrive": "周末旅行清单.xlsx"
+    case "readwise": "《海边手记》里的划线"
+    case "github": "修复导出行程时的日期错误"
     case "googlecalendar": "周六 16:30　东门集合"
     default: nil
     }

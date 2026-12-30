@@ -16,7 +16,7 @@ enum CodeCollector: String, CaseIterable {
     var section: String {
         switch self {
         case .github: "Issue 和 PR"
-        case .notices: "参与的通知"
+        case .notices: "参与或被提及的通知"
         case .gitlab: "Issue 和合并请求"
         case .bitbucket: "Pull Request"
         case .local: "本地提交"

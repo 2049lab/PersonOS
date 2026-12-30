@@ -11,7 +11,7 @@ extension HubEntry {
         "calibre": "本地电子书、阅读位置和批注统计",
         "linkding": "个人收藏、待读与归档状态", "memos": "自己写下的随手记",
         "home-assistant": "选定设备的状态变化和环境记录",
-        "simpread": "简悦最近七天的稍后读与标签", "v2ex": "收到的回复和提及",
+        "simpread": "简悦最近七天的稍后读与标签", "v2ex": "回复与提及提醒的标题和链接",
         "apple-notes": "指定文件夹中的个人备忘录",
         "things": "指定项目里的任务和完成状态", "bear": "指定标签下的未锁定笔记",
         "obsidian": "本地库近期笔记、任务、属性与双链", "anki": "指定牌组近七天的复习和评分",
@@ -19,37 +19,37 @@ extension HubEntry {
         "dida": "我的待办和近七天完成的任务", "ticktick": "我的待办和近七天完成的任务",
         "tencent-meeting": "近期会议和录制中指派给我的待办", "feishu": "主日历日程和我负责的任务",
         "dingtalk": "主日历和我负责的待办", "wecom": "我参与的日程和待办",
-        "yuque": "指定知识库中我最近编辑的已发布文档",
+        "yuque": "我最后编辑的已发布文档标题和更新时间",
         "zhihu": "本人发布的公开创作", "flomo": "近期个人笔记",
         "cursor": "新回合的提问与可见回复", "trae": "中国版 IDE 的新会话回合",
         "copilot": "Copilot CLI 或 VS Code 的本地会话",
         "instapaper": "稍后读文章和阅读进度", "zotero": "个人文献、作者、摘要和标签",
         "miniflux": "星标文章和订阅来源", "karakeep": "未归档的链接收藏与手动标签",
-        "devto": "我发布的技术文章和标签", "mastodon": "在 mastodon.social 公开发布的原创帖",
+        "devto": "已发文章的标题、简介和标签", "mastodon": "在 mastodon.social 公开发布的原创帖",
         "wordpress": "我在授权站点发布的文章与摘要，包括受限站点",
         "listenbrainz": "最近收听的歌曲和音乐人", "bangumi": "番剧收藏、评分和进度",
         "lichess": "国际象棋战术训练记录", "hevy": "力量训练时长、动作数和组数",
         "rescuetime": "过去两周的每日时长和专注情况（不含今天）", "habitica": "最近完成的个人待办及完成时间（最多 30 条）",
         "amazingmarvin": "今天安排的任务和项目", "habitify": "今天的习惯及完成状态",
         "beeminder": "近七天新增或更新的目标测量记录",
-        "dart": "本人负责的任务", "capsulecrm": "我的待办事项", "zoom": "本人近七天的会议日程", "webex": "我主持的近期会议",
+        "dart": "本人负责的任务", "capsulecrm": "我的待办事项", "zoom": "近七天我主持会议的预定时间", "webex": "我主持的近期会议",
         "bitbucket": "指定仓库中我发起的拉取请求",
         "slack-live": "自动同步指定 Slack 频道消息", "discord-live": "通过机器人同步指定频道",
-        "dropbox-live": "根目录下的文件及修改时间", "box-live": "最近的个人文件活动",
+        "dropbox-live": "根目录文件名和服务器修改时间", "box-live": "每个文件最近一次操作的类型和时间",
         "microsoft-365": "Outlook 邮件、日历、待办与文档", "zoho-office": "邮件、日程、个人任务与笔记",
         "googledocs": "指定文档首页签的段落", "googlesheets": "指定范围的单元格显示值",
         "googleslides": "指定演示文稿的幻灯片文字", "googlechat": "指定空间的最近消息",
-        "googlemeet": "可见会议的开始和结束时间", "googleclassroom": "指定课程已发布的作业",
+        "googlemeet": "可见会议的空间标识和起止时间", "googleclassroom": "指定课程已发布的作业",
         "calcom": "我主持的近期预约", "calendly": "近期日程与取消状态",
-        "fathom": "由我录制的近期会议摘要", "pagerduty": "分配给我的未解决事件",
+        "fathom": "指定录制者的会议和可用摘要", "pagerduty": "分配给我的未解决事件",
         "sentry": "指定组织中分配给我的问题", "monday": "指定看板中分配给我的条目",
-        "attio": "分配给我的任务", "wrike": "我负责的近期任务", "pipedrive": "我负责的近期活动",
+        "attio": "分配给指定成员的任务", "wrike": "我负责的近期任务", "pipedrive": "我负责的近期活动",
         "pushbullet": "发给自己的文字和链接", "splitwise": "本人参与的分账与份额",
         "readwise": "个人划线和批注", "readwisereader": "稍后读文章和笔记",
         "linkhut": "近期书签、标签和备注", "pinboard": "近期书签、标签和备注",
         "wakatime": "近七天编程时长与语言分布", "exist": "近七天的个人活动指标",
         "eventbrite": "我的活动订单与时间", "huggingface": "本人创建的收藏集",
-        "jira": "分配给我的工作项", "confluence": "我创建的页面", "figma": "指定文件的评论",
+        "jira": "分配给我的工作项", "confluence": "我创建的页面标题和可用搜索摘要", "figma": "指定文件的评论",
         "airtable": "指定数据表的记录",
         "raindrop": "最近 50 条个人收藏与笔记", "githubnotifications": "我参与或被提及的最近 50 条通知",
         "clockify": "近七天已完成的个人工时", "toggl": "最近七天的工时记录", "harvest": "最近七天的个人工时",
@@ -58,7 +58,7 @@ extension HubEntry {
         "todoist": "跟进个人待办", "trello": "我参与的卡片",
         "asana": "分配给我的未完成任务", "clickup": "我的未完成任务",
         "gmail": "收件箱主题、发件人和时间", "googlecalendar": "未来两周的主日历日程",
-        "googledrive": "最近修改的文件名称和链接", "googletasks": "尚未完成的任务",
+        "googledrive": "账号可见文件的名称、链接和修改时间", "googletasks": "尚未完成的任务",
         "googlecontacts": "同步个人通讯录", "telegram": "导入桌面端导出的 JSON 对话",
         "discord": "读取 DiscordChatExporter 的聊天记录", "slack": "读取频道导出的每日 JSON",
         "whatsapp": "读取 TXT 聊天记录", "chatgpt": "读取导出对话的当前分支",
@@ -214,10 +214,10 @@ private struct SnapshotSetup: View {
         return switch slug {
         case "readwise", "readwisereader", "linkhut", "wakatime", "habitify", "rescuetime": "固定账号代号（用于区分账号）"
         case "habitica": "用户 ID（User ID）"
-        case "fathom": "本人录制会议的邮箱"
+        case "fathom": "录制者邮箱"
         case "sentry": "组织标识（slug）"
         case "monday": "看板 ID"
-        case "attio": "本人的 Workspace Member ID"
+        case "attio": "指定成员的 Workspace Member ID"
         case "jira", "confluence": "Atlassian 账号邮箱"
         default: nil
         }

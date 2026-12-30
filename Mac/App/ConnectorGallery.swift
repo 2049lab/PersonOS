@@ -271,7 +271,7 @@ struct ConnectorGallery: View {
     private var categoryMenu: some View {
         var all = market
         all.category = nil
-        let categories = all.listing(hub.entries, query: "").categories
+        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true).categories
         let title = market.category?.rawValue ?? "全部分类"
         return Menu {
             Button("全部分类") { chooseCategory(nil) }

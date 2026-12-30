@@ -260,7 +260,7 @@ import WebKit
         let catalog = walkthrough.catalog
         precondition(walkthrough.local == .folder && walkthrough.cloud?.package.id == "gmail")
         precondition(catalog.featured.map { $0.package.id } ==
-            ["gmail", "notion", "todoist", "dropbox-live", "googledrive", "googlecalendar"])
+            ["gmail", "notion", "todoist", "readwise", "github", "googlecalendar"])
         precondition(catalog.featured.allSatisfy { catalog.entries.contains($0) })
         precondition(catalog.entries.contains { $0.package.id == "linear" && $0.matchesMarket("linear") })
         precondition(catalog.entries.allSatisfy {

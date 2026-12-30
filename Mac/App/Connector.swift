@@ -150,7 +150,7 @@ enum Connector: Hashable, Identifiable {
         case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日程 任务 待办 清单 同步"
         case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 活跃时长 本机"
         case .folder: "本机 目录 文件夹 资料 自动同步 监控 folder local"
-        case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini 浏览器历史 访问记录 微信读书网页版 WeRead"
+        case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini 浏览器历史 访问记录"
         }
     }
 

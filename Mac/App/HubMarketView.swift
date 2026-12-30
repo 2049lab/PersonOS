@@ -84,6 +84,11 @@ enum HubLabels {
 }
 
 extension HubEntry {
+    /// These feeds describe a file or a meeting space, without its contents or evidence of attendance.
+    var limitedMetadata: Bool {
+        source.isDefault && listing == nil && ["googlemeet", "box-live", "dropbox-live"].contains(package.id)
+    }
+
     var folderProfile: Bool { package.runtime?.type == "file-profile-v1" }
 
     var destination: HubDestination? {
@@ -212,7 +217,7 @@ enum HubCategory: String, CaseIterable {
         switch self {
         case .messages: ["weflow", "gmail", "slack-live", "discord-live"]
         case .organize: ["apple-planner", "googlecalendar", "todoist", "trello"]
-        case .reading: ["notion", "microsoft-365", "browser", "googledrive"]
+        case .reading: ["notion", "microsoft-365", "browser", "readwise"]
         case .work: ["github", "gitlab", "linear", "toggl"]
         default: []
         }
@@ -235,9 +240,10 @@ struct HubBrowser {
         return entries.first { $0.id == selectedID }
     }
 
-    func listing(_ entries: [HubEntry], query: String) -> HubListing {
+    func listing(_ entries: [HubEntry], query: String, forCategoryMenu: Bool = false) -> HubListing {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let includeHost = sourceID == nil || installedOnly
+        let discovery = !forCategoryMenu && !installedOnly && sourceID == nil && category == nil && search.isEmpty
         func includes(_ group: HubCategory) -> Bool { category == nil || category == group }
         func matchesTitle(_ group: HubCategory) -> Bool {
             !search.isEmpty && group.rawValue.localizedCaseInsensitiveContains(search)
@@ -266,6 +272,10 @@ struct HubBrowser {
             } else if let sourceID {
                 guard item.source.id == sourceID else { continue }
             } else if !item.source.isDefault { continue }
+            // Keep updates reachable even when the package is no longer a featured source.
+            if discovery && item.source.isDefault && !item.isUpdate && (item.needsExport || item.limitedMetadata) {
+                continue
+            }
             let group = HubCategory.category(for: item)
             guard includes(group), matchesTitle(group) || item.matchesMarket(search) else { continue }
             if item.isUpdate { list.updates.append(item) }
