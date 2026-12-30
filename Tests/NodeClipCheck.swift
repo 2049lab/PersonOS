@@ -146,6 +146,20 @@ import Foundation
         try NodeClips.configure(.new, settings: &status, peer: &other)
         try status.save()
         try store.save(clip("pending"), channel: "browser")
+        var broken = other
+        broken.sources = [.codex]
+        var mixed = status
+        mixed.sources = ["codex"]
+        let blocked = NodeMain.root.appendingPathComponent(other.id.uuidString + ".sqlite3")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        do {
+            try await NodeReport.sync(broken, settings: mixed)
+            throw LocalFailure("A broken session outbox must fail the scan.")
+        } catch is LinkFailure {}
+        let partial = NodeReport.read()
+        try check(partial.failures == 2 && partial.clips?.pending == 1 && partial.clips?.issue == .offline,
+                  "session failure does not mask pending clips")
+        try FileManager.default.removeItem(at: blocked)
         do {
             try await NodeReport.sync(other, settings: status)
             throw LocalFailure("Offline sync must report failure.")

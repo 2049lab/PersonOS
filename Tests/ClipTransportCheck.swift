@@ -158,6 +158,21 @@ import Foundation
             throw LocalFailure("Late delivery restored deleted copy")
         } catch is LinkFailure {}
 
+        // If the sender never saw the original receipt, the preflight record
+        // still authorizes a withdrawal for this grant and version.
+        let lostItem = try store.save(shot("lost"), channel: "browser", image: pixel)
+        let uncertain = try await scan { request in
+            let reply = try await sender.call(request)
+            if case .clip = request { throw LinkFailure() }
+            return reply
+        }
+        try check(uncertain.pending == 1 && uncertain.confirmed == 0)
+        try command("one")
+        try store.remove(lostItem.id)
+        let recovered = try await scan(sender.call)
+        try check(recovered.withdrawn == 1 && recovered.pending == 0)
+        try command("empty")
+
         // The desktop scheduler must pick up a save on resume, independently
         // of AI session subscriptions. Locking clears its status and stops it.
         try store.save(shot("scheduled"), channel: "browser", image: pixel)

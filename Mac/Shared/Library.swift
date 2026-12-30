@@ -396,13 +396,13 @@ final class Archive {
     func remove(_ id: String, keepingJournal: Bool = false, expectedClipMark: String? = nil) throws {
         try refresh()
         let next: String? = try db.write {
-            guard let old = try db.run("SELECT channel,version FROM originals WHERE id=?", [id]).first else { return revision }
+            guard let old = try db.run("SELECT channel,version,source FROM originals WHERE id=?", [id]).first else { return revision }
             if let expectedClipMark {
                 guard old["channel"] == "browser", PersonalHostClipPacket.isImport(id),
                       try allowed("browser"), expectedClipMark.split(separator: ":").dropFirst().first.map(String.init) == old["version"],
                       try db.run("SELECT digest FROM import_marks WHERE item=?", [id]).first?["digest"] == expectedClipMark
                 else { throw LocalFailure("主机剪藏已变化，保留主机版本。") }
-            } else if old["channel"] == "browser", !PersonalHostClipPacket.isImport(id) {
+            } else if old["channel"] == "browser", PersonalHostClipPacket.eligible(id: id, source: old["source"]) {
                 try recordClipRemoval(id)
             }
             if old["channel"] == "agents" || Self.tracksRemoval(id) {

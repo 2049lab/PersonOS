@@ -25,17 +25,24 @@ struct NodeReport: Codable {
         var report = Self()
         report.sentBytes = 0
         if !settings.agents.isEmpty {
-            let box = try PersonalHostOutbox(folder: NodeMain.root, peer: peer)
-            for agent in settings.agents {
-                let result: Source
-                do {
-                    result = try await NodeAgents.scan(agent, history: settings.history?[agent.id] ?? .all, box: box)
-                } catch is CancellationError { throw CancellationError() }
-                catch { result = Source(rejected: 1) }
-                report.sources[agent.id] = result
-                report.failures += result.rejected
+            do {
+                let box = try PersonalHostOutbox(folder: NodeMain.root, peer: peer)
+                for agent in settings.agents {
+                    let result: Source
+                    do {
+                        result = try await NodeAgents.scan(agent, history: settings.history?[agent.id] ?? .all, box: box)
+                    } catch is CancellationError { throw CancellationError() }
+                    catch { result = Source(rejected: 1) }
+                    report.sources[agent.id] = result
+                    report.failures += result.rejected
+                }
+                try await report.send(box, to: peer, sources: settings.agents)
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                // A failed session queue must not stop independent sources or
+                // discard their status, including pending offline withdrawals.
+                report.failures += 1
             }
-            try await report.send(box, to: peer, sources: settings.agents)
         }
         if let scope = settings.clips {
             let result = try await NodeClips.sync(scope, peer: peer, call: peer.call)
