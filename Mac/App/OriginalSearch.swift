@@ -108,7 +108,8 @@ extension LocalStore {
             hits += matches.lazy.filter { !seen.contains($0.id) }.prefix(limit - hits.count)
         }
         guard query.unicodeScalars.count <= 256, let revision = try archive().revision else { return hits }
-        let mediaVersion = try hits.contains(where: \.media) ? timelineSources(filter: filter, sessions: nil).2 : nil
+        let mediaVersion = try hits.contains { $0.media || $0.mediaMatch != nil }
+            ? timelineSources(filter: filter, sessions: nil).2 : nil
         try Task.checkCancellation()
         if !hits.isEmpty { await onLiteral?(hits) }
         try Task.checkCancellation()
@@ -138,7 +139,7 @@ extension LocalStore {
             let generation = MediaMatch.stamp("TiMem/vision.sqlite3")
             let publication = MediaMatch.publicationStamp()
             let changed = hits.compactMap(\.mediaMatch).contains {
-                $0.generation != generation || ($0.publication != nil && $0.publication != publication)
+                $0.file == nil && ($0.generation != generation || ($0.publication != nil && $0.publication != publication))
             }
             if try changed || timelineSources(filter: filter, sessions: nil).2 != mediaVersion {
                 return try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
@@ -155,7 +156,11 @@ extension LocalStore {
             """, related.map(\.item))
         let current = Dictionary(uniqueKeysWithValues: rows.map { ($0["item_id"], $0) })
         var excerpts = [String: String]()
-        for row in hits { excerpts[row.id] = row.searchExcerpt }
+        var mediaMatches = [String: MediaMatch]()
+        for row in hits {
+            excerpts[row.id] = row.searchExcerpt
+            mediaMatches[row.id] = row.mediaMatch
+        }
         var context = [Event]()
         for hit in related {
             guard let row = current[hit.item], Int(row["version"]) == hit.version,
@@ -165,6 +170,7 @@ extension LocalStore {
             }
             var event = Event(Archive.decode(row))
             event.searchMatch = hit
+            event.mediaMatch = mediaMatches[event.id]
             event.searchExcerpt = excerpts[event.id] ?? hit.excerpt
             context.append(event)
         }

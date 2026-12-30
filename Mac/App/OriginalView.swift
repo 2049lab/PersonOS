@@ -177,9 +177,16 @@ struct OriginalView: View {
         if let file = raw {
             if e.isMovie || e.kind == .audio ||
                 UTType(filenameExtension: (e.path as NSString).pathExtension)?.conforms(to: .audio) == true {
-                OriginalPlayer(url: file, mime: e.capture?.mimeType)
+                OriginalPlayer(url: file, mime: e.capture?.mimeType, start: e.mediaMatch?.seconds)
                     .id(file).frame(height: e.kind == .audio ? 116 : height)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                if e.kind == .audio {
+                    if let match = e.mediaMatch {
+                        Text(match.heading).font(.posMeta).monospacedDigit().foregroundStyle(Color.muted)
+                        Text(OriginalPassage.marked(match.excerpt, query: query)).font(.posBody).textSelection(.enabled)
+                    }
+                    MediaEvidenceControls(model: m, event: e)
+                }
             } else if e.isImage {
                 Button {
                     var attachment = e
@@ -305,6 +312,7 @@ struct OriginalView: View {
 private struct OriginalPlayer: View {
     let url: URL
     let mime: String?
+    let start: Double?
     @State private var player: AVPlayer?
     @State private var failed = false
     var body: some View {
@@ -320,6 +328,12 @@ private struct OriginalPlayer: View {
             guard !Task.isCancelled else { return }
             guard canPlay == true else { failed = true; return }
             let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            if let start, let duration = try? await asset.load(.duration).seconds,
+               start >= 0, start < duration {
+                await p.seek(to: CMTime(seconds: start, preferredTimescale: 1000),
+                             toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            guard !Task.isCancelled else { return }
             player = p
         }
         .onDisappear { player?.pause(); player = nil }

@@ -8,6 +8,18 @@ struct StoredOriginal: Decodable {
     let channel, itemID, subtype: String
     let version: Int
     let blobID, blobPath: String?
+    let mediaPassages: String?
+}
+
+struct MediaEdit: Encodable, Sendable {
+    struct Segment: Encodable, Sendable {
+        let text: String
+        let time_ms: [Int]?
+    }
+    let kind: String
+    var text: String?
+    var segments: [Segment]?
+    var clear = false
 }
 
 struct ArchiveRequest: Encodable {
@@ -20,6 +32,7 @@ struct ArchiveRequest: Encodable {
     var path: String?
     var image: Data?
     var annotation: Bool?
+    var mediaEdit: MediaEdit?
 }
 
 struct ArchiveReply: Decodable {

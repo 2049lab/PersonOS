@@ -143,6 +143,70 @@ def web_turns(payload: Record) -> list[Record]:
                  if block["type"] == "json" and "turns" in block["data"]), [])
 
 
+def media_passages(payload: Record, duration=None):
+    """Project evidence for one local blob. Never flatten it into capture.text or owner notes."""
+    if payload.get("withheld") or not isinstance(payload.get("ref"), dict) or payload["ref"].get("withheld"):
+        return
+    family = payload.get("media_type")
+    if family == "image":
+        for kind in ("description", "ocr"):
+            value = payload.get(kind)
+            if isinstance(value, str) and value.strip() and "\0" not in value:
+                yield dict(kind=kind, text=value.strip())
+        return
+    if family != "audio":
+        return
+    track = payload.get("transcript")
+    if not isinstance(track, dict) or track.get("withheld"):
+        return
+    segments = track.get("segments")
+    # A summary text can include withheld segments. Use only the segment list if present.
+    if segments is None:
+        segments = [dict(text=track.get("text"))]
+    if not isinstance(segments, list):
+        return
+    bound = payload.get("duration_ms")
+    if type(duration) in (int, float) and 0 < duration < 10**9:
+        bound = round(duration * 1000)
+    for segment in segments:
+        if not isinstance(segment, dict) or segment.get("withheld"):
+            continue
+        text = segment.get("text")
+        if not isinstance(text, str) or not text.strip() or "\0" in text:
+            continue
+        entry = dict(kind="speech", text=text.strip())
+        span = segment.get("time_ms")
+        if span is not None:
+            if (not isinstance(span, list) or len(span) != 2 or any(type(v) is not int for v in span)
+                    or not 0 <= span[0] < span[1] < 10**12
+                    or (type(bound) is int and bound > 0 and (span[0] >= bound or span[1] > bound + 50))):
+                continue
+            entry["time_ms"] = span
+        yield entry
+
+
+def edit_media(payload: Record, edit: Record, duration) -> None:
+    kind = edit.get("kind")
+    family = payload["media_type"]
+    if not ((family == "audio" and kind == "speech") or (family == "image" and kind in ("description", "ocr"))):
+        raise ArchiveError("文字与原件类型不匹配。")
+    key = "transcript" if kind == "speech" else kind
+    if edit.get("clear") is True:
+        payload.pop(key, None)
+        return
+    if kind == "speech":
+        segments = edit.get("segments")
+        if not isinstance(segments, list) or not segments or any(
+                not isinstance(s, dict) or set(s) - {"text", "time_ms"} for s in segments):
+            raise ArchiveError("转写缺少有效片段。")
+        payload[key] = dict(segments=segments)
+    else:
+        payload[key] = edit.get("text")
+    entries = [p for p in media_passages(payload, duration) if p["kind"] == kind]
+    if len(entries) != (len(segments) if kind == "speech" else 1):
+        raise ArchiveError("请检查文字内容和片段时间是否在原件范围内。")
+
+
 def build(k: Kristal, data: Record, old: Record | None) -> Record:
     row, channel = data["capture"], data["channel"]
     if channel not in {"files", "agents", "manual", "browser"}:
@@ -187,8 +251,18 @@ def build(k: Kristal, data: Record, old: Record | None) -> Record:
         meta["attachment"] = block["name"]
     if channel == "files" and block and standalone_media(block, row):
         family = block["type"]
-        item.update(kind="media", subtype=family, payload=dict(title=title, media_type=family,
-                    ref=block["ref"], mime_type=block["mime_type"]))
+        # Only an annotation on exactly this blob can retain or edit its evidence.
+        # A folder refresh may reuse the same external id for completely different bytes.
+        reuse = (old and old["kind"] == "media" and data.get("annotation") and not data.get("path")
+                 and not data.get("image") and old["payload"]["ref"] == block["ref"])
+        payload = dict(old["payload"]) if reuse else {}
+        payload.update(title=title, media_type=family, ref=block["ref"], mime_type=block["mime_type"])
+        if "mediaEdit" in data:
+            if (not reuse or old.get("withheld") or row.get("itemID") != old["item_id"]
+                    or row.get("itemVersion") != old["version"]):
+                raise ArchiveError("原件已变化，请重新打开。")
+            edit_media(payload, data["mediaEdit"], meta.get("duration"))
+        item.update(kind="media", subtype=family, payload=payload)
         return item
     content = [{"type": "text", "text": row["text"]}]
     extras = {"html": row["html"]} if row["html"] else {}
@@ -244,6 +318,10 @@ def project(k: Kristal, item: Record) -> Record:
         location = k.blob(USER, bid, purpose="读取本机附件")
         row["mimeType"] = block.get("mime_type") or location["mime_type"]
         result.update(blobID=bid, blobPath=location["path"])
+        if (channel == "files" and item["kind"] == "media" and not item.get("withheld")
+                and payload.get("media_type") in ("image", "audio")):
+            passages = list(media_passages(payload, row.get("duration")))
+            result["mediaPassages"] = json.dumps(passages, ensure_ascii=False, separators=(",", ":"))
     return result
 
 
@@ -345,6 +423,7 @@ def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Reco
             row = project(k, item)
             rows.append(row)
             chars += sum(len(value) for value in row["capture"].values() if isinstance(value, str))
+            chars += len(row.get("mediaPassages", ""))
         page += 1
         if not result["has_more"] or chars >= BATCH_CHARS:
             break

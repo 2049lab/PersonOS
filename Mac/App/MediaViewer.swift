@@ -626,6 +626,9 @@ private struct GalleryInspector: View {
                     }
                     row(event.timeSource.isEmpty ? "时间" : event.timeSource, event.dated ? event.day + "  " + event.clock : "—")
                     row("来源", event.source)
+                    if event.isImage, event.kind == .file {
+                        MediaEvidenceControls(model: model, event: event)
+                    }
                     if !event.live.isEmpty { row("类型", "实况照片") }
                     if event.media, let name = event.url?.lastPathComponent, name != event.title {
                         row("文件名", name)
