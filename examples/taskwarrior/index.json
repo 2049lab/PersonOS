@@ -1,0 +1,44 @@
+{
+  "connectors": [
+    {
+      "capabilities": [
+        "sync"
+      ],
+      "collection": [
+        "scheduled"
+      ],
+      "format": 1,
+      "id": "taskwarrior-done",
+      "kind": "collector",
+      "manifest": "connectors/taskwarrior-done/connector.json",
+      "name": "Taskwarrior Done",
+      "permissions": [
+        "local-client",
+        "selected-files"
+      ],
+      "platforms": [
+        "macos"
+      ],
+      "runtime": {
+        "files": {
+          "connectors/taskwarrior-done/collect.py": "f10c9029fb7ba246378ba4dee8cc9ca139709a40b407e11b5a770e419b902530",
+          "shared/publish.py": "408112e7010c42a94f44f7436e5f4433eed79b9437e22cdb24912cab49f151f4"
+        },
+        "type": "python-worker-v1"
+      },
+      "sources": [
+        "taskwarrior-done"
+      ],
+      "version": "0.1.0"
+    }
+  ],
+  "disclosures": {
+    "taskwarrior-done": {
+      "example": "Completed · Workshop · Repair the bike light",
+      "reads": "One selected Taskwarrior JSON export up to 8 MiB",
+      "saves": "Completed tasks only · description, project, end time, UUID, scope"
+    }
+  },
+  "format": 1,
+  "support": []
+}
