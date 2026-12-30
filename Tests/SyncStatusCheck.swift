@@ -118,10 +118,14 @@ import SwiftUI
         }
         precondition(retried.permissions?.legacy == true && retried.permissions?.readsLibrary == nil)
         precondition(retried.delivered == 1 && retried.pending == 0 && retried.transfers?["codex"]?.sent == 1)
-        let db = try SQL(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3"))
-        try db.run("INSERT INTO receipts VALUES ('historical','sample',0,'')")
-        let legacy = try await box.totals()
-        precondition(legacy.unattributed == 1 && legacy.confirmed == 2)
+        let old = PersonalHostPeer(id: UUID(), name: "Legacy", port: 0, key: peer.key, rights: [.collect])
+        do {
+            let db = try SQL(folder.appendingPathComponent(old.id.uuidString + ".sqlite3"))
+            try db.run("CREATE TABLE receipts(id TEXT PRIMARY KEY, object TEXT, turns INTEGER, digest TEXT)")
+            try db.run("INSERT INTO receipts VALUES ('historical','sample',0,'')")
+        }
+        let legacy = try await PersonalHostOutbox(folder: folder, peer: old).totals()
+        precondition(legacy.unattributed == 1 && legacy.confirmed == 1)
         precondition(legacy.receipts(for: .claude) == nil && legacy.receipts(for: .codex) == nil)
         let other = PersonalHostPeer(id: UUID(), name: "Other", port: 0, key: peer.key, rights: [.collect])
         let separate = try await PersonalHostOutbox(folder: folder, peer: other).totals()

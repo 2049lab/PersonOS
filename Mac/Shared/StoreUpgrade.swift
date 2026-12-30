@@ -136,9 +136,17 @@ struct StoreUpgrade {
             do { _ = try version(probe) }
             catch let failure as LocalFailure {
                 let code = sqlite3_extended_errcode(probe.db)
-                // SQLite needs a writable handle to recover a hot journal.
-                guard code == (SQLITE_READONLY | (3 << 8)) || code == (SQLITE_READONLY | (1 << 8))
-                else { throw failure }
+                if code == SQLITE_CANTOPEN, sqlite3_system_errno(probe.db) == ENOENT,
+                   try !exists(URL(fileURLWithPath: file.path + "-wal")),
+                   try !exists(URL(fileURLWithPath: file.path + "-journal")) {
+                    // A checkpointed legacy WAL database can be missing its shared-memory file.
+                    // Only probe the header. Recheck on the normal connection under the lease.
+                    _ = try version(SQL(file, readOnly: true, immutable: true, noFollow: true))
+                } else {
+                    // SQLite needs a writable handle to recover a hot journal.
+                    guard code == (SQLITE_READONLY | (3 << 8)) || code == (SQLITE_READONLY | (1 << 8))
+                    else { throw failure }
+                }
             }
         }
         let handle = try lease()

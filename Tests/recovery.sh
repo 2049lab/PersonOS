@@ -30,7 +30,7 @@ for line in sys.stdin:
     print(json.dumps(dict(rows=[row], revision="demo")), flush=True)
 PY
 sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Mac/App/*.swift
-         Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Tests/RecoveryCheck.swift)
+         Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Mac/Node/NodeInstallation.swift Tests/RecoveryCheck.swift)
 TMPDIR="$run/tmp/" xcrun swiftc -swift-version 5 -D PERSONOS_NODE -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0" \
   -whole-module-optimization -Onone -num-threads 2 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library "${sources[@]}" -o "$run/check"
 export HOME="$run/home" CFFIXED_USER_HOME="$run/home" TMPDIR="$run/tmp/" PERSONOS_MEDIA="$run/media"
