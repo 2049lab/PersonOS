@@ -8,8 +8,15 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 mkdir -p .build
-run=$(mktemp -d "$PWD/.build/smoke.XXXXXXXX")
-trap 'if [[ "$run" == "$PWD"/.build/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
+build="$PWD/.build"
+# Foundation shortens these macOS aliases when validating an existing file.
+# Use the same name for the executable and its disposable data from the start.
+case "$build" in
+    /private/tmp/*|/private/var/*)
+        if [[ "$build" -ef "${build#/private}" ]]; then build="${build#/private}"; fi ;;
+esac
+run=$(mktemp -d "$build/smoke.XXXXXXXX")
+trap 'if [[ "$run" == "$build"/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
 if [[ "${1:-}" == --media ]]; then
     xcrun swiftc -swift-version 5 -O -parse-as-library Mac/App/OriginalTime.swift Mac/App/MediaThumbnail.swift \
         Tests/MediaPerformanceCheck.swift -o "$run/media-check"

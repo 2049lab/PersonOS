@@ -16,12 +16,6 @@ enum LocalSmoke {
                     && Library.support.path == root.appendingPathComponent("library").path
                     && Library.media.path == root.appendingPathComponent("media").path,
                 "Refusing to run outside the isolated test library")
-            // macOS can shorten a physical temporary path only after it exists.
-            // Resolve each synthetic home consistently before comparing source paths.
-            for name in ["origin-fixture", "return-fixture", "fixture"] {
-                try FileManager.default.createDirectory(at: Library.support.appendingPathComponent(name),
-                                                        withIntermediateDirectories: true)
-            }
             try migration()
             try await concurrentRefresh()
             try await cancelLongRead()
