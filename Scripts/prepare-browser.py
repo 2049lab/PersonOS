@@ -57,13 +57,8 @@ def stage(contents: Path) -> None:
         raise ValueError("The store ID must match the reviewed extension.")
     catalog = json.loads(index.read_bytes())
     entry, = [row for row in catalog["connectors"] + catalog.get("scoped", []) if row["id"] == "browser"]
-    if entry["version"] not in ("0.5.1", VERSION):
+    if entry["version"] != VERSION:
         raise ValueError("Review the new Hub browser version before bundling.")
-    entry["version"] = VERSION
-    catalog["disclosures"]["browser"].update(
-        reads="手动剪藏的网页、选文、截图和对话。可单独开启自动保存对话和新增书签。",
-        saves="网页内容、原文链接、批注、标签、对话及新增书签的标题和网址",
-    )
     # Only extract the exact verified bytes. A fresh directory also removes retired visit scripts.
     with tempfile.TemporaryDirectory(dir=resources) as directory:
         staged = Path(directory) / "Browser"
@@ -78,7 +73,6 @@ def stage(contents: Path) -> None:
         if browser.exists():
             shutil.rmtree(browser)
         staged.rename(browser)
-    index.write_text(json.dumps(catalog, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,22 @@ class ReleaseTests(unittest.TestCase):
         self.spec = tomllib.loads((RELEASE / "current.toml").read_text())
         self.template = (RELEASE / "notes.md").read_text()
 
+    def test_browser_refuses_an_outdated_catalog_before_loading_the_extension(self):
+        stage = runpy.run_path(str(ROOT / "Scripts/prepare-browser.py"))["stage"]
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = Path(tmp) / "Contents"
+            index = contents / "Resources/Kristal/hub-index.json"
+            index.parent.mkdir(parents=True)
+            catalog = json.loads((ROOT / "Hub/index.json").read_bytes())
+            browser, = [row for row in catalog["connectors"] + catalog["scoped"] if row["id"] == "browser"]
+            browser["version"] = "0.5.1"
+            before = json.dumps(catalog).encode()
+            index.write_bytes(before)
+            with patch.dict(stage.__globals__, preview=lambda: self.fail("Fetched an unreviewed version")):
+                with self.assertRaisesRegex(ValueError, "Hub browser version"):
+                    stage(contents)
+            self.assertEqual(index.read_bytes(), before)
+
     def test_downloads_in_both_languages(self):
         for name in ("README.md", "README.zh-CN.md"):
             text = (ROOT / name).read_text()
