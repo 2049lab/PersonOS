@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
@@ -120,7 +121,7 @@ def check_tag(spec: dict) -> None:
     check_build(plistlib.loads(git("show", spec["revision"] + ":Mac/Info.plist")), spec)
 
 
-def check_mac(image: Path, spec: dict) -> None:
+def check_mac(image: Path, spec: dict, inspect_app: Callable[[Path, dict], None] | None = None) -> None:
     def run(*args: str | Path) -> None:
         subprocess.run(args, check=True, timeout=120)
 
@@ -141,11 +142,13 @@ def check_mac(image: Path, spec: dict) -> None:
                 raise ValueError("Unexpected bundled browser version.")
             if "chrome" in spec and info.get("PersonOSBrowserStoreID") != spec["chrome"]["id"]:
                 raise ValueError("The Mac app and manual extension use different Chrome IDs.")
+            if inspect_app is not None:
+                inspect_app(contents, info)
         finally:
             run("hdiutil", "detach", "-quiet", mount)
 
 
-def verify(assets: Path, spec: dict, names: dict) -> None:
+def verify(assets: Path, spec: dict, names: dict, inspect_app: Callable[[Path, dict], None] | None = None) -> None:
     expected = {n + suffix for n in names.values() for suffix in ("", ".sha256")}
     if {p.name for p in assets.iterdir()} != expected:
         raise ValueError("Unexpected or missing assets. Keep only the public files and checksums here.")
@@ -161,7 +164,9 @@ def verify(assets: Path, spec: dict, names: dict) -> None:
         if component == "chrome":
             check_chrome(file, spec[component])
     if sys.platform == "darwin":
-        check_mac((assets / names["mac"]).resolve(), spec)
+        check_mac((assets / names["mac"]).resolve(), spec, inspect_app)
+    elif inspect_app is not None:
+        raise ValueError("Inspecting a distributed app requires macOS.")
 
 
 def stage(out: Path, spec: dict, sources: dict, names: dict, notes: str, payload: dict) -> None:
