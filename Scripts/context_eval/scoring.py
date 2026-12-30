@@ -105,3 +105,26 @@ def summarize(rows):
                        first=sum(h["rank"] == 1 and f in h["flags"] for h in hits))
                for f in FLAGS},
     )
+
+
+GAPS = json.loads((HERE / "gaps.json").read_text())
+
+
+def support_state(row, annotations=GAPS):
+    if row["complete"]:
+        return "sufficient"
+    if row["hit"]:
+        return "partial"
+    if row["need"]:
+        return "missing"
+    gaps = annotations.get(row["id"], {})
+    if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
+        return "explicit_gap"
+    return "no_basis"
+
+
+# Only these reviewed synthetic corpora are eligible for provider runs.
+CORPORA = {
+    "baseline": "be13e46f5f0e78d96648b71c7ff019145d4c330a134aaf455a37be8e02bb9b21",
+    "blind": "55ef0c4e5665934642c760fd8014b4ceb9bd2ed24ba98880b699dc856c6ca03d",
+}

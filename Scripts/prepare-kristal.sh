@@ -16,6 +16,7 @@ else
 fi
 mkdir -p "$dest/fonts"
 /bin/bash Scripts/prepare-library.sh "$dest" "$python"
+/bin/bash Scripts/prepare-retrieval-lab.sh "$dest"
 cache="$PWD/.build/KristalReader"
 if ! cmp -s "$source_dir/package-lock.json" "$cache/installed.lock" || [[ ! -f "$cache/node_modules/markdown-it/dist/markdown-it.min.js" || ! -f "$cache/node_modules/katex/dist/katex.min.js" || ! -f "$cache/node_modules/echarts/dist/echarts.min.js" ]]; then
   mkdir -p "$cache"

@@ -39,6 +39,13 @@ import FoundationModels
               ProcessInfo.processInfo.environment["PERSONOS_HOME"] == expected.path,
               expected.resolvingSymlinksInPath().path == expected.path,
               !FileManager.default.fileExists(atPath: expected.path) else { throw LinkFailure() }
+        // Volatile process domain only. Never persist a setting or inherit a
+        // developer's app preferences when measuring the real Swift reader.
+        guard let json = ProcessInfo.processInfo.environment["PERSONOS_EVAL_OPTIONS"],
+              let options = RetrievalOptions.imported(Data(json.utf8)) else { throw LinkFailure() }
+        UserDefaults.standard.setVolatileDomain(["PersonOS.Retrieval.v1": Data(json.utf8)],
+                                                forName: UserDefaults.argumentDomain)
+        guard RetrievalOptions.load() == options else { throw LinkFailure("Settings mismatch") }
         _ = try Archive.openRegistry()
         let socket = AgentSocket()
         let store = LocalStore()

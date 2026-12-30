@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections import Counter
 from contextlib import chdir, closing
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
@@ -20,23 +21,7 @@ sys.path.insert(0, str(HERE))
 import answers
 import native
 from engine import CHANNELS, ROOT, Session, capture
-from scoring import _unique, score, suite, summarize
-
-
-GAPS = json.loads((HERE / "gaps.json").read_text())
-
-
-def support_state(row):
-    if row["complete"]:
-        return "sufficient"
-    if row["hit"]:
-        return "partial"
-    if row["need"]:
-        return "missing"
-    gaps = GAPS.get(row["id"], {})
-    if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
-        return "explicit_gap"
-    return "no_basis"
+from scoring import GAPS, support_state, _unique, score, suite, summarize
 
 
 def delivery(docs, case, items):
@@ -65,11 +50,11 @@ def delivery(docs, case, items):
     return row
 
 
-def compare(session, read, docs, cases):
+def compare(session, read, docs, cases, options):
     retrieved, delivered, partial = [], [], []
     for q in cases:
         term = q["question"]
-        retrieved.append(score(docs, q, session.query(term)))
+        retrieved.append(score(docs, q, session.query(term, options=options)))
         items = read(term)
         delivered.append(delivery(docs, q, items))
         if len(q["need"]) > 1:
@@ -80,7 +65,7 @@ def compare(session, read, docs, cases):
     if read(cases[0]["question"], "deny"):
         raise ValueError("Denied items reached the caller")
     return dict(
-        runtime=session.info,
+        runtime=session.info, options=options,
         corpus_sha256=hashlib.sha256(json.dumps([docs, cases], sort_keys=True).encode()).hexdigest(),
         retrieval=summarize(retrieved), delivered=summarize(delivered), first_only=summarize(partial),
         support=dict(Counter(r["support"] for r in delivered)),
@@ -91,7 +76,7 @@ def compare(session, read, docs, cases):
     )
 
 
-def measure(exe, docs, cases):
+def measure(exe, docs, cases, options=None):
     # Each evaluation gets a new registry, two independent readers, and a new
     # stdio connector. Set HOME before loading the SDK, even for in-process calls.
     with tempfile.TemporaryDirectory(prefix="context-eval-") as tmp, chdir(tmp):
@@ -104,7 +89,8 @@ def measure(exe, docs, cases):
         import original_search
         from loguru import logger
 
-        with native.agent(exe, home) as (state, read):
+        settings = asdict(original_search.RetrievalOptions.parse({} if options is None else options))
+        with native.agent(exe, home, settings) as (state, read):
             root = support / ".kristal"
             originals = {}
             for key, doc in docs.items():
@@ -114,13 +100,13 @@ def measure(exe, docs, cases):
                     logger.remove()
             with (closing(sqlite3.connect(support / "PersonOS.sqlite3")) as db,
                   closing(original_search.DesktopSearch(support)) as reader):
-                report = compare(Session(reader, root, db, originals), read, docs, cases)
+                report = compare(Session(reader, root, db, originals), read, docs, cases, settings)
             report["local_model"] = state
             return report
 
 
 def display(name, report):
-    print(name, report["runtime"], report["corpus_sha256"][:12])
+    print(name, report["runtime"], report["corpus_sha256"][:12], report["options"])
     for stage in ("retrieval", "delivered", "first_only"):
         s = report[stage]
         line = f'{stage} 命中 {s["hit"]}/{s["answerable"]}，齐全 {s["complete"]}/{s["answerable"]}'
@@ -138,7 +124,7 @@ def display(name, report):
     output = report["output"]
     for part in ("all", "first_only"):
         result = output[part]
-        print("最终输出", output["provider"], part, result["summary"] or "未覆盖",
+        print("最终输出", output["provider"], part, result["summary"] or "未覆盖", result["facts"] or "",
               f'{result["evaluated"]}/{result["total"]}')
 
 
@@ -170,6 +156,7 @@ def outputs(exe, reports, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--options-file", type=Path, help="retrieval settings for the isolated Swift and Python readers")
     parser.add_argument("--suite", choices=["baseline", "blind", "both"], default="both")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--generate", action="store_true", help="try on-device Chinese generation")
@@ -178,12 +165,13 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     reports = {}
+    options = json.loads(args.options_file.read_text(encoding="utf-8"), object_pairs_hook=_unique) if args.options_file else {}
     with tempfile.TemporaryDirectory(prefix="context-build-") as build:
         exe = native.build(Path(build).resolve())
         for name, directory in (("baseline", HERE), ("blind", HERE / "blind")):
             if args.suite not in (name, "both"):
                 continue
-            report = measure(exe, *suite(directory))
+            report = measure(exe, *suite(directory), options=options)
             reports[name] = report
         outputs(exe, reports, args)
     if args.prompts:

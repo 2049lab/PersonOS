@@ -37,7 +37,7 @@ def swift_sources():
     # phone, story and write methods. Do not rewrite any included method.
     for path in ("Link/ContextTags", "Mac/Shared/Dialogue", "Mac/Shared/CodexPrompt",
                  "Mac/Shared/StoreUpgrade", "Mac/Shared/LibraryUpgrade", "Mac/Shared/ArchiveHealth", "Mac/Shared/KristalArchive",
-                 "Mac/App/KristalSearchPipe", "Mac/Access/AgentHandoff", "Mac/Access/AgentSocket"):
+                 "Mac/App/RetrievalOptions", "Mac/App/KristalSearchPipe", "Mac/Access/AgentHandoff", "Mac/Access/AgentSocket"):
         yield source(path)
     yield source("Link/LinkedMac", "struct LinkedItem:", "struct LinkedRequest:")
     yield source("Link/LinkedMac", "struct LinkedAudit:", "/// A two-minute request")
@@ -110,10 +110,10 @@ def child(args, env):
 
 
 @contextmanager
-def agent(exe, home):
+def agent(exe, home, settings):
     support = home / "support"
     env = dict(HOME=str(home), PERSONOS_HOME=str(support), PATH="/usr/bin:/bin", TMPDIR=str(home))
-    with child([exe], env) as server:
+    with child([exe], dict(env, PERSONOS_EVAL_OPTIONS=json.dumps(settings))) as server:
         ready = receive(server)
         if not (support / "access.sock").is_socket():
             raise RuntimeError("No private test socket")

@@ -8,6 +8,7 @@ private let controls: [(String, String)] = [
     (String(localized: "数据与存储"), "internaldrive"),
     (String(localized: "隐私"), "lock"),
     (String(localized: "分析模型"), "slider.horizontal.3"),
+    (String(localized: "高级"), "wrench.and.screwdriver"),
     (String(localized: "关于"), "info.circle"),
 ]
 
@@ -272,6 +273,10 @@ struct ControlCenterView: View {
             }
         case Self.assistantIndex:
             PAConfigurationView()
+        case 5:
+            AdvancedRetrievalSettings {
+                try await m.local.sourcePermissions()["chat"] == true
+            }
         default:
             AppUpdateSettings()
         }
