@@ -36,6 +36,47 @@ def _cue(word):
     return re.compile(escaped, re.IGNORECASE)
 
 
+class PassageQuery:
+    """Locate the actual scalars to quote. Never rewrite indexed text or identifiers."""
+
+    def __init__(self, term):
+        self.term = term
+        self.words = tuple(dict.fromkeys(term.split()))
+        self.cues = tuple(map(_cue, self.words))
+        self.phrase = _cue(term)
+        self.near = None
+        if re.fullmatch(r"[\u3400-\u9fff]{2,8}", term):
+            # Preserve every character, in order and within one statement. A lexical
+            # gap needs two characters on either side. Shorter words allow spacing only.
+            patterns = [r"[ \t·]{0,2}".join(term)]
+            patterns.extend(term[:i] + r"[\u3400-\u9fff0-9a-zA-Z \t·、，]{1,8}" + term[i:]
+                            for i in range(2, len(term) - 1))
+            self.near = re.compile("|".join(patterns))
+
+    def locate(self, text):
+        """Return match strength and the original half-open span, or None."""
+        if self.near:
+            start = text.find(self.term)
+            if start >= 0:
+                return 3, start, start + len(self.term)
+            if self.term[0] in text and self.term[-1] in text and (m := self.near.search(text)):
+                return 1, m.start(), m.end()
+            return None
+        if not self.cues:
+            return None
+        if len(self.cues) == 1:
+            match = self.cues[0].search(text)
+            return (3, *match.span()) if match else None
+        matches = []
+        for cue in self.cues:
+            if not (match := cue.search(text)):
+                return None
+            matches.append(match)
+        if match := self.phrase.search(text):
+            return 3, *match.span()
+        return 2, min(m.start() for m in matches), max(m.end() for m in matches)
+
+
 class LiteralMemory:
     """One serial reader over a single authorized snapshot."""
 
@@ -63,7 +104,7 @@ class LiteralMemory:
                 entries[item] = (revision, version, source, original)
         self._entries = entries
 
-    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None):
+    def context(self, term, *, allowed, limit, readings=True, vectors=False, executor=None, query=None):
         cues = [_cue(word) for word in dict.fromkeys(term.split())]
         if not cues or limit < 1:
             return []
@@ -75,7 +116,7 @@ class LiteralMemory:
                 if source is None:
                     continue
                 indices = tuple(i for i, text in enumerate(source.parts)
-                                if all(cue.search(text) for cue in cues))
+                                if (query.locate(text) if query else all(cue.search(text) for cue in cues)))
                 if indices:
                     hit = _Hit(item, version, raw, indices[0], indices[1:], token_hex(16))
                     matches.append((-source.at.timestamp(), source.order, hit))
