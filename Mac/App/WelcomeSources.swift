@@ -337,7 +337,7 @@ private struct WelcomeCloudPicker: View {
 
   var body: some View {
     let matches = entries.filter {
-      $0.matchesMarket(query) || HubCategory.category(for: $0).rawValue.localizedCaseInsensitiveContains(query)
+      $0.matchesMarket(query) || HubCategory.category(for: $0).title.localizedCaseInsensitiveContains(query)
     }
     VStack(spacing: 14) {
       HStack(spacing: 10) {

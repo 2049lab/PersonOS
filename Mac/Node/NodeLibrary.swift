@@ -57,7 +57,7 @@ import Foundation
             _ = try read.request()
             let state = try NodeMain.paired()
             guard try NodeReport.Role.load().mode == "node", !state.hosting,
-                  let upstream = state.upstream else { throw LinkFailure("请先连接已授权的接收端。") }
+                  let upstream = state.upstream else { throw LinkFailure(String(localized: "请先连接已授权的接收端。")) }
             let peer = try NodeSettings.read().applying(to: upstream)
             try emit(await read.fromNode(peer))
         case "search":

@@ -89,7 +89,7 @@ final class KristalSearchPipe: @unchecked Sendable {
                     if case .success(let value) = reply {
                         finish(.success(value))
                     } else {
-                        finish(.failure(LocalFailure("本机搜索暂时不可用，请稍后重试。")))
+                        finish(.failure(LocalFailure(String(localized: "本机搜索暂时不可用，请稍后重试。"))))
                     }
                 }
             }

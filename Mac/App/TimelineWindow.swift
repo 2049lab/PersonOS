@@ -1,4 +1,22 @@
 import Foundation
+import Combine
+
+/// A cold archive can already be loading when the window opens. Replay only
+/// the current batch, never a previous launch, an old generation or full bodies.
+@MainActor final class TimelineStartup {
+    nonisolated init() {}
+    // nil ends the replay. An empty array explicitly withdraws a failed batch.
+    @Published private(set) var recent: [Event]?
+
+    nonisolated func finish() {
+        DispatchQueue.main.async { self.recent = nil }
+    }
+
+    nonisolated func publish(_ summaries: [Capture]) {
+        let events = summaries.map(Event.init).filter(\.dated).sorted(by: Event.newest)
+        DispatchQueue.main.async { self.recent = events }
+    }
+}
 
 struct TimelineFilter: Equatable, Sendable {
     var category: Category = .all
@@ -39,6 +57,7 @@ struct TimelineFilter: Equatable, Sendable {
     }
 
     func acceptsSearch(_ event: Event) -> Bool {
+        if event.message != nil { return category == .all && !liveOnly }
         if accepts(event) { return true }
         guard !liveOnly, [.journal, .file].contains(event.kind), let mime = event.capture?.mimeType else { return false }
         return (category == .photo && mime.hasPrefix("image/")) || (category == .video && mime.hasPrefix("video/"))
@@ -173,10 +192,12 @@ extension LocalStore {
         return fallback
     }
 
-    func literalMatches(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event]) throws -> [Event] {
+    func literalMatches(_ term: String, filter: TimelineFilter, limit: Int, sessions: [Event],
+                        mediaFallback: Bool = false) throws -> [Event] {
         var hits = try search(term, limit: limit, category: filter.category, liveOnly: filter.liveOnly, forTimeline: true)
         if !term.isEmpty, ContextTags.filter(term) == nil {
-            var media = try mediaContent(term, filter: filter, limit: limit)
+            var media: [Event] = []
+            if mediaFallback, filter.mediaPredicate != nil { media = try mediaContent(term, filter: filter, limit: limit) }
             media += try fileMediaContent(term, filter: filter, limit: limit)
             if !media.isEmpty {
                 hits = OriginalResults.ordered(literal: hits, context: media.sorted(by: Event.newest), limit: limit)

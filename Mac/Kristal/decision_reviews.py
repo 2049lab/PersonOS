@@ -41,8 +41,6 @@ def conclusions(topic, events, originals):
         if not isinstance(reading, dict):
             return None
         previous = reading.get("previous")
-        if previous is None and changes and reading.get("state") == "decided":
-            return None
         if previous is not None:
             if type(previous) is not int or not 0 <= previous < i:
                 return None
@@ -62,11 +60,18 @@ def conclusions(topic, events, originals):
     # A saved excerpt can remain valid after an append without establishing
     # that the decision still stands. Keep citations, suspend the conclusion.
     pending = any(bound < len(originals[key]["body"]) for key, bound in bounds.items())
+    # An independently stated alternative in the same editorial topic is
+    # not permission to discard an older option, or to pick the latest one.
+    conflict = sum(e["current"] for e in history.values()) > 1 or any(
+        e["status"] == "insufficient" for e in history.values()
+    )
     heads = []
     for i, entry in history.items():
         if entry["next"] is None:
             if pending:
                 entry.update(current=False, status="insufficient")
+            elif conflict and entry["current"]:
+                entry.update(current=False, status="conflict")
             heads.append(i)
         events[i].update(conclusion=entry, label=LABELS[entry["status"]])
     summary = "；".join(caption(history[i], events[i]["quote"]) for i in heads)
@@ -82,7 +87,7 @@ def conclusions(topic, events, originals):
         goals=goals,
         summary=summary,
         current=[i for i in heads if history[i]["current"]],
-        pending=pending,
+        pending=pending or conflict,
     )
 
 

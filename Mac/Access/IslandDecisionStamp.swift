@@ -85,7 +85,7 @@ struct IslandDecisionStamp: View {
         .opacity(appeared ? 1 : 0)
         .scaleEffect(appeared ? 1 : 0.88)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(decision.isAllowed ? "已允许" : "已拒绝")
+        .accessibilityLabel(decision.isAllowed ? String(localized: "已允许") : String(localized: "已拒绝"))
         .onAppear { play() }
     }
 

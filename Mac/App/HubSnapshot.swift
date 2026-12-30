@@ -40,7 +40,7 @@ struct HubRotation {
     private var consumed = false
 
     mutating func consume(_ bytes: Data, atEnd: Bool = false) throws -> String? {
-        let invalid = LocalFailure("续期结果无效，请重新连接。")
+        let invalid = LocalFailure(String(localized: "续期结果无效，请重新连接。"))
         guard bytes.count + buffer.count <= 8192, !consumed || bytes.isEmpty else { throw invalid }
         buffer.append(bytes)
         guard buffer.contains(10) else {
@@ -61,7 +61,7 @@ struct HubRotation {
         while true {
             let count = Darwin.read(pipe.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
             if count < 0 && errno == EINTR { continue }
-            if count < 0 && errno != EAGAIN { throw LocalFailure("无法读取续期结果。") }
+            if count < 0 && errno != EAGAIN { throw LocalFailure(String(localized: "无法读取续期结果。")) }
             if count <= 0 {
                 _ = try consume(Data(), atEnd: atEnd)
                 return
@@ -110,7 +110,7 @@ struct HubSnapshot: Codable, Sendable {
 
     static func allow(_ item: HubEntry, options: [String: String], credentials: [String: String]) throws {
         guard item.installed, item.snapshotProfile, item.installedDigest == item.digest,
-              let files = item.package.runtime?.files else { throw LocalFailure("请先更新插件。") }
+              let files = item.package.runtime?.files else { throw LocalFailure(String(localized: "请先更新插件。")) }
         let grant = Self(digest: item.digest, files: files, options: options, secret: !credentials.isEmpty, grantID: UUID())
         grantLock.lock()
         defer { grantLock.unlock() }
@@ -146,18 +146,18 @@ struct HubSnapshot: Codable, Sendable {
     private func commit(_ progress: HubMailProgress, for item: HubEntry) throws {
         // hub.py also holds this lock when it removes a grant on uninstall or upgrade.
         let fd = open(HubStore.root.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw LocalFailure("邮件同步进度未保存，请检查文件权限。") }
+        guard fd >= 0 else { throw LocalFailure(String(localized: "邮件同步进度未保存，请检查文件权限。")) }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw LocalFailure("插件正在更新，稍后重试邮件同步。") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw LocalFailure(String(localized: "插件正在更新，稍后重试邮件同步。")) }
         try Self.grantLock.withLock {
             try Task.checkCancellation()
             var saved = try current(item)
             guard saved.mailProgress == mailProgress else {
-                throw LocalFailure("邮件同步进度已更新，稍后继续。")
+                throw LocalFailure(String(localized: "邮件同步进度已更新，稍后继续。"))
             }
             saved.mailProgress = progress.data
             do { try JSONEncoder().encode(saved).write(to: Self.marker(item), options: .atomic) }
-            catch { throw LocalFailure("邮件同步进度未保存，稍后重试。") }
+            catch { throw LocalFailure(String(localized: "邮件同步进度未保存，稍后重试。")) }
         }
     }
 
@@ -165,7 +165,7 @@ struct HubSnapshot: Codable, Sendable {
     func stage(_ item: HubEntry, in directory: URL) throws -> URL {
         let root = HubStore.root.appendingPathComponent("packages/\(item.package.id)/\(digest)")
         let fm = FileManager.default
-        let invalid = LocalFailure("插件内容已变化，请重新安装。")
+        let invalid = LocalFailure(String(localized: "插件内容已变化，请重新安装。"))
         guard digest.count == 64, digest.allSatisfy(\.isHexDigit), !files.isEmpty, files.count <= 12,
               let found = try? fm.contentsOfDirectory(atPath: root.path), found.count == files.count,
               Set(found) == Set(files.keys.map { ($0 as NSString).lastPathComponent }),
@@ -202,7 +202,7 @@ struct HubSnapshot: Codable, Sendable {
         if secret {
             let data = try Self.grantLock.withLock {
                 _ = try current(item)
-                guard let data = try vault.read() else { throw LocalFailure("请重新连接并填写凭证。") }
+                guard let data = try vault.read() else { throw LocalFailure(String(localized: "请重新连接并填写凭证。")) }
                 return data
             }
             credentials = try JSONDecoder().decode([String: String].self, from: data)
@@ -226,13 +226,13 @@ struct HubSnapshot: Codable, Sendable {
         if let instance = payload["instance"] {
             guard item.package.id == "gitlab", files["connectors/gitlab/gitlab_instance.py"] != nil,
                   try GitLabServer.normalized(instance) == instance else {
-                throw LocalFailure("请更新 GitLab 并重新连接实例。")
+                throw LocalFailure(String(localized: "请更新 GitLab 并重新连接实例。"))
             }
         }
         payload["id"] = item.package.id
         payload["output"] = output.path
         let request = try JSONEncoder().encode(payload)
-        guard request.count <= 12_288 else { throw LocalFailure("请检查配置长度。") }
+        guard request.count <= 12_288 else { throw LocalFailure(String(localized: "请检查配置长度。")) }
         let process = Process(), pipe = Pipe()
         process.executableURL = WorkerRuntime.python(for: HubStore.script)
         process.arguments = ["-IB", script.path]
@@ -241,7 +241,7 @@ struct HubSnapshot: Codable, Sendable {
         var rotation = HubRotation()
         if let reply {
             let fd = reply.fileHandleForReading.fileDescriptor
-            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw LocalFailure("无法创建凭证续期通道。") }
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { throw LocalFailure(String(localized: "无法创建凭证续期通道。")) }
             process.standardOutput = reply
         } else { process.standardOutput = FileHandle.nullDevice }
         func save(_ token: String) throws {
@@ -280,18 +280,18 @@ struct HubSnapshot: Codable, Sendable {
                 if let reply { try rotation.drain(reply, save: save) }
                 throw error
             }
-            guard ContinuousClock.now < deadline else { throw LocalFailure("同步超时，稍后自动重试。") }
+            guard ContinuousClock.now < deadline else { throw LocalFailure(String(localized: "同步超时，稍后自动重试。")) }
         }
         if let reply { try rotation.drain(reply, atEnd: true, save: save) }
         guard process.terminationStatus == 0 else {
-            if scope == .local { throw LocalFailure("请检查应用是否可用、所选范围和系统自动化权限。") }
-            if scope == .session { throw LocalFailure("请检查命令行工具、当前登录账号与读取权限。") }
-            if scope == .directory { throw LocalFailure("请检查资料目录和应用的会话记录设置。") }
-            if item.snapshotUsesRepositories { throw LocalFailure("无法读取本地提交，请检查所选仓库和提交邮箱。") }
-            if item.snapshotUsesFile { throw LocalFailure("无法读取导出，请检查文件格式和账号设置。") }
-            if item.snapshotUsesCLIAccount { throw LocalFailure("请检查本机命令行工具、登录邮箱和读取权限。") }
-            if item.snapshotUsesGoogle { throw LocalFailure("请检查 gws 安装、登录账号和读取权限。") }
-            throw LocalFailure("请检查凭证、读取权限和网络连接。")
+            if scope == .local { throw LocalFailure(String(localized: "请检查应用是否可用、所选范围和系统自动化权限。")) }
+            if scope == .session { throw LocalFailure(String(localized: "请检查命令行工具、当前登录账号与读取权限。")) }
+            if scope == .directory { throw LocalFailure(String(localized: "请检查资料目录和应用的会话记录设置。")) }
+            if item.snapshotUsesRepositories { throw LocalFailure(String(localized: "无法读取本地提交，请检查所选仓库和提交邮箱。")) }
+            if item.snapshotUsesFile { throw LocalFailure(String(localized: "无法读取导出，请检查文件格式和账号设置。")) }
+            if item.snapshotUsesCLIAccount { throw LocalFailure(String(localized: "请检查本机命令行工具、登录邮箱和读取权限。")) }
+            if item.snapshotUsesGoogle { throw LocalFailure(String(localized: "请检查 gws 安装、登录账号和读取权限。")) }
+            throw LocalFailure(String(localized: "请检查凭证、读取权限和网络连接。"))
         }
         return cursor && mail ? try HubMailProgress.proposed(in: output, previous: previous) : nil
     }
@@ -302,10 +302,10 @@ struct HubSnapshot: Codable, Sendable {
         var moreMail = false
 
         var summary: String {
-            if moreMail { return "正在同步邮件 · 本批检查 \(checked) 条" }
-            if checked == 0 { return "已检查 · 本次没有符合条件的记录" }
-            if writes == 0 { return "已检查 \(checked) 条 · 已是最新" }
-            return "已检查 \(checked) 条 · 新增或更新 \(writes) 条"
+            if moreMail { return String(localized: "正在同步邮件 · 本批检查 \(checked.formatted()) 条") }
+            if checked == 0 { return String(localized: "已检查 · 本次没有符合条件的记录") }
+            if writes == 0 { return String(localized: "已检查 \(checked.formatted()) 条 · 已是最新") }
+            return String(localized: "已检查 \(checked.formatted()) 条 · 新增或更新 \(writes.formatted()) 条")
         }
     }
 
@@ -315,7 +315,7 @@ struct HubSnapshot: Codable, Sendable {
         try await store.checkImport("files")
         if item.snapshotUsesFile {
             guard let file = options["input"], ImportChoice.files.allowsSelection(URL(fileURLWithPath: file)),
-                  fm.isReadableFile(atPath: file) else { throw LocalFailure("找不到原文件，请检查导出位置。") }
+                  fm.isReadableFile(atPath: file) else { throw LocalFailure(String(localized: "找不到原文件，请检查导出位置。")) }
         }
         let work = fm.temporaryDirectory.appendingPathComponent("PersonOS-\(UUID().uuidString)")
         let output = work.appendingPathComponent("output")
@@ -327,23 +327,23 @@ struct HubSnapshot: Codable, Sendable {
         try Task.checkCancellation()
         let parts = try fm.contentsOfDirectory(at: output, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             .filter { $0.pathExtension == "posfeed" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard parts.count <= 256 else { throw LocalFailure("导出过大，请分批采集。") }
+        guard parts.count <= 256 else { throw LocalFailure(String(localized: "导出过大，请分批采集。")) }
         var report = Report()
         for file in parts {
             try Task.checkCancellation()
             _ = try current(item)
             let info = try fm.attributesOfItem(atPath: file.path)
             guard ImportChoice.files.allowsSelection(file), info[.type] as? FileAttributeType == .typeRegular,
-                  (info[.referenceCount] as? NSNumber)?.intValue == 1 else { throw LocalFailure("插件输出无效。") }
+                  (info[.referenceCount] as? NSNumber)?.intValue == 1 else { throw LocalFailure(String(localized: "插件输出无效。")) }
             let plan = try await ImportPlan.prepare(.format(.taskFeed), [file], store: store, singleFile: true)
-            guard plan.skipped == 0 else { throw LocalFailure("部分记录无法读取，请检查来源。") }
+            guard plan.skipped == 0 else { throw LocalFailure(String(localized: "部分记录无法读取，请检查来源。")) }
             report.checked += plan.total + plan.duplicates
             if plan.total > 0 {
                 try Task.checkCancellation()
                 _ = try current(item)
                 let receipt = try await plan.commit(store: store)
                 report.writes += receipt.added + receipt.updated
-                if receipt.failed > 0 || receipt.skipped > 0 { throw LocalFailure("部分记录未保存，稍后重试。") }
+                if receipt.failed > 0 || receipt.skipped > 0 { throw LocalFailure(String(localized: "部分记录未保存，稍后重试。")) }
             }
         }
         if let proposal {

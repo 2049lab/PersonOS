@@ -60,17 +60,17 @@ struct TimelineRow: Identifiable {
         let kind = first.kind.title
         if first.kind == .audio { return kind }
         if first.session != nil || first.timeSource == "继续会话" {
-            return first.source + " · " + first.timeSource
+            return first.displaySource + " · " + first.displayTimeSource
         }
         if items.count > 1 || first.inGallery {
             var parts = [items.count > 1 ? String(localized: "\(items.count.formatted()) 张图片") : kind]
-            if !first.source.isEmpty, first.source != parts[0], first.source != first.kind.rawValue { parts.append(first.source) }
-            if first.timeSource.hasPrefix("文件"), first.timeSource != parts.last { parts.append(first.timeSource) }
+            if !first.source.isEmpty, first.displaySource != parts[0], first.source != first.kind.rawValue { parts.append(first.displaySource) }
+            if first.timeSource.hasPrefix("文件"), first.displayTimeSource != parts.last { parts.append(first.displayTimeSource) }
             return parts.joined(separator: " · ")
         }
         if first.source == first.kind.rawValue { return kind }
-        if first.kind == .journal { return first.source }
-        return first.source.isEmpty ? kind : kind + " · " + first.source
+        if first.kind == .journal { return first.displaySource }
+        return first.source.isEmpty ? kind : kind + " · " + first.displaySource
     }
 
     // Search shows the same groups without the feed's duration rails.
@@ -211,7 +211,8 @@ struct Timeline: View {
     }
 
     private var toolbar: some View {
-        POSPageHeader(SectionID.timeline.title, actions: {
+        let source = m.showingSearch ? nil : m.timelineSource
+        return POSPageHeader(source.map(DesktopLabels.source) ?? SectionID.timeline.title, actions: {
             if !m.showingSearch, m.timelineSource != nil || m.expandedDay != nil {
                 Button { m.returnToTimelineList() } label: {
                     Label(m.timelineSource == nil ? String(localized: "收起当天") : String(localized: "返回列表"), systemImage: "chevron.left")
@@ -259,18 +260,18 @@ struct Timeline: View {
         }
     }
     private func resultCard(_ e: Event) -> some View {
-        let excerpt = e.searchExcerpt.flatMap { $0.isEmpty ? nil : $0 } ?? e.subtitle
+        let excerpt = e.searchExcerpt.flatMap { $0.isEmpty ? nil : $0 } ?? e.displaySubtitle
         let summary = excerpt.isEmpty ? e.kind.title : excerpt.replacingOccurrences(of: "\n", with: " ")
         return Button { m.open(e.id) } label: {
             HStack(spacing: POS.posSpace20) {
                 badge(e, e.media ? 64 : 42)
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(e.source).lineLimit(1)
+                    Text(e.displaySource).lineLimit(1)
                     Text(e.clock).monospacedDigit()
                     if let hit = e.searchMatch { Text(hit.label) }
                 }.frame(width: 100, alignment: .leading).font(.posMeta).foregroundStyle(Color.hint)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(OriginalPassage.marked(e.title, query: m.searchTerm)).font(.posControl).lineLimit(1)
+                    Text(OriginalPassage.marked(e.displayTitle, query: m.searchTerm)).font(.posControl).lineLimit(1)
                     Text(OriginalPassage.marked(summary, query: m.searchTerm))
                         .font(.posBody).lineLimit(2).foregroundStyle(Color.hint)
                 }

@@ -64,10 +64,10 @@ enum AccessHistory {
 
     private static func load(receipt: String, position: Int) throws -> StoredReceipt {
         let rows = try open().run("SELECT receipt FROM access_history WHERE id=?", [receipt])
-        guard let row = rows.first else { throw LinkFailure("找不到这条授权记录。") }
+        guard let row = rows.first else { throw LinkFailure(String(localized: "找不到这条授权记录。")) }
         let saved = try JSONDecoder().decode(StoredReceipt.self, from: Data(row["receipt"].utf8))
         guard saved.event.canReview == true, ["已允许", "自动允许"].contains(saved.event.outcome),
-              saved.proofs.indices.contains(position) else { throw LinkFailure("这条记录无法核对。") }
+              saved.proofs.indices.contains(position) else { throw LinkFailure(String(localized: "这条记录无法核对。")) }
         return saved
     }
 
@@ -88,7 +88,7 @@ enum AccessHistory {
         let proof = saved.proofs[position]
         let item = try store.approvalOriginal(id: proof.id, reference: proof.reference, scope: scope,
                                               query: saved.event.query, client: saved.event.client)
-        guard try Proof(item).digest == proof.digest else { throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。") }
+        guard try Proof(item).digest == proof.digest else { throw LinkFailure(String(localized: "原件已变化或不可用，无法还原当时的摘录。")) }
         return item
     }
 
@@ -120,7 +120,7 @@ extension LocalStore {
                                            phone: false, sharedOnly: sharedOnly, context: AgentCandidates()).items
         }
         guard let item = items.first, item.id == id else {
-            throw LinkFailure("原件已变化或不可用，无法还原当时的摘录。")
+            throw LinkFailure(String(localized: "原件已变化或不可用，无法还原当时的摘录。"))
         }
         return item
     }
@@ -133,10 +133,10 @@ extension LocalStore {
             try Task.checkCancellation()
             let current = try approvalOriginal(id: item.id, reference: references[item.id], scope: scope,
                                               query: query, client: client, sharedOnly: sharedOnly)
-            guard current == item else { throw LinkFailure("资料已变化，请重新申请。") }
+            guard current == item else { throw LinkFailure(String(localized: "资料已变化，请重新申请。")) }
         }
         try library.refresh()
-        guard library.revision == revision else { throw LinkFailure("资料已变化，请重新申请。") }
+        guard library.revision == revision else { throw LinkFailure(String(localized: "资料已变化，请重新申请。")) }
     }
 
     func auditHistory() throws -> [LinkedAudit] { try AccessHistory.recent() }
@@ -152,6 +152,7 @@ private struct AuditSearch: View {
     let findFocus: Int
     @Binding var query: String
     @Binding var filter: String
+    var display: (String) -> String = { $0 }
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -160,15 +161,15 @@ private struct AuditSearch: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).accessibilityHidden(true)
                 TextField(prompt, text: $query).textFieldStyle(.plain).focused($focused)
                 if !query.isEmpty {
-                    POSIconButton(symbol: "xmark.circle.fill", label: "清空搜索") { query = "" }
+                    POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清空搜索")) { query = "" }
                 }
             }
             .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeTile)
             .background(Color.soft, in: RoundedRectangle(cornerRadius: POS.posRadiusControl))
             .onChange(of: findFocus) { _, _ in focused = true }
-            let values = [all] + choices
-            POSValueMenu(label: "筛选", choices: values, current: filter.isEmpty ? all : filter) { index in
-                filter = index == 0 ? "" : values[index]
+            let labels = [all] + choices.map(display)
+            POSValueMenu(label: String(localized: "筛选"), choices: labels, current: filter.isEmpty ? all : display(filter)) { index in
+                filter = index == 0 ? "" : choices[index - 1]
             }.disabled(choices.isEmpty)
         }
         .onChange(of: choices) { _, values in
@@ -186,10 +187,10 @@ private struct AuditEmptyState: View {
     var body: some View {
         let filtered = !filter.isEmpty || !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ContentUnavailableView {
-            Label(filtered ? "没有匹配的记录" : title, systemImage: filtered ? "magnifyingglass" : icon)
+            Label(filtered ? String(localized: "没有匹配的记录") : title, systemImage: filtered ? "magnifyingglass" : icon)
         } actions: {
             if filtered {
-                Button("清除搜索和筛选") {
+                Button(String(localized: "清除搜索和筛选")) {
                     search = ""
                     filter = ""
                 }.buttonStyle(POSChoice())
@@ -218,22 +219,94 @@ struct AccessLogView: View {
         init(_ row: DBRow) {
             id = row["id"]
             let key = row["channel"]
-            action = row["action"]
+            let rawAction = row["action"]
+            action = Self.actionLabel(rawAction, channel: key)
             switch key {
-            case "browser": channel = "浏览器插件"
-            case "media": channel = "本地照片与视频"
-            case "files": channel = "文件与录音"
-            case "manual": channel = "手记"
-            case "agents": channel = "本地 AI 会话"
+            case "browser": channel = String(localized: "浏览器插件")
+            case "media": channel = String(localized: "本地照片与视频")
+            case "files": channel = String(localized: "文件与录音")
+            case "manual": channel = String(localized: "手记")
+            case "agents": channel = String(localized: "本地 AI 会话")
             case "chat":
-                if action.hasPrefix("生成洞察") { channel = "洞察" }
-                else if action.hasPrefix("文件夹整理") { channel = "文件夹整理" }
-                else { channel = "外部资料分析" }
-            case "access": channel = "跨应用访问"
+                if rawAction.hasPrefix("生成洞察") { channel = String(localized: "洞察") }
+                else if rawAction.hasPrefix("文件夹整理") { channel = String(localized: "文件夹整理") }
+                else { channel = String(localized: "外部资料分析") }
+            case "access": channel = String(localized: "跨应用访问")
             default: channel = LocalAgent.allCases.first { $0.key == key }?.name ?? key
             }
             date = Double(row["stamp"]).map(Date.init(timeIntervalSince1970:))
-            original = row["item"].isEmpty || action == "移除" ? nil : row["item"]
+            original = row["item"].isEmpty || rawAction == "移除" ? nil : row["item"]
+        }
+
+        // Rows on disk use fixed action names. Match only complete event templates
+        // emitted by PersonOS so model names, identifiers and unknown actions stay intact.
+        private static func actionLabel(_ raw: String, channel: String) -> String {
+            switch raw {
+            case "开启": return String(localized: "开启")
+            case "暂停": return String(localized: "暂停")
+            case "保存": return String(localized: "保存")
+            case "更新": return String(localized: "更新")
+            case "移除": return String(localized: "移除")
+            case "拒绝访问": return String(localized: "拒绝访问")
+            case "读取剪藏列表": return String(localized: "读取剪藏列表")
+            case "读取剪藏": return String(localized: "读取剪藏")
+            case "iPhone · 核对授权摘录": return String(localized: "iPhone · 核对授权摘录")
+            default: break
+            }
+            if channel == "chat" {
+                if let event = raw.wholeMatch(of: #/生成洞察 · (.+) · ([0-9]+) 条摘录/#) {
+                    let model = String(event.1), count = String(event.2)
+                    return String(localized: "生成洞察 · \(model) · \(count) 条摘录")
+                }
+                if let event = raw.wholeMatch(of: #/文件夹整理 · (.+) · 已选 ([0-9]+) 份资料，按需摘录/#) {
+                    let model = String(event.1), count = String(event.2)
+                    return String(localized: "文件夹整理 · \(model) · 已选 \(count) 份资料，按需摘录")
+                }
+            }
+            guard channel == "access" else { return raw }
+            if let event = raw.wholeMatch(of: #/iPhone · 知识 · ([0-9]+) 张/#) {
+                let count = String(event.1)
+                return String(localized: "iPhone · 知识 · \(count) 张")
+            }
+            if let event = raw.wholeMatch(of: #/(iPhone|Mac [0-9A-Fa-f]{8}) · (.+) · ([0-9]+) 条/#) {
+                let device = String(event.1), scope = scopeLabel(String(event.2)), count = String(event.3)
+                return String(localized: "\(device) · \(scope) · \(count) 条")
+            }
+            if let event = raw.wholeMatch(of: #/Mac ([0-9A-Fa-f]{8}) · 资料库 · 读取原件/#) {
+                let device = String(event.1)
+                return String(localized: "Mac \(device) · 资料库 · 读取原件")
+            }
+            if let event = raw.wholeMatch(of: #/Mac ([0-9A-Fa-f]{8}) · 资料库 · (正文|附件) · ([0-9]+ \+ [0-9]+)/#) {
+                let device = String(event.1), range = String(event.3)
+                let part = event.2 == "正文" ? String(localized: "正文") : String(localized: "附件")
+                return String(localized: "Mac \(device) · 资料库 · \(part) · \(range)")
+            }
+            let fields = raw.components(separatedBy: " · ")
+            guard let id = fields.last, UUID(uuidString: id) != nil else { return raw }
+            switch (fields[0], fields.count) {
+            case ("Mac 同步", 2): return String(localized: "Mac 同步 · \(id)")
+            case ("Mac 同步", 3):
+                let source = DesktopLabels.source(fields[1])
+                return String(localized: "Mac 同步 · \(source) · \(id)")
+            case ("Mac 同步剪藏", 2): return String(localized: "Mac 同步剪藏 · \(id)")
+            case ("Mac 撤回剪藏", 2): return String(localized: "Mac 撤回剪藏 · \(id)")
+            default: return raw
+            }
+        }
+
+        private static func scopeLabel(_ scope: String) -> String {
+            if let value = ContextScope.allCases.first(where: { $0.title == scope }) { return value.settingsTitle }
+            if let value = Perspective.allCases.first(where: { $0.storageName == scope }) { return value.name }
+            switch scope {
+            case "资料库 · 检索": return String(localized: "资料库 · 检索")
+            case "图库": return String(localized: "图库")
+            case "知识": return String(localized: "知识")
+            case "主线": return String(localized: "主线")
+            case "跨来源主线": return String(localized: "跨来源主线")
+            case "全部原件": return String(localized: "全部原件")
+            case "视频": return String(localized: "视频")
+            default: return scope
+            }
         }
     }
 
@@ -246,14 +319,14 @@ struct AccessLogView: View {
             (term.isEmpty || $0.channel.localizedCaseInsensitiveContains(term) || $0.action.localizedCaseInsensitiveContains(term))
         }
         VStack(alignment: .leading, spacing: POS.posSpace16) {
-            AuditSearch(prompt: "搜索来源或操作", all: "全部来源", choices: channels,
+            AuditSearch(prompt: String(localized: "搜索来源或操作"), all: String(localized: "全部来源"), choices: channels,
                         findFocus: findFocus, query: $search, filter: $filter)
             if failed {
-                ContentUnavailableView("无法读取访问记录", systemImage: "exclamationmark.triangle")
+                ContentUnavailableView(String(localized: "无法读取访问记录"), systemImage: "exclamationmark.triangle")
             } else if rows == nil {
                 ProgressView().frame(maxWidth: .infinity)
             } else if matches.isEmpty {
-                AuditEmptyState(title: "暂无访问记录", icon: "clock", search: $search, filter: $filter)
+                AuditEmptyState(title: String(localized: "暂无访问记录"), icon: "clock", search: $search, filter: $filter)
             } else {
                 LazyVStack(spacing: 0) {
                     ForEach(matches) { entry in
@@ -261,7 +334,7 @@ struct AccessLogView: View {
                         Rule()
                     }
                 }.padding(.trailing, POS.posSpace36)
-                Text("显示最近 150 条本机记录中的 \(matches.count) 条。")
+                Text(String(localized: "显示最近 150 条本机记录中的 \(matches.count.formatted()) 条。"))
                     .font(.posMeta).foregroundStyle(Color.muted)
             }
         }
@@ -286,9 +359,9 @@ struct AccessLogView: View {
             }
             Spacer(minLength: POS.posSpace8)
             if let original = entry.original {
-                Button("查看原件") { open(original) }.buttonStyle(POSChoice()).fixedSize()
+                Button(String(localized: "查看原件")) { open(original) }.buttonStyle(POSChoice()).fixedSize()
             }
-            Text(entry.date?.formatted(date: .abbreviated, time: .standard) ?? "时间未知")
+            Text(entry.date?.formatted(date: .abbreviated, time: .standard) ?? String(localized: "时间未知"))
                 .font(.posTime).foregroundStyle(Color.muted).fixedSize()
         }
         .padding(.vertical, POS.posSpace12)
@@ -305,6 +378,10 @@ struct AccessHistoryView: View {
     @State private var filter = ""
     @State private var selected: String?
     @State private var issue = ""
+
+    private func outcomeLabel(_ value: String) -> String {
+        value == "云端领取" ? String(localized: "云端领取") : LinkedAudit.outcomeLabel(value)
+    }
 
     private var outcomes: [String] {
         let standard = ["已允许", "自动允许", "已拒绝", "已撤销", "云端领取"]
@@ -325,20 +402,22 @@ struct AccessHistoryView: View {
         let outcome = filter == "云端领取" ? "已领取" : filter
         return (events + hosted).filter { entry in
             guard outcome.isEmpty || entry.outcome == outcome else { return false }
-            return entry.matches(term: term, outcome: "") || entry.id.localizedStandardContains(term)
+            return entry.matches(term: term, outcome: "") || entry.id.localizedStandardContains(term) ||
+                entry.resultLabel.localizedStandardContains(term) || entry.deviceLabel.localizedStandardContains(term) ||
+                entry.scopeLabel.localizedStandardContains(term)
         }.sorted { $0.created > $1.created }
     }
 
     var body: some View {
         let list = filtered
         VStack(alignment: .leading, spacing: 16) {
-            AuditSearch(prompt: "搜索申请方、用途、标题或授权编号", all: "全部结果", choices: outcomes,
-                        findFocus: findFocus, query: $search, filter: $filter)
+            AuditSearch(prompt: String(localized: "搜索申请方、用途、标题或授权编号"), all: String(localized: "全部结果"), choices: outcomes,
+                        findFocus: findFocus, query: $search, filter: $filter, display: outcomeLabel)
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity)
             } else if list.isEmpty && issue.isEmpty {
-                AuditEmptyState(title: "暂无授权记录", icon: "checkmark.shield", search: $search, filter: $filter)
+                AuditEmptyState(title: String(localized: "暂无授权记录"), icon: "checkmark.shield", search: $search, filter: $filter)
             }
             LazyVStack(spacing: 0) {
                 ForEach(list) { entry in
@@ -372,7 +451,7 @@ struct AccessHistoryView: View {
                 }
             }.padding(.trailing, POS.posSpace36)
             if !list.isEmpty {
-                Text("最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。")
+                Text(String(localized: "最近 250 条本机决定和 30 条云端领取记录。展开记录可核对应用签名或专用凭据。未验证的名称由申请方提供。"))
                     .font(.posMeta).foregroundStyle(Color.muted)
             }
         }.task(id: access.revision) {
@@ -384,7 +463,7 @@ struct AccessHistoryView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 events = []
-                issue = "无法读取本机授权记录。"
+                issue = String(localized: "无法读取本机授权记录。")
             }
             loaded = true
         }
@@ -393,19 +472,19 @@ struct AccessHistoryView: View {
     private func grantActions(_ id: String) -> some View {
         let count = events.filter { $0.grantID == id && $0.outcome == "自动允许" }.count
         return HStack(spacing: 12) {
-            Button(search == id ? "查看全部记录" : "查看同一授权") {
+            Button(search == id ? String(localized: "查看全部记录") : String(localized: "查看同一授权")) {
                 search = search == id ? "" : id
                 filter = ""
             }.buttonStyle(POSChoice())
-            Text("近期自动允许 \(count) 次").font(.posControl).foregroundStyle(Color.hint)
+            Text(String(localized: "近期自动允许 \(count.formatted()) 次")).font(.posControl).foregroundStyle(Color.hint)
             Spacer()
             if access.grants.contains(where: { $0.id == id }) {
-                Button("结束授权") {
+                Button(String(localized: "结束授权")) {
                     do { try access.revokeGrant(id: id) }
                     catch { issue = error.localizedDescription }
                 }.buttonStyle(POSChoice())
             } else {
-                Text("授权已结束").foregroundStyle(Color.muted)
+                Text(String(localized: "授权已结束")).foregroundStyle(Color.muted)
             }
         }.padding(.bottom, 14)
     }
@@ -417,6 +496,21 @@ struct AccessHistoryView: View {
 
 }
 
+private extension LinkedAudit {
+    var deviceLabel: String {
+        switch device {
+        case "系统": String(localized: "系统")
+        case "自建资料库": String(localized: "自建资料库")
+        default: device
+        }
+    }
+
+    var scopeLabel: String {
+        if scope == "云空间" { return String(localized: "云空间") }
+        return ContextScope(rawValue: scope)?.settingsTitle ?? scope
+    }
+}
+
 struct AuditReceiptDetail: View {
     let entry: LinkedAudit
     var access: LocalAccess?
@@ -425,32 +519,37 @@ struct AuditReceiptDetail: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let app = entry.signedApplication {
-                Label("应用签名已验证 · " + app, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
+                Label(String(localized: "应用签名已验证 · \(app)"), systemImage: "checkmark.shield").foregroundStyle(Color.ink)
             }
             if let identity = entry.identity {
                 Label(identity, systemImage: "checkmark.shield").foregroundStyle(Color.ink)
-                Text(verbatim: "凭据已验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
+                Text(verbatim: String(localized: "凭据已验证 · 自报名称 \(entry.client)")).foregroundStyle(Color.hint)
             } else if entry.candidates != nil && entry.signedApplication == nil {
-                Text(verbatim: "未验证 · 自报名称 " + entry.client).foregroundStyle(Color.hint)
+                Text(verbatim: String(localized: "未验证 · 自报名称 \(entry.client)")).foregroundStyle(Color.hint)
             }
             if let grant = entry.grantID {
-                let deadline = entry.expires.map { " · 原定截至 " + Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .standard) } ?? ""
-                Text(verbatim: "限时授权 " + String(grant.prefix(8)) + deadline).foregroundStyle(Color.hint)
+                let identifier = String(grant.prefix(8))
+                if let expires = entry.expires {
+                    let deadline = Date(timeIntervalSince1970: expires).formatted(date: .omitted, time: .standard)
+                    Text(verbatim: String(localized: "限时授权 \(identifier) · 原定截至 \(deadline)")).foregroundStyle(Color.hint)
+                } else {
+                    Text(verbatim: String(localized: "限时授权 \(identifier)")).foregroundStyle(Color.hint)
+                }
             }
             Text(verbatim: entry.purpose)
-            Text(verbatim: [entry.device, ContextScope(rawValue: entry.scope)?.title ?? entry.scope, entry.query]
+            Text(verbatim: [entry.deviceLabel, entry.scopeLabel, entry.query]
                 .filter { !$0.isEmpty }.joined(separator: "  ·  ")).foregroundStyle(Color.hint)
             if !entry.titles.isEmpty {
                 Rule()
                 if let count = entry.characters {
-                    Text("获准资料 · 正文 \(count) 字").font(.posMeta).foregroundStyle(Color.hint)
+                    Text(String(localized: "获准资料 · 正文 \(count.formatted()) 字")).font(.posMeta).foregroundStyle(Color.hint)
                 }
                 ForEach(entry.titles.indices, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline) {
                         Label(entry.titles[i], systemImage: "doc.text").textSelection(.enabled)
                         Spacer()
                         if entry.canReview == true {
-                            Button(reviewing == i ? "收起" : "核对摘录") {
+                            Button(reviewing == i ? String(localized: "收起") : String(localized: "核对摘录")) {
                                 reviewing = reviewing == i ? nil : i
                             }.buttonStyle(.plain).foregroundStyle(Color.iris).fixedSize()
                         }
@@ -464,7 +563,7 @@ struct AuditReceiptDetail: View {
                     }
                 }
                 if ["已允许", "自动允许"].contains(entry.outcome) {
-                    Text("允许表示已授权，无法确认申请方是否收到。").font(.posMeta).foregroundStyle(Color.muted)
+                    Text(String(localized: "允许表示已授权，无法确认申请方是否收到。")).font(.posMeta).foregroundStyle(Color.muted)
                 }
             }
             Text(verbatim: entry.id).font(.caption.monospaced()).foregroundStyle(Color.muted).textSelection(.enabled)

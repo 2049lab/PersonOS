@@ -8,6 +8,7 @@ struct DecisionTopic: Decodable, Identifiable, Sendable {
         let original: String?
         var date: Date { Date(timeIntervalSince1970: at) }
         var day: String { String(Dates.day(date).suffix(5)).replacingOccurrences(of: "-", with: "/") }
+        var displayActor: String { ReviewUtterance.displayName(actor) }
         var citation: DecisionCitation {
             DecisionCitation(id: source, title: title, source: name, at: at, offset: offset, original: original, anchor: quote)
         }
@@ -20,9 +21,9 @@ struct DecisionTopic: Decodable, Identifiable, Sendable {
             case known, partial, missing
             var title: String {
                 switch self {
-                case .known: return "已有证据"
-                case .partial: return "部分支持"
-                case .missing: return "待验证"
+                case .known: return String(localized: "已有证据")
+                case .partial: return String(localized: "部分支持")
+                case .missing: return String(localized: "待验证")
                 }
             }
             var symbol: String {
@@ -85,6 +86,15 @@ struct DecisionCitation: Identifiable {
 
 enum DecisionLens: String, CaseIterable {
     case path = "项目演进", change = "认知变化", goals = "目标与结果", replay = "反事实复盘"
+
+    var title: String {
+        switch self {
+        case .path: String(localized: "项目演进")
+        case .change: String(localized: "认知变化")
+        case .goals: String(localized: "目标与结果")
+        case .replay: String(localized: "反事实复盘")
+        }
+    }
 }
 
 struct DecisionWorkspace: View {
@@ -115,12 +125,12 @@ struct DecisionWorkspace: View {
     }
     var body: some View {
         VStack(spacing: 12) {
-            POSPageHeader("洞察") {
-                POSSegments(labels: DecisionLens.allCases.map(\.rawValue), selected: selectedLens, width: 102) {
+            POSPageHeader(String(localized: "洞察")) {
+                POSSegments(labels: DecisionLens.allCases.map(\.title), selected: selectedLens, width: 102) {
                     model.reviewLens = $0
                 }
             } actions: {
-                POSIconButton(symbol: "arrow.clockwise", label: "重新核对出处") {
+                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "重新核对出处")) {
                     model.refresh()
                     retry += 1
                 }
@@ -153,13 +163,13 @@ struct DecisionWorkspace: View {
     @ViewBuilder private var empty: some View {
         if failed || model.failed {
             ContentUnavailableView {
-                Label("暂时无法核对资料", systemImage: "arrow.clockwise")
-            } actions: { Button("重新检查") { model.refresh(); retry += 1 }.buttonStyle(POSChoice()) }
+                Label(String(localized: "暂时无法核对资料"), systemImage: "arrow.clockwise")
+            } actions: { Button(String(localized: "重新检查")) { model.refresh(); retry += 1 }.buttonStyle(POSChoice()) }
         } else if loading || model.stamp == nil {
-            ProgressView("正在核对本机资料").controlSize(.small)
+            ProgressView(String(localized: "正在核对本机资料")).controlSize(.small)
         } else {
-            ContentUnavailableView("暂无可回顾的议题", systemImage: "rectangle.stack",
-                                   description: Text("本机还没有整理好的洞察，或相关原件已更改。"))
+            ContentUnavailableView(String(localized: "暂无可回顾的议题"), systemImage: "rectangle.stack",
+                                   description: Text(String(localized: "本机还没有整理好的洞察，或相关原件已更改。")))
         }
     }
 
@@ -190,9 +200,9 @@ struct DecisionWorkspace: View {
         VStack(spacing: 12) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-                TextField("搜索项目或议题", text: $query).textFieldStyle(.plain).focused($finding)
+                TextField(String(localized: "搜索项目或议题"), text: $query).textFieldStyle(.plain).focused($finding)
                 if !query.isEmpty {
-                    POSIconButton(symbol: "xmark.circle.fill", label: "清空搜索") { query = "" }
+                    POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清空搜索")) { query = "" }
                 }
             }.font(.posControl).padding(.horizontal, 10).frame(height: 32)
                 .background(Color.soft, in: RoundedRectangle(cornerRadius: 9))
@@ -223,9 +233,9 @@ struct DecisionWorkspace: View {
             }
             Rule()
             HStack {
-                Text("\(filtered.count) 个议题")
+                Text(String(localized: "\(filtered.count.formatted()) 个议题"))
                 Spacer()
-                Text("本机整理")
+                Text(String(localized: "本机整理"))
             }.font(.posMeta).foregroundStyle(Color.muted).padding(.horizontal, 10)
         }
     }
@@ -248,16 +258,16 @@ struct DecisionReading: View {
                 HStack(spacing: 7) {
                     Text(topic.project).foregroundStyle(Color.iris)
                     Text("·")
-                    Text(blind ? "回到 \(Dates.day(topic.events[topic.pivot].date))" :
+                    Text(blind ? String(localized: "回到 \(Dates.day(topic.events[topic.pivot].date))") :
                             "\(Dates.day(topic.events[0].date))  –  \(Dates.day(topic.events.last!.date))")
                     Spacer()
                     if !blind {
                         Button(action: more) {
                             HStack(spacing: 4) {
-                                Text("相关原件")
+                                Text(String(localized: "相关原件"))
                                 Image(systemName: "arrow.up.right")
                             }.foregroundStyle(Color.iris)
-                        }.buttonStyle(.plain).help("按议题关键词查找更多本机原件")
+                        }.buttonStyle(.plain).help(String(localized: "按议题关键词查找更多本机原件"))
                     }
                 }.font(.posMeta).foregroundStyle(Color.muted)
                 VStack(alignment: .leading, spacing: 9) {
@@ -275,15 +285,15 @@ struct DecisionReading: View {
                         withAnimation(reduce ? nil : .easeInOut(duration: 0.18)) { selected = i }
                     }
                     event(index)
-                    conclusion("接下来核对", topic.next)
+                    conclusion(String(localized: "接下来核对"), topic.next)
                 case .change:
                     DecisionShift(topic: topic, cite: cite)
-                    conclusion("变化的线索", topic.shift.reason)
-                    conclusion("仍需区分", topic.shift.boundary)
+                    conclusion(String(localized: "变化的线索"), topic.shift.reason)
+                    conclusion(String(localized: "仍需区分"), topic.shift.boundary)
                     evidence
                 case .goals:
                     DecisionGoals(topic: topic, cite: cite)
-                    conclusion("下一步", topic.next)
+                    conclusion(String(localized: "下一步"), topic.next)
                 case .replay:
                     DecisionReplay(topic: topic, choice: $choice, cite: cite)
                     if choice != nil {
@@ -305,7 +315,7 @@ struct DecisionReading: View {
     private var evidence: some View {
         VStack(alignment: .leading, spacing: 10) {
             Rule()
-            Text("核对出处").font(.posMeta).foregroundStyle(Color.muted)
+            Text(String(localized: "核对出处")).font(.posMeta).foregroundStyle(Color.muted)
             ForEach(topic.events.indices, id: \.self) { i in
                 DecisionLink(event: topic.events[i], cite: cite)
             }

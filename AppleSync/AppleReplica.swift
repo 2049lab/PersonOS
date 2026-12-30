@@ -109,13 +109,13 @@ enum AppleSyncError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: "当前安装包未启用 iCloud 容器。"
-        case .account: "请登录 iCloud 并允许 PersonOS 使用 iCloud。"
-        case .switched: "iCloud 账号已变化。已暂停同步，原账号的待同步内容留在此设备。"
-        case .invalid: "无法读取这条资料，请检查标题、正文或应用版本。"
-        case .changed: "资料已变更，请重新查看。"
-        case .locked: "无法解锁或保存本机同步资料，请检查设备与钥匙串。"
-        case .staleZone: "iCloud 数据区已移除或密钥已重置，已保留本机改动。"
+        case .unavailable: String(localized: "当前安装包未启用 iCloud 容器。")
+        case .account: String(localized: "请登录 iCloud 并允许 PersonOS 使用 iCloud。")
+        case .switched: String(localized: "iCloud 账号已变化。已暂停同步，原账号的待同步内容留在此设备。")
+        case .invalid: String(localized: "无法读取这条资料，请检查标题、正文或应用版本。")
+        case .changed: String(localized: "资料已变更，请重新查看。")
+        case .locked: String(localized: "无法解锁或保存本机同步资料，请检查设备与钥匙串。")
+        case .staleZone: String(localized: "iCloud 数据区已移除或密钥已重置，已保留本机改动。")
         }
     }
 }

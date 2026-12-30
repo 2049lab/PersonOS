@@ -2,7 +2,39 @@ import Foundation
 
 /// Synthetic projections only. Never point a test reader at the user's archive.
 @main enum SessionReadingsCheck {
+    private static func checkResearchMethods() {
+        typealias Method = SessionReadings.Method
+        func example(_ id: String, _ day: Int, _ topic: String, _ text: String) -> Method {
+            let date = Date(timeIntervalSince1970: Double(day) * 86_400)
+            let ref = SessionReadings.Reference(sessionID: id, originalID: "note-" + id, agent: "Notes",
+                label: "U1", quote: "Evidence " + id, date: date, item: id, version: 1, pointer: nil, role: "user")
+            return Method(id: id, title: "Test exposure", topic: topic, purpose: "Photograph at dusk",
+                          steps: ["Measure the light", text], checks: ["Compare shadows"], date: date, refs: [ref])
+        }
+        let old = example("early", 1, "Coast", "Use a tripod")
+        let latest = example("latest", 3, "coast", "Shield the lens")
+        let other = example("unrelated", 2, "Mountain", "Use a timer")
+        let source = [latest, other, old]
+        let methods = ResearchMethods(source, before: nil)
+        guard methods.series.count == 2, let first = methods.series.first,
+              first.versions.map(\.id) == [latest.id, old.id],
+              first.versions.first?.steps == latest.steps,
+              methods.matches("TRIPOD").first?.preferred == old,
+              methods.matches("tripod").first?.versions.count == 2,
+              methods.matches("Evidence early").first?.preferred == old,
+              methods.matches("Mountain").map(\.preferred) == [other],
+              methods.matches("dusk").count == 2, methods.matches("shadows").count == 2 else {
+            fatalError("Research methods must keep order, sources, topic boundaries and matching revisions")
+        }
+        let past = ResearchMethods(source, before: latest.date)
+        guard past.matches("shield").isEmpty, past.matches("Coast").first?.versions == [old],
+              ResearchMethods([], before: nil).matches("").isEmpty else {
+            fatalError("A future or withdrawn method was visible")
+        }
+    }
+
     static func main() async throws {
+        checkResearchMethods()
         let locked = await SessionReadings.load(canPresent: { false })
         precondition(locked.sessions.isEmpty && locked.changes.isEmpty)
         let sid = "0123456789abcdef", first = "2025-04-01 23:59:00", last = "2025-04-02 00:01:00"
@@ -63,6 +95,31 @@ import Foundation
         goal["background"] = ""
         goal["next"] = ""
         let paths = try project([reading], [lastRef, firstRef], paths: [path, goal, path])
+        let link: [String: Any] = ["id": "structure-1", "kind": "serves", "source": "周末路线", "target": "周末路线",
+            "reason": "完成周末路线规划", "refs": [lastRef, firstRef]]
+        let method: [String: Any] = ["id": "structure-2", "kind": "method", "title": "路线调研", "topic": "出行",
+            "purpose": "确定徒步线路", "steps": ["查看东线", "比较西线"], "checks": ["确认方向"], "refs": [lastRef]]
+        func structure(_ links: [[String:Any]], _ methods: [[String:Any]]) throws -> SessionReadings.Snapshot {
+            try SessionReadings.decode(JSONSerialization.data(withJSONObject: [
+                "sessions": [reading], "reviewed": [], "automatic": [], "relations": links, "methods": methods
+            ] as [String: Any]))
+        }
+        let graph = try structure([link, link], [method, method])
+        precondition(graph.relations.count == 1 && graph.relations.first?.date == item.end)
+        precondition(graph.methods.count == 1 && graph.methods.first?.steps == ["查看东线", "比较西线"])
+        for evidence in [[], [firstRef, firstRef], [firstRef, ["removed", last, "U7", lastRef[3]]],
+                         [[sid, last, "U7", "错引的依据"]]] {
+            var badLink = link, badMethod = method
+            badLink["refs"] = evidence
+            badMethod["refs"] = evidence
+            let rejected = try structure([badLink], [badMethod])
+            precondition(rejected.methods.isEmpty && rejected.relations.isEmpty)
+        }
+        var cyclic = link, emptyStep = method
+        cyclic["kind"] = "partOf"
+        emptyStep["steps"] = ["查看东线", " "]
+        let invalid = try structure([cyclic], [emptyStep])
+        precondition(invalid.relations.isEmpty && invalid.methods.isEmpty)
         precondition(paths.perspectives.count == 3 && paths.changes == result.changes)
         guard let step = paths.perspectives.first(where: { $0.id == "path-trip" }) else {
             fatalError("Missing project path")

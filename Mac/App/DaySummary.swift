@@ -21,11 +21,11 @@ struct DayCardData {
         if items.isEmpty { return "" }
         if let item = items.first(where: { $0.kind == .journal && !$0.title.isEmpty })
             ?? items.first(where: { !$0.inGallery && !$0.title.isEmpty }) {
-            return item.title
+            return item.displayTitle
         }
-        if items.count == 1 { return items[0].title }
+        if items.count == 1 { return items[0].displayTitle }
         let photos = items.lazy.filter { $0.kind == .photo || ($0.kind == .file && !$0.isMovie) }.count
-        return [photos > 0 ? "\(photos) 张图片" : nil, items.count > photos ? "\(items.count - photos) 段视频" : nil]
+        return [photos > 0 ? String(localized: "\(photos.formatted()) 张图片") : nil, items.count > photos ? String(localized: "\((items.count - photos).formatted()) 段视频") : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -38,6 +38,7 @@ struct DaySummary: View {
     let selected: Bool
     let expanded: Bool
     let monthBoundary: Bool
+    var partial = false
     let emptyLabel: String
     let toggle: () -> Void
     @State private var hovering = false
@@ -45,10 +46,10 @@ struct DaySummary: View {
 
     private var today: Bool { Dates.cal.isDateInToday(date) }
     private var label: String {
-        date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).month(.wide).day())
+        date.formatted(.dateTime.month(.wide).day())
     }
     private var weekday: String {
-        date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).weekday(.abbreviated))
+        date.formatted(.dateTime.weekday(.abbreviated))
     }
     private var headline: String { items.isEmpty ? emptyLabel : card.title }
 
@@ -56,17 +57,17 @@ struct DaySummary: View {
         Button(action: toggle) {
             HStack(spacing: POS.posSpace16) {
                 VStack(spacing: POS.posSpace4) {
-                    Text(today ? "今天" : "\(Dates.cal.component(.day, from: date))")
+                    Text(today ? String(localized: "今天") : "\(Dates.cal.component(.day, from: date))")
                         .font(today ? .posSection : .posFigure).monospacedDigit()
                         .foregroundStyle(selected ? Color.iris : Color.ink)
-                    Text(monthBoundary ? "\(Dates.cal.component(.month, from: date))月" : weekday)
+                    Text(monthBoundary ? date.formatted(.dateTime.month(.abbreviated)) : weekday)
                         .font(.posMeta).foregroundStyle(monthBoundary ? Color.iris : Color.muted)
                 }.frame(width: POS.posSpace40)
                 VStack(alignment: .leading, spacing: POS.posSpace8) {
-                    Text(expanded && !items.isEmpty ? label + "  ·  \(items.count) 条" : headline)
+                    Text(expanded && !items.isEmpty ? (partial ? label : String(localized: "\(label)  ·  \(items.count.formatted()) 条")) : headline)
                         .font(.posTitle).foregroundStyle(items.isEmpty ? Color.muted : Color.ink)
                         .lineLimit(1).truncationMode(.tail)
-                    if !items.isEmpty { breakdown }
+                    if !partial && !items.isEmpty { breakdown }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if !expanded {
                     let photos = card.photos
@@ -98,8 +99,8 @@ struct DaySummary: View {
         .buttonStyle(POSNavigationButton())
         .onHover { hovering = $0 }
         .animation(reduce ? nil : .smooth(duration: POS.posDurationPress), value: hovering)
-        .accessibilityLabel(label + " " + weekday + " " + headline + "，共\(items.count)条")
-        .accessibilityValue(expanded ? "已展开" : "已收起")
+        .accessibilityLabel(partial ? "\(label) \(weekday) \(headline)" : String(localized: "\(label) \(weekday) \(headline)，共\(items.count.formatted())条"))
+        .accessibilityValue(expanded ? String(localized: "已展开") : String(localized: "已收起"))
         .disabled(items.isEmpty)
     }
 
@@ -115,9 +116,9 @@ struct DaySummary: View {
                 badges(kinds, counts, limit: 4)
                 badges(kinds, counts, limit: 3)
                 badges(kinds, counts, limit: 2)
-                Text("\(items.count) 条").monospacedDigit()
+                Text(String(localized: "\(items.count.formatted()) 条")).monospacedDigit()
             }
-            .help(kinds.map { "\($0.rawValue) \(counts[$0, default: 0])" }.joined(separator: " · "))
+            .help(kinds.map { "\($0.title) \(counts[$0, default: 0])" }.joined(separator: " · "))
         }.font(.posMeta).foregroundStyle(Color.muted).lineLimit(1)
     }
 

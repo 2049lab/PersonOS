@@ -40,7 +40,7 @@ extension PersonalHostNetwork {
         return rows.sorted { $0.id < $1.id }
     }
 
-    static let offline = "所选私网地址当前不可用，请连接原网络或重新选择本机地址。不会改用其他接口。"
+    static let offline = String(localized: "所选私网地址当前不可用，请连接原网络或重新选择本机地址。不会改用其他接口。")
 
     /// Persist just the IP, not the ephemeral utun number. An ambiguous address is never selected.
     @discardableResult static func requireLocal(_ address: String, on interfaces: [LocalAddress]? = nil) throws -> String {
@@ -62,7 +62,7 @@ extension PersonalHostNetwork {
     static func inboxAddress(saved: String?, requested: String?, available: [LocalAddress]? = nil,
                              discoverTail: () async throws -> String) async throws -> String {
         if let saved, let requested, requested != saved {
-            throw LinkFailure("接收地址与原配置不同，请先明确更改接收地址。")
+            throw LinkFailure(String(localized: "接收地址与原配置不同，请先明确更改接收地址。"))
         }
         let selected: String
         if let address = saved ?? requested { selected = address }

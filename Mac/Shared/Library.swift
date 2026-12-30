@@ -73,7 +73,7 @@ final class SQL {
         let path = inMemory ? ":memory:" : frozen ? file.absoluteString + "?immutable=1" : file.path
         guard sqlite3_open_v2(path, &ptr, flags | SQLITE_OPEN_FULLMUTEX | (frozen ? SQLITE_OPEN_URI : 0), nil) == SQLITE_OK, let ptr else {
             sqlite3_close(ptr)
-            throw LocalFailure("无法打开本地资料，请检查文件权限")
+            throw LocalFailure(String(localized: "无法打开本地资料，请检查文件权限"))
         }
         db = ptr
         sqlite3_busy_timeout(db, 4000)
@@ -81,7 +81,7 @@ final class SQL {
     func enableWriter(holding handle: FileHandle) throws {
         guard sqlite3_create_function_v2(db, "personos_writer_version", 0, SQLITE_UTF8 | SQLITE_INNOCUOUS,
             nil, { ctx, _, _ in sqlite3_result_int(ctx, Int32(StoreUpgrade.version)) }, nil, nil, nil) == SQLITE_OK
-        else { throw LocalFailure("无法检查资料库写入版本。") }
+        else { throw LocalFailure(String(localized: "无法检查资料库写入版本。")) }
         lease = handle
     }
     deinit { sqlite3_close(db) }
@@ -89,7 +89,7 @@ final class SQL {
         var q: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK, let q else { throw failure() }
         defer { sqlite3_finalize(q) }
-        guard sqlite3_bind_parameter_count(q) == args.count else { throw LocalFailure("查询参数不完整") }
+        guard sqlite3_bind_parameter_count(q) == args.count else { throw LocalFailure(String(localized: "查询参数不完整")) }
         for (i, arg) in args.enumerated() {
             guard
                 sqlite3_bind_text(
@@ -112,9 +112,9 @@ final class SQL {
     }
     private func failure() -> LocalFailure {
         let code = sqlite3_errcode(db)
-        if code == SQLITE_FULL { return LocalFailure("磁盘空间不足，请释放空间后重试。") }
-        if code == SQLITE_BUSY { return LocalFailure("本机资料库正忙，请稍后重试。", databaseBusy: true) }
-        return LocalFailure("本地数据库错误（\(code)）")
+        if code == SQLITE_FULL { return LocalFailure(String(localized: "磁盘空间不足，请释放空间后重试。")) }
+        if code == SQLITE_BUSY { return LocalFailure(String(localized: "本机资料库正忙，请稍后重试。"), databaseBusy: true) }
+        return LocalFailure(String(localized: "本地数据库错误（\(String(code))）"))
     }
     /// Only for repeatable reads. Never replay a capture, deletion, or access receipt.
     static func retryRead<T>(isolation: isolated (any Actor)? = #isolation, _ read: () async throws -> T) async throws -> T {
@@ -217,7 +217,7 @@ final class Archive {
     private let originals = KristalArchive()
     private(set) var revision: String?
     private let browserOnly: Bool
-    init(browserOnly: Bool = false) throws {
+    init(browserOnly: Bool = false, loadOriginals: Bool = true) throws {
         self.browserOnly = browserOnly
         db = try Self.openRegistry()
         // Reuse existing search and calendar queries without retaining a second archive.
@@ -234,7 +234,7 @@ final class Archive {
         try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
         try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ",id)")
         try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
-        try refresh()
+        if loadOriginals { try refresh() }
     }
     func allowed(_ key: String) throws -> Bool {
         try db.run("SELECT value FROM policy WHERE key=?", [key]).first?["value"] != "off"
@@ -244,22 +244,35 @@ final class Archive {
             try db.run("INSERT OR REPLACE INTO policy VALUES(?,?)", [key, value ? "on" : "off"])
             try log(key, value ? "开启" : "暂停", "")
         }
+        if !value, !browserOnly {
+            if key == "files" { clearPhotoCache() }
+            for prefix in ["restore:", "local-journal:"] where key.hasPrefix(prefix) {
+                clearPhotoCache(id: String(key.dropFirst(prefix.count)))
+            }
+        }
     }
     func log(_ channel: String, _ action: String, _ id: String) throws {
         try db.run(
             "INSERT INTO audit VALUES(?,?,?,?)", [String(Date().timeIntervalSince1970), channel, action, id])
     }
-    func refresh() throws {
+    // Only a first screen can use a partial page. All other readers wait for the
+    // complete transaction. Withdraw the preview before a retry or a failed read.
+    func refresh(firstPage: (([Capture]) -> Void)? = nil) throws {
         guard try originals.currentRevision() != revision else { return }
-        do { revision = try rebuildIndex() }
-        catch is IndexRevisionChanged {
-            // Another process wrote between pages. Rollback kept the last complete projection.
-            try Task.checkCancellation()
-            revision = try rebuildIndex()
+        for attempt in 0...1 {
+            do {
+                revision = try rebuildIndex(firstPage)
+                break
+            } catch {
+                firstPage?([])
+                guard error is IndexRevisionChanged, attempt == 0 else { throw error }
+                try Task.checkCancellation()
+            }
         }
+        if !browserOnly { clearPhotoCache() }
     }
 
-    private func rebuildIndex() throws -> String {
+    private func rebuildIndex(_ firstPage: (([Capture]) -> Void)?) throws -> String {
         try db.updateProjection {
             var readRevision: String?
             try db.run("DELETE FROM originals")
@@ -270,18 +283,26 @@ final class Archive {
                 readRevision = result.revision
                 for entry in result.rows { try index(entry) }
                 count += result.rows.count
+                if page == 1, result.more == true, let firstPage {
+                    // Reuse the same cleaned, path-checked summaries as the final feed.
+                    let summaries = try db.run("SELECT " + Self.summary + " FROM originals WHERE " +
+                        Self.eventTime + " IS NOT NULL ORDER BY " + Self.eventTime + " DESC,id DESC")
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
+                    firstPage(summaries.map(Self.decode))
+                }
                 if result.more != true {
-                    guard result.total == count else { throw LocalFailure("原件索引不完整，请重试。") }
+                    guard result.total == count else { throw LocalFailure(String(localized: "原件索引不完整，请重试。")) }
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
                     return result.revision
                 }
-                guard let next = result.nextPage, next > page else { throw LocalFailure("原件分页异常，请重新安装 PersonOS。") }
+                guard let next = result.nextPage, next > page else { throw LocalFailure(String(localized: "原件分页异常，请重新安装 PersonOS。")) }
                 page = next
             }
         }
     }
 
     private func index(_ entry: StoredOriginal) throws {
-        guard !browserOnly || entry.channel == "browser" else { throw LocalFailure("剪藏来源异常") }
+        guard !browserOnly || entry.channel == "browser" else { throw LocalFailure(String(localized: "剪藏来源异常")) }
         var c = entry.capture
         if entry.channel == "agents", c.source == "Codex" {
             if let legacy = c.turns, legacy.first?.role != "unknown" {
@@ -303,7 +324,7 @@ final class Archive {
         if let path = entry.blobPath {
             let root = Library.kristal.standardizedFileURL.resolvingSymlinksInPath().path + "/"
             let resolved = URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
-            guard let blobID = entry.blobID, resolved == root + "files/blobs/" + blobID else { throw LocalFailure("附件位置异常") }
+            guard let blobID = entry.blobID, resolved == root + "files/blobs/" + blobID else { throw LocalFailure(String(localized: "附件位置异常")) }
             relative = String(resolved.dropFirst(root.count))
         }
         try db.run("""
@@ -335,35 +356,35 @@ final class Archive {
     func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
               annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil,
               mediaEdit: MediaEdit? = nil) throws -> Capture {
-        guard !browserOnly || channel == "browser" else { throw LocalFailure("只允许写入剪藏") }
+        guard !browserOnly || channel == "browser" else { throw LocalFailure(String(localized: "只允许写入剪藏")) }
         guard c.id.range(of: "^[a-zA-Z0-9_-]{1,128}$", options: .regularExpression) != nil else {
-            throw LocalFailure("标识无效")
+            throw LocalFailure(String(localized: "标识无效"))
         }
         try refresh()
         do {
             let result: ArchiveReply = try db.write {
-                if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
+                if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure(String(localized: "该来源已暂停")) }
                 if Self.tracksRemoval(c.id), !annotation, try !allowed("restore:" + c.id) {
-                    throw LocalFailure("该原件已移除。")
+                    throw LocalFailure(String(localized: "该原件已移除。"))
                 }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
                 if imported?.batch != nil || imported?.clipVersion != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
-                    throw LocalFailure("预览后资料有变化，请重新预览。")
+                    throw LocalFailure(String(localized: "预览后资料有变化，请重新预览。"))
                 }
-                if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure("记录标识冲突") }
+                if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure(String(localized: "记录标识冲突")) }
                 if let expected = c.itemVersion, old?["version"] != String(expected) {
-                    throw LocalFailure("原件已变化，请重新打开后编辑。")
+                    throw LocalFailure(String(localized: "原件已变化，请重新打开后编辑。"))
                 }
-                if annotation && old == nil { throw LocalFailure("记录已移除") }
+                if annotation && old == nil { throw LocalFailure(String(localized: "记录已移除")) }
                 if mediaEdit != nil {
                     guard annotation, channel == "files", file == nil, image == nil, c.itemVersion != nil,
                           try allowed(channel), try allowed("restore:" + c.id), try allowed("local-journal:" + c.id)
-                    else { throw LocalFailure("当前原件不可用。") }
+                    else { throw LocalFailure(String(localized: "当前原件不可用。")) }
                 }
                 let result = try originals.call(.init(op: "put", revision: revision, channel: channel,
                                                        capture: c, path: file?.path, image: image, annotation: annotation,
                                                        mediaEdit: mediaEdit))
-                guard let stored = result.rows.first, stored.capture.id == c.id else { throw LocalFailure("原件保存校验失败") }
+                guard let stored = result.rows.first, stored.capture.id == c.id else { throw LocalFailure(String(localized: "原件保存校验失败")) }
                 try db.run("DELETE FROM originals WHERE id=?", [c.id])
                 try index(stored)
                 if let imported {
@@ -394,7 +415,8 @@ final class Archive {
                 return result
             }
             revision = result.revision
-            guard let saved = try get(c.id) else { throw LocalFailure("无法读回新原件。") }
+            if channel == "files" { clearPhotoCache(id: c.id) }
+            guard let saved = try get(c.id) else { throw LocalFailure(String(localized: "无法读回新原件。")) }
             return saved
         } catch {
             revision = nil
@@ -410,7 +432,7 @@ final class Archive {
                 guard old["channel"] == "browser", PersonalHostClipPacket.isImport(id),
                       try allowed("browser"), expectedClipMark.split(separator: ":").dropFirst().first.map(String.init) == old["version"],
                       try db.run("SELECT digest FROM import_marks WHERE item=?", [id]).first?["digest"] == expectedClipMark
-                else { throw LocalFailure("主机剪藏已变化，保留主机版本。") }
+                else { throw LocalFailure(String(localized: "主机剪藏已变化，保留主机版本。")) }
             } else if old["channel"] == "browser", PersonalHostClipPacket.eligible(id: id, source: old["source"]) {
                 try recordClipRemoval(id)
             }
@@ -429,6 +451,7 @@ final class Archive {
             return result.revision
         }
         revision = next
+        if !browserOnly { clearPhotoCache(id: id) }
     }
     static func decode(_ r: DBRow) -> Capture {
         let tags = r["tags"]
@@ -448,7 +471,7 @@ final class Archive {
     func dialogue(_ id: String) throws -> [SessionTurn] {
         try refresh()
         guard let row = try db.run("SELECT channel,source FROM originals WHERE id=? AND kind='conversation'", [id]).first,
-              !browserOnly || row["channel"] == "browser" else { throw LocalFailure("找不到这段会话。") }
+              !browserOnly || row["channel"] == "browser" else { throw LocalFailure(String(localized: "找不到这段会话。")) }
         let turns = try originals.call(.init(op: "dialogue", revision: revision, id: id, channel: row["channel"])).turns ?? []
         return row["channel"] == "agents" && row["source"] == "Codex" ? turns.map(CodexPrompt.clean) : turns
     }

@@ -6,17 +6,17 @@ enum AppCategory: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .communication: "沟通"
-        case .documents: "文档与知识"
-        case .lifestyle: "生活服务"
+        case .communication: String(localized: "沟通")
+        case .documents: String(localized: "文档与知识")
+        case .lifestyle: String(localized: "生活服务")
         }
     }
 
     var keywords: String {
         switch self {
-        case .communication: "通讯 communication"
-        case .documents: "办公效率 productivity"
-        case .lifestyle: "lifestyle"
+        case .communication: "沟通 通讯 communication messages"
+        case .documents: "文档与知识 办公效率 documents knowledge productivity"
+        case .lifestyle: "生活服务 lifestyle"
         }
     }
 }
@@ -29,7 +29,14 @@ enum Connector: Hashable, Identifiable {
         case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
         static let width: CGFloat = 80
         static let choices = allCases
-        var title: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: String(localized: "全部")
+            case .agents: rawValue
+            case .apps: String(localized: "应用")
+            case .hardware: String(localized: "智能硬件")
+            }
+        }
 
         func items(matching query: String, category: AppCategory? = nil) -> [Connector] {
             guard self != .hardware else { return [] }
@@ -139,23 +146,24 @@ enum Connector: Hashable, Identifiable {
         return AppIcon(logo: logo, symbol: symbol, tint: tint, size: size, scale: scale)
     }
 
+    // Search aliases are independent of the interface language.
     private var keywords: String {
         switch self {
-        case .agent(let agent): agent.id + " AI 对话 会话 同步"
-        case .wechat: "WeChat 微信 WeFlow 本机 私聊 群聊 公众号 聊天 消息 会话 自动同步"
-        case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步"
-        case .redoc: "本机 文档 笔记 空间 同步"
-        case .health: "HealthKit Apple Health 睡眠 心率 活动 步数 运动 手机 自动同步"
-        case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日程 任务 待办 清单 同步"
-        case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 活跃时长 本机"
-        case .folder: "本机 目录 文件夹 资料 自动同步 监控 folder local"
-        case .browser: "本机 Dia Chrome 网页 选区 截图 书签 插件 ChatGPT Claude Gemini"
+        case .agent(let agent): agent.id + " AI 对话 会话 同步 chat sessions sync"
+        case .wechat: "WeChat 微信 WeFlow 本机 私聊 群聊 公众号 聊天 消息 会话 自动同步 local chat messages groups sync"
+        case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步 local chat messages groups notifications sync"
+        case .redoc: "本机 文档 笔记 空间 同步 local documents notes spaces sync"
+        case .health: "HealthKit Apple Health 健康 睡眠 心率 活动 步数 运动 手机 自动同步 sleep heart rate activity steps workouts sync"
+        case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日历 提醒事项 日程 任务 待办 清单 同步 events tasks lists sync"
+        case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 应用使用时长 活跃时长 本机 local"
+        case .folder: "本机 目录 本地文件夹 资料 自动同步 监控 folder local sync monitor"
+        case .browser: "本机 Dia Chrome 浏览器剪藏 浏览器历史 网页 选区 截图 书签 插件 ChatGPT Claude Gemini browser clipper history bookmarks extension screenshots"
         }
     }
 
     func matches(_ query: String) -> Bool {
         if query.isEmpty { return true }
-        let domain = category.map { $0.title + " " + $0.keywords } ?? "本机 Agent AI 助手"
+        let domain = category.map { $0.title + " " + $0.keywords } ?? "本机 Agent AI 助手 local assistant"
         let index = [name, keywords, domain].joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             index.localizedCaseInsensitiveContains(String($0))

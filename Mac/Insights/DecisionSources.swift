@@ -5,6 +5,16 @@ struct ReviewUtterance: Identifiable {
     let id: Int
     let who, time, words: String
 
+    // These speaker tags also occur in historical reviews. Keep their raw values for matching.
+    static func displayName(_ name: String) -> String {
+        switch name {
+        case "我": String(localized: "我")
+        case "助手": String(localized: "助手")
+        case "其他参与者": String(localized: "其他参与者")
+        default: name
+        }
+    }
+
     static func read(_ text: String) -> [Self] {
         let pattern = #"(?m)^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)[0-9.:+Z-]* +(user|assistant|participant) +"#
         guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
@@ -53,22 +63,22 @@ struct DecisionOriginal: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text(citation.source).font(.posTitle)
+                Text(DesktopLabels.source(citation.source)).font(.posTitle)
                 Text(Date(timeIntervalSince1970: citation.at), format: .dateTime.year().month().day().hour().minute())
                     .font(.posTime).foregroundStyle(Color.muted)
                 Spacer()
                 if let id = citation.original, !unavailable && !loading {
-                    Button("打开原件") { open(id) }.buttonStyle(POSChoice())
+                    Button(String(localized: "打开原件")) { open(id) }.buttonStyle(POSChoice())
                 }
-                POSIconButton(symbol: "xmark", label: "关闭原文") { dismiss() }.keyboardShortcut(.cancelAction)
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭原文")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if unavailable {
-                ContentUnavailableView("资料已变化，请重新打开", systemImage: "arrow.clockwise")
+                ContentUnavailableView(String(localized: "资料已变化，请重新打开"), systemImage: "arrow.clockwise")
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if let period {
-                    Text("选中时段为 \(period)。原件上下文可能包含此时段以外的内容。")
+                    Text(String(localized: "选中时段为 \(period)。原件上下文可能包含此时段以外的内容。"))
                         .font(.posMeta).foregroundStyle(POS.posTextMuted)
                 }
                 if !formatted && !citation.anchor.isEmpty && page == 0 && !bodyText.contains(citation.anchor) {
@@ -78,17 +88,19 @@ struct DecisionOriginal: View {
                     }.frame(maxHeight: 108).padding(12).background(Color.lavender, in: RoundedRectangle(cornerRadius: 10))
                 }
                 HStack {
-                    Text(formatted ? "对话上下文" : "原件正文").font(.posMeta).foregroundStyle(Color.muted)
+                    Text(formatted ? String(localized: "对话上下文") : String(localized: "原件正文")).font(.posMeta).foregroundStyle(Color.muted)
                     if !messages.isEmpty {
-                        Button(raw ? "按发言人阅读" : "查看原始文本") { raw.toggle() }
+                        Button(raw ? String(localized: "按发言人阅读") : String(localized: "查看原始文本")) { raw.toggle() }
                             .font(.posMeta).foregroundStyle(Color.iris)
                     }
                     Spacer()
                     if offset > 0 || more {
-                        POSIconButton(symbol: "chevron.left", label: "上一段") { page -= 1 }.disabled(offset == 0)
-                        Text(joined && page == 0 ? "第 \(offset + 1)–\(offset + 2) 段" : "第 \(offset + 1) 段")
+                        POSIconButton(symbol: "chevron.left", label: String(localized: "上一段原文")) { page -= 1 }.disabled(offset == 0)
+                        let first = (offset + 1).formatted()
+                        let last = (offset + 2).formatted()
+                        Text(joined && page == 0 ? String(localized: "第 \(first)–\(last) 段") : String(localized: "第 \(first) 段"))
                             .font(.posMeta)
-                        POSIconButton(symbol: "chevron.right", label: "下一段") { page += 1 }.disabled(!more)
+                        POSIconButton(symbol: "chevron.right", label: String(localized: "下一段原文")) { page += 1 }.disabled(!more)
                     }
                 }
                 ScrollViewReader { scroll in
@@ -152,9 +164,9 @@ struct DecisionOriginal: View {
         VStack(alignment: .leading, spacing: 6) {
             if !line.time.isEmpty {
                 HStack(spacing: 10) {
-                    Text(line.who).font(.posMeta.weight(.medium)).foregroundStyle(line.who == "我" ? Color.iris : .hint)
+                    Text(ReviewUtterance.displayName(line.who)).font(.posMeta.weight(.medium)).foregroundStyle(line.who == "我" ? Color.iris : .hint)
                     Text(line.time).font(.posTime).foregroundStyle(Color.muted)
-                    if active { Spacer(); Text("引用位置").font(.posMeta).foregroundStyle(Color.iris) }
+                    if active { Spacer(); Text(String(localized: "引用位置")).font(.posMeta).foregroundStyle(Color.iris) }
                 }
             }
             passage(line.words)
@@ -184,13 +196,14 @@ struct DecisionMatches: View {
             HStack {
                 Text(topic.name).font(.posPage)
                 Spacer()
-                Toggle("只看未引用", isOn: $uncited).toggleStyle(.checkbox).font(.posControl)
+                Toggle(String(localized: "只看未引用"), isOn: $uncited).toggleStyle(.checkbox).font(.posControl)
                     .onChange(of: uncited) { _, _ in
                         matches = []; more = false; page = 0; failed = false; loading = true
                     }
-                POSIconButton(symbol: "xmark", label: "完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                POSIconButton(symbol: "xmark", label: String(localized: "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("按原件日期排列  ·  匹配 " + topic.terms.joined(separator: "、")).font(.posMeta).foregroundStyle(Color.muted)
+            let terms = topic.terms.joined(separator: String(localized: "、"))
+            Text(String(localized: "按原件日期排列  ·  匹配 \(terms)")).font(.posMeta).foregroundStyle(Color.muted)
             Rule()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 13) {
@@ -202,11 +215,11 @@ struct DecisionMatches: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 7) {
                                 HStack {
-                                    Text(row.name).foregroundStyle(Color.iris)
+                                    Text(DesktopLabels.source(row.name)).foregroundStyle(Color.iris)
                                     Text(Dates.day(Date(timeIntervalSince1970: row.at)))
                                     Spacer()
-                                    if row.phase == "cited" { Text("已引用") }
-                                    Text(row.note)
+                                    if row.phase == "cited" { Text(String(localized: "已引用")) }
+                                    Text(row.head == nil && row.note == "标题" ? String(localized: "标题") : row.note)
                                     Image(systemName: "chevron.right")
                                 }.font(.posMeta).foregroundStyle(Color.muted)
                                 Text(verbatim: row.title).font(.posTitle).lineLimit(1)
@@ -216,9 +229,9 @@ struct DecisionMatches: View {
                         Rule()
                     }
                     if loading { ProgressView().controlSize(.small) }
-                    else if failed { Text("资料已变化，请重新打开") }
-                    else if matches.isEmpty { Text(uncited ? "没有找到未引用的相关原件" : "没有找到相关原件") }
-                    else if more { Button("查看更多") { page += 1 }.buttonStyle(POSChoice()) }
+                    else if failed { Text(String(localized: "资料已变化，请重新打开")) }
+                    else if matches.isEmpty { Text(uncited ? String(localized: "没有找到未引用的相关原件") : String(localized: "没有找到相关原件")) }
+                    else if more { Button(String(localized: "查看更多")) { page += 1 }.buttonStyle(POSChoice()) }
                 }
             }
         }.frame(width: 672, height: 520).padding(24)

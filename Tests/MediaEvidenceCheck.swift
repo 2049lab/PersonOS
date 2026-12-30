@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import QuartzCore
 
 @main enum MediaEvidenceCheck {
     static func check(_ ok: Bool, _ line: Int = #line) throws {
@@ -12,6 +13,24 @@ import Foundation
     }
 
     static let matching = "instr(lower(json_extract(p.value,'$.text')),lower(?1))"
+
+    @MainActor static func checkOverlay(_ boxes: [CGRect]) throws {
+        let image = CALayer()
+        let marks = PhotoHighlights()
+        image.frame = CGRect(x: 20, y: 90, width: 1320, height: 740)
+        marks.show(boxes, on: image)
+        guard let highlight = image.sublayers?.first else { throw LocalFailure("No highlight layer") }
+        // The synthetic text starts at x=96 with a baseline 514 points above the bottom.
+        try check(highlight.frame.contains(CGPoint(x: 120, y: 535)))
+        try check(!highlight.frame.contains(CGPoint(x: 120, y: 205)))
+        image.frame = CGRect(x: -160, y: -200, width: 2640, height: 1480)
+        marks.layout(on: image)
+        try check(highlight.frame.contains(CGPoint(x: 240, y: 1070)))
+        try check(abs(highlight.frame.width - boxes[0].width * 2640 - 6) < 0.01)
+        marks.show([], on: image)
+        try check(highlight.superlayer == nil)
+        print("PASS  Core Animation highlight on the actual text line, including zoom and removal")
+    }
 
     static func gallery(_ db: SQL) throws {
         try db.run("ATTACH DATABASE ':memory:' AS vision")
@@ -29,7 +48,7 @@ import Foundation
             }
         }
         try check(try search("灯塔")?.id == "media-photo")
-        try check(try search("路标甲")?.label == "画面文字")
+        try check(try search("路标甲")?.label == MediaCopy.text("画面文字", "Image text"))
         try check(try search("隐藏") == nil && search("photo") == nil)
         try check(try search("集合") == nil && search("集合", "stale") == nil)
         try check(try search("集合", "token")?.end == 3.5)
@@ -52,10 +71,12 @@ import Foundation
             return file
         }
         func find(_ word: String, scope: String = "", using source: Archive? = nil) throws -> [MediaMatch] {
-            let query = Archive.fileMediaQuery(scope: scope, matching: matching, limit: 10)
             let db = source ?? archive
             try db.refresh()
-            return try db.db.run(query, [word]).compactMap { MediaMatch($0, words: [word]) }
+            return try db.withPhotoCache { attached in
+                let query = Archive.fileMediaQuery(scope: scope, matching: matching, limit: 10, indexed: attached)
+                return try db.db.run(query, [word]).compactMap { MediaMatch($0, words: [word]) }
+            }
         }
         func kinds(_ c: Capture) throws -> Set<String>? {
             try archive.mediaKinds(id: c.id, item: c.itemID!, version: c.itemVersion!)
@@ -65,10 +86,70 @@ import Foundation
                                      source: "测试", duration: duration), channel: "files", file: file)
         }
 
+        try PhotoFixtures.write(picture, text: "NORTHBRIDGE 742")
+        let pixels = PhotoVision.read(picture)
+        try check(pixels.readable && pixels.caption == nil && pixels.text.contains("NORTHBRIDGE"))
+        let encoded = String(decoding: try JSONEncoder().encode(pixels.lines), as: UTF8.self)
+        let boxes = PhotoLine.highlights(encoded, words: ["northbridge"])
+        try check(boxes.count == 1 && boxes[0].minY > 0.6 && boxes[0].maxX < 0.9 && boxes[0].width > 0.5)
+        let blue = root.appendingPathComponent("blue.png")
+        try PhotoFixtures.write(blue, text: nil)
+        let noText = PhotoVision.read(blue)
+        try check(noText.lines.isEmpty && noText.color == "蓝色 blue")
+        print("PASS  Apple Vision OCR on flattened pixels, upright line coordinates and text-free color")
         let photo = try save("folder-photo", picture, "file")
         try check(try kinds(photo) == [])
+        guard let pending = try archive.pendingPhotos().first else { throw LocalFailure("Missing unindexed photo") }
+        let result = try await PhotoRecognizer.shared.recognize(pending)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try check(try archive.pendingPhotos().isEmpty)
+        let cached = try Archive()
+        let scanned = try find("northbridge", scope: "kind='file' AND mime_type LIKE 'image/%'", using: cached)
+        try check(scanned.count == 1 && scanned[0].file?.item == photo.itemID && scanned[0].id == photo.id)
+        try check(scanned[0].highlights == boxes && scanned[0].visionToken != nil)
+        try checkOverlay(scanned[0].highlights)
+        let located = await PhotoRecognizer.shared.locate(["northbridge"], in: pending.url!)
+        try check(located == boxes)
+        try check(try cached.pendingPhotos().isEmpty)
+        try archive.setEnabled("files", false)
+        try check(try find("northbridge", using: cached).isEmpty)
+        try check(try !archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try archive.setEnabled("files", true)
+        try check(try cached.pendingPhotos().count == 1 && find("northbridge").isEmpty)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try archive.setEnabled("restore:" + photo.id, false)
+        try check(try find("northbridge").isEmpty)
+        try archive.setEnabled("restore:" + photo.id, true)
+        try check(try archive.pendingPhotos().count == 1)
+        let colorPhoto = try save("folder-color", blue, "file")
+        let colorInput = try archive.pendingPhotos(id: colorPhoto.id)[0]
+        let colorResult = try await PhotoRecognizer.shared.recognize(colorInput)
+        try check(colorResult.status == "noText")
+        try check(try archive.storePhoto(colorInput, status: colorResult.status, passages: colorResult.passages))
+        try check(try find("蓝色").first?.id == colorPhoto.id && find("blue").first?.highlights == [])
+        try archive.remove(colorPhoto.id)
+        try check(try find("蓝色", using: cached).isEmpty)
+        let signal = root.appendingPathComponent("shape.png")
+        try PhotoFixtures.trafficLight(signal)
+        let signalPhoto = try save("folder-shape", signal, "file")
+        let signalInput = try archive.pendingPhotos(id: signalPhoto.id)[0]
+        let signalResult = try await PhotoRecognizer.shared.recognize(signalInput)
+        try check(try archive.storePhoto(signalInput, status: signalResult.status, passages: signalResult.passages))
+        if signalResult.passages.contains("traffic light") {
+            try check(try find("红绿灯").first?.id == signalPhoto.id && find("traffic light").first?.id == signalPhoto.id)
+            try check(try find("红绿灯").first?.highlights == [])
+            print("PASS  Vision classified the text-free drawing as traffic_light, searchable in Chinese and English")
+        } else {
+            print("SKIP  this system Vision model did not classify the drawing as traffic_light")
+        }
+        try archive.remove(signalPhoto.id)
+        try check(try SQL(Archive.photoCache, readOnly: true).run("SELECT source FROM images").isEmpty)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
         let caption = try MediaEdit.read(fixture("caption.txt", "雪桥边的松树"), kind: "description")
         let described = try archive.editMedia(caption, on: photo)
+        try check(try !archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try check(try find("northbridge", using: cached).isEmpty)
+        print("PASS  Vision cache, cold reopen, coordinates, stale write, policy purge and source deletion")
         let ocr = try MediaEdit.read(fixture("ocr.txt", "站牌 Z49"), kind: "ocr")
         let annotated = try archive.editMedia(ocr, on: described)
         try check(try kinds(annotated) == ["ocr", "description"])
@@ -100,6 +181,11 @@ import Foundation
         let blob = Library.url(spoken.blobPath!, under: Library.kristal)!
         let seconds = try await playbackAsset(blob, mime: spoken.mimeType).load(.duration).seconds
         try check(abs(seconds - 4) < 0.01)
+        let player = await MediaPlayback.player(playbackAsset(blob, mime: spoken.mimeType), start: hits[0].seconds)
+        let actual = player.currentTime().seconds
+        try check(abs(actual - 1.25) < 0.01 && player.rate == 0)
+        print("PASS  paused AVPlayer at \(actual)s in archived synthetic WAV")
+        player.replaceCurrentItem(with: nil)
         try rejects { _ = try MediaEdit.read(transcript, kind: "speech", duration: 1) }
         try rejects { _ = try archive.editMedia(ocr, on: spoken) }
         for key in ["files", "restore:" + voice.id, "local-journal:" + voice.id] {

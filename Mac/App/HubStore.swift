@@ -100,7 +100,7 @@ private struct HubReply: Decodable, Sendable {
         try input.fileHandleForWriting.close()
         let data = output.fileHandleForReading.readDataToEndOfFile()
         worker.waitUntilExit()
-        guard worker.terminationStatus == 0 else { throw LocalFailure("无法运行插件管理组件。") }
+        guard worker.terminationStatus == 0 else { throw LocalFailure(String(localized: "无法运行插件管理组件。")) }
         var reply = try JSONDecoder().decode(HubReply.self, from: data)
         reply.entries = reply.entries?.filter(\.listed).map { item in
             var item = item
@@ -117,7 +117,7 @@ private struct HubReply: Decodable, Sendable {
 
     private func load(_ reply: HubReply, background: Bool = false) {
         catalogRevision += 1
-        if !background { issue = reply.issue }
+        if !background { issue = HubCatalogLabels.message(reply.issue) }
         if let next = reply.sources { sources = next }
         if var next = reply.entries {
             if !entries.isEmpty {
@@ -142,7 +142,7 @@ private struct HubReply: Decodable, Sendable {
             do {
                 load(try await Self.call(["op": "list"]))
                 if onImported != nil { resumeProfiles() }
-            } catch { issue = "无法打开本机插件目录，请检查 PersonOS 安装。" }
+            } catch { issue = String(localized: "无法打开本机插件目录，请检查 PersonOS 安装。") }
         }
         startup = task
         return task
@@ -157,7 +157,7 @@ private struct HubReply: Decodable, Sendable {
     }
 
     func local(_ url: URL) async -> HubEntry? {
-        guard url.isFileURL else { issue = "请选择本机文件。"; return nil }
+        guard url.isFileURL else { issue = String(localized: "请选择本机文件。"); return nil }
         let preview = await perform(["op": "preview", "path": url.path])
         selected = preview.map { ($0.digest, url) }
         return preview
@@ -167,14 +167,14 @@ private struct HubReply: Decodable, Sendable {
         var request = ["op": "install", "id": entry.id, "digest": entry.digest]
         if entry.listing != nil {
             guard let digest = entry.listingDigest, !digest.isEmpty else {
-                issue = "请刷新市场，重新确认发布者。"
+                issue = String(localized: "请刷新市场，重新确认发布者。")
                 return
             }
             request["listingDigest"] = digest
         }
         if entry.isLocal {
             guard let selected, selected.digest == entry.digest else {
-                issue = "请重新选择插件文件。"
+                issue = String(localized: "请重新选择插件文件。")
                 return
             }
             request["path"] = selected.url.path
@@ -221,11 +221,11 @@ private struct HubReply: Decodable, Sendable {
             }
             if let item, let oldSnapshot, reply.issue.isEmpty {
                 do { try HubSnapshot.revoke(item, hadSecret: oldSnapshot.secret) }
-                catch { issue = "采集已停止，请在钥匙串中清除插件凭证。" }
+                catch { issue = String(localized: "采集已停止，请在钥匙串中清除插件凭证。") }
             }
             return reply.preview
         } catch {
-            issue = "插件操作未完成，请检查本机组件和文件权限。"
+            issue = String(localized: "插件操作未完成，请检查本机组件和文件权限。")
             return nil
         }
     }
@@ -251,7 +251,7 @@ private struct HubReply: Decodable, Sendable {
     func connect(_ item: HubEntry, folder: URL) async {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
               current.installed, current.folderProfile, let digest = current.installedDigest else {
-            issue = "请先安装当前版本。"
+            issue = String(localized: "请先安装当前版本。")
             return
         }
         busy = true
@@ -261,9 +261,9 @@ private struct HubReply: Decodable, Sendable {
             let permission = try HubFolder(folder: folder, digest: digest)
             await stop(item.id)
             try permission.save(item)
-            update(item.id, folder: permission.path, status: "正在检查文件夹…")
+            update(item.id, folder: permission.path, status: String(localized: "正在检查文件夹…"))
         } catch {
-            issue = "请选择可读取的本机普通文件夹，避开链接、软件包和受保护目录。"
+            issue = String(localized: "请选择可读取的本机普通文件夹，避开链接、软件包和受保护目录。")
         }
         resumeProfiles()
     }
@@ -272,14 +272,14 @@ private struct HubReply: Decodable, Sendable {
         guard !busy, item.supportsAgentHook, item.installed, !item.active,
               item.installedDigest == item.digest, options["managedHook"] == "yes",
               entries.contains(where: { $0.id == item.id && $0.digest == item.digest && !$0.active && $0.installed }) else {
-            issue = "插件状态已变化，请重试。"
+            issue = String(localized: "插件状态已变化，请重试。")
             return
         }
         busy = true
         defer { busy = false }
         do {
             try HubSnapshot.allow(item, options: options, credentials: [:])
-            guard let grant = HubSnapshot.grant(item) else { throw LocalFailure("无法核对会话记录授权。") }
+            guard let grant = HubSnapshot.grant(item) else { throw LocalFailure(String(localized: "无法核对会话记录授权。")) }
             do {
                 try await grant.changeHook(item, install: true)
             } catch {
@@ -287,26 +287,26 @@ private struct HubReply: Decodable, Sendable {
                 throw error
             }
             issue = ""
-            setSnapshot(item.id, active: true, status: "正在准备同步…")
+            setSnapshot(item.id, active: true, status: String(localized: "正在准备同步…"))
             resumeProfiles()
         } catch {
-            issue = (error as? LocalFailure)?.message ?? "无法配置会话记录，请检查目录权限。"
+            issue = (error as? LocalFailure)?.message ?? String(localized: "无法配置会话记录，请检查目录权限。")
         }
     }
 
     func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
               !current.active, current.installed else {
-            issue = "插件状态已变化，请重新打开连接设置。"
+            issue = String(localized: "插件状态已变化，请重新打开连接设置。")
             return
         }
         do {
             try HubSnapshot.allow(current, options: options, credentials: credentials)
             issue = ""
-            setSnapshot(current.id, active: true, status: "正在准备同步…")
+            setSnapshot(current.id, active: true, status: String(localized: "正在准备同步…"))
             resumeProfiles()
         } catch {
-            issue = (error as? LocalFailure)?.message ?? "无法保存连接设置。"
+            issue = (error as? LocalFailure)?.message ?? String(localized: "无法保存连接设置。")
         }
     }
 
@@ -332,7 +332,7 @@ private struct HubReply: Decodable, Sendable {
             issue = ""
             update(item.id, folder: nil, status: "")
         } catch {
-            issue = (error as? LocalFailure)?.message ?? "请检查目录、会话配置和钥匙串权限，确认授权已清除。"
+            issue = (error as? LocalFailure)?.message ?? String(localized: "请检查目录、会话配置和钥匙串权限，确认授权已清除。")
         }
     }
 
@@ -367,7 +367,7 @@ private struct HubReply: Decodable, Sendable {
                             let stamp = item.snapshotUsesFile ? snapshot.inputStamp : nil
                             let wait = try snapshot.nextCheck(item)
                             if wait > 0 {
-                                await self?.report(item.id, status: "已限制为每天一次，稍后自动检查")
+                                await self?.report(item.id, status: String(localized: "已限制为每天一次，稍后自动检查"))
                                 try await Task.sleep(for: .seconds(wait))
                                 continue
                             }
@@ -381,7 +381,7 @@ private struct HubReply: Decodable, Sendable {
                             }
                         } catch is CancellationError { return }
                         catch {
-                            let message = (error as? LocalFailure)?.message ?? "同步未完成，稍后重试。"
+                            let message = (error as? LocalFailure)?.message ?? String(localized: "同步未完成，稍后重试。")
                             await self?.report(item.id, status: message)
                         }
                         do { try await Task.sleep(for: .seconds(interval)) } catch { return }
@@ -398,7 +398,7 @@ private struct HubReply: Decodable, Sendable {
                         await self?.report(item.id, status: result.summary, writes: result.writes)
                     } catch is CancellationError { return }
                     catch {
-                        let message = (error as? LocalFailure)?.message ?? "同步失败，请检查原目录与访问权限。"
+                        let message = (error as? LocalFailure)?.message ?? String(localized: "同步失败，请检查原目录与访问权限。")
                         await self?.report(item.id, status: message)
                     }
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -441,7 +441,7 @@ extension HubStore {
         }
         let allowed = await HubUpdateNotifications.shared.requestPermission()
         policy.notifications = allowed
-        if !allowed { issue = "请在系统设置的「通知」中允许 PersonOS 发送通知。" }
+        if !allowed { issue = String(localized: "请在系统设置的「通知」中允许 PersonOS 发送通知。") }
     }
 
     func markUpdatesSeen() { markUpdatesSeen(in: entries) }

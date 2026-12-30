@@ -9,9 +9,9 @@ enum PersonalHostRight: String, Codable, CaseIterable, Sendable {
     static let allCases: [Self] = [.browse, .collect]
     var title: String {
         switch self {
-        case .browse: "浏览与搜索资料"
-        case .collect: "同步 AI 会话及另行授权的来源"
-        case .retired: "已停用"
+        case .browse: String(localized: "浏览与搜索资料")
+        case .collect: String(localized: "同步 AI 会话及另行授权的来源")
+        case .retired: String(localized: "已停用")
         }
     }
 }
@@ -100,7 +100,7 @@ struct PersonalHostReply: Codable, Sendable {
 }
 
 enum PersonalHostWire {
-    static let incompatible = "请更新两端的 PersonOS。"
+    static let incompatible = String(localized: "请更新两端的 PersonOS。")
     static func secret() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 
     static func accepts(_ address: String) -> Bool {
@@ -117,7 +117,7 @@ enum PersonalHostWire {
 
     static func call(_ request: PersonalHostCall, address: String, port: UInt16, key: Data) async throws -> PersonalHostReply {
         guard accepts(address), key.count == 32, port > 1023, let port = NWEndpoint.Port(rawValue: port)
-        else { throw LinkFailure("请使用主机的局域网名称或专网 IPv4 地址。") }
+        else { throw LinkFailure(String(localized: "请使用主机的局域网名称或专网 IPv4 地址。")) }
         let reply: PersonalHostReply
         do {
             do {
@@ -136,7 +136,7 @@ enum PersonalHostWire {
             }
         } catch {
             try Task.checkCancellation()
-            throw LinkFailure("未连上主机，请检查地址、网络和主机上的授权。")
+            throw LinkFailure(String(localized: "未连上主机，请检查地址、网络和主机上的授权。"))
         }
         try Task.checkCancellation()
         guard reply.wire == 1 else { throw LinkFailure(incompatible) }
@@ -165,7 +165,7 @@ extension LinkListener {
                                        lifetime: 105) { (request: PersonalHostCall) -> PersonalHostReply in
             do { return try await body(request) }
             catch let error as LinkFailure { return PersonalHostReply(error: error.reason) }
-            catch { return PersonalHostReply(error: "主机未能完成本次操作，请在主机查看同步状态。") }
+            catch { return PersonalHostReply(error: String(localized: "主机未能完成本次操作，请在主机查看同步状态。")) }
         }
         return endpoint.port
     }

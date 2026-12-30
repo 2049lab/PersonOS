@@ -9,7 +9,7 @@
     <key>CFBundleIdentifier</key>
     <string>com.personos.local.widget</string>
     <key>CFBundleDevelopmentRegion</key>
-    <string>zh_CN</string>
+    <string>en</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleExecutable</key>

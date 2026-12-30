@@ -16,14 +16,15 @@ struct MacHealthView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Label("Apple 健康", systemImage: "heart").font(.headline)
+                Label(String(localized: "Apple 健康"), systemImage: "heart").font(.headline)
                 if !groups.isEmpty {
-                    Text("\(groups.count) 项 · \(groups.reduce(0) { $0 + $1.count }) 条")
+                    let records = groups.reduce(0) { $0 + $1.count }
+                    Text(String(localized: "\(groups.count.formatted()) 项 · \(records.formatted()) 条"))
                         .foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer()
-                Button("刷新", systemImage: "arrow.clockwise") { revision = UUID() }.labelStyle(.iconOnly)
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "刷新"), systemImage: "arrow.clockwise") { revision = UUID() }.labelStyle(.iconOnly)
+                Button(String(localized: "完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }.padding()
             Divider()
             if let error {
@@ -33,22 +34,22 @@ struct MacHealthView: View {
                 ProgressView()
                 Spacer()
             } else if groups.isEmpty {
-                Text("本机已无记录").foregroundStyle(.secondary).onAppear { dismiss() }
+                Text(String(localized: "本机已无记录")).foregroundStyle(.secondary).onAppear { dismiss() }
             } else {
                 HStack(spacing: 0) {
                     List(groups, selection: $selection) { group in
-                        LabeledContent(group.name, value: String(group.count))
+                        LabeledContent(group.name, value: group.count.formatted())
                     }.frame(width: 210)
                     Divider()
                     VStack(spacing: 0) {
                         if let day {
                             HStack {
-                                Button("前一天", systemImage: "chevron.left") { step(1) }
+                                Button(String(localized: "前一天"), systemImage: "chevron.left") { step(1) }
                                     .disabled(day == days.last).labelStyle(.iconOnly)
                                 Spacer()
-                                Text(day == 0 ? "当前资料" : dateLabel(day)).monospacedDigit()
+                                Text(day == 0 ? String(localized: "当前资料") : dateLabel(day)).monospacedDigit()
                                 Spacer()
-                                Button("后一天", systemImage: "chevron.right") { step(-1) }
+                                Button(String(localized: "后一天"), systemImage: "chevron.right") { step(-1) }
                                     .disabled(day == days.first).labelStyle(.iconOnly)
                             }.padding(12)
                         }
@@ -59,7 +60,7 @@ struct MacHealthView: View {
                         List { HealthRowDetails(row: item) }
                             .id(item.id)
                     } else {
-                        ContentUnavailableView("选择一条记录", systemImage: "list.bullet")
+                        ContentUnavailableView(String(localized: "选择一条记录"), systemImage: "list.bullet")
                     }
                 }
             }
@@ -73,7 +74,7 @@ struct MacHealthView: View {
                 error = nil
                 if !items.contains(where: { $0.id == selection }) { selection = items.first?.id }
             } catch is CancellationError { return }
-            catch { self.error = "健康资料库读取失败" }
+            catch { self.error = String(localized: "健康资料库读取失败") }
             loading = false
         }
         .task(id: "\(selection ?? "")-\(revision)") {
@@ -88,7 +89,7 @@ struct MacHealthView: View {
                 days = dates
                 day = dates.first
             } catch is CancellationError { return }
-            catch { self.error = "未能读取日期" }
+            catch { self.error = String(localized: "未能读取日期") }
         }
         .task(id: "\(selection ?? "")-\(day ?? Int.min)-\(revision)") {
             rows = []
@@ -100,7 +101,7 @@ struct MacHealthView: View {
                 rows = samples
                 selectedRow = samples.first?.id
             } catch is CancellationError { return }
-            catch { self.error = "无法打开记录" }
+            catch { self.error = String(localized: "无法打开记录") }
         }
     }
 

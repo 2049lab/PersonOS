@@ -123,23 +123,23 @@ struct TagOperation: Equatable, Sendable {
     /// Rename one leaf, move branches under a parent, or fold selected branches into an existing path.
     init(kind: Kind, sources: Set<String>, target: String, directory: [String]) throws {
         let input = ContextTags.directoryTerm(target).precomposedStringWithCanonicalMapping
-        guard !sources.isEmpty else { throw Problem("请选择要整理的标签。") }
-        guard sources.count <= 100 else { throw Problem("一次最多选择 100 个分支。") }
+        guard !sources.isEmpty else { throw Problem(String(localized: "请选择要整理的标签。")) }
+        guard sources.count <= 100 else { throw Problem(String(localized: "一次最多选择 100 个分支。")) }
         let index = Dictionary(directory.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         guard sources.allSatisfy({ Self.valid($0) && index[$0.lowercased()] != nil }) else {
-            throw Problem("标签已变化或格式不支持，请重新选择。")
+            throw Problem(String(localized: "标签已变化或格式不支持，请重新选择。"))
         }
         let selected = Set(sources.map { $0.lowercased() })
         guard selected.count == sources.count, !selected.contains(where: {
             ContextTags.lineage($0).dropLast().contains(where: selected.contains)
-        }) else { throw Problem("选择父标签后会包含所有下级，请取消重复选择。") }
+        }) else { throw Problem(String(localized: "选择父标签后会包含所有下级，请取消重复选择。")) }
         guard kind == .move && input.isEmpty || Self.valid(input) else {
-            throw Problem("请输入有效的标签路径。每级可用文字、数字、下划线和短横线。")
+            throw Problem(String(localized: "请输入有效的标签路径。每级可用文字、数字、下划线和短横线。"))
         }
         if kind == .rename, sources.count != 1 || input.contains("/") {
-            throw Problem("重命名只能选一个分支并修改末级名称。")
+            throw Problem(String(localized: "重命名只能选一个分支并修改末级名称。"))
         }
-        if kind == .merge, index[input.lowercased()] == nil { throw Problem("请选择已有的目标标签。") }
+        if kind == .merge, index[input.lowercased()] == nil { throw Problem(String(localized: "请选择已有的目标标签。")) }
         let parent = index[input.lowercased()] ?? input
         var routes = [Rule]()
         var seen = Set<String>()
@@ -153,15 +153,15 @@ struct TagOperation: Equatable, Sendable {
             case .merge: destination = parent
             }
             let key = destination.lowercased()
-            guard Self.valid(destination) else { throw Problem("目标标签超过 16 级或 256 个字符。") }
+            guard Self.valid(destination) else { throw Problem(String(localized: "目标标签超过 16 级或 256 个字符。")) }
             guard source != destination, kind == .rename || source.lowercased() != key else {
-                throw Problem("目标位置包含原标签，请选择其他位置。")
+                throw Problem(String(localized: "目标位置包含原标签，请选择其他位置。"))
             }
             guard !ContextTags.lineage(key).dropLast().contains(where: selected.contains) else {
-                throw Problem("不能移入选中分支的下级。")
+                throw Problem(String(localized: "不能移入选中分支的下级。"))
             }
             if kind != .merge, (index[key] != nil && key != source.lowercased()) || !seen.insert(key).inserted {
-                throw Problem("目标位置存在同名分支。若要合并，请选择「合并」。")
+                throw Problem(String(localized: "目标位置存在同名分支。若要合并，请选择「合并」。"))
             }
             routes.append(Rule(path: source, destination: destination))
         }
@@ -175,7 +175,7 @@ struct TagOperation: Equatable, Sendable {
         let count = rule.path.split(separator: "/").count
         let tail = path.components(separatedBy: "/").dropFirst(count)
         let next = ([rule.destination] + tail).joined(separator: "/")
-        guard Self.valid(next) else { throw Problem("下级标签将超过 16 级或 256 个字符，请缩短目标路径。") }
+        guard Self.valid(next) else { throw Problem(String(localized: "下级标签将超过 16 级或 256 个字符，请缩短目标路径。")) }
         return next
     }
 
@@ -224,7 +224,7 @@ struct TagPreview: Equatable, Sendable {
     }
 
     func revalidate(documents: [TagDocument], directory: [String]) throws {
-        guard let first = operation.rules.first else { throw TagOperation.Problem("没有选择标签。") }
+        guard let first = operation.rules.first else { throw TagOperation.Problem(String(localized: "没有选择标签。")) }
         var parts = first.destination.components(separatedBy: "/")
         let leaf = parts.removeLast()
         let input = switch operation.kind {
@@ -235,7 +235,7 @@ struct TagPreview: Equatable, Sendable {
         let check = try TagOperation(kind: operation.kind, sources: Set(operation.rules.map(\.path)),
                                      target: input, directory: directory)
         guard try TagPreview(check, documents: documents) == self else {
-            throw TagOperation.Problem("标签或资料已变更，请重新预览。")
+            throw TagOperation.Problem(String(localized: "标签或资料已变更，请重新预览。"))
         }
     }
 }
@@ -244,7 +244,7 @@ struct TagOutcome: Sendable {
     let saved: Int
     let problem: String?
     var summary: String {
-        if let problem { return "已更新 \(saved) 条。\(problem)" }
-        return "已更新 \(saved) 条资料"
+        if let problem { return String(localized: "已更新 \(saved.formatted()) 条。\(problem)") }
+        return String(localized: "已更新 \(saved.formatted()) 条资料")
     }
 }

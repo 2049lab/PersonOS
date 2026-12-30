@@ -8,7 +8,7 @@ struct LinkRelay: Codable, Sendable, Equatable {
 
     static func origin(_ input: String) throws -> String {
         let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let invalid = LinkFailure("请使用中继服务的 HTTPS 地址，不含路径、账号或参数。")
+        let invalid = LinkFailure(String(localized: "请使用中继服务的 HTTPS 地址，不含路径、账号或参数。"))
         guard var parts = URLComponents(string: clean), let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.fragment == nil, parts.query == nil,
               ["", "/"].contains(parts.percentEncodedPath), !clean.contains("\\"),
@@ -66,8 +66,8 @@ private final class RelayNoRedirect: NSObject, URLSessionTaskDelegate {
 struct RelayClient: Sendable {
     let endpoint: LinkRelay
     private let root: SymmetricKey
-    private let unavailable = LinkFailure("无法连接中继。请检查网络和 Mac 上的跨网络连接设置。")
-    private let invalid = LinkFailure("无法核对中继消息，请重新连接。")
+    private let unavailable = LinkFailure(String(localized: "无法连接中继。请检查网络和 Mac 上的跨网络连接设置。"))
+    private let invalid = LinkFailure(String(localized: "无法核对中继消息，请重新连接。"))
 
     init(_ endpoint: LinkRelay, key: Data) {
         self.endpoint = endpoint
@@ -90,7 +90,7 @@ struct RelayClient: Sendable {
     private func seal<T: Encodable>(_ body: T, id: String, epoch: String, direction: String) throws -> RelayPacket {
         let plain = try JSONEncoder().encode(body)
         let limit = direction == "request" ? LinkWire.maxRequest : LinkWire.maxReply
-        guard plain.count <= limit else { throw LinkFailure("内容过长，请缩小范围。") }
+        guard plain.count <= limit else { throw LinkFailure(String(localized: "内容过长，请缩小范围。")) }
         let box = try AES.GCM.seal(plain, using: key(direction), authenticating: associated(id, epoch, direction))
         guard let combined = box.combined else { throw invalid }
         return RelayPacket(id: id, epoch: epoch, box: combined)
@@ -140,10 +140,10 @@ struct RelayClient: Sendable {
         switch http.statusCode {
         case 200: break
         case 401, 403, 404:
-            throw LinkFailure(path == "enroll" ? "中继接入码无效或已过期。" : "跨网络连接已失效，请在同一局域网重新连接 Mac。")
-        case 408, 409, 410, 504: throw LinkFailure("Mac 暂时离线或已锁定。请在 Mac 上解锁 PersonOS。")
-        case 429: throw LinkFailure("中继正在处理其他请求，请稍后重试。")
-        case 503 where path == "push" || path == "device": throw LinkFailure("中继推送服务尚未就绪，请检查 APNs 配置。")
+            throw LinkFailure(path == "enroll" ? String(localized: "中继接入码无效或已过期。") : String(localized: "跨网络连接已失效，请在同一局域网重新连接 Mac。"))
+        case 408, 409, 410, 504: throw LinkFailure(String(localized: "Mac 暂时离线或已锁定。请在 Mac 上解锁 PersonOS。"))
+        case 429: throw LinkFailure(String(localized: "中继正在处理其他请求，请稍后重试。"))
+        case 503 where path == "push" || path == "device": throw LinkFailure(String(localized: "中继推送服务尚未就绪，请检查 APNs 配置。"))
         default: throw unavailable
         }
         guard body.count <= (path == "call" ? 15 * 1024 * 1024 : 256 * 1024),
@@ -177,7 +177,7 @@ struct RelayClient: Sendable {
     func enroll(_ invitation: String) async throws -> RelayResponse {
         let code = invitation.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (32...128).contains(code.utf8.count),
-              code.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw LinkFailure("请输入一次性中继接入码。") }
+              code.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { throw LinkFailure(String(localized: "请输入一次性中继接入码。")) }
         func digest(_ role: String) -> String {
             Data(SHA256.hash(data: Data(credential(role).utf8))).hexString
         }

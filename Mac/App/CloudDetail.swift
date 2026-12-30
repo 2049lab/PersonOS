@@ -10,22 +10,22 @@ struct CloudAccountMenu: View {
     var body: some View {
         let accounts = cloud.managedApps
         if !accounts.isEmpty || !cloud.logins.isEmpty || SayverSyncSettings.installed {
-            Menu("管理云账号") {
+            Menu(String(localized: "管理云账号")) {
                 if SayverSyncSettings.installed {
-                    Button("Sayver 同步设置") { showSync = true }
+                    Button(String(localized: "Sayver 同步设置")) { showSync = true }
                 }
                 ForEach(accounts) { app in
-                    Button(cloud.pending.contains(app.slug) ? app.name + "（待授权）" : app.name) {
+                    Button(cloud.pending.contains(app.slug) ? String(localized: "\(app.name)（待授权）") : app.name) {
                         cloud.clearIssue()
                         selected = app
                     }
                 }
                 if !accounts.isEmpty && !cloud.logins.isEmpty { Divider() }
                 if cloud.logins.contains("composio") {
-                    Button("退出 Composio") { logout = "composio" }.disabled(cloud.busy != nil)
+                    Button(String(localized: "退出 Composio")) { logout = "composio" }.disabled(cloud.busy != nil)
                 }
                 ForEach(cloud.unusedLogins, id: \.self) { host in
-                    Button("清除 \(host) 登录") { logout = host }.disabled(cloud.busy != nil)
+                    Button(String(localized: "清除 \(host) 登录")) { logout = host }.disabled(cloud.busy != nil)
                 }
             }
             .menuStyle(.button).buttonStyle(.plain).fixedSize()
@@ -34,16 +34,16 @@ struct CloudAccountMenu: View {
             .sheet(item: $selected) { app in
                 CloudDetail(app: app, cloud: cloud).preferredColorScheme(.light)
             }
-            .alert("清除这台 Mac 上的登录信息？", isPresented: Binding(
+            .alert(String(localized: "清除这台 Mac 上的登录信息？"), isPresented: Binding(
                 get: { logout != nil }, set: { if !$0 { logout = nil } }
             ), presenting: logout) { host in
-                Button("取消", role: .cancel) {}
-                Button("清除", role: .destructive) { cloud.signOut(host) }
+                Button(String(localized: "取消"), role: .cancel) {}
+                Button(String(localized: "清除"), role: .destructive) { cloud.signOut(host) }
             } message: { host in
                 if host == "composio" {
-                    Text("将清除 Composio 登录信息和关联列表，直连应用不受影响。可在来源应用中撤销授权。")
+                    Text(String(localized: "将清除 Composio 登录信息和关联列表，直连应用不受影响。可在来源应用中撤销授权。"))
                 } else {
-                    Text("将清除 \(host) 的本机登录信息。可在来源应用中撤销授权。")
+                    Text(String(localized: "将清除 \(host) 的本机登录信息。可在来源应用中撤销授权。"))
                 }
             }
         }
@@ -71,7 +71,7 @@ private struct CloudDetail: View {
                         size: POS.posSizeHeader, scale: app.slug == "sayver" ? 1 : 0.64)
                 Text(app.name).font(.posPage)
                 Spacer()
-                POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             account
@@ -82,25 +82,26 @@ private struct CloudDetail: View {
 
     @ViewBuilder private var account: some View {
         if linked {
-            let route = active.direct == nil ? "Composio" : "直连"
-            Text("\(route) · \(active.preview ?? "仅连接状态")").font(.posReading).foregroundStyle(Color.hint)
+            let route = active.direct == nil ? "Composio" : String(localized: "直连")
+            let preview = active.previewTitle ?? String(localized: "仅连接状态")
+            Text(verbatim: "\(route) · \(preview)").font(.posReading).foregroundStyle(Color.hint)
                 .fixedSize(horizontal: false, vertical: true)
         }
         POSFormGroup {
-            POSFormRow(title: linked ? "已连接" : waiting ? "等待授权" : "已断开", icon: "link") {
+            POSFormRow(title: linked ? String(localized: "已连接") : waiting ? String(localized: "等待授权") : String(localized: "已断开"), icon: "link") {
                 if working {
                     ProgressView().controlSize(.small)
-                    Button("取消") { cloud.cancel() }.buttonStyle(POSChoice())
+                    Button(String(localized: "取消")) { cloud.cancel() }.buttonStyle(POSChoice())
                 } else if linked || waiting {
-                    Button("移除本机连接") { remove = true }.buttonStyle(POSChoice())
-                    Button(waiting ? "检查授权" : "检查连接") { check() }.buttonStyle(POSChoice())
+                    Button(String(localized: "移除本机连接")) { remove = true }.buttonStyle(POSChoice())
+                    Button(waiting ? String(localized: "检查授权") : String(localized: "检查连接")) { check() }.buttonStyle(POSChoice())
                 }
             }
-            if linked, let preview = active.preview {
+            if linked, let preview = active.previewTitle {
                 if !options.isEmpty {
-                    POSFormRow(title: app.slug == "typeform" ? "账号" : "站点", icon: "building.2") {
-                        Picker("请选择", selection: $selected) {
-                            Text("请选择").tag(nil as String?)
+                    POSFormRow(title: app.slug == "typeform" ? String(localized: "账号") : String(localized: "站点"), icon: "building.2") {
+                        Picker(String(localized: "请选择"), selection: $selected) {
+                            Text(String(localized: "请选择")).tag(nil as String?)
                             ForEach(options) { option in
                                 Text(verbatim: option.name).tag(Optional(option.id))
                             }
@@ -109,7 +110,7 @@ private struct CloudDetail: View {
                     }
                 }
                 POSFormRow(title: preview, icon: "eye") {
-                    Button("预览") {
+                    Button(String(localized: "预览")) {
                         lines = nil
                         cloud.request(app, .preview, selection: selected, choose: {
                             options = $0
@@ -119,28 +120,28 @@ private struct CloudDetail: View {
                 }
             }
         }.disabled(cloud.busy != nil && !working)
-        .alert("移除这台 Mac 上的连接？", isPresented: $remove) {
-            Button("取消", role: .cancel) {}
-            Button("移除", role: .destructive) {
+        .alert(String(localized: "移除这台 Mac 上的连接？"), isPresented: $remove) {
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "移除"), role: .destructive) {
                 clearPreview()
                 cloud.forget(app)
                 if !linked && !waiting { dismiss() }
             }
         } message: {
             if active.direct == nil {
-                Text("PersonOS 将停止使用此应用。要完全撤销授权，请在 Composio 和来源应用中解除绑定。")
+                Text(String(localized: "PersonOS 将停止使用此应用。要完全撤销授权，请在 Composio 和来源应用中解除绑定。"))
             } else if cloud.sharesLogin(app) {
-                Text("其他应用仍在使用此 Atlassian 登录，本机将保留登录信息。")
+                Text(String(localized: "其他应用仍在使用此 Atlassian 登录，本机将保留登录信息。"))
             } else if app.slug == "sayver" {
-                Text("将删除本机登录信息。要撤销授权，请在 Sayver 的「设置 → 账号 → 外部助手授权」中核对本次授权的时间与权限，再撤销对应记录。")
+                Text(String(localized: "将删除本机登录信息。要撤销授权，请在 Sayver 的「设置 → 账号 → 外部助手授权」中核对本次授权的时间与权限，再撤销对应记录。"))
             } else {
-                Text("将删除本机登录信息。可在来源应用中撤销授权。")
+                Text(String(localized: "将删除本机登录信息。可在来源应用中撤销授权。"))
             }
         }
         .onDisappear { if working { cloud.cancel() } }
         if let lines, linked {
             if lines.isEmpty {
-                Text(app.slug == "sayver" ? "暂无未完成的录音待办。" : "查询成功，暂无可展示的标题。")
+                Text(app.slug == "sayver" ? String(localized: "暂无未完成的录音待办。") : String(localized: "查询成功，暂无可展示的标题。"))
                     .font(.posControl).foregroundStyle(Color.muted)
             } else {
                 ScrollView {
@@ -156,7 +157,7 @@ private struct CloudDetail: View {
             Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
         }
         if linked && active.preview != nil {
-            Text("预览不会自动发给模型。聊天首次读取前会请你确认。")
+            Text(String(localized: "预览不会自动发给模型。聊天首次读取前会请你确认。"))
                 .font(.posControl).foregroundStyle(Color.muted)
         }
     }

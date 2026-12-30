@@ -32,3 +32,13 @@
 受保护表的触发器拒绝缺少当前写入函数的旧客户端。此检查不能约束旧进程对独立 SDK、外部文件或钥匙串的访问，也不防范有意直接改库的程序。
 
 在 macOS 仓库根目录运行 `bash Tests/recovery.sh`。测试使用合成资料、模拟 SDK 回读和内存配对存储，包含子进程中途退出。完整 SDK 集成另见 `Tests/run.sh`。
+
+## Recovering a disconnected local reader
+
+The desktop retries a failed page or dialogue read once with the original cursor, revision and scope. It discards a partial reply and connects to a fresh worker. A timed out request, a broken connection and malformed output are tracked separately. Ordinary application errors, permissions and revision conflicts use their existing handling. Saving, migrating and deleting may have succeeded before a reply was lost. These operations are never replayed by the worker transport. Refresh and verify the original before trying again.
+
+A persistent read failure shows a reload action in the current workspace. It does not discard a draft or reset the selected date. After an unclean app exit the next launch still requires the usual unlock. The app starts from its normal workspace and does not automatically resubmit a pending write. A force quit can also set the unclean exit marker.
+
+Under Settings → About → Local Diagnostics, review the report before choosing a destination in the system share sheet. There is no background upload. The report contains the current build and macOS version, UTC minute, operation category, failure category and recovery outcome. It excludes original data, names, tags, account identifiers, file paths, error messages and worker output. The app keeps up to 20 local events, filters out events older than seven days and removes old entries on the next write. Clear Local Records removes the local event file. Copies already shared remain with the selected recipient.
+
+Run `bash Tests/worker-recovery.sh` to reproduce worker failures using a synthetic subprocess and an isolated home.

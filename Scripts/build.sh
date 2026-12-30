@@ -32,7 +32,7 @@ cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"
 ditto Hub/connectors/agent-sessions/icons "$app/Contents/Resources/AgentIcons"
 ditto Mac/Resources/HardwareIcons "$app/Contents/Resources/HardwareIcons"
-args=(-swift-version 5 -j 6 -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
+args=(-swift-version 5 -j "${PERSONOS_SWIFT_JOBS:-6}" -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-O); fi
 xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/App/BrowserExtension.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
 Scripts/build-node.sh --embedded "$app/Contents" >/dev/null

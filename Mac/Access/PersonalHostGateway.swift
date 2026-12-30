@@ -66,7 +66,7 @@ struct PersonalHostConfiguration: Codable {
     init(vault: (any PAConfigurationStore)? = nil, local: LocalStore = .shared, name: String? = nil) {
         self.vault = vault ?? PAKeychain(account: ProcessInfo.processInfo.environment["PERSONOS_HOME"]
             ?? Bundle.main.bundleIdentifier ?? "local", service: "com.personos.local.studio.v1",
-            label: "PersonOS · 个人主机")
+            label: String(localized: "PersonOS · 个人主机"))
         self.local = local
         self.name = String((name ?? Host.current().localizedName ?? "Mac").prefix(30))
         client.gateway = self
@@ -88,7 +88,7 @@ struct PersonalHostConfiguration: Codable {
                 remoteView = browsing
             } catch {
                 unlocked = false
-                issue = "未能读取主机配置，请检查应用版本和钥匙串权限。已保留原配对。"
+                issue = String(localized: "未能读取主机配置，请检查应用版本和钥匙串权限。已保留原配对。")
                 return
             }
         }
@@ -124,7 +124,7 @@ struct PersonalHostConfiguration: Codable {
         for peer in config.peers where serving && listeners[peer.id] == nil {
             guard !Task.isCancelled else { return }
             do { try await listen(peer) }
-            catch { if serving { issue = "无法恢复 \(peer.name) 的连接，将自动重试。" } }
+            catch { if serving { issue = String(localized: "无法恢复 \(peer.name) 的连接，将自动重试。") } }
         }
     }
 
@@ -160,7 +160,7 @@ struct PersonalHostConfiguration: Codable {
                         }
                     } catch is CancellationError { return }
                     catch {
-                        if !Task.isCancelled { self?.issue = "后台记忆整理未完成，将自动重试。" }
+                        if !Task.isCancelled { self?.issue = String(localized: "后台记忆整理未完成，将自动重试。") }
                     }
                 }
             }
@@ -200,8 +200,8 @@ struct PersonalHostConfiguration: Codable {
                         guard self.generation == session, self.current, self.serving else { throw LinkFailure() }
                         return PersonalHostReply(library: result)
                     } catch let error as LinkFailure { return PersonalHostReply(error: error.reason) }
-                    catch { return PersonalHostReply(error: "本机未能完成读取，请检查资料库状态。") }
-                default: return PersonalHostReply(error: "此连接只用于读取本机资料库。")
+                    catch { return PersonalHostReply(error: String(localized: "本机未能完成读取，请检查资料库状态。")) }
+                default: return PersonalHostReply(error: String(localized: "此连接只用于读取本机资料库。"))
                 }
             }
             guard generation == session, current, serving, localReader == nil else { throw LinkFailure() }
@@ -216,18 +216,18 @@ struct PersonalHostConfiguration: Codable {
     }
 
     func authenticate(_ reason: String) async throws {
-        guard current, authentication == nil else { throw LinkFailure("请先解锁。") }
+        guard current, authentication == nil else { throw LinkFailure(String(localized: "请先解锁。")) }
         let context = LAContext()
         context.localizedFallbackTitle = ""
         authentication = context
         defer { context.invalidate(); authentication = nil }
         guard try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason),
-              current, !Task.isCancelled else { throw LinkFailure("未通过验证。") }
+              current, !Task.isCancelled else { throw LinkFailure(String(localized: "未通过验证。")) }
     }
 
     private func persist(_ next: PersonalHostConfiguration) throws {
-        guard loaded else { throw LinkFailure("请先恢复钥匙串访问。") }
-        guard try vault.read() == loadedBytes else { throw LinkFailure("主机配置已更改，请重新打开 PersonOS。") }
+        guard loaded else { throw LinkFailure(String(localized: "请先恢复钥匙串访问。")) }
+        guard try vault.read() == loadedBytes else { throw LinkFailure(String(localized: "主机配置已更改，请重新打开 PersonOS。")) }
         var updated = next
         updated.formatVersion = .v1
         let data = try JSONEncoder().encode(updated)
@@ -317,7 +317,7 @@ struct PersonalHostConfiguration: Codable {
     /// one-time request. The trusted phone never receives a standing Mac credential.
     func join(address: String) throws {
         guard current, !config.hosting, config.peers.isEmpty, config.upstream == nil,
-              PersonalHostWire.accepts(address) else { throw LinkFailure("请输入主机的 .local 名称、专网 IPv4 或完整的 .ts.net 名称。") }
+              PersonalHostWire.accepts(address) else { throw LinkFailure(String(localized: "请输入主机的 .local 名称、专网 IPv4 或完整的 .ts.net 名称。")) }
         cancelPairing()
         let request = ComputerRequest(id: UUID(), name: name, expires: Date().addingTimeInterval(120),
                                       secret: PersonalHostWire.secret(), port: UInt16.random(in: 49152...65535))
@@ -347,14 +347,14 @@ struct PersonalHostConfiguration: Codable {
                     peer.sourceSelections = nil
                     peer.mcp = false
                     self.joining = nil
-                    do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }
+                    do { try self.setUpstream(peer) } catch { self.issue = String(localized: "未能保存连接，请在主机移除本设备后重试。") }
                     return
                 } catch {
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 }
             }
             if let self, self.joining?.id == request.id {
-                self.issue = "配对已超时，请检查主机地址并重新生成。"
+                self.issue = String(localized: "配对已超时，请检查主机地址并重新生成。")
                 self.joining = nil
             }
         }
@@ -365,7 +365,7 @@ struct PersonalHostConfiguration: Codable {
         guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty, rights.isSubset(of: PersonalHostRight.allCases),
               config.peers.count < 12, config.consumed[request.id] == nil,
               !config.peers.contains(where: { $0.id == request.id }), pairing == nil
-        else { throw LinkFailure("请在已解锁的主机上检查接入权限或等待上次配对结束。") }
+        else { throw LinkFailure(String(localized: "请在已解锁的主机上检查接入权限或等待上次配对结束。")) }
         let temporary = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1",
                                                        port: request.port, key: request.secret), bindAddress: PersonalHostNetwork.listenerAddress(config.bindAddress))
         pairing = temporary
@@ -374,7 +374,7 @@ struct PersonalHostConfiguration: Codable {
             let bound = try await temporary.startPersonalHost { [weak self, weak temporary] call in
                 guard let self, let temporary, self.pairing === temporary, self.current, self.serving,
                       case .join(request.id) = call, request.expires > Date(), self.config.consumed[request.id] == nil
-                else { throw LinkFailure("配对已结束。") }
+                else { throw LinkFailure(String(localized: "配对已结束。")) }
                 var next = self.config
                 next.consumed = next.consumed.filter { $0.value > Date() }
                 next.consumed[request.id] = request.expires
@@ -398,7 +398,7 @@ struct PersonalHostConfiguration: Codable {
                 } catch {
                     self.listeners.removeValue(forKey: request.id)?.stop()
                     self.active.remove(request.id)
-                    self.issue = "未能保存新设备，请重新配对。"
+                    self.issue = String(localized: "未能保存新设备，请重新配对。")
                     throw error
                 }
             }

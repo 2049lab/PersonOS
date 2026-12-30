@@ -85,6 +85,7 @@ enum PersonalContextCheck {
         try check(cyclic.rows(collapsed: [], query: "").count == 2, "Cycle in historical data lost a lane")
         try checkClues(start: older, end: now)
         try checkAutomaticHistory(start: older, end: now)
+        try checkAutomaticRelationships(start: older, end: now)
         let graph = PersonalContext(records)
         try check(graph.upstream(of: today.id).map(\.id) == [walk.id, coast.id, album.id, life.id],
                   "Two branches meeting at one goal should return it exactly once")
@@ -250,6 +251,82 @@ enum PersonalContextCheck {
                                     perspectives: [other, sameDay, goal, origin, choice]), interval: nil)
         try check(board.roots.first == topic.id && board.roots.count == 2,
                   "Keep sustained histories ahead of isolated conversations while retaining both")
+    }
+
+    private static func checkAutomaticRelationships(start: Date, end: Date) throws {
+        typealias Source = SessionReadings.Reference
+        typealias Edge = SessionReadings.Relation
+        func source(_ id: String, _ date: Date) -> Source {
+            Source(sessionID: id, originalID: "source-" + id, agent: "Notes", label: "U1",
+                   quote: "Evidence for " + id, date: date, item: id, version: 1, pointer: nil, role: "user")
+        }
+        func edge(_ id: String, _ kind: String, _ a: String, _ b: String, at: Date) -> Edge {
+            Edge(id: id, kind: kind, source: a, target: b, reason: "Reason for " + id,
+                 date: at, refs: [source(id, at)])
+        }
+        func observation(_ title: String, kind: String = "project") -> SessionReadings.Change {
+            let id = kind + "-" + title
+            return .init(id: id, topic: title, kind: kind, title: "Record " + title, summary: "In progress",
+                         date: start, reviewed: false, refs: [source(id, start)],
+                         path: .init(stage: "进展", background: "", next: "Next " + title))
+        }
+        let old = observation("Cove"), visit = observation("Trip"), goal = observation("Trip", kind: "goal")
+        let later = Dates.shift(start, 4)
+        let edges = [
+            edge("alias", "alias", "ＣＯＶＥ", "Sea View", at: later),
+            edge("rename", "alias", "SeaView", "Trip", at: later),
+            edge("parent", "partOf", "项目 · Trip", "Coast", at: later),
+            edge("primary", "serves", "Coast", "目标 · Album", at: later),
+            edge("extra", "serves", "Cove", "Archive", at: later),
+            edge("later", "partOf", "Coast", "Future", at: end)
+        ]
+        let singleDay = (0..<40).map { observation("One-off \($0)") }
+        let snapshot = SessionReadings.Snapshot(sessions: [], changes: [],
+                                                perspectives: [old, visit, goal] + singleDay, relations: edges)
+        let before = ProjectTimeline(entries: [], snapshot: snapshot, interval: .init(start: start, end: later))
+        try check(before.rows(collapsed: [], query: "Coast").isEmpty &&
+                  before.lanes.values.contains { $0.title == "Cove" }, "Alias or parent leaked before its evidence")
+        let graph = ProjectTimeline(entries: [], snapshot: snapshot, interval: .init(start: start, end: end))
+        guard let merged = graph.lanes.values.first(where: { $0.kind == .project && $0.title == "Trip" }),
+              let album = graph.lanes.values.first(where: { $0.title == "Album" }),
+              let archive = graph.lanes.values.first(where: { $0.title == "Archive" }) else {
+            throw LocalFailure("Inferred relation-only endpoints missing")
+        }
+        let path = graph.rows(collapsed: graph.automaticGroups, query: "Cove")
+        try check(Array(path.prefix(3)).map(\.lane.title) == ["Album", "Coast", "Trip"] &&
+                  path.filter { $0.lane.id == merged.id }.count == 1 &&
+                  merged.parents.count == 2 && merged.parents.contains(archive.id),
+                  "Searching a folded alias should preserve ancestry and secondary goals")
+        try check(merged.steps.contains { $0.id == old.id } && merged.steps.contains { $0.id == visit.id } &&
+                  !merged.steps.contains { $0.id == goal.id } &&
+                  ProjectBrief(lane: merged, timeline: graph).fields.contains { $0.text == "Next Trip" } &&
+                  archive.steps.contains { $0.change?.refs.first?.originalID == "source-extra" } &&
+                  graph.rows(collapsed: [], query: "Future").isEmpty,
+                  "Preserve both histories, their actual evidence and the unrelated goal")
+        let top = graph.rows(collapsed: graph.automaticGroups, query: "", roots: graph.featured)
+        try check(top.first?.id == album.id && top.count < 15 && !graph.isolated.isEmpty &&
+                  top.first?.origins[old.id] == merged.id &&
+                  graph.rows(collapsed: graph.automaticGroups, query: "One-off 39").count == 1,
+                  "Compact overview must retain searchable one-offs and folded child markers")
+        let conflicts = [
+            edge("a", "alias", "Cove", "Trip", at: later), edge("b", "alias", "Cove", "Dock", at: later),
+            edge("c", "partOf", "Dock", "Pier", at: start), edge("d", "partOf", "Pier", "Dock", at: later)
+        ]
+        let unsafe = ProjectTimeline(entries: [], snapshot: .init(sessions: [], changes: [],
+            perspectives: [old, visit], relations: conflicts), interval: nil)
+        let all = unsafe.rows(collapsed: [], query: "")
+        try check(all.count == unsafe.lanes.count && Set(all.map(\.id)).count == all.count &&
+                  all.contains { $0.lane.title == "Cove" && $0.lane.steps.contains { $0.id == old.id } },
+                  "Ambiguous aliases or circular parents lost a source")
+        let support = edge("shared-name", "serves", "Trip", "Trip", at: later)
+        let named = ProjectTimeline(entries: [], snapshot: .init(sessions: [], changes: [],
+            perspectives: [visit, goal], relations: [support]), interval: nil)
+        let pair = named.rows(collapsed: [], query: "")
+        try check(pair.count == 2 && pair[0].lane.kind == .goal && pair[0].lane.goalTitle == goal.title &&
+                  pair[1].lane.kind == .project && pair[1].lane.supports && pair[1].lane.parents == [pair[0].id] &&
+                  pair[1].lane.steps.last?.change?.title != "Trip 支持 Trip" &&
+                  named.rows(collapsed: named.automaticGroups, query: "").first?.lane.goalTitle == goal.title,
+                  "Explicit namesake support needs two typed lanes and the goal's own wording")
     }
 
     private static func checkHistory(in interval: DateInterval, edit: Date, originalDate: Date) throws {

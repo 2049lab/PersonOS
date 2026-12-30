@@ -12,7 +12,9 @@ from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+WORKER = HERE.parent if HERE.parent.name == "Kristal" else ROOT / "Mac/Kristal"
 CHANNELS = {
     "聊天": ("agents", "conversation", "ChatGPT"),
     "文件": ("files", "file", "文档"),
@@ -47,17 +49,19 @@ class Session:
                          kristal=version("kristal"), timem=version("timem-core"),
                          vectors=False, readings=False)
 
-    def query(self, term):
+    def query(self, term, *, options=None, limit=5, keys=None, trace=None):
         # Keep the original caller allowlist even after revocation. The reader
         # must invalidate its warm snapshot without help from the evaluator.
-        hits = self.reader.call(dict(archive=str(self.root), term=term, allowed=self.allowed.copy(),
-                                     excluded=[], limit=5, readings=False))["hits"]
-        if len(hits) > 5:
+        allowed = {k: v for k, v in self.allowed.items() if keys is None or self.ids[k] in keys}
+        hits = self.reader.call(dict(archive=str(self.root), term=term, allowed=allowed,
+                                     excluded=[], limit=limit, readings=False,
+                                     retrieval=options or {}), trace=trace)["hits"]
+        if len(hits) > limit:
             raise ValueError("Desktop reader exceeded requested limit")
         result = []
         for hit in hits:
             item = hit["item"]
-            if hit["version"] != self.allowed[item] or not hit.get("raw") or not hit["segment"]:
+            if hit["version"] != allowed[item] or not hit.get("raw") or not hit["segment"]:
                 raise ValueError("Invalid original hit")
             key = self.ids[item]
             result.append(dict(id=key, channel=self.originals[key]["channel"], version=hit["version"],
@@ -96,17 +100,31 @@ class Session:
 
 
 @contextmanager
-def desktop(docs):
-    # Only called by the dedicated CLI process. Isolate SDK defaults, logs,
-    # temporary stores and .env lookup before importing any production modules.
-    os.umask(0o077)
-    with tempfile.TemporaryDirectory(prefix="context-eval-") as directory, chdir(directory):
-        home = Path(directory).resolve()
+def _environment(home):
+    old = dict(os.environ)
+    old_temp, old_path = tempfile.tempdir, sys.path[:]
+    try:
         os.environ.clear()
         os.environ.update(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin", TZ="UTC")
         time.tzset()
         tempfile.tempdir = str(home)
-        sys.path.insert(0, str(ROOT / "Mac/Kristal"))
+        sys.path.insert(0, str(WORKER))
+        yield
+    finally:
+        tempfile.tempdir, sys.path[:] = old_temp, old_path
+        os.environ.clear()
+        os.environ.update(old)
+        time.tzset()
+
+
+@contextmanager
+def desktop(docs):
+    # Only called by the dedicated CLI process. Isolate SDK defaults, logs,
+    # temporary stores and .env lookup before importing any production modules.
+    os.umask(0o077)
+    with (tempfile.TemporaryDirectory(prefix="context-eval-") as directory, chdir(directory),
+          _environment(Path(directory).resolve())):
+        home = Path(directory).resolve()
         import archive
         import original_search
         from loguru import logger

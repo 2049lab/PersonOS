@@ -6,7 +6,7 @@ extension LocalStore {
     func pairedJournals(change: JournalChange?, after: Int64?) throws -> (rows: [JournalChange], changed: Bool) {
         guard (change == nil) != (after == nil) else { throw LinkFailure() }
         let store = try archive()
-        guard try store.allowed("manual") else { throw LinkFailure("Mac 已暂停手记同步。") }
+        guard try store.allowed("manual") else { throw LinkFailure(String(localized: "Mac 已暂停手记同步。")) }
         try purgeDeletedJournals()
         if let after {
             guard after >= 0 else { throw LinkFailure() }
@@ -36,21 +36,21 @@ extension LocalStore {
               change.text.unicodeScalars.count <= JournalChange.maxLength, !change.text.utf8.contains(0),
               change.created.isFinite, change.created > 0,
               change.created <= Date().timeIntervalSince1970 + 86_400 else {
-            throw LinkFailure("手记内容或时间无效。")
+            throw LinkFailure(String(localized: "手记内容或时间无效。"))
         }
         if let current {
             if current.version != change.version || current.text == change.text {
                 return ([current], false)
             }
             guard let capture = try store.get(change.id), capture.kind == "journal", capture.text == current.text else {
-                throw LinkFailure("Mac 上的手记已变化。")
+                throw LinkFailure(String(localized: "Mac 上的手记已变化。"))
             }
             _ = try save(change.text, file: nil, prior: capture)
         } else {
             guard change.version == 0, change.id.hasPrefix("iphone-"),
                   let uuid = UUID(uuidString: String(change.id.dropFirst(7))),
                   change.id == "iphone-" + uuid.uuidString, try store.get(change.id) == nil else {
-                throw LinkFailure("找不到可同步的手记。")
+                throw LinkFailure(String(localized: "找不到可同步的手记。"))
             }
             try savePhoneNote(id: uuid, text: change.text, created: change.created)
         }

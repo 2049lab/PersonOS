@@ -29,7 +29,7 @@ enum AgentsView {
         let contents = ["MacOS", "Helpers"].contains(directory.lastPathComponent) ? directory.deletingLastPathComponent() : directory
         let binary = contents.appendingPathComponent("Helpers/agentsview-reader")
         guard FileManager.default.isExecutableFile(atPath: binary.path) else {
-            throw LocalFailure("应用缺少 AgentsView 解析组件，请重新安装。")
+            throw LocalFailure(String(localized: "应用缺少 AgentsView 解析组件，请重新安装。"))
         }
         let process = Process(), input = Pipe(), output = Pipe()
         process.executableURL = binary
@@ -53,14 +53,14 @@ enum AgentsView {
         process.waitUntilExit()
         try Task.checkCancellation()
         guard process.terminationStatus == 0, let value = try? JSONDecoder().decode(type, from: reply)
-        else { throw LocalFailure("AgentsView 未能完成读取，保留上一次结果。") }
+        else { throw LocalFailure(String(localized: "AgentsView 未能完成读取，保留上一次结果。")) }
         return value
     }
 
     static func browser(_ input: [SessionTurn]) throws -> [SessionTurn] {
         let turns = try run(Request(agent: "browser", turns: input), as: [SessionTurn].self)
         guard !turns.isEmpty, turns.count == input.count, turns.allSatisfy({ filtered($0.text) == $0.text }) else {
-            throw LocalFailure("对话含系统包装、疑似凭据或空消息，未保存。可以改用选区保存需要的内容。")
+            throw LocalFailure(String(localized: "对话含系统包装、疑似凭据或空消息，未保存。可以改用选区保存需要的内容。"))
         }
         return turns
     }

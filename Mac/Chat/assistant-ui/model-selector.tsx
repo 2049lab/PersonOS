@@ -1,3 +1,4 @@
+import { ui } from '../language'
 import { useState } from 'react'
 import { Check, ChevronDown, Settings2 } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
@@ -25,7 +26,7 @@ type Props = {
 export function ModelSelector({ models, selected, disabled, choose, settings, onOpen }: Props) {
   const [open, setOpen] = useState(false)
   const { side, popupRef } = useLazyFlipSide(open, 'top' as const)
-  const name = models.find((m) => m.id === selected)?.name || '选择模型'
+  const name = models.find((m) => m.id === selected)?.name || ui.choose
   const groups = new Map<string, Option[]>()
   for (const model of models) {
     if (!groups.has(model.group)) groups.set(model.group, [])
@@ -40,7 +41,7 @@ export function ModelSelector({ models, selected, disabled, choose, settings, on
         type="button"
         disabled={disabled}
         className="model-trigger"
-        aria-label={'选择模型，当前为' + name}
+        aria-label={ui.current(name)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault()
@@ -59,16 +60,16 @@ export function ModelSelector({ models, selected, disabled, choose, settings, on
         sideOffset={9}
         collisionPadding={10}
         className="picker"
-        aria-label="模型和本机 Agent"
+        aria-label={ui.models}
         onCloseAutoFocus={(e) => {
           e.preventDefault()
           document.querySelector('textarea')?.focus()
         }}
       >
-        <Command defaultValue={selected || undefined} label="选择模型">
-          <CommandInput placeholder="搜索模型或 Agent" aria-label="搜索模型或 Agent" />
+        <Command defaultValue={selected || undefined} label={ui.choose}>
+          <CommandInput placeholder={ui.search} aria-label={ui.search} />
           <CommandList>
-            <CommandEmpty>{models.length ? '没有匹配的结果' : '暂无可用模型'}</CommandEmpty>
+            <CommandEmpty>{models.length ? ui.noResults : ui.noModels}</CommandEmpty>
             {[...groups].map(([group, items]) => (
               <CommandGroup key={group} heading={group}>
                 {items.map((model) => (
@@ -82,7 +83,7 @@ export function ModelSelector({ models, selected, disabled, choose, settings, on
                     }}
                   >
                     <span className="truncate">{model.name}</span>
-                    {selected === model.id && <Check className="ml-auto" aria-label="已选中" />}
+                    {selected === model.id && <Check className="ml-auto" aria-label={ui.selected} />}
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -97,7 +98,7 @@ export function ModelSelector({ models, selected, disabled, choose, settings, on
             settings()
           }}
         >
-          <Settings2 size={16} /> 管理模型
+          <Settings2 size={16} /> {ui.manage}
         </button>
       </PopoverContent>
     </Popover>

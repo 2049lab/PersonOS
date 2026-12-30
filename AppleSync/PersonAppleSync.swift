@@ -35,15 +35,18 @@ struct AppleConflict: Identifiable, Equatable {
 
     var ready: Bool { enabled && active && (usingFolder ? drive != nil : cache != nil) }
     var status: String {
-        if busy { return usingFolder ? "读取文件夹" : "同步中" }
-        if !enabled { return "未开启" }
-        if usingFolder && issue != nil { return "文件夹读取异常" }
-        if usingFolder { return folderName.isEmpty ? "请检查文件夹" : "文件夹 · " + folderName }
-        if !conflicts.isEmpty { return "\(conflicts.count) 条冲突" }
-        if pending > 0 { return "\(pending) 条待同步" }
-        if issue != nil { return "已暂停" }
-        if let lastSync { return "上次同步 " + lastSync.formatted(date: .omitted, time: .shortened) }
-        return "等待同步"
+        if busy { return usingFolder ? String(localized: "读取文件夹") : String(localized: "同步中") }
+        if !enabled { return String(localized: "未开启") }
+        if usingFolder && issue != nil { return String(localized: "文件夹读取异常") }
+        if usingFolder { return folderName.isEmpty ? String(localized: "请检查文件夹") : String(localized: "文件夹 · \(folderName)") }
+        if !conflicts.isEmpty { return String(localized: "\(conflicts.count.formatted()) 条冲突") }
+        if pending > 0 { return String(localized: "\(pending.formatted()) 条待同步") }
+        if issue != nil { return String(localized: "已暂停") }
+        if let lastSync {
+            let time = lastSync.formatted(date: .omitted, time: .shortened)
+            return String(localized: "上次同步 \(time)")
+        }
+        return String(localized: "等待同步")
     }
 
     init() {
@@ -67,7 +70,7 @@ struct AppleConflict: Identifiable, Equatable {
     func disable() {
         if usingFolder {
             do { try AppleDrive.forget() }
-            catch { issue = "未能移除文件夹授权，请重试。"; return }
+            catch { issue = String(localized: "未能移除文件夹授权，请重试。"); return }
             usingFolder = false
         } else {
             UserDefaults.standard.removeObject(forKey: Self.preference)
@@ -130,7 +133,7 @@ struct AppleConflict: Identifiable, Equatable {
         }
         guard available else { return }
         guard Date() >= retryAfter else {
-            issue = "iCloud 请求受限，请稍后重试。"
+            issue = String(localized: "iCloud 请求受限，请稍后重试。")
             return
         }
         busy = true
@@ -182,7 +185,7 @@ struct AppleConflict: Identifiable, Equatable {
                 self.records = contents.notes
                 self.lastSync = Date()
                 if contents.incomplete > 0 {
-                    self.issue = "\(contents.incomplete) 份文件无法读取。请检查下载状态、格式或文件冲突。"
+                    self.issue = String(localized: "\(contents.incomplete.formatted()) 份文件无法读取。请检查下载状态、格式或文件冲突。")
                 }
                 self.observe()
             } catch {
@@ -253,13 +256,13 @@ struct AppleConflict: Identifiable, Equatable {
                 apply(AppleReplica())
                 issue = AppleSyncError.account.localizedDescription
             case .zoneNotFound, .userDeletedZone: issue = AppleSyncError.staleZone.localizedDescription
-            case .quotaExceeded: issue = "iCloud 空间不足。请清理空间后重试。"
+            case .quotaExceeded: issue = String(localized: "iCloud 空间不足。请清理空间后重试。")
             case .permissionFailure, .missingEntitlement, .badContainer, .badDatabase:
-                issue = "无法访问 iCloud，请核对容器和签名。"
-            default: issue = enabled ? "iCloud 暂不可用，恢复连接后将自动重试。" : "暂时无法连接 iCloud。"
+                issue = String(localized: "无法访问 iCloud，请核对容器和签名。")
+            default: issue = enabled ? String(localized: "iCloud 暂不可用，恢复连接后将自动重试。") : String(localized: "暂时无法连接 iCloud。")
             }
         } else {
-            issue = "未能完成 iCloud 同步，请检查连接和本机存储空间。"
+            issue = String(localized: "未能完成 iCloud 同步，请检查连接和本机存储空间。")
         }
     }
 
@@ -273,7 +276,7 @@ struct AppleConflict: Identifiable, Equatable {
     }
 
     func queuedTitle(_ edit: AppleEdit) -> String {
-        edit.next.note?.title ?? snapshot.remote[edit.id]?.note?.title ?? "未命名资料"
+        edit.next.note?.title ?? snapshot.remote[edit.id]?.note?.title ?? String(localized: "未命名资料")
     }
 
     func cancel(_ edit: AppleEdit) throws {
@@ -324,11 +327,12 @@ extension PersonAppleSync {
         let apple = records.compactMap { row -> TagProjectItem? in
             guard ContextTags.matches(path, in: row.title + "\n" + row.text) else { return nil }
             return TagProjectItem(id: "apple-" + row.id.uuidString, title: row.title,
-                                  source: usingFolder ? "文件夹 · " + folderName : "iCloud", text: row.text)
+                                  source: usingFolder ? String(localized: "文件夹 · \(folderName)") : "iCloud", text: row.text)
         }
         let hosted = cloud.records.compactMap { row -> TagProjectItem? in
             guard ContextTags.matches(path, in: row.title + "\n" + row.body) else { return nil }
-            return TagProjectItem(id: "hosted-" + row.id, title: row.title, source: "PersonOS 云 · " + cloudLevel(row.level),
+            let level = cloudLevel(row.level)
+            return TagProjectItem(id: "hosted-" + row.id, title: row.title, source: String(localized: "PersonOS 云 · \(level)"),
                                   text: row.body)
         }
         return apple + hosted

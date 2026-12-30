@@ -59,10 +59,10 @@ struct BrowserExtension: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .installFirst: return "请先将 PersonOS 拖到「应用程序」，再从那里打开。"
-            case .missingHelper: return "找不到可运行的本机连接器，请重新安装 PersonOS。"
-            case .missingExtension: return "预览版文件缺失或无效，请从商店安装扩展或重新安装 PersonOS。"
-            case .conflict: return "已有不同的本机连接器，未覆盖。请检查是否有另一份 PersonOS，优先在原位置更新。"
+            case .installFirst: return String(localized: "请先将 PersonOS 拖到「应用程序」，再从那里打开。")
+            case .missingHelper: return String(localized: "找不到可运行的本机连接器，请重新安装 PersonOS。")
+            case .missingExtension: return String(localized: "预览版文件缺失或无效，请从商店安装扩展或重新安装 PersonOS。")
+            case .conflict: return String(localized: "已有不同的本机连接器，未覆盖。请检查是否有另一份 PersonOS，优先在原位置更新。")
             }
         }
     }

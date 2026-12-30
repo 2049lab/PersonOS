@@ -26,13 +26,13 @@ extension Archive {
             try migrateCaptures(db)
         }
         guard try db.run("PRAGMA journal_mode=WAL").first?["journal_mode"] == "wal" else {
-            throw LocalFailure("无法启用资料库日志，请检查磁盘和文件权限。")
+            throw LocalFailure(String(localized: "无法启用资料库日志，请检查磁盘和文件权限。"))
         }
         // The CLI can be the first reader after the app quits. On macOS a read-only
         // connection cannot create missing WAL sidecars, even on an empty database.
         var persist: Int32 = 1
         guard sqlite3_file_control(db.db, "main", SQLITE_FCNTL_PERSIST_WAL, &persist) == SQLITE_OK else {
-            throw LocalFailure("无法保留资料库日志，请检查文件权限。")
+            throw LocalFailure(String(localized: "无法保留资料库日志，请检查文件权限。"))
         }
         try db.run("SELECT 1 FROM sqlite_master LIMIT 1")
         return db
@@ -101,13 +101,13 @@ extension Archive {
                     var source: URL?
                     if !original.attachment.isEmpty {
                         guard let file = Library.url(original.attachment, under: Library.attachments) else {
-                            throw LocalFailure("旧附件位置无效，原资料保留，迁移已暂停。")
+                            throw LocalFailure(String(localized: "旧附件位置无效，原资料保留，迁移已暂停。"))
                         }
                         source = file
                     }
                     let reply = try originals.call(.init(op: "migrate", channel: row["channel"],
                                                           capture: original, path: source?.path))
-                    guard reply.rows.first?.capture.id == original.id else { throw LocalFailure("旧资料迁移校验失败") }
+                    guard reply.rows.first?.capture.id == original.id else { throw LocalFailure(String(localized: "旧资料迁移校验失败")) }
                     cursor = original.id
                 }
             }

@@ -69,7 +69,7 @@ struct ConnectorGallery: View {
                 HStack {
                     Text(hub.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
                     Spacer()
-                    POSIconButton(symbol: "xmark", label: "清除提示") { hub.clearIssue() }
+                    POSIconButton(symbol: "xmark", label: String(localized: "清除提示")) { hub.clearIssue() }
                 }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace8)
             }
             if let current = market.selection(in: hub.entries) {
@@ -171,26 +171,27 @@ struct ConnectorGallery: View {
     }
 
     private var updateMenu: some View {
-        Menu("更新检查") {
-            Toggle("自动检查更新", isOn: $hub.automaticChecks)
-            Picker("检查频率", selection: $hub.updateIntervalHours) {
-                Text("每 6 小时").tag(6)
-                Text("每 12 小时").tag(12)
-                Text("每天").tag(24)
-                Text("每 3 天").tag(72)
-                Text("每周").tag(168)
+        Menu(String(localized: "更新检查")) {
+            Toggle(String(localized: "自动检查更新"), isOn: $hub.automaticChecks)
+            Picker(String(localized: "检查频率"), selection: $hub.updateIntervalHours) {
+                Text(String(localized: "每 6 小时")).tag(6)
+                Text(String(localized: "每 12 小时")).tag(12)
+                Text(String(localized: "每天")).tag(24)
+                Text(String(localized: "每 3 天")).tag(72)
+                Text(String(localized: "每周")).tag(168)
             }.pickerStyle(.menu).disabled(!hub.automaticChecks)
-            Toggle("系统通知", isOn: Binding(
+            Toggle(String(localized: "系统通知"), isOn: Binding(
                 get: { hub.notificationsEnabled },
                 set: { enabled in Task { await hub.setNotificationsEnabled(enabled) } }
             )).disabled(!hub.automaticChecks)
             Divider()
             if hub.checkingUpdates {
-                Text("正在检查…")
+                Text(String(localized: "正在检查…"))
             } else if let date = hub.lastUpdateCheck {
-                Text("上次检查 " + date.formatted(.dateTime.month().day().hour().minute()))
+                let time = date.formatted(.dateTime.month().day().hour().minute())
+                Text(String(localized: "上次检查 \(time)"))
             } else {
-                Text("尚未检查")
+                Text(String(localized: "尚未检查"))
             }
         }
     }
@@ -198,21 +199,21 @@ struct ConnectorGallery: View {
     private var marketMenu: some View {
         let sources = marketSources
         let current = sources.first { $0.id == market.sourceID } ?? sources.first(where: \.isDefault)
-        let title = market.installedOnly ? "全部市场" : current?.marketTitle ?? "PersonOS Hub"
+        let title = market.installedOnly ? String(localized: "全部市场") : current?.marketTitle ?? "PersonOS Hub"
         let address = market.installedOnly ? "" : current?.address ?? ""
         return Menu {
             ForEach(sources) { source in
                 Button { switchMarket(source) } label: {
-                    if !market.installedOnly && source.id == current?.id { Label(source.name, systemImage: "checkmark") }
-                    else { Text(source.name) }
+                    if !market.installedOnly && source.id == current?.id { Label(source.displayName, systemImage: "checkmark") }
+                    else { Text(source.displayName) }
                 }
             }
             Divider()
-            Button("管理市场…") { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
+            Button(String(localized: "管理市场…")) { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
             updateMenu
             Divider()
-            Button("发布我的采集器…") { publishing = true }
-            Link("开发采集器…", destination: URL(string: "https://github.com/2049lab/personos-hub/blob/main/docs/develop.md#中文速览")!)
+            Button(String(localized: "发布我的采集器…")) { publishing = true }
+            Link(String(localized: "开发采集器…"), destination: HubSubmission.development)
         } label: {
             HStack(spacing: 8) {
                 Text(title).font(.system(size: 22, weight: .semibold))
@@ -225,8 +226,8 @@ struct ConnectorGallery: View {
             }.contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-        .accessibilityLabel("切换插件市场").accessibilityValue(title).accessibilityAddTraits(.isHeader)
-        .help(address.isEmpty ? "切换或管理插件市场" : address)
+        .accessibilityLabel(String(localized: "切换插件市场")).accessibilityValue(title).accessibilityAddTraits(.isHeader)
+        .help(address.isEmpty ? String(localized: "切换或管理插件市场") : address)
     }
 
     private var header: some View {
@@ -235,19 +236,19 @@ struct ConnectorGallery: View {
             Spacer(minLength: POS.posSpace8)
             search
             Menu {
-                Picker("排序", selection: $market.order) {
-                    ForEach(HubOrder.allCases, id: \.self) { order in Text(order.rawValue).tag(order) }
+                Picker(String(localized: "排序"), selection: $market.order) {
+                    ForEach(HubOrder.allCases, id: \.self) { order in Text(order.title).tag(order) }
                 }.pickerStyle(.inline).labelsHidden()
             } label: {
                 Image(systemName: market.order == .featured ? "line.3.horizontal.decrease" : "arrow.up.arrow.down")
                     .font(.posSection).foregroundStyle(Color.hint)
                     .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
             }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-                .accessibilityLabel("排序").help("排序")
+                .accessibilityLabel(String(localized: "排序")).help(String(localized: "排序"))
             if hub.busy || hub.checkingUpdates || sync.scanning {
                 ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
             } else {
-                POSIconButton(symbol: "arrow.clockwise", label: "刷新插件市场") {
+                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新插件市场")) {
                     Task {
                         if permissions["agents"] == true { await sync.discover() }
                         await hub.refresh()
@@ -257,7 +258,7 @@ struct ConnectorGallery: View {
             Button {
                 if let url = HubPicker.choose(.package) { inspect(url) }
             } label: {
-                Text("本地安装").font(.system(size: 14, weight: .medium))
+                Text(String(localized: "本地安装")).font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white).padding(.horizontal, 15).frame(height: POS.posSizeButton)
                     .background(Color.ink, in: Capsule()).contentShape(Capsule())
             }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
@@ -272,14 +273,14 @@ struct ConnectorGallery: View {
         var all = market
         all.category = nil
         let categories = all.listing(hub.entries, query: "", forCategoryMenu: true).categories
-        let title = market.category?.rawValue ?? "全部分类"
+        let title = market.category?.title ?? String(localized: "全部分类")
         return Menu {
-            Button("全部分类") { chooseCategory(nil) }
+            Button(String(localized: "全部分类")) { chooseCategory(nil) }
             Divider()
             ForEach(categories, id: \.self) { group in
                 Button { chooseCategory(group) } label: {
-                    if market.category == group { Label(group.rawValue, systemImage: "checkmark") }
-                    else { Text(group.rawValue) }
+                    if market.category == group { Label(group.title, systemImage: "checkmark") }
+                    else { Text(group.title) }
                 }
             }
         } label: {
@@ -289,25 +290,25 @@ struct ConnectorGallery: View {
             }.foregroundStyle(market.category == nil ? Color.hint : Color.ink).contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-        .accessibilityLabel("选择分类").accessibilityValue(title)
+        .accessibilityLabel(String(localized: "选择分类")).accessibilityValue(title)
     }
 
     private var controls: some View {
         HStack(spacing: POS.posSpace12) {
-            POSSegments(labels: ["发现", "已安装"], selected: market.installedOnly ? 1 : 0,
+            POSSegments(labels: [String(localized: "发现"), String(localized: "已安装")], selected: market.installedOnly ? 1 : 0,
                         width: Connector.Filter.width, capsule: true) { index in
                 browse(installed: index == 1)
             }
             if hub.availableUpdateCount > 0 && !showingAllUpdates {
                 Button(action: openUpdates) {
-                    Text("\(hub.availableUpdateCount) 个更新").font(.posControl)
+                    Text(String(localized: "\(hub.availableUpdateCount.formatted()) 个更新")).font(.posControl)
                         .foregroundStyle(Color.iris).frame(height: POS.posSizeButton)
-                }.buttonStyle(.plain).fixedSize().help("查看全部市场的更新")
+                }.buttonStyle(.plain).fixedSize().help(String(localized: "查看全部市场的更新"))
             }
             Spacer(minLength: 0)
             if market.selection(in: hub.entries) != nil {
                 Button { market.selectedID = nil } label: {
-                    Label("返回列表", systemImage: "chevron.left").font(.posControl)
+                    Label(String(localized: "返回列表"), systemImage: "chevron.left").font(.posControl)
                 }.buttonStyle(.plain)
             } else {
                 CloudAccountMenu(cloud: cloud)
@@ -324,9 +325,9 @@ struct ConnectorGallery: View {
     }
 
     private var placeholder: String {
-        if market.installedOnly { return "搜索已安装的插件" }
-        if let group = market.category { return "搜索" + group.rawValue }
-        return "搜索插件"
+        if market.installedOnly { return String(localized: "搜索已安装的插件") }
+        if let group = market.category { return String(localized: "搜索\(group.title)") }
+        return String(localized: "搜索插件")
     }
 
     private var search: some View {
@@ -338,7 +339,7 @@ struct ConnectorGallery: View {
             if !query.isEmpty {
                 Button { query = ""; searching = true } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Color.muted)
-                }.accessibilityLabel("清除搜索")
+                }.accessibilityLabel(String(localized: "清除搜索"))
             }
         }
         .font(.posControl).padding(.horizontal, POS.posSpace12)
@@ -362,7 +363,7 @@ struct ConnectorGallery: View {
                         let cards = list.cards(in: group, order: market.order)
                         if !cards.isEmpty { categorySection(group, cards: cards) }
                     }
-                    marketGroup("暂不可用", list.visible(list.unavailable))
+                    marketGroup(String(localized: "暂不可用"), list.visible(list.unavailable))
                 }
                 .padding(.horizontal, POS.posSpace24)
                 .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
@@ -375,7 +376,7 @@ struct ConnectorGallery: View {
 
     private func updatesGroup(_ list: HubListing) -> some View {
         let releases = marketActive && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
-        return marketGroup("可更新", list.visible(list.updates))
+        return marketGroup(String(localized: "可更新"), list.visible(list.updates))
             .onScrollVisibilityChange(threshold: 0.01) { updatesVisible = $0 }
             .onDisappear { updatesVisible = false }
             .task(id: releases) {
@@ -390,7 +391,7 @@ struct ConnectorGallery: View {
     private func categorySection(_ group: HubCategory, cards: [HubCard]) -> some View {
         let preview = market.category == nil && !market.installedOnly && market.order == .featured &&
             query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && cards.count > 4
-        return section(group.rawValue, category: group, total: preview ? cards.count : nil) {
+        return section(group.title, category: group, total: preview ? cards.count : nil) {
             ForEach(cards.prefix(preview ? 4 : cards.count)) { card in
                 switch card {
                 case .package(let item): marketTile(item)
@@ -410,10 +411,10 @@ struct ConnectorGallery: View {
                 Button { chooseCategory(category) } label: {
                     HStack(spacing: POS.posSpace8) {
                         heading
-                        if let total { Text(String(total)).font(.posControl).foregroundStyle(Color.hint) }
+                        if let total { Text(total.formatted()).font(.posControl).foregroundStyle(Color.hint) }
                         Image(systemName: "chevron.right").font(.posMeta).foregroundStyle(Color.muted)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("查看全部" + title).accessibilityAddTraits(.isHeader)
+                }.buttonStyle(.plain).accessibilityLabel(String(localized: "查看全部\(title)")).accessibilityAddTraits(.isHeader)
             } else {
                 heading.accessibilityAddTraits(.isHeader)
             }
@@ -430,11 +431,11 @@ struct ConnectorGallery: View {
     private var empty: some View {
         VStack(spacing: POS.posSpace16) {
             Image(systemName: "magnifyingglass").font(.posPage).foregroundStyle(Color.muted)
-            Text("没有匹配的插件").font(.posTitle)
+            Text(String(localized: "没有匹配的插件")).font(.posTitle)
             if market.category != nil && !query.isEmpty {
-                Button("在全部中搜索") { chooseCategory(nil) }.buttonStyle(POSChoice())
+                Button(String(localized: "在全部中搜索")) { chooseCategory(nil) }.buttonStyle(POSChoice())
             } else {
-                Button("查看全部") { browse() }.buttonStyle(POSChoice())
+                Button(String(localized: "查看全部")) { browse() }.buttonStyle(POSChoice())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -444,7 +445,7 @@ struct ConnectorGallery: View {
             AppIcon(logo: device.logo, symbol: device.symbol, size: POS.posSizeTile, scale: 1)
             VStack(alignment: .leading, spacing: POS.posSpace4) {
                 Text(device.name).font(.posTitle)
-                Text("暂未开放").font(.posControl).foregroundStyle(Color.muted)
+                Text(String(localized: "暂未开放")).font(.posControl).foregroundStyle(Color.muted)
             }.lineLimit(1)
         }
         .padding(.horizontal, POS.posSpace8)
@@ -493,53 +494,54 @@ struct ConnectorGallery: View {
     func summary(_ item: Connector, active: Bool) -> (caption: String, dot: Color?) {
         if !active {
             if case .agent(let agent) = item, sync.connected.contains(agent) {
-                return ("已连接 · 同步已暂停", POS.posTextWarning)
+                return (String(localized: "已连接 · 同步已暂停"), POS.posTextWarning)
             }
-            return ("已暂停", POS.posTextWarning)
+            return (String(localized: "已暂停"), POS.posTextWarning)
         }
         switch item {
         case .agent(let agent):
-            if sync.configuring.contains(agent) { return (sync.plugins[agent]?.label ?? "正在配置", nil) }
+            if sync.configuring.contains(agent) { return (sync.plugins[agent]?.label ?? String(localized: "正在配置"), nil) }
             if sync.connected.contains(agent) {
                 let progress = sync.progress[agent] ?? AgentProgress()
-                if !progress.issue.isEmpty { return ("同步异常", POS.posTextWarning) }
-                return ("已开启正文同步", POS.posTextSuccess)
+                if !progress.issue.isEmpty { return (String(localized: "同步异常"), POS.posTextWarning) }
+                return (String(localized: "已开启正文同步"), POS.posTextSuccess)
             }
-            guard let discovery = sync.discoveries[agent] else { return ("正在查找", nil) }
-            if discovery.unreadable { return ("无法读取", POS.posTextWarning) }
-            if m.previewAgents.contains(agent) { return ("只读预览", nil) }
-            return (discovery.present ? "在这台 Mac 上发现" : "未在本机发现", nil)
+            guard let discovery = sync.discoveries[agent] else { return (String(localized: "正在查找"), nil) }
+            if discovery.unreadable { return (String(localized: "无法读取"), POS.posTextWarning) }
+            if m.previewAgents.contains(agent) { return (String(localized: "只读预览"), nil) }
+            return (discovery.present ? String(localized: "在这台 Mac 上发现") : String(localized: "未在本机发现"), nil)
         case .wechat:
-            if wechat.needsReconnect { return ("需要重新连接", POS.posTextWarning) }
-            if !wechat.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
-            if !wechat.connected { return (WeChatImport.available ? "已导入本机" : "微信聊天记录", nil) }
-            return wechat.paused ? ("已连接 · 未同步", nil) : ("已连接", POS.posTextSuccess)
+            if wechat.needsReconnect { return (String(localized: "需要重新连接"), POS.posTextWarning) }
+            if !wechat.issue.isEmpty { return (String(localized: "需要检查"), POS.posTextWarning) }
+            if !wechat.connected { return (WeChatImport.available ? String(localized: "已导入本机") : String(localized: "微信聊天记录"), nil) }
+            return wechat.paused ? (String(localized: "已连接 · 未同步"), nil) : (String(localized: "已连接"), POS.posTextSuccess)
         case .hi, .redoc:
             let link = item == .hi ? hi : redoc
-            if !link.issue.isEmpty { return ("需要检查", POS.posTextWarning) }
-            if link.source.worker == nil { return ("未安装组件 · 同步已暂停", nil) }
-            if link.needsReconnect { return ("需要重新连接", POS.posTextWarning) }
-            if link.connected { return link.paused ? ("已暂停", POS.posTextWarning) : ("已连接", POS.posTextSuccess) }
-            return (item == .hi ? "自动同步聊天消息" : "按空间同步文档", nil)
+            if !link.issue.isEmpty { return (String(localized: "需要检查"), POS.posTextWarning) }
+            if link.source.worker == nil { return (String(localized: "未安装组件 · 同步已暂停"), nil) }
+            if link.needsReconnect { return (String(localized: "需要重新连接"), POS.posTextWarning) }
+            if link.connected { return link.paused ? (String(localized: "已暂停"), POS.posTextWarning) : (String(localized: "已连接"), POS.posTextSuccess) }
+            return (item == .hi ? String(localized: "自动同步聊天消息") : String(localized: "按空间同步文档"), nil)
         case .health:
-            if health.batch != nil { return ("正在同步", POS.posTextSuccess) }
-            if health.receiving { return ("刚刚收到更新", POS.posTextSuccess) }
+            if health.batch != nil { return (String(localized: "正在同步"), POS.posTextSuccess) }
+            if health.receiving { return (String(localized: "刚刚收到更新"), POS.posTextSuccess) }
             if let date = health.lastReceived {
-                return ("上次接收 " + date.formatted(date: .numeric, time: .shortened), nil)
+                let time = date.formatted(date: .numeric, time: .shortened)
+                return (String(localized: "上次接收 \(time)"), nil)
             }
-            return (health.lastContact == nil ? "从 iPhone 同步" : "等待健康记录", nil)
+            return (health.lastContact == nil ? String(localized: "从 iPhone 同步") : String(localized: "等待健康记录"), nil)
         case .folder: return (folders.status, folders.folders.isEmpty ? nil : (folders.issue.isEmpty ? POS.posTextSuccess : POS.posTextWarning))
         case .applePlanner:
-            if planner.busy { return ("正在同步", nil) }
+            if planner.busy { return (String(localized: "正在同步"), nil) }
             if planner.enabled {
                 let revoked = PlannerKind.allCases.contains { !(planner.selections[$0] ?? []).isEmpty && !planner.authorized($0) }
-                return revoked ? ("需要重新授权", POS.posTextWarning) : ("已开启同步", POS.posTextSuccess)
+                return revoked ? (String(localized: "需要重新授权"), POS.posTextWarning) : (String(localized: "已开启同步"), POS.posTextSuccess)
             }
-            return ("同步选定的日历和清单", nil)
+            return (String(localized: "同步选定的日历和清单"), nil)
         case .appActivity:
-            if !appActivity.issue.isEmpty { return ("采集异常", POS.posTextWarning) }
-            return appActivity.enabled ? ("已开启时长统计", POS.posTextSuccess) : ("按天统计前台应用时长", nil)
-        case .browser: return ("Chrome、Dia 扩展", nil)
+            if !appActivity.issue.isEmpty { return (String(localized: "采集异常"), POS.posTextWarning) }
+            return appActivity.enabled ? (String(localized: "已开启时长统计"), POS.posTextSuccess) : (String(localized: "按天统计前台应用时长"), nil)
+        case .browser: return (String(localized: "Chrome、Dia 扩展"), nil)
         }
     }
 }

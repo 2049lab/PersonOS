@@ -11,6 +11,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -19,14 +20,42 @@ sys.path.insert(0, str(LIB))
 if LIB.parent.name == "Mac":
     sys.path.insert(1, str(LIB.parents[1] / "Scripts/session_memory"))
 
+import search_media
 import search_sources
+import search_wechat
 from retrieval import CITATION_LIMIT, ReadingIndex as ReadingCatalog
 from local_passages import LiteralMemory, PassageQuery
 from search_index import SharedIndex, evidence_key
 
+LOCAL_SOURCES = (search_wechat, search_media)
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
 PAGE = 20  # Kristal returns at most this many authorized handles per call.
+
+
+@dataclass(frozen=True)
+class RetrievalOptions:
+    """Optional, versioned subset of retrieval controls. Never accepts access or path fields."""
+    version: int = 1
+    mode: str = "auto"
+    revision: str = "auto"
+    topK: int = 0
+    rerank: bool = True
+    deduplicate: bool = True
+    readings: bool = True
+
+    @classmethod
+    def parse(cls, data):
+        if not isinstance(data, dict) or data.keys() - cls.__annotations__.keys():
+            raise ValueError("Unknown retrieval setting")
+        options = cls(**data)
+        if (type(options.version) is not int or options.version != 1
+                or options.mode not in ("auto", "text")
+                or options.revision not in ("auto", "current", "history")
+                or type(options.topK) is not int or not 0 <= options.topK <= PAGE
+                or any(type(v) is not bool for v in (options.rerank, options.deduplicate, options.readings))):
+            raise ValueError("Invalid retrieval setting")
+        return options
 
 
 def excerpt_of(excerpt, term, span=None):
@@ -65,7 +94,12 @@ def _status(text):
 
 
 def _revision(query, title, text, span):
-    if not span or _status(query.term):
+    if not span:
+        return 0
+    if query.question:
+        state = _state(title, excerpt_of(text, query.term, span))
+        return -state if query.question.history and not query.question.multiple else state
+    if _status(query.term):
         return 0
     explicit = _status(title)
     if explicit:
@@ -76,15 +110,163 @@ def _revision(query, title, text, span):
     return _status(before + text[start:end] + after)
 
 
+_PROVISIONAL = re.compile(
+    r"暂定|待定|拟定|提议|草拟|设想|备选|征求意见|未生效|已撤销|已经撤销|已撤回|仅供讨论|已失效|"
+    r"(?<![模虚草])拟(?=[\u3400-\u9fff])|尚未通过|未获批准|待审核|待核实|有待确认")
+_APPROVED = re.compile(r"经批准|已批准|获批|核准|审核通过|审定|批准执行|已生效")
+_ARCHIVE = re.compile(r"存档|留档|归档|仅供查阅|仅供参考|历史资料|备查")
+_CHANGE = re.compile(r"改[为成到在]|变更为|调整为|更改为|迁[至到]|延[至到]|推迟|提前至|修正为|现行|正式生效")
+_FORWARD = re.compile(r"转发|转述|转贴|转寄|转载|转抄|抄录|照抄|摘自|复述|复制自|原话|旧版|备份")
+_CLAUSE = re.compile(r"[，。；：！？,;:!?\n]+")
+
+
+def _state(title, text):
+    # A correction may mention that a previous value is invalid. Do not
+    # classify that entire record as a draft just because it explains why.
+    if _DRAFT.search(title) or _PROVISIONAL.search(title):
+        return -1
+    if _CHANGE.search(text):
+        return 2  # An explicit replacement may supersede an earlier confirmation.
+    if _REVISED.search(title):
+        return 1
+    if _PROVISIONAL.search(text) or _DRAFT.search(text):
+        return -1
+    return int(bool(_REVISED.search(text) or _APPROVED.search(text)))
+
+
 class _Candidate(NamedTuple):
     strength: float
     priority: int
     evidence: tuple | None
     detail: dict
+    title: str
+    channel: str
+    at: float
+    state: int
+    forward: bool
+
+    def repeats(self, other):
+        if not self.evidence or not other.evidence or len(self.evidence) != 1 or len(other.evidence) != 1:
+            return False
+        # A lifecycle notice may precede an intact copy of a multi-clause
+        # record. Never strip a suffix, which could add a correction or limit.
+        source, quoted = other.evidence[0], self.evidence[0]
+        if quoted.endswith(source) and len(quoted) > len(source):
+            header = quoted[:-len(source)]
+            if len(header) <= 48 and _CLAUSE.search(header[-1]) and (
+                    _ARCHIVE.search(header) or _FORWARD.search(header)):
+                return True
+        # The forwarded assertion must end at an actual clause boundary in
+        # both sources. A changed number or appended qualification is distinct.
+        last = _CLAUSE.split(self.evidence[0].strip(" 。！？；，,;!?"))[-1]
+        parts = _CLAUSE.split(other.evidence[0].strip(" 。！？；，,;!?"))
+        if other.forward:
+            return len(last) >= 8 and last == parts[-1]
+        return len(last) >= 8 and any(part.endswith(last) or (last.endswith(part) and len(part) >= 8)
+                                      for part in parts)
 
     @property
     def identity(self):
         return self.evidence or self.detail["item"]
+
+
+def _question_results(query, groups, limit, options, trace):
+    """Filter competing interpretations before giving complementary sources a slot."""
+    q = query.question
+    candidates = [max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
+                  for group in groups.values()]
+    # Use only the visible, query-local pool. Repeated phrases provide context
+    # without indexing names, learning identities or retaining query histories.
+    terms = {c.identity: q.support(c.title, c.detail["excerpt"]) for c in candidates}
+    def mark(pool, reason):
+        if trace is not None:
+            for c in pool:
+                trace["pool"][c.detail["item"]]["reason"] = reason
+
+    mark(candidates, "draft")
+    if q.current:
+        candidates = [c for c in candidates if c.state >= 0]
+    mark(candidates, "weak")
+    strongest = max((c.strength for c in candidates if 0 < c.strength < 1), default=0)
+    pool = [c for c in candidates if not c.strength or c.strength >= strongest * 0.6]
+    if not pool:
+        return []
+    best = max(pool, key=lambda c: (c.strength, c.priority))
+    mark(pool, "scope")
+    leading = terms[best.identity]
+    if leading and not q.cross_scope:
+        context = q.context([terms[c.identity] for c in candidates], leading)
+        if context:
+            pool = [c for c in pool if context <= terms[c.identity] or c.strength >= 1]
+            # A common heading on its own does not support a different, long
+            # question about that collection. Avoid returning a page of it.
+            if len(pool) >= 4 and not q.codes and not q.names and len(q.terms) >= len(context) + 4:
+                pool = [c for c in pool if terms[c.identity] != context or c.strength >= 1]
+        if q.multiple and not q.history and context and not q.codes:
+            # A shared topic alone does not answer either half of a compound question.
+            # Keep it unless two different passages supply distinct additional cues.
+            common = frozenset.intersection(*(terms[c.identity] for c in pool)) if pool else frozenset()
+            topics = {terms[c.identity] - common for c in pool}
+            if common and len(topics - {frozenset()}) >= 2:
+                pool = [c for c in pool if terms[c.identity] != common or c.strength >= 1]
+        if not q.multiple and not q.history:
+            # A strict subset often names only the same project, or the same
+            # person without the qualifying role. Do not fill the page with it.
+            pool = [c for c in pool if not terms[c.identity] < leading
+                    or c.strength >= 1]
+
+    mark(pool, "revision")
+    if not q.history:
+        revisions = [c for c in pool if c.state > 0]
+        pool = [c for c in pool if not any(
+            c.state < r.state and (c.state < 0 or (q.current and c.at < r.at))
+            and terms[c.identity] and terms[c.identity] <= terms[r.identity]
+            for r in revisions)]
+    elif not q.multiple and any(c.state < 0 for c in pool):
+        pool = [c for c in pool if c.state < 0 or c.strength >= 1]
+
+    # Copies with a new preamble have different exact keys. Group only a
+    # verified repeated statement, and let its original supply all locators.
+    originals = [c for c in pool if not c.forward]
+    for c in list(pool):
+        if not options.deduplicate or not c.forward:
+            continue
+        for base in originals:
+            if c.repeats(base):
+                groups[base.identity].extend(groups[c.identity])
+                pool.remove(c)
+                break
+        else:
+            originals.append(c)
+
+    mark(pool, "limit")
+    result = []
+    covered, channels, states = set(), set(), set()
+    while pool and len(result) < limit:
+        def rank(c):
+            # Add coverage only among supported candidates. Relevance remains
+            # primary on single-fact searches and SDK order breaks ties.
+            if not options.rerank:
+                return (c.strength, c.priority)
+            extra = len(terms[c.identity] - covered) if q.multiple and result else 0
+            phase = q.history and q.multiple and c.state not in states and c.state != 0
+            return (int(phase), c.strength + extra / (1 + len(q.terms)),
+                    c.state if q.current else 0, c.priority, c.channel not in channels, not c.forward,
+                    tuple(t in terms[c.identity] for t in q.terms) if q.multiple else ())
+
+        selected = max(pool, key=rank)
+        pool.remove(selected)
+        covered.update(terms[selected.identity])
+        channels.add(selected.channel)
+        states.add(selected.state)
+        result.append(selected)
+    return [_with_copies(c, groups[c.identity]) for c in result]
+
+
+def _with_copies(winner, group):
+    if len(group) > 1:
+        winner.detail["copies"] = {c.detail["item"]: c.detail["version"] for c in group if c is not winner}
+    return winner.detail
 
 
 def _ranked(groups):
@@ -94,8 +276,7 @@ def _ranked(groups):
         # Prefer a verifiable turn among equally relevant copies. Never borrow
         # the segment, offset or role from a different item.
         winner = max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
-        if len(group) > 1:
-            winner.detail["copies"] = {c.detail["item"]: c.detail["version"] for c in group if c is not winner}
+        _with_copies(winner, group)
         result.append(winner)
     result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
     return [c.detail for c in result]
@@ -103,6 +284,22 @@ def _ranked(groups):
 
 class InteractiveRequest(Exception):
     """An interactive reader needs the leased directory at the next batch boundary."""
+
+
+def _scope(view, request):
+    """Reuse the full inventory only when every source and original version is covered."""
+    local = getattr(view, "local", {})
+    groups = getattr(view, "by_kind", {})
+    requested = request.get("sources")
+    sources = {k for k in requested if isinstance(k, str)} if isinstance(requested, list) else set()
+    allowed = {k for k, v in request["allowed"].items()
+               if k in view.metadata and view.metadata[k]["version"] == v and k not in local}
+    if not request["excluded"] and len(allowed) + len(local) == len(view.items) and groups.keys() <= sources:
+        return view.items
+    for kind in sources:
+        allowed.update(groups.get(kind, ()))
+    allowed.difference_update(request["excluded"])
+    return allowed
 
 
 class DesktopSearch:
@@ -131,8 +328,8 @@ class DesktopSearch:
             self.shared.close()
 
     def snapshot(self):
-        if self.view is None or self.view.stamp != search_sources.stamp(self.support, self.archive):
-            self.view = search_sources.snapshot(self.support, self.archive)
+        if self.view is None or self.view.stamp != search_sources.stamp(self.support, self.archive, LOCAL_SOURCES):
+            self.view = search_sources.snapshot(self.support, self.archive, LOCAL_SOURCES, self.view)
         return self.view
 
     def connect(self, *, wait):
@@ -169,7 +366,7 @@ class DesktopSearch:
             self.encoder_start = self.pool.submit(self.shared.embedder.warm)
             self.cache_load = self.pool.submit(self._load_cache)
         self.shared.prepare(view)
-        return view.stamp == search_sources.stamp(self.support, self.archive)
+        return view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES)
 
     def _prepared(self):
         if self.preparation is None:
@@ -218,11 +415,11 @@ class DesktopSearch:
             if not self.pending.done() and not wait:
                 return
             self.finish_pending()
-        if not connected or not self.shared.memory.needs_sync(view.items):
+        if not connected or not self.shared.needs_sync(view):
             return
 
         def current():
-            return not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive)
+            return not self.stopping and view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES)
 
         if not self.shared.embedder.installed:
             self.shared.prune(view, reconcile=current)
@@ -257,7 +454,10 @@ class DesktopSearch:
         self.finish_pending()
         return True
 
-    def call(self, request):
+    def call(self, request, *, trace=None):
+        # Internal, opt-in observer for an isolated synthetic lab only. Neither
+        # the worker JSON API nor an Agent request can ask for discarded rows.
+        started = time.perf_counter()
         archive = Path(request["archive"])
         if self.archive is not None and self.archive != archive:
             raise ValueError("Cannot switch archive within a search session")
@@ -275,7 +475,9 @@ class DesktopSearch:
                 self.stories = StoryReader(self.support, self.shared.embedder)
             return self.stories.call(request["story"], archive, Path(request["media"]))
         term = request["term"].strip()
-        limit = min(PAGE, request["limit"])
+        options = RetrievalOptions.parse(request.get("retrieval", {}))
+        limit = min(options.topK or PAGE, request["limit"])
+        readings = request["readings"] and options.readings
         if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
             return dict(hits=[])
         self._prepared()
@@ -287,24 +489,36 @@ class DesktopSearch:
                 else:
                     view = self.snapshot()
                     self.maintain(view)
-                allowed = {k for k, v in request["allowed"].items()
-                           if k in view.metadata and view.metadata[k]["version"] == v}
-                allowed.difference_update(request["excluded"])
-                hits = self.find(view, term, allowed, limit, readings=request["readings"])
-                if not hits and allowed and self.finish_initial_write():
-                    hits = self.find(view, term, allowed, limit, readings=request["readings"])
-                if view.stamp == search_sources.stamp(self.support, self.archive):
+                allowed = _scope(view, request)
+                hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
+                if not hits and allowed and options.mode != "text" and self.finish_initial_write():
+                    hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
+                if view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES):
+                    if trace is not None:
+                        trace["ms"] = round((time.perf_counter() - started) * 1000, 2)
                     return dict(hits=hits)
             except search_sources.RevisionChanged:
                 self.view = None
         return dict(hits=[])
 
-    def find(self, view, term, allowed, limit, *, readings=True):
+    def find(self, view, term, allowed, limit, *, readings=True, policy=RetrievalOptions(), trace=None):
         self.shared.prepare(view)
-        scope = {item: view.items[item] for item in allowed if item in view.items}
+        scope = view.items if allowed is view.items else {
+            item: view.items[item] for item in allowed if item in view.items
+        }
+        query = PassageQuery(term)
+        q = query.question
+        if q and policy.revision != "auto":
+            q.current = policy.revision == "current"
+            q.history = policy.revision == "history"
+        use_vectors = policy.mode != "text" and not self.warming and self.shared.embedder.installed
+        if trace is not None:
+            trace.clear()
+            trace.update(visible=len(scope), limit=limit, pool={}, probes=[], readings=readings,
+                         vectors=use_vectors, isQuestion=bool(q), terms=list(q.terms) if q else list(query.words),
+                         multiple=bool(q and q.multiple), current=bool(q and q.current), history=bool(q and q.history))
         if not scope:
             return []
-        query = PassageQuery(term)
         memory = self.shared.memory
         literal = isinstance(memory, LiteralMemory)
         groups = {}
@@ -315,11 +529,16 @@ class DesktopSearch:
             remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
             if not remaining:
                 return 0
+            started = time.perf_counter()
             if question:
                 hits = self.shared.question_matches(query, remaining, PAGE)
             else:
                 hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
                                       readings=readings, vectors=vectors, **options)
+            origin = "question" if question else "supplement" if supplement else "hybrid" if vectors else "text"
+            if trace is not None:
+                trace["probes"].append(dict(origin=origin, count=len(hits),
+                                            ms=round((time.perf_counter() - started) * 1000, 2)))
             for hit in hits:
                 item = hit.item
                 if (item not in remaining or item in seen or not hit.segment
@@ -328,15 +547,26 @@ class DesktopSearch:
                 candidate = self._candidate(view, query, hit)
                 if not candidate:
                     continue
+                if trace is not None:
+                    trace["pool"][item] = dict(strength=candidate.strength, priority=candidate.priority,
+                                               state=candidate.state, origin=origin, reason="weak",
+                                               excerpt=candidate.detail["excerpt"])
                 # A shorter probe must prove the complete query in the same passage.
                 # Reject loose character overlap, but keep genuine semantic hits.
-                if not candidate.strength and (supplement or (query.near and not hit.vector)):
-                    continue
+                if not candidate.strength:
+                    if supplement or (query.question and query.question.codes):
+                        continue
+                    if (query.near or query.question) and not hit.vector:
+                        continue
                 seen.add(item)
+                if not policy.deduplicate:
+                    candidate = candidate._replace(evidence=None)
+                if trace is not None:
+                    trace["pool"][item]["reason"] = "copy"
                 groups.setdefault(candidate.identity, []).append(candidate)
             return len(hits)
 
-        count = collect(term, vectors=not self.warming and self.shared.embedder.installed)
+        count = collect(term, vectors=use_vectors)
         # Backfill from the same scoped text ledger when copies consume a page.
         # Bound the work even on archives dominated by syndicated documents.
         for _ in range(2):
@@ -350,12 +580,23 @@ class DesktopSearch:
             # adjacent words too, without encoding a second query.
             collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
         if query.question and groups:
-            # Do not pad a specific question with hits on a common word alone.
-            # Preserve exact and semantic results from the primary index.
-            best = max((c.strength for group in groups.values() for c in group if 0 < c.strength < 1), default=0)
-            groups = {k: group for k, group in groups.items()
-                      if any(c.strength == 0 or c.strength >= best * 0.6 for c in group)}
-        return _ranked(groups)[:limit]
+            selected = _question_results(query, groups, limit, policy, trace)
+        else:
+            ranked = _ranked(groups)
+            selected = ranked[:limit]
+            if trace is not None:
+                for hit in ranked:
+                    trace["pool"][hit["item"]]["reason"] = "limit"
+        if trace is not None:
+            for rank, hit in enumerate(selected, 1):
+                trace["pool"][hit["item"]].update(rank=rank, reason="returned")
+                for item in hit.get("copies", {}):
+                    trace["pool"][item].update(reason="copy", representative=hit["item"])
+        # Local matches are lookup hints. Swift verifies the original before displaying an excerpt.
+        for hit in selected:
+            if "source" in hit:
+                hit.pop("excerpt", None)
+        return selected
 
     def _candidate(self, view, query, hit):
         item = hit.item
@@ -370,6 +611,7 @@ class DesktopSearch:
             match = self.catalog.match(hit)["match"]
             span = query.locate(match["text"])
         index = None
+        supporting = []
         if hit.part is None:
             # A vector coordinate belongs to one specific view and window.
             if hit.raw:
@@ -378,24 +620,48 @@ class DesktopSearch:
             # An item can match its heading, summary and multiple turns. Return
             # the strongest actual passage, keeping the same authorized handle.
             best = (span[0] if span else 0, 0, 0, 0, 0)
-            for i, text in enumerate(original.row["chunks"]):
-                found = query.locate(text)
+            prior = getattr(hit, "locations", None) if hit.raw else None
+            chunks = original.lexical()["chunks"]
+            for i in prior if prior else range(len(chunks)):
+                text = chunks[i]
+                found = prior[i] if prior else query.locate(text, title)
                 if not found:
                     continue
-                located = bool(original.locators[i])
+                located = original.locators[i] is not None
                 if match and not located:
                     continue  # Don't lose a reading's citations to a bare title or annotation.
                 revision = _revision(query, title, text, found)
+                if query.question:
+                    if query.question.current and revision < 0:
+                        continue
+                    if located and query.question.multiple:
+                        supporting.append((found[0], i))
                 # Windows follow native turn order. A later explicit correction
                 # supersedes a confirmation, while a later draft does not.
-                tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
+                if query.question and query.question.history and not query.question.multiple:
+                    tie = -i
+                else:
+                    tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
                 rank = (found[0], int(i >= original.title_count), revision, int(located), tie)
                 if rank > best:
                     index, span, best = i, found, rank
             if index is None and hit.raw:
                 index = hit.part
-        if index is not None:
-            text, citations = self.shared.raw_match(hit, index, query=query)
+        if index is not None and item in getattr(view, "local", {}):
+            doc = view.local[item]
+            source = self.shared.source_match(doc, hit, index)
+            text = original.header + original.row["chunks"][index]
+            span = span or query.locate(text, title)
+            info = dict(kind=doc["kind"], source=source, raw=True, excerpt=excerpt_of(text, query.term, span))
+            # Local receipts must keep their own identity, even when a message quotes an archive item.
+            key = None
+        elif index is not None:
+            # For comparisons an earlier matching turn can be the missing half.
+            # Keep the authorized body order, never reuse reading part numbers.
+            turns = None
+            if query.question:
+                turns = [i for score, i in supporting if span and score >= span[0] * 0.6]
+            text, citations = self.shared.raw_match(hit, index, query=query, turns=turns)
             if not span:
                 span = query.locate(text)
             kind = "原文" if hit.part is not None else "语义相近"
@@ -410,13 +676,19 @@ class DesktopSearch:
         else:
             return None
         detail = dict(item=item, version=hit.version, segment=hit.segment, **info)
-        if span and info.get("raw") and span[2] - span[1] <= 256:
+        if span and info.get("raw") and "source" not in info and span[2] - span[1] <= 256:
             detail["focus"] = text[span[1]:span[2]]
         strength = span[0] if span else 0
         title_weight = 0
         if strength and title_match:
             title_weight = 1 + int(title.casefold() == query.term.casefold())
-        return _Candidate(strength, title_weight + _revision(query, title, text, span), key, detail)
+        channel = view.metadata[item].get("channel", "")
+        at = original.row["at"].timestamp() if original else 0
+        state = _state(title, info["excerpt"]) if query.question else 0
+        forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])
+                                             or _ARCHIVE.search(title) or _ARCHIVE.search(text[:12])))
+        revision = _revision(query, title, text, span)
+        return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded)
 
 
 def sync(support, archive):
@@ -432,10 +704,10 @@ def sync(support, archive):
                     def current():
                         if shared.requested():
                             raise InteractiveRequest()
-                        return view.stamp == search_sources.stamp(support, archive)
+                        return view.stamp == search_sources.stamp(support, archive, LOCAL_SOURCES)
 
                     shared.scheduled(view, reconcile=current)
-                if view.stamp == search_sources.stamp(support, archive):
+                if view.stamp == search_sources.stamp(support, archive, LOCAL_SOURCES):
                     return
             except InteractiveRequest:
                 return

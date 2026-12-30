@@ -58,11 +58,15 @@ enum WorkerRuntime {
 }
 
 struct IndexRevisionChanged: LocalizedError {
-    var errorDescription: String? { "原件正在更新，请稍后刷新。" }
+    var errorDescription: String? { String(localized: "原件正在更新，请稍后刷新。") }
 }
 
 final class KristalArchive {
-    private let pipe = KristalJSONPipe(script: "archive", arguments: [Library.kristal.path], timeout: 90)
+    private let pipe: KristalJSONPipe
+
+    init(timeout: TimeInterval = 90) {
+        pipe = KristalJSONPipe(script: "archive", arguments: [Library.kristal.path], timeout: timeout)
+    }
 
     func currentRevision() throws -> String {
         let location = Library.kristal.appendingPathComponent(".personos/revision")
@@ -71,11 +75,31 @@ final class KristalArchive {
     }
 
     func call(_ request: ArchiveRequest) throws -> ArchiveReply {
-        switch try pipe.send(request, as: ArchiveReply.self) {
-        case .success(let result): return result
-        case .failure(let message, let changed):
-            if request.op == "page", changed { throw IndexRevisionChanged() }
-            throw LocalFailure(message)
+        let operation = ArchiveHealth.Operation(request.op)
+        var retry: ArchiveHealth.Fault?
+        while true {
+            if operation.readOnly { try Task.checkCancellation() }
+            do {
+                let reply = try pipe.send(request, as: ArchiveReply.self)
+                if let retry { ArchiveHealth.record(operation, retry, .recovered) }
+                switch reply {
+                case .success(let result): return result
+                case .failure(let message, let changed):
+                    if request.op == "page", changed { throw IndexRevisionChanged() }
+                    throw LocalFailure(message)
+                }
+            } catch let fault as ArchiveHealth.Fault {
+                // A write may have committed before its acknowledgement vanished.
+                // Repeat only an identical read, including revision and page.
+                if operation.readOnly, retry == nil, fault != .launch {
+                    try Task.checkCancellation()
+                    retry = fault
+                    ArchiveHealth.record(operation, fault, .retrying)
+                    continue
+                }
+                ArchiveHealth.record(operation, fault, operation.readOnly || fault == .launch ? .failed : .unconfirmed)
+                throw ArchiveUnavailable(fault: fault, readOnly: operation.readOnly || fault == .launch)
+            }
         }
     }
 }
@@ -126,12 +150,13 @@ final class KristalJSONPipe {
         let runtime = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               FileManager.default.isReadableFile(atPath: script.path) else {
-            throw LocalFailure("找不到 Kristal 本机原件组件，请重新安装 PersonOS。")
+            throw LocalFailure(String(localized: "找不到 Kristal 本机原件组件，请重新安装 PersonOS。"))
         }
         let p = Process(), request = Pipe(), reply = Pipe()
         p.executableURL = runtime
         p.arguments = ["-IB", script.path] + arguments
         p.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        if name == "original_search" { p.environment?["PERSONOS_MEDIA"] = Library.media.path }
         p.currentDirectoryURL = script.deletingLastPathComponent()
         p.standardInput = request
         p.standardOutput = reply
@@ -160,29 +185,35 @@ final class KristalJSONPipe {
         guard shouldSend() else { throw CancellationError() }
         var body = try JSONEncoder().encode(request)
         body.append(10)
-        let p = try connect()
+        let p: Process
+        do { p = try connect() }
+        catch { throw ArchiveHealth.Fault.launch }
         connected(p)
         guard shouldSend() else { throw CancellationError() }
-        let deadline = DispatchWorkItem { if p.isRunning { p.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-        defer { deadline.cancel() }
+        let deadline = WorkerDeadline(process: p, seconds: timeout)
+        defer { deadline.finish() }
         var reply = Data()
         do {
-            guard let input, let output else { throw LocalFailure("原件库未就绪") }
-            try input.write(contentsOf: body)
+            guard let input, let output else { throw LocalFailure(String(localized: "原件库未就绪")) }
+            do { try input.write(contentsOf: body) }
+            catch { throw ArchiveHealth.Fault.writePipe }
             // FileHandle.read(upToCount:) can wait for a full buffer on Darwin pipes.
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             while reply.last != 10 {
                 let count = bytes.withUnsafeMutableBytes { Darwin.read(output.fileDescriptor, $0.baseAddress, $0.count) }
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else {
-                    throw LocalFailure("原件库进程中断，请重新载入。")
+                    throw ArchiveHealth.Fault.closed
                 }
                 reply.append(contentsOf: bytes.prefix(count))
             }
-            return try JSONDecoder().decode(Response<Reply>.self, from: reply)
+            deadline.finish()
+            do { return try JSONDecoder().decode(Response<Reply>.self, from: reply) }
+            catch { throw ArchiveHealth.Fault.invalidReply }
         } catch {
+            let timedOut = deadline.finish()
             disconnect()
+            if timedOut { throw ArchiveHealth.Fault.timeout }
             throw error
         }
     }

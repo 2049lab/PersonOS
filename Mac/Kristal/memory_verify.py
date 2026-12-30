@@ -6,10 +6,19 @@ import sqlite3
 import sys
 from collections import Counter, defaultdict
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from pathlib import Path
 
-from memory_decisions import PERSONAL, check_dialogue, exact, overview, verify_session
+from memory_decision_history import load_retired
+from memory_decisions import (
+    PERSONAL,
+    check_dialogue,
+    check_note,
+    exact,
+    overview,
+    reconcile,
+)
 
 
 def verify_dialogue_sources(db):
@@ -67,7 +76,7 @@ def verify(path):
         db.row_factory = sqlite3.Row
         role_count = Counter()
         sessions = Counter()
-        session_rows = defaultdict(list)
+        decision_rows = []
         answers = {}
         decisions = Counter()
         leaves = set()
@@ -98,7 +107,7 @@ def verify(path):
             "Source changed",
         )
         verify_dialogue_sources(db)
-        for r in db.execute("""select r.*,s.entries,s.subtype,m.data,m.content_template from timem_review r join main.kristal_segments s using(segment_id)
+        for r in db.execute("""select r.*,s.entries,s.subtype,s.account_domain,s.user_id,s.owner_app_id,m.data,m.content_template from timem_review r join main.kristal_segments s using(segment_id)
             join main.kristal_memories m using(memory_id)"""):
             check(r["segment_id"] not in leaves, "Multiple leaves")
             leaves.add(r["segment_id"])
@@ -106,7 +115,26 @@ def verify(path):
             a = record["interpretation"]
             answers[r["segment_id"]] = a
             if "resolution" in a:
-                check(r["subtype"] == "agent.session", "Decision outside a dialogue")
+                if r["subtype"] == "note":
+                    source = db.execute(
+                        """select i.metadata,o.text,o.start_ms from main.timem_provenance p
+                        join source.kristal_segments o on o.segment_id=p.parent
+                        join source.kristal_segment_sources l on l.segment_id=o.segment_id
+                        join source.kristal_items i using(item_id) where p.segment_id=?""",
+                        (r["segment_id"],),
+                    ).fetchall()
+                    check(
+                        len(source) == 1
+                        and r["text"] in source[0]["text"]
+                        and source[0]["start_ms"] == r["start_ms"],
+                        "Unbound journal",
+                    )
+                    check_note(r["text"], json.loads(source[0]["metadata"]), a)
+                else:
+                    check(
+                        r["subtype"] == "agent.session",
+                        "Decision outside an owner source",
+                    )
                 decisions.update(x["status"] for x in a["resolution"]["events"])
                 hit = record["hits"][0]
                 check(
@@ -142,17 +170,40 @@ def verify(path):
                     a["kind"] not in ("action", "intent", "decision"),
                     "Reference attributed to a person",
                 )
+            if r["subtype"] == "agent.session" or "resolution" in a:
+                decision_rows.append(
+                    SimpleNamespace(
+                        **{
+                            k: r[k]
+                            for k in (
+                                "segment_id",
+                                "observation_id",
+                                "seq",
+                                "subtype",
+                                "account_domain",
+                                "user_id",
+                                "owner_app_id",
+                                "text",
+                            )
+                        },
+                        entries=json.loads(r["entries"]),
+                        start_at=datetime.fromtimestamp(
+                            r["start_ms"] / 1000, timezone.utc
+                        ),
+                    )
+                )
             if r["subtype"] == "agent.session":
                 sessions[r["observation_id"]] += 1
                 original = json.loads(r["entries"])
                 check_dialogue(r["text"], original, a)
                 role_count.update(e["role"] for e in original)
-                session_rows[r["observation_id"]].append((r["seq"], r["segment_id"]))
                 agent_evidence += len(a["evidence"])
                 if a["kind"] in PERSONAL:
                     assigned += 1
-        for rows in session_rows.values():
-            verify_session([(sid, answers[sid]) for _, sid in sorted(rows)])
+        retired = load_retired(db)
+        expected_retired = dict(retired)
+        reconcile(decision_rows, answers, expected_retired, verify=True)
+        check(retired == expected_retired, "Missing retired decision")
         check(dict(decisions) == stats.get("decisions", {}), "Decision totals")
         if "decisions" in stats:
             check(
@@ -236,7 +287,10 @@ def verify(path):
                 days.update(refs.keys())
         check(sessions_seen == sessions, "Session coverage")
         check(all(n == 1 for n in days.values()), "Repeated daily evidence")
-        check(dict(summary_counts) == stats["views"], "Incomplete views")
+        check(
+            dict(summary_counts) == {k: v for k, v in stats["views"].items() if v},
+            "Incomplete views",
+        )
         if not stats["preview"]:
             chat = defaultdict(set)
             for row in db.execute("""select s.segment_id,s.unit_refs,s.subtype,json_extract(i.metadata,'$.library') lib,i.item_id

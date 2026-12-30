@@ -1,6 +1,6 @@
 "use client";
 
-
+import { ui } from "../language";
 import {
   type CodeHeaderProps,
   MarkdownTextPrimitive,
@@ -84,7 +84,7 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
       <span className="aui-code-header-language text-muted-foreground font-medium lowercase">
         {language}
       </span>
-      <TooltipIconButton tooltip="复制代码" onClick={onCopy}>
+      <TooltipIconButton tooltip={ui.copyCode} onClick={onCopy}>
         {!isCopied && (
           <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />
         )}

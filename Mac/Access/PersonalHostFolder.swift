@@ -29,7 +29,7 @@ struct PersonalHostFolderPacket: Codable, Sendable {
               (0...253402300799).contains(file.modified),
               (0..<file.size).contains(offset), offset.isMultiple(of: Self.chunk),
               data.count == min(Self.chunk, file.size - offset)
-        else { throw LinkFailure("文件名、大小或分块无效。") }
+        else { throw LinkFailure(String(localized: "文件名、大小或分块无效。")) }
     }
 }
 
@@ -84,7 +84,7 @@ actor PersonalHostFolderReceiver {
     func receive(_ packet: PersonalHostFolderPacket, from device: UUID, into store: LocalStore,
                  authorize: @MainActor @Sendable () throws -> Void) async throws -> PersonalHostFolderReceipt {
         try packet.validate()
-        guard busy.insert(device).inserted else { throw LinkFailure("上次文件上传尚未结束。") }
+        guard busy.insert(device).inserted else { throw LinkFailure(String(localized: "上次文件上传尚未结束。")) }
         defer { busy.remove(device) }
         let file = packet.file
         let id = file.target(for: device)
@@ -114,7 +114,7 @@ actor PersonalHostFolderReceiver {
                 return reply(transfer.length)
             }
             try transfer.output.close()
-            guard try ImportFile.digest(transfer.url) == file.digest else { throw LinkFailure("文件校验失败。") }
+            guard try ImportFile.digest(transfer.url) == file.digest else { throw LinkFailure(String(localized: "文件校验失败。")) }
             let time = OriginalTime(date: Date(timeIntervalSince1970: file.modified), label: "文件修改")
             let row = ImportFile.capture(transfer.url, name: file.name, id: id, source: "Mac 文件夹", time: time)
             try Task.checkCancellation()
@@ -134,7 +134,7 @@ private extension LocalStore {
     /// A retry can only check the exact digest under this device's own namespace.
     func hasReceived(_ file: PersonalHostFolderPacket.File, id: String) throws -> Bool {
         let a = try archive()
-        guard try a.allowed("files"), try a.allowed("restore:" + id) else { throw LinkFailure("文件接收已暂停。") }
+        guard try a.allowed("files"), try a.allowed("restore:" + id) else { throw LinkFailure(String(localized: "文件接收已暂停。")) }
         return try !a.db.run("""
             SELECT 1 FROM originals o JOIN import_marks m ON o.id=m.item
             WHERE o.channel='files' AND o.id=? AND m.digest=? AND
@@ -145,7 +145,7 @@ private extension LocalStore {
 
     func commitReceived(_ row: Capture, at file: URL, digest: String, from device: UUID) throws -> Bool {
         let a = try archive()
-        guard try a.allowed("files"), try a.allowed("restore:" + row.id) else { throw LinkFailure("文件接收已暂停。") }
+        guard try a.allowed("files"), try a.allowed("restore:" + row.id) else { throw LinkFailure(String(localized: "文件接收已暂停。")) }
         if try a.get(row.id) != nil {
             guard try storeImported(row, file: file, digest: digest, batch: nil) else { return false }
         } else {

@@ -12,11 +12,16 @@ struct MediaMatch: Sendable {
     let excerpt: String
     let seconds: Double?
     let end: Double?
+    let highlights: [CGRect]
+    let ocrWords: [String]
+    let visionToken: String?
 
     var heading: String {
         guard let seconds else { return label }
         func time(_ value: Double) -> String {
-            String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)
+            let ms = Int((value * 1000).rounded())
+            let prefix = String(format: "%d:%02d", ms / 60_000, ms / 1000 % 60)
+            return ms % 1000 == 0 ? prefix : prefix + String(format: ".%03d", ms % 1000)
         }
         return label + " · " + time(seconds) + (end.map { "–" + time($0) } ?? "")
     }
@@ -66,6 +71,7 @@ struct MediaMatch: Sendable {
             )
             SELECT *,json_extract(passage,'$.kind') AS match_kind,
                    json_extract(passage,'$.text') AS match_text,
+                   json_extract(passage,'$.lines') AS match_lines,
                    json_extract(passage,'$.seconds') AS seconds,
                    json_extract(passage,'$.end') AS end_seconds,
                    json_extract(passage,'$.publication') AS publication FROM candidate
@@ -73,12 +79,16 @@ struct MediaMatch: Sendable {
     }
 
     init?(_ row: DBRow, words: [String], publication: String? = nil, generation: String? = nil) {
-        guard let label = ["scene": "画面分类", "ocr": "画面文字", "speech": "语音转写",
-                           "subtitle": "字幕", "description": "画面描述"][row["match_kind"]] else { return nil }
+        guard let label = ["scene": String(localized: "画面分类"), "ocr": String(localized: "画面文字"),
+                           "speech": String(localized: "语音转写"), "color": String(localized: "主色"),
+                           "subtitle": String(localized: "字幕"), "description": String(localized: "画面描述")][row["match_kind"]] else { return nil }
         let text = row["match_text"]
         guard let first = words.first, let hit = text.range(of: first, options: .caseInsensitive) else { return nil }
         let start = text.index(hit.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
         self.label = label
+        visionToken = row.values["vision_token"]
+        ocrWords = row["match_kind"] == "ocr" ? words : []
+        highlights = PhotoLine.highlights(row["match_lines"], words: ocrWords)
         self.excerpt = String(text[start...].prefix(220))
         self.generation = generation
         if generation == nil {
@@ -97,7 +107,7 @@ struct MediaMatch: Sendable {
             seconds = time
             end = stop
         } else if row["kind"] == "video", let time = Double(row["seconds"]), time.isFinite,
-           let duration = Int(row["duration_ms"]), time >= 0, time < Double(duration) / 1000 {
+           let duration = Int(row["duration_ms"]), time >= 0, time < 1_000_000_000, time < Double(duration) / 1000 {
             seconds = time
             if let stop = Double(row["end_seconds"]), stop > time, stop <= Double(duration) / 1000 + 0.05 {
                 end = stop
@@ -110,26 +120,32 @@ struct MediaMatch: Sendable {
 }
 
 extension Archive {
-    // The entries live only on the in-memory original row. Removal, rewrite and
-    // projection rebuild replace the locator and its text in one transaction.
-    static let visibleFileMedia = """
-        channel='files' AND media_passages IS NOT NULL AND blob_path<>''
-        AND NOT EXISTS (SELECT 1 FROM policy WHERE value='off' AND
-            key IN ('files','local-journal:'||originals.id,'restore:'||originals.id))
-        """
-
-    static func fileMediaQuery(scope: String, matching: String, limit: Int) -> String {
-        """
-        WITH matches AS (
-            SELECT m.id AS source_id, p.value AS passage, min(p.key) AS ordinal
-            FROM (SELECT id,media_passages FROM originals
-                  WHERE \(visibleFileMedia) AND (\(scope.isEmpty ? "1" : scope))) m
-            JOIN json_each(m.media_passages) p
-            WHERE \(matching)
-            GROUP BY m.id
+    static func fileMediaQuery(scope: String, matching: String, limit: Int, indexed: Bool = false) -> String {
+        let scanned = indexed ? """
+            UNION ALL
+            SELECT originals.id, p.value, p.key, v.token
+            FROM eligible originals JOIN local_photo.images v ON \(photoIdentity)
+            JOIN json_each(v.passages) p
+            WHERE \(matching) AND NOT EXISTS (
+                SELECT 1 FROM json_each(originals.media_passages) supplied
+                WHERE json_extract(supplied.value,'$.kind')=json_extract(p.value,'$.kind'))
+            """ : ""
+        return """
+        WITH eligible AS (
+            SELECT id,item_id,version,blob_path,media_passages FROM originals
+            WHERE \(visibleFileMedia) AND (\(scope.isEmpty ? "1" : scope))
+        ), passages AS (
+            SELECT m.id AS source_id, p.value AS passage, p.key AS ordinal, NULL AS vision_token
+            FROM eligible m JOIN json_each(m.media_passages) p WHERE \(matching)
+            \(scanned)
+        ), matches AS (
+            SELECT source_id,passage,vision_token,
+                   min(CASE WHEN vision_token IS NULL THEN ordinal ELSE 1000000 + ordinal END) AS first_match
+            FROM passages GROUP BY source_id
         )
-        SELECT \(summary),json_extract(passage,'$.kind') AS match_kind,
+        SELECT \(summary),vision_token,json_extract(passage,'$.kind') AS match_kind,
                json_extract(passage,'$.text') AS match_text,
+               json_extract(passage,'$.lines') AS match_lines,
                json_extract(passage,'$.time_ms[0]')/1000.0 AS seconds,
                json_extract(passage,'$.time_ms[1]')/1000.0 AS end_seconds
         FROM originals JOIN matches ON source_id=id
@@ -152,7 +168,7 @@ extension Archive {
         guard let item = capture.itemID, let version = capture.itemVersion,
               try mediaKinds(id: capture.id, item: item, version: version) != nil,
               var current = try get(capture.id), current.itemID == item, current.itemVersion == version
-        else { throw LocalFailure("原件已变化或暂停访问，请重新打开。") }
+        else { throw LocalFailure(String(localized: "原件已变化或暂停访问，请重新打开。")) }
         current.updated = Date().timeIntervalSince1970
         return try save(current, channel: "files", annotation: true, mediaEdit: edit)
     }
@@ -169,20 +185,20 @@ extension MediaEdit {
                 let times = lines.first?.components(separatedBy: " --> ") ?? []
                 guard lines.count == 2, times.count == 2,
                       let start = milliseconds(times[0]), let end = milliseconds(times[1]), start < end
-                else { throw ImportFormatError("请检查每段转写的起止时间。") }
+                else { throw ImportFormatError(String(localized: "请检查每段转写的起止时间。")) }
                 if let duration, duration.isFinite, duration > 0,
                    Double(start) >= duration * 1000 || Double(end) > duration * 1000 + 50 {
-                    throw ImportFormatError("转写超出录音时长，请检查是否选对文件。")
+                    throw ImportFormatError(String(localized: "转写超出录音时长，请检查是否选对文件。"))
                 }
                 return Segment(text: String(lines[1]), time_ms: [start, end])
             }
             return MediaEdit(kind: kind, segments: segments)
         }
         guard file.isFileURL, ext == "txt", ["description", "ocr", "speech"].contains(kind) else {
-            throw ImportFormatError("请选取 UTF-8 纯文本文件。")
+            throw ImportFormatError(String(localized: "请选取 UTF-8 纯文本文件。"))
         }
         let fd = open(FolderFiles.diskURL(file).path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
-        guard fd >= 0 else { throw ImportFormatError("无法打开文字文件。") }
+        guard fd >= 0 else { throw ImportFormatError(String(localized: "无法打开文字文件。")) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat(), after = stat()
@@ -192,9 +208,9 @@ extension MediaEdit {
               fstat(fd, &after) == 0, info.st_size == after.st_size,
               info.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
               info.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec
-        else { throw ImportFormatError("请选取不超过 512 KiB 的非空普通文件。") }
+        else { throw ImportFormatError(String(localized: "请选取不超过 512 KiB 的非空普通文件。")) }
         let text = try ImportFormat.utf8(data).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { throw ImportFormatError("文件里没有可用的文字。") }
+        guard !text.isEmpty else { throw ImportFormatError(String(localized: "文件里没有可用的文字。")) }
         if kind == "speech" { return MediaEdit(kind: kind, segments: [Segment(text: text, time_ms: nil)]) }
         return MediaEdit(kind: kind, text: text)
     }
@@ -208,5 +224,30 @@ extension MediaEdit {
         let seconds = numbers.dropLast().reduce(0) { $0 * 60 + $1 }
         guard seconds < 1_000_000_000 else { return nil }
         return seconds * 1000 + numbers.last!
+    }
+}
+
+/// One image at a time across imports, scoped search and manual retries.
+actor PhotoRecognizer {
+    static let shared = PhotoRecognizer()
+
+    struct Output: Sendable {
+        let status: String
+        let passages: String
+    }
+
+    func locate(_ words: [String], in url: URL) -> [CGRect] {
+        guard !Task.isCancelled else { return [] }
+        let lines = autoreleasepool { PhotoVision.read(url).lines }
+        return PhotoLine.highlights(lines, words: words)
+    }
+
+    func recognize(_ input: PhotoInput) throws -> Output {
+        try Task.checkCancellation()
+        guard let url = input.url else { return Output(status: "missing", passages: "[]") }
+        let photo = autoreleasepool { PhotoVision.read(url) }
+        try Task.checkCancellation()
+        let status = !photo.readable ? "failed" : photo.lines.isEmpty ? "noText" : "ocr"
+        return Output(status: status, passages: String(decoding: try JSONEncoder().encode(photo.passages), as: UTF8.self))
     }
 }

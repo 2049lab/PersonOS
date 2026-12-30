@@ -105,7 +105,7 @@ import SwiftUI
         ticket = preview
         let panel = NSPanel(contentRect: area, styleMask: [.nonactivatingPanel, .borderless],
                             backing: .buffered, defer: false)
-        panel.title = "PersonOS · 上下文审批"
+        panel.title = String(localized: "PersonOS · 上下文审批")
         panel.isRestorable = false
         panel.isReleasedWhenClosed = false
         panel.canHide = false
@@ -285,16 +285,16 @@ struct IslandPeek: View {
                     HStack(spacing: 6) {
                         Text(verbatim: request.identity ?? request.client).lineLimit(1).truncationMode(.middle)
                         if request.signedApplication != nil {
-                            Image(systemName: "checkmark.shield.fill").accessibilityLabel("应用签名已验证")
+                            Image(systemName: "checkmark.shield.fill").accessibilityLabel(String(localized: "应用签名已验证"))
                         } else if request.identity == nil {
-                            Text("未验证").font(.system(size: 11)).foregroundStyle(Color(po: 0xEFC48C)).fixedSize()
+                            Text(String(localized: "未验证")).font(.system(size: 11)).foregroundStyle(Color(po: 0xEFC48C)).fixedSize()
                         }
                     }
                     Text(verbatim: request.readSummary)
                         .font(.system(size: 13)).foregroundStyle(.white.opacity(0.73))
                 } else {
-                    Text("有 \(waiting) 个本机读取申请")
-                    Text(locked ? "解锁 PersonOS 后查看" : "正在查找匹配的资料…")
+                    Text(String(localized: "有 \(waiting.formatted()) 个本机读取申请"))
+                    Text(locked ? String(localized: "解锁 PersonOS 后查看") : String(localized: "正在查找匹配的资料…"))
                         .font(.system(size: 13)).foregroundStyle(.white.opacity(0.73))
                 }
             }.font(.system(size: 14, weight: .semibold))
@@ -321,7 +321,7 @@ struct AccessIslandView: View {
         ZStack(alignment: .top) {
             Button(action: island.toggle) {
                 Color.black.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("PersonOS 读取申请")
+            }.buttonStyle(.plain).accessibilityLabel(String(localized: "PersonOS 读取申请"))
             VStack(spacing: 0) {
                 Color.clear.frame(height: geometry.notch.height).allowsHitTesting(false)
                 switch island.stage {
@@ -330,7 +330,7 @@ struct AccessIslandView: View {
                         if geometry.attached {
                             Capsule().fill(Color(po: 0xAFD5FF)).frame(width: 32, height: 3)
                         } else {
-                            Label("等你确认", systemImage: "lock.shield").font(.system(size: 13, weight: .medium))
+                            Label(String(localized: "等你确认"), systemImage: "lock.shield").font(.system(size: 13, weight: .medium))
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).allowsHitTesting(false)
                 case .peek:
@@ -362,7 +362,7 @@ struct AccessIslandView: View {
     private var lockedReview: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("本机读取申请", systemImage: locked ? "lock.fill" : "magnifyingglass")
+                Label(String(localized: "本机读取申请"), systemImage: locked ? "lock.fill" : "magnifyingglass")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
                 if !locked, let client = access.preparingClient(requestID) {
@@ -372,24 +372,24 @@ struct AccessIslandView: View {
             if !locked {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("正在查找匹配的资料…")
-                        Text("只供你预览，尚未发送").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(String(localized: "正在查找匹配的资料…"))
+                        Text(String(localized: "只供你预览，尚未发送")).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("拒绝") { access.declineLockedRequest(id: requestID) }
+                    Button(String(localized: "拒绝")) { access.declineLockedRequest(id: requestID) }
                         .buttonStyle(ApprovalButton(island: true, primary: false))
                 }
             } else {
-                Text("解锁后查看申请方和内容。仍需你确认才会发送。")
+                Text(String(localized: "解锁后查看申请方和内容。仍需你确认才会发送。"))
                     .font(.system(size: 12)).foregroundStyle(.white.opacity(0.7))
                 HStack {
-                    Button("拒绝") { access.declineLockedRequest(id: requestID) }
+                    Button(String(localized: "拒绝")) { access.declineLockedRequest(id: requestID) }
                         .buttonStyle(ApprovalButton(island: true, primary: false))
                     Spacer()
                     Button(action: unlock) {
                         HStack(spacing: 6) {
                             Image(systemName: "touchid").symbolRenderingMode(.monochrome).foregroundStyle(.black)
-                            Text("解锁查看")
+                            Text(String(localized: "解锁查看"))
                         }
                     }
                         .buttonStyle(ApprovalButton(island: true, primary: true))

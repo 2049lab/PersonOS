@@ -55,7 +55,7 @@ class PublicRetrieval(unittest.TestCase):
         import original_search
         import search_sources
 
-        view = Mock(stamp="one", metadata={"source": dict(version=7)}, items={"source": "v7"},
+        view = Mock(stamp="one", local={}, by_kind={}, metadata={"source": dict(version=7)}, items={"source": "v7"},
                     raw_items={"source": "raw7"}, readings={"source": reading()})
         view.documents.return_value = [
             dict(item="source", version=7, title="", note="", chunks=[

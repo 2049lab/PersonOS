@@ -17,10 +17,10 @@ struct AppleDrive: Sendable {
         case access, invalid, changed, io
         var errorDescription: String? {
             switch self {
-            case .access: "文件夹授权已失效，请先断开再重新选择目录。"
-            case .invalid: "无法读取所选文件夹。"
-            case .changed: "文件已经变更或存在其他版本，请刷新后核对。"
-            case .io: "文件操作未完成，请检查文件夹、下载状态与可用空间。"
+            case .access: String(localized: "文件夹授权已失效，请先断开再重新选择目录。")
+            case .invalid: String(localized: "无法读取所选文件夹。")
+            case .changed: String(localized: "文件已经变更或存在其他版本，请刷新后核对。")
+            case .io: String(localized: "文件操作未完成，请检查文件夹、下载状态与可用空间。")
             }
         }
     }

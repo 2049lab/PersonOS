@@ -26,22 +26,22 @@ struct ProjectBrief {
         }
         // A shared subject is a navigation aid. A goal cannot supersede project progress.
         let shared = lane.isTopic && lane.hasPath
-        let history = shared ? lane.steps.filter { $0.change?.kind == "project" } : lane.steps
+        let history = lane.steps.filter { !$0.isLink && (!shared || $0.change?.kind == "project") }
         let first = history.first
         let last = history.last
         if let entry = lane.entry {
             let fact = entry.latest
             // The meaning of context and focus depends on the original editor.
             if entry.category == .goal {
-                add("想做到什么", fact.focus)
-                add("已有行动", fact.context)
+                add(String(localized: "想做到什么"), fact.focus)
+                add(String(localized: "已有行动"), fact.context)
             } else {
-                add("决策背景", fact.context)
-                add(timeline.cutoff == nil ? "当前进展" : "阶段进展", fact.focus)
+                add(String(localized: "决策背景"), fact.context)
+                add(timeline.cutoff == nil ? String(localized: "当前进展") : String(localized: "阶段进展"), fact.focus)
             }
-            if fact.context.isEmpty && first?.id != last?.id { add("最早记录", first?.fact?.summary) }
-            if fact.focus.isEmpty || fields.isEmpty { add("最近记录", fact.summary) }
-            add("已完成的行动", fact.completedStep)
+            if fact.context.isEmpty && first?.id != last?.id { add(String(localized: "最早记录"), first?.fact?.summary) }
+            if fact.focus.isEmpty || fields.isEmpty { add(String(localized: "最近记录"), fact.summary) }
+            add(String(localized: "已完成的行动"), fact.completedStep)
             add(entry.category.pending, fact.pending)
             let graph = PersonalContext(timeline.lanes.values.compactMap(\.entry))
             related = graph.neighbors(of: entry.id).filter {
@@ -52,38 +52,38 @@ struct ProjectBrief {
         } else if lane.hasPath, let last, let latest = last.change {
             // Use only the already truncated history. Each claim has one source step.
             if let origin = history.first(where: { $0.change?.path?.background.isEmpty == false }) {
-                add(shared ? "项目背景" : "背景", origin.change?.path?.background, from: origin)
+                add(shared ? String(localized: "项目背景") : String(localized: "背景"), origin.change?.path?.background, from: origin)
             } else if let cause = history.first(where: { $0.change?.path?.stage == "起因" }) {
-                add("起因", cause.detail, from: cause)
+                add(String(localized: "起因"), cause.detail, from: cause)
             }
             if shared, let goal = lane.steps.last(where: { $0.change?.kind == "goal" }) {
-                add("同主题目标", goal.change?.title, from: goal)
+                add(String(localized: "同主题目标"), goal.change?.title, from: goal)
             } else if let goal = history.first(where: { $0.change?.path?.stage == "目标" }) {
-                add("最初目标", goal.change?.title, from: goal)
+                add(String(localized: "最初目标"), goal.change?.title, from: goal)
             }
             if let decision = history.last(where: { $0.change?.path?.stage == "决定" }) {
-                add("最近决定", decision.change?.title, from: decision)
+                add(String(localized: "最近决定"), decision.change?.title, from: decision)
             }
             if let adjustment = history.last(where: { $0.change?.path?.stage == "调整" }) {
-                add("最近调整", adjustment.change?.title, from: adjustment)
+                add(String(localized: "最近调整"), adjustment.change?.title, from: adjustment)
             }
             let stage = latest.path?.stage
             if stage == "待办" || stage == "约束",
                let progress = history.last(where: { $0.change?.path?.stage == "进展" }) {
-                add("进展记录", progress.change?.title, from: progress)
+                add(String(localized: "进展记录"), progress.change?.title, from: progress)
             }
             let taskOnly = stage == "待办" && latest.path?.next.isEmpty == true
-            let recent = taskOnly ? "当时待办" : stage == "进展" ? "最近进展" : "最近记录"
+            let recent = taskOnly ? String(localized: "当时待办") : stage == "进展" ? String(localized: "最近进展") : String(localized: "最近记录")
             add(recent, last.detail, from: last)
             // A former task belongs to its historical record, not the latest state.
             if let path = latest.path, !taskOnly && path.stage != "完成" && path.stage != "暂停" {
-                add("当时待办", path.next, from: last)
+                add(String(localized: "当时待办"), path.next, from: last)
             }
             related = []
         } else {
-            if first?.id != last?.id { add("最早线索", first?.change?.title, from: first) }
-            add("最近线索", last?.change?.title, from: last)
-            add("相关背景", last?.change?.summary, from: last)
+            if first?.id != last?.id { add(String(localized: "最早线索"), first?.change?.title, from: first) }
+            add(String(localized: "最近线索"), last?.change?.title, from: last)
+            add(String(localized: "相关背景"), last?.change?.summary, from: last)
             related = []
         }
         self.fields = fields
@@ -92,13 +92,13 @@ struct ProjectBrief {
         }
         sourceCount = Set(ids).count
         cutoff = timeline.cutoff.map { Dates.day($0.addingTimeInterval(-0.001)) }
-        let limit = cutoff.map { "只使用截至 \($0) 当天的材料。" } ?? ""
-        let subject = lane.entry == nil ? "线索" : (lane.kind?.name ?? "事项")
-        question = """
-        请检索我已授权的 PersonOS 原件，梳理\(subject)「\(lane.title)」的来龙去脉。\(limit)
-        先说明起因和目标，按时间梳理重要决定、理由和变化，最后列出进展、未决问题和下一步。
-        每项判断请注明日期和出处，区分我的原话、他人建议和推测。同名事项要分开，证据不足或相互矛盾时请标明。
-        """
+        let limit = cutoff.map { String(localized: "只使用截至 \($0) 当天的材料。") } ?? ""
+        let subject = lane.entry == nil ? String(localized: "线索") : (lane.kind?.name ?? String(localized: "事项"))
+        question = [
+            String(localized: "请检索我已授权的 PersonOS 原件，梳理\(subject)「\(lane.title)」的来龙去脉。\(limit)"),
+            String(localized: "先说明起因和目标，按时间梳理重要决定、理由和变化，最后列出进展、未决问题和下一步。"),
+            String(localized: "每项判断请注明日期和出处，区分我的原话、他人建议和推测。同名事项要分开，证据不足或相互矛盾时请标明。")
+        ].joined(separator: "\n")
     }
 }
 
@@ -143,28 +143,29 @@ private struct ProjectPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 if hasParent {
-                    POSIconButton(symbol: "chevron.left", label: "返回上一条记录", run: back)
+                    POSIconButton(symbol: "chevron.left", label: String(localized: "返回上一条记录"), run: back)
                 }
                 Image(systemName: lane.icon).font(.posPage).foregroundStyle(lane.tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: lane.title).font(.posPage).lineLimit(2).textSelection(.enabled)
                     HStack(spacing: 9) {
-                        Text(lane.entry == nil ? (lane.isTopic ? "同主题线索" : (lane.kind?.name ?? "") + "线索") :
+                        let clues = lane.kind == .goal ? String(localized: "目标线索") : String(localized: "项目线索")
+                        Text(lane.entry == nil ? (lane.isTopic ? String(localized: "同主题线索") : clues) :
                                 lane.kind?.name ?? "").foregroundStyle(lane.tint)
-                        if lane.hasPath { Text("自动整理 · 待核对") }
+                        if lane.hasPath || !lane.links.isEmpty { Text(String(localized: "自动整理 · 待核对")) }
                         if let fact = lane.entry?.latest {
-                            Text(verbatim: fact.state)
+                            Text(verbatim: fact.displayState)
                             if let horizon = fact.horizon { Text(verbatim: horizon.title) }
                         }
-                        if let cutoff = brief.cutoff { Text("截至 \(cutoff)") }
+                        if let cutoff = brief.cutoff { Text(String(localized: "截至 \(cutoff)")) }
                     }.font(.posControl).foregroundStyle(POS.posTextSecond)
                 }
                 Spacer()
                 if let entry = lane.entry {
-                    Button("完整记录") { close(); board.select(entry) }
+                    Button(String(localized: "完整记录")) { close(); board.select(entry) }
                         .buttonStyle(.plain).foregroundStyle(lane.tint)
                 }
-                POSIconButton(symbol: "xmark", label: "关闭来龙去脉", run: close)
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭来龙去脉"), run: close)
             }.padding(.horizontal, 24).padding(.vertical, 18)
             Rule()
             ScrollViewReader { proxy in
@@ -188,26 +189,26 @@ private struct ProjectPage: View {
                     close()
                     board.owner.revealSearch(lane.title, category: .all)
                 } label: {
-                    Label("搜索本机原件", systemImage: "magnifyingglass")
-                }.help("用当前名称搜索全部时间的原件")
+                    Label(String(localized: "搜索本机原件"), systemImage: "magnifyingglass")
+                }.help(String(localized: "用当前名称搜索全部时间的原件"))
                 if brief.cutoff != nil {
-                    Text("全部时间").font(.posMeta).foregroundStyle(Color.muted)
+                    Text(String(localized: "全部时间")).font(.posMeta).foregroundStyle(Color.muted)
                 }
                 Spacer()
                 Button {
                     copied = false
                     preview = true
                 } label: {
-                    Label(copied ? "已复制查证问题" : "复制查证问题…", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? String(localized: "已复制查证问题") : String(localized: "复制查证问题…"), systemImage: copied ? "checkmark" : "doc.on.doc")
                 }.popover(isPresented: $preview, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("交给 Agent 继续查证").font(.posTitle)
+                        Text(String(localized: "交给 Agent 继续查证")).font(.posTitle)
                         Text(verbatim: brief.question).font(.posBody).lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         HStack {
-                            Text("只复制以上文字，不发送原件。").font(.posMeta).foregroundStyle(Color.muted)
+                            Text(String(localized: "只复制以上文字，不发送原件。")).font(.posMeta).foregroundStyle(Color.muted)
                             Spacer()
-                            Button("复制") {
+                            Button(String(localized: "复制")) {
                                 let pasteboard = NSPasteboard.general
                                 pasteboard.clearContents()
                                 copied = pasteboard.setString(brief.question, forType: .string)
@@ -226,7 +227,7 @@ private struct ProjectPage: View {
 
     private func overview(_ brief: ProjectBrief, reveal: @escaping (String) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 19) {
-            Text(lane.entry == nil ? "线索概览" : (lane.kind?.name ?? "") + "概览").font(.posSection)
+            Text(lane.entry == nil ? String(localized: "线索概览") : (lane.kind == .goal ? String(localized: "目标概览") : String(localized: "项目概览"))).font(.posSection)
             ForEach(brief.fields) { field in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
@@ -238,15 +239,44 @@ private struct ProjectPage: View {
                                     Text(verbatim: Dates.day(date)).font(.posTime)
                                     Image(systemName: "arrow.right").font(.caption)
                                 }.contentShape(Rectangle())
-                            }.buttonStyle(.plain).help("定位到对应记录与依据")
-                                .accessibilityLabel("查看" + field.title + "的依据，" + Dates.day(date))
+                            }.buttonStyle(.plain).help(String(localized: "定位到对应记录与依据"))
+                                .accessibilityLabel(String(localized: "查看\(field.title)的依据，\(Dates.day(date))"))
                         }
                     }.foregroundStyle(lane.tint)
                     Text(verbatim: field.text).font(.posReading).lineSpacing(4).textSelection(.enabled)
                 }
             }
-            if brief.fields.isEmpty {
-                Text("还没有背景说明").font(.posBody).foregroundStyle(POS.posTextSecond)
+            if brief.fields.isEmpty && lane.links.isEmpty {
+                Text(String(localized: "还没有背景说明")).font(.posBody).foregroundStyle(POS.posTextSecond)
+            }
+            if !lane.links.isEmpty {
+                if !brief.fields.isEmpty { Rule() }
+                ForEach(lane.links) { link in
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(link.label).font(.posControl.weight(.medium))
+                            Spacer()
+                            Button { reveal(link.stepID) } label: {
+                                HStack(spacing: 4) {
+                                    Text(verbatim: Dates.day(link.date)).font(.posTime)
+                                    Image(systemName: "arrow.right").font(.caption)
+                                }
+                            }.buttonStyle(.plain).help(String(localized: "查看关系依据"))
+                                .accessibilityLabel(String(localized: "查看\(link.title)的关系依据"))
+                        }.foregroundStyle(lane.tint)
+                        if let target = link.destination, let record = board.timeline.lanes[target] {
+                            Button { follow(target) } label: {
+                                Label {
+                                    Text(verbatim: record.goalTitle ?? record.title).multilineTextAlignment(.leading)
+                                } icon: {
+                                    Image(systemName: record.icon).foregroundStyle(record.tint)
+                                }
+                            }.buttonStyle(.plain).font(.posReading).help(String(localized: "打开\(record.title)"))
+                        } else {
+                            Text(verbatim: link.title).font(.posReading).textSelection(.enabled)
+                        }
+                    }
+                }
             }
             if !brief.related.isEmpty {
                 Rule()
@@ -266,10 +296,10 @@ private struct ProjectPage: View {
     private func history(_ brief: ProjectBrief) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text("来龙去脉").font(.posSection).foregroundStyle(POS.posTextMain)
+                Text(String(localized: "来龙去脉")).font(.posSection).foregroundStyle(POS.posTextMain)
                 Spacer()
-                Text("\(lane.steps.count) 条记录").monospacedDigit()
-                if brief.sourceCount > 0 { Text("·  \(brief.sourceCount) 份原件") }
+                Text(String(localized: "\(lane.steps.count.formatted()) 条记录")).monospacedDigit()
+                if brief.sourceCount > 0 { Text(String(localized: "·  \(brief.sourceCount.formatted()) 份原件")) }
             }.font(.posControl).foregroundStyle(POS.posTextSecond)
                 .padding(.horizontal, 24).padding(.top, 23).padding(.bottom, 14)
             ScrollView {
@@ -286,15 +316,16 @@ private struct ProjectPage: View {
         let selected = step.id == (focusedStep ?? highlight)
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
-                Text(step.date.map(Dates.day) ?? "保存日期未知")
+                Text(step.date.map(Dates.day) ?? String(localized: "保存日期未知"))
                     .font(.posTime).foregroundStyle(POS.posTextSecond)
                 if let fact = step.fact {
-                    Text(verbatim: fact.state).foregroundStyle(lane.tint)
+                    Text(verbatim: fact.displayState).foregroundStyle(lane.tint)
                 } else if let change = step.change {
                     if lane.isTopic && change.path != nil {
-                        Text(change.kind == "goal" ? "目标线索" : "项目线索").foregroundStyle(POS.posTextSecond)
+                        Text(change.kind == "goal" ? String(localized: "目标线索") : String(localized: "项目线索")).foregroundStyle(POS.posTextSecond)
                     }
-                    Text(change.path?.stage ?? (change.reviewed ? change.kind : "待核对")).foregroundStyle(lane.tint)
+                    Text(step.isLink ? String(localized: "关系依据") :
+                         change.path?.displayStage ?? (change.reviewed ? change.displayKind : String(localized: "待核对"))).foregroundStyle(lane.tint)
                 }
             }.font(.posControl.weight(.medium))
             if let fact = step.fact {
@@ -306,10 +337,10 @@ private struct ProjectPage: View {
                 }
                 if let path = change.path {
                     if !path.background.isEmpty && path.background != change.summary && path.background != change.title {
-                        Text(verbatim: "背景  " + path.background).foregroundStyle(POS.posTextSecond)
+                        Text(verbatim: String(localized: "背景  \(path.background)")).foregroundStyle(POS.posTextSecond)
                     }
                     if !path.next.isEmpty && path.next != change.summary && path.next != change.title {
-                        Text(verbatim: "当时的下一步  " + path.next).foregroundStyle(POS.posTextSecond)
+                        Text(verbatim: String(localized: "当时的下一步  \(path.next)")).foregroundStyle(POS.posTextSecond)
                     }
                 }
                 ForEach(change.refs) { ref in
@@ -325,7 +356,7 @@ private struct ProjectPage: View {
                             Image(systemName: "arrow.up.right").font(.posMeta)
                         }
                     }.buttonStyle(.plain).foregroundStyle(lane.tint)
-                        .help("查看 " + Dates.day(ref.date) + " 的原件")
+                        .help(String(localized: "查看 \(Dates.day(ref.date)) 的原件"))
                 }
             }
         }
@@ -354,13 +385,13 @@ private struct ProjectPage: View {
                 Text(verbatim: fact.context)
             }
             if !fact.pending.isEmpty {
-                Text(verbatim: (lane.kind?.pending ?? "下一步") + "  " + fact.pending).foregroundStyle(POS.posTextSecond)
+                Text(verbatim: (lane.kind?.pending ?? String(localized: "下一步")) + "  " + fact.pending).foregroundStyle(POS.posTextSecond)
             }
         }
         ForEach(fact.links) { link in
             Button { close(); board.owner.open(link.id) } label: {
-                Label(link.title, systemImage: "doc.text").multilineTextAlignment(.leading)
-            }.buttonStyle(.plain).foregroundStyle(lane.tint).help("打开当前原件")
+                Label(link.displayTitle, systemImage: "doc.text").multilineTextAlignment(.leading)
+            }.buttonStyle(.plain).foregroundStyle(lane.tint).help(String(localized: "打开当前原件"))
         }
     }
 }

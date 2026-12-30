@@ -8,11 +8,11 @@ actor SessionReader {
     func conversation() throws -> [SessionTurn] {
         let file = entry.file
         guard file.resolvingSymlinksInPath().path == file.path, let current = AgentFile(file) else {
-            throw LocalFailure("来源文件已移动或不可用")
+            throw LocalFailure(String(localized: "来源文件已移动或不可用"))
         }
         let captures = try current.captures(from: entry.agent, selecting: entry.id, preview: true)
         guard let turns = captures.first(where: { $0.id == entry.key })?.turns else {
-            throw LocalFailure("未找到可显示的对话正文。")
+            throw LocalFailure(String(localized: "未找到可显示的对话正文。"))
         }
         var budget = 8 << 20
         return try turns.map { message in
@@ -64,9 +64,9 @@ struct SessionOriginal: View {
         return detail
     }
     private var stamp: String {
-        guard event.dated else { return event.source }
-        let date = event.date.formatted(.dateTime.locale(Locale(identifier: "zh_CN")).year().month().day().hour().minute())
-        return event.source + "  ·  " + date
+        guard event.dated else { return event.displaySource }
+        let date = event.date.formatted(.dateTime.year().month().day().hour().minute())
+        return event.displaySource + "  ·  " + date
     }
 
     var body: some View {
@@ -80,13 +80,13 @@ struct SessionOriginal: View {
                     POIcon(icon: Category.session.icon, fill: POS.posSurfaceWash, size: POS.posSpace36)
                 }
                 VStack(alignment: .leading, spacing: POS.posSpace4) {
-                    Text(current.title).font(.posSection).lineLimit(1).textSelection(.enabled)
+                    Text(current.displayTitle).font(.posSection).lineLimit(1).textSelection(.enabled)
                     Text(stamp).font(.posMeta).foregroundStyle(Color.muted).lineLimit(1)
                 }
                 Spacer(minLength: POS.posSpace8)
                 if event.capture != nil {
                     if event.dated {
-                        POSIconButton(symbol: "calendar", label: "查看当天") {
+                        POSIconButton(symbol: "calendar", label: String(localized: "查看当天")) {
                             m.route(.timeline)
                             m.category = .all
                             m.endSearch()
@@ -95,7 +95,7 @@ struct SessionOriginal: View {
                     }
                     RecordActions(m: m, event: current)
                 }
-                POSIconButton(symbol: "xmark", label: "关闭  Esc") { dismiss() }
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭  Esc")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, POS.posSpace24).padding(.vertical, POS.posSpace16)
@@ -110,15 +110,15 @@ struct SessionOriginal: View {
                 if !issue.isEmpty {
                     VStack(spacing: POS.posSpace12) {
                         Text(issue).foregroundStyle(Color.muted)
-                        Button("重新加载") { attempt += 1 }.buttonStyle(POSChoice())
+                        Button(String(localized: "重新加载")) { attempt += 1 }.buttonStyle(POSChoice())
                     }
                 } else if let turns {
-                    ConversationTranscript(turns: turns, source: event.source,
+                    ConversationTranscript(turns: turns, source: event.displaySource,
                                            query: m.showingSearch ? m.searchTerm : "", evidence: evidence) {
-                        issue = "暂时无法显示这段对话。"
+                        issue = String(localized: "暂时无法显示这段对话。")
                     }
                 } else {
-                    ProgressView().controlSize(.small).accessibilityLabel("正在读取对话")
+                    ProgressView().controlSize(.small).accessibilityLabel(String(localized: "正在读取对话"))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -142,7 +142,7 @@ struct SessionOriginal: View {
                     }
                 }
                 try Task.checkCancellation()
-                guard !messages.isEmpty else { throw LocalFailure("这段对话没有可显示的消息。") }
+                guard !messages.isEmpty else { throw LocalFailure(String(localized: "这段对话没有可显示的消息。")) }
                 evidence = await ChatEvidence.locate(in: messages, query: m.showingSearch ? m.searchTerm : "",
                                                      hit: current.searchMatch, reading: current.readingCitation)
                 try Task.checkCancellation()
@@ -171,17 +171,17 @@ struct ConversationTranscript: View {
                 let message = turns[cited.index]
                 VStack(alignment: .leading, spacing: POS.posSpace4) {
                     HStack(spacing: POS.posSpace8) {
-                        Text(message.role == "user" ? "我" : message.role == "assistant" ? source : "原文")
+                        Text(message.role == "user" ? String(localized: "我") : message.role == "assistant" ? source : String(localized: "原文"))
                             .foregroundStyle(Color.iris)
                         if let time = message.at {
                             Text(Date(timeIntervalSince1970: time), format: .dateTime.year().month().day().hour().minute().second())
                         }
                         Spacer()
                         if evidence.count > 1 {
-                            Text("引文 \(index + 1) / \(evidence.count)").monospacedDigit()
-                            POSIconButton(symbol: "chevron.up", label: "上一条引文") { selection = index - 1 }
+                            Text(String(localized: "引文 \(String(index + 1)) / \(evidence.count.formatted())")).monospacedDigit()
+                            POSIconButton(symbol: "chevron.up", label: String(localized: "上一条引文")) { selection = index - 1 }
                                 .disabled(index == 0)
-                            POSIconButton(symbol: "chevron.down", label: "下一条引文") { selection = index + 1 }
+                            POSIconButton(symbol: "chevron.down", label: String(localized: "下一条引文")) { selection = index + 1 }
                                 .disabled(index + 1 == evidence.count)
                         }
                     }.font(.posMeta).foregroundStyle(Color.muted)

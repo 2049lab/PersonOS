@@ -348,13 +348,18 @@ def _window_stories(db, kind, query, off, window, bounds, limit):
     return db.execute(sql, args + [limit + 1, off]).fetchall()
 
 
-def read(path, stamp, request, *, limit=50):
+def read(path, stamp, request, *, limit=50, local=None):
     if not path.is_file() or path.is_symlink():
         return None
     mode = request.get("mode", 0)
     if mode == 2:
         return original_read(path, stamp, request)
-    with closing(readonly(path)) as db:
+    if mode == 4:
+        from attribution_review import person_index
+        reader = person_index(path, stamp, local)
+    else:
+        reader = readonly(path)
+    with closing(reader) as db:
         db.row_factory = sqlite3.Row
         current, raw = db.execute("select stamp,stats from state").fetchone()
         if current != stamp:
@@ -366,6 +371,15 @@ def read(path, stamp, request, *, limit=50):
         off = max(int(request.get("offset", 0)), 0)
         window, bounds = time_range("p.at", request.get("start"), request.get("end"))
         key = request.get("id")
+        if kind == "person" and key and local is not None:
+            if redirect := db.execute("select target from redirects where id=?", (key,)).fetchone():
+                key = redirect[0]
+        if kind == "person" and key and request.get("action") == "saved_story":
+            rows = db.execute("select id,title,names,at,amount,kind,summary from stories where id=? and kind='person'",
+                              (key,)).fetchall()
+            excluded = set(request.get("excluded") or [])
+            return dict(reply, items=[dict(r) for r in rows if not excluded.intersection(r["names"].split(" · "))
+                                      and not (r["names"] == "直接对话" and "Hi" in excluded)])
         if key:
             columns = {row["name"] for row in db.execute("pragma table_info(steps)")}
             if not {"child", "head"} <= columns:

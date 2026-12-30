@@ -1,10 +1,13 @@
 # Contributing to PersonOS
 
-Start with a small change you can reproduce in a blank library. Bug reports, documentation fixes, accessibility improvements and tests are welcome in English or Chinese.
+We welcome issues and pull requests in English or Chinese. For bug reports, try to reproduce the problem in a blank library.
+
+Keep the [English](README.md) and [Chinese](README.zh-CN.md) project READMEs in sync. Elsewhere, document each topic once in the language of the page. Quote menu labels as they appear in the app. Write [release notes](docs/releases/README.md#what-users-see) in English.
 
 ## Where to send a connector change
 
-For an independent collector, keep the source in the publisher's repository and [submit a release for listing](https://github.com/2049lab/personos-hub/issues/new?template=publish.yml). [Publishing guide](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md) · [中文发布指南](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md#中文指南). Send fixes to the repository shown on the package details page. For official collectors and shared tooling, [submit a PR to PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md).
+- **Independent collectors** stay in the publisher’s repository. Follow the [publishing guide](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md) to [submit a release](https://github.com/2049lab/personos-hub/issues/new?template=publish.yml). Send fixes to the repository listed on the package page.
+- **Official collectors and shared tools** belong in [PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md).
 
 For a new permission, expanded read access, record identity migration or new runtime, [propose the contract](https://github.com/2049lab/personos-hub/issues/new?template=design.yml) and link the relevant changes in both repositories. Update the [host contract](docs/connector-protocol.md) and add a host test here when client behavior changes. Pin a reviewed Hub commit when updating bundled sources. Keep personal rules and independent market URLs in the user's configuration.
 
@@ -23,9 +26,7 @@ From a Git checkout on Linux or macOS, use Python 3.11 or later and Node.js 22 o
 python3 -IB Tests/checks.py
 ```
 
-For collection adapters, parsers, extensions and Agent clients, start in [PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md). For host permissions, persistence and packaging, follow the [connector contract](docs/connector-protocol.md). The checks initialize the pinned public submodule on first use.
-
-This checks tracked source files and design tokens. It runs synthetic connector, WeChat archive, browser and memory tests without an installed app or cloud account. Some fixtures open loopback sockets. The optional Codex CLI installation test is skipped when unavailable.
+The checks initialize the pinned Hub submodule on first use, validate tracked files and design tokens, and run connector, WeChat archive, browser and memory tests with synthetic data. You can run them without installing the app or signing in. Some fixtures open loopback sockets. The optional Codex CLI installation test is skipped when unavailable.
 
 Pull requests and pushes to main run these checks and parse each Swift source on Linux. The Mac packaging script also runs the Apple sync tests locally. Use **Actions → Checks → Run workflow** for a separate hosted Mac sync test. DMGs are built locally.
 

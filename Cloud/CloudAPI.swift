@@ -111,35 +111,35 @@ enum CloudFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .input(let message): return message
-        case .malformed: return "云端返回的数据无法核对，请刷新。"
-        case .credentials: return "无法访问本机钥匙串，请解锁设备后重试。"
-        case .cancelled: return "未完成身份验证，未授予访问权限。"
+        case .malformed: return String(localized: "云端返回的数据无法核对，请刷新。")
+        case .credentials: return String(localized: "无法访问本机钥匙串，请解锁设备后重试。")
+        case .cancelled: return String(localized: "未完成身份验证，未授予访问权限。")
         case .server(let status, let code):
             switch code {
-            case "invalid_push_registration": return "云服务无法登记通知，请检查 App 标识、环境和设备数量。"
-            case "context_loading": return "云端正在准备资料，稍后会自动刷新。"
-            case "invalid_credentials", "invalid_current_password": return "账号或密码错误。"
-            case "account_unavailable": return "此账号已被使用。"
-            case "invalid_password": return "请使用 12 到 256 个字符的密码。"
-            case "invalid_username": return "账号需为 3 到 128 个字母、数字或 . _ @ + -"
-            case "content_changed": return "资料已变更，请让对方重新申请。"
-            case "already_decided": return "这条申请已经处理。"
+            case "invalid_push_registration": return String(localized: "云服务无法登记通知，请检查 App 标识、环境和设备数量。")
+            case "context_loading": return String(localized: "云端正在准备资料，稍后会自动刷新。")
+            case "invalid_credentials", "invalid_current_password": return String(localized: "账号或密码错误。")
+            case "account_unavailable": return String(localized: "此账号已被使用。")
+            case "invalid_password": return String(localized: "请使用 12 到 256 个字符的密码。")
+            case "invalid_username": return String(localized: "账号需为 3 到 128 个字母、数字或 . _ @ + -")
+            case "content_changed": return String(localized: "资料已变更，请让对方重新申请。")
+            case "already_decided": return String(localized: "这条申请已经处理。")
             case "device_not_registered", "device_confirmation_invalid", "device_proof_required":
-                return "请在云空间的「访问管理」中重新登记此设备。"
-            case "idempotency_conflict": return "上次上传的内容与此版本不同，未替换原件。"
-            case "record_deleted": return "该副本已在云端删除，未自动恢复。"
-            case "record_changed": return "云端内容已修改，未覆盖对方的改动。"
+                return String(localized: "请在云空间的「访问管理」中重新登记此设备。")
+            case "idempotency_conflict": return String(localized: "上次上传的内容与此版本不同，未替换原件。")
+            case "record_deleted": return String(localized: "该副本已在云端删除，未自动恢复。")
+            case "record_changed": return String(localized: "云端内容已修改，未覆盖对方的改动。")
             default: break
             }
             switch status {
-            case 301...399: return "服务要求跳转，已停止连接。请直接填写服务地址。"
-            case 401: return "云端登录已失效，请重新登录。"
-            case 403, 423: return "当前登录无权操作。加密资料库请使用已接入的可信设备。"
-            case 404: return "未找到该资源，请核对服务地址或刷新。"
-            case 409: return "云端状态已变化，请刷新后再试。"
-            case 429: return "请求过于频繁，请稍后重试。"
-            case 503: return "云端服务暂时不可用，请稍后重试。"
-            default: return "云端未完成操作（\(status)）。"
+            case 301...399: return String(localized: "服务要求跳转，已停止连接。请直接填写服务地址。")
+            case 401: return String(localized: "云端登录已失效，请重新登录。")
+            case 403, 423: return String(localized: "当前登录无权操作。加密资料库请使用已接入的可信设备。")
+            case 404: return String(localized: "未找到该资源，请核对服务地址或刷新。")
+            case 409: return String(localized: "云端状态已变化，请刷新后再试。")
+            case 429: return String(localized: "请求过于频繁，请稍后重试。")
+            case 503: return String(localized: "云端服务暂时不可用，请稍后重试。")
+            default: return String(localized: "云端未完成操作（\(status.formatted())）。")
             }
         }
     }
@@ -147,7 +147,7 @@ enum CloudFailure: LocalizedError {
     static func describe(_ error: Error) -> String {
         if let failure = error as? Self { return failure.localizedDescription }
         if error is DecodingError { return Self.malformed.localizedDescription }
-        return "暂时无法连接 自建资料库，请检查网络和服务地址。"
+        return String(localized: "暂时无法连接 自建资料库，请检查网络和服务地址。")
     }
 }
 
@@ -181,14 +181,14 @@ struct CloudAPI: Sendable {
               ["", "/", "/client", "/client/", "/context", "/context/"].contains(parts.percentEncodedPath),
               !clean.contains("\\"), !clean.contains("%"),
               (1...65535).contains(parts.port ?? 443) else {
-            throw CloudFailure.input("请填写完整的 HTTPS 服务地址。")
+            throw CloudFailure.input(String(localized: "请填写完整的 HTTPS 服务地址。"))
         }
         let local = ["127.0.0.1", "localhost", "[::1]", "::1"].contains(host)
         guard scheme == "https" || (scheme == "http" && local) else {
-            throw CloudFailure.input("远端服务需要 HTTPS。")
+            throw CloudFailure.input(String(localized: "远端服务需要 HTTPS。"))
         }
         guard local || ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil else {
-            throw CloudFailure.input("隔离环境仅允许连接本机测试服务。")
+            throw CloudFailure.input(String(localized: "隔离环境仅允许连接本机测试服务。"))
         }
         if parts.path.hasSuffix("/") { parts.path.removeLast() }
         parts.scheme = scheme

@@ -35,7 +35,7 @@ struct WebArticle: Codable, Sendable {
     static func prepare(_ input: [String: Any], capture: inout Capture) throws -> Data {
         guard capture.kind == "page", !capture.text.isEmpty, capture.html.isEmpty,
               let images = input["images"] as? [[String:String]], images.count <= 2000 else {
-            throw LocalFailure("网页格式无效或图片太多，请重新预览。")
+            throw LocalFailure(String(localized: "网页格式无效或图片太多，请重新预览。"))
         }
         var sources = "", local = "", offline = 0
         var known = [String: String]()
@@ -45,7 +45,7 @@ struct WebArticle: Codable, Sendable {
             if !source.isEmpty {
                 guard source.utf8.count <= 8192, !source.contains(where: { $0.isWhitespace || "<>".contains($0) }),
                       let url = URL(string: source), ["http","https"].contains(url.scheme),
-                      url.host != nil, url.user == nil, url.password == nil else { throw LocalFailure("图片地址无效。") }
+                      url.host != nil, url.user == nil, url.password == nil else { throw LocalFailure(String(localized: "图片地址无效。")) }
             }
             let ref = "\n[\(key)]: "
             sources += ref + (source.isEmpty ? "#\(key)" : "<\(source)>")
@@ -56,7 +56,7 @@ struct WebArticle: Codable, Sendable {
             } else if !source.isEmpty {
                 local += ref + "<\(source)>"
             } else {
-                throw LocalFailure("第 \(i+1) 张内嵌图片无法读取，请刷新原文后再试。")
+                throw LocalFailure(String(localized: "第 \(String(i + 1)) 张内嵌图片无法读取，请刷新原文后再试。"))
             }
         }
         func field(_ key: String) -> String { String((input[key] as? String ?? "").prefix(512)) }

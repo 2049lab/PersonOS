@@ -16,7 +16,7 @@ extension LocalStore {
         guard UUID(uuidString: name)?.uuidString == name,
               let url = Library.url(name, under: bin),
               url.path == bin.resolvingSymlinksInPath().appendingPathComponent(name).path,
-              url.lastPathComponent == name else { throw LinkFailure("手记恢复目录不可用。") }
+              url.lastPathComponent == name else { throw LinkFailure(String(localized: "手记恢复目录不可用。")) }
         return url
     }
 
@@ -24,7 +24,7 @@ extension LocalStore {
         guard !record.attachment.isEmpty else { return nil }
         // Resolve the existing root first. Foundation cannot canonicalize an uncreated attachment.
         guard let url = Library.url("attachment/" + record.attachment, under: folder.resolvingSymlinksInPath()),
-              url.lastPathComponent == record.attachment else { throw LinkFailure("附件名称无效。") }
+              url.lastPathComponent == record.attachment else { throw LinkFailure(String(localized: "附件名称无效。")) }
         return url
     }
 
@@ -38,7 +38,7 @@ extension LocalStore {
         var record = original
         if let target = try attachment(record, in: folder) {
             guard let path = record.blobPath, let file = Library.url(path, under: Library.kristal) else {
-                throw LinkFailure("附件不可用，手记未删除。")
+                throw LinkFailure(String(localized: "附件不可用，手记未删除。"))
             }
             try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try manager.copyItem(at: file, to: target)
@@ -64,7 +64,7 @@ extension LocalStore {
         let folder = try package(row["folder"])
         let record = try JSONDecoder().decode(Capture.self, from: Data(contentsOf: folder.appendingPathComponent("record.json")))
         guard let stamp = Double(row["deleted"]), stamp.isFinite, record.kind == "journal", record.id == row["item"] else {
-            throw LinkFailure("无法读取已删除手记。")
+            throw LinkFailure(String(localized: "无法读取已删除手记。"))
         }
         return DeletedJournal(record: record, deletedAt: stamp)
     }
@@ -82,7 +82,7 @@ extension LocalStore {
         guard Date().timeIntervalSince1970 < deletedAt + JournalChange.retention,
               let row = try store.db.run("SELECT * FROM journal_bin WHERE item=?", [id]).first,
               Double(row["deleted"]) == deletedAt, try store.get(id) == nil else {
-            throw LinkFailure("手记已恢复或已到保留期限。")
+            throw LinkFailure(String(localized: "手记已恢复或已到保留期限。"))
         }
         let saved = try deletedJournal(row)
         let file = try attachment(saved.record, in: package(row["folder"]))
@@ -95,9 +95,10 @@ extension LocalStore {
     }
 
     func purgeDeletedJournals(now: Double = Date().timeIntervalSince1970) throws {
+        let rows = try policyDB().run("SELECT * FROM journal_bin WHERE CAST(deleted AS REAL)<=?",
+                                      [String(now - JournalChange.retention)])
+        guard !rows.isEmpty else { return }
         let store = try archive()
-        let rows = try store.db.run("SELECT * FROM journal_bin WHERE CAST(deleted AS REAL)<=?",
-                                    [String(now - JournalChange.retention)])
         for row in rows {
             let id = row["item"]
             let gone = try store.get(id) == nil

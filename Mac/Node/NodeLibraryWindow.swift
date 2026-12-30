@@ -21,9 +21,9 @@ import SwiftUI
         app.delegate = self
         let menu = NSMenu()
         for (title, commands) in [
-            ("PersonOS", [("退出", "terminate:", "q")]),
-            ("文件", [("关闭窗口", "performClose:", "w")]),
-            ("编辑", [("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")])
+            ("PersonOS", [(String(localized: "退出 PersonOS"), "terminate:", "q")]),
+            (String(localized: "文件"), [(String(localized: "关闭窗口"), "performClose:", "w")]),
+            (String(localized: "编辑"), [(String(localized: "剪切"), "cut:", "x"), (String(localized: "复制"), "copy:", "c"), (String(localized: "粘贴"), "paste:", "v"), (String(localized: "全选"), "selectAll:", "a")])
         ] {
             let section = NSMenu(title: title)
             for (name, action, key) in commands {
@@ -36,7 +36,7 @@ import SwiftUI
         app.mainMenu = menu
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: id == nil ? 1020 : 760, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "PersonOS · 资料库"
+        window.title = String(localized: "PersonOS · 资料库")
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentMinSize = NSSize(width: id == nil ? 680 : 410, height: 380)
@@ -78,13 +78,13 @@ private struct LibraryBrowser: View {
                     VStack(alignment: .leading, spacing: 0) {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(hit.displayTitle).font(.title2.weight(.semibold)).lineLimit(3).textSelection(.enabled)
-                            Text("摘录 · " + hit.source).font(.callout).foregroundStyle(.secondary)
+                            Text(String(localized: "摘录 · \(DesktopLabels.source(hit.source))")).font(.callout).foregroundStyle(.secondary)
                         }.padding(18)
                         Divider()
                         LibraryText(text: hit.text).id(hit.id)
                     }
                 } else {
-                    ContentUnavailableView("选择要阅读的资料", systemImage: "book")
+                    ContentUnavailableView(String(localized: "选择要阅读的资料"), systemImage: "book")
                 }
             }.frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -95,36 +95,36 @@ private struct LibraryBrowser: View {
             VStack(spacing: 10) {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("搜索资料或 #标签", text: $query).textFieldStyle(.plain)
+                    TextField(String(localized: "搜索资料或 #标签"), text: $query).textFieldStyle(.plain)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("清除搜索")
+                            .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(String(localized: "清除搜索"))
                     }
                 }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 HStack {
-                    Picker("范围", selection: $scope) {
+                    Picker(String(localized: "范围"), selection: $scope) {
                         ForEach(originals, id: \.self) { key in
-                            Text(ContextScope(rawValue: key)?.title ?? key).tag(key)
+                            Text(ContextScope(rawValue: key)?.settingsTitle ?? key).tag(key)
                         }
-                        Section("可读摘录") {
+                        Section(String(localized: "可读摘录")) {
                             ForEach(excerpts, id: \.self) { key in
-                                let title = key == "media" ? "图库" : "知识"
-                                Text(ContextScope(rawValue: key)?.title ?? title).tag(key)
+                                let title = key == "media" ? String(localized: "图库") : String(localized: "知识")
+                                Text(ContextScope(rawValue: key)?.settingsTitle ?? title).tag(key)
                             }
                         }
                     }.labelsHidden().fixedSize()
                     Spacer()
                     Button { retry += 1 } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).help("刷新").keyboardShortcut("r")
+                        .buttonStyle(.borderless).help(String(localized: "刷新")).keyboardShortcut("r")
                 }
             }.padding(14)
             Divider()
             Group {
                 if searching { ProgressView().controlSize(.small) }
                 else if !issue.isEmpty {
-                    ContentUnavailableView("无法读取", systemImage: "exclamationmark.circle", description: Text(issue))
+                    ContentUnavailableView(String(localized: "无法读取"), systemImage: "exclamationmark.circle", description: Text(issue))
                 } else if results.isEmpty {
-                    ContentUnavailableView("没有匹配的资料", systemImage: "magnifyingglass")
+                    ContentUnavailableView(String(localized: "没有匹配的资料"), systemImage: "magnifyingglass")
                 } else {
                     List(selection: $selection) {
                         ForEach(results.prefix(pageSize)) { hit in
@@ -143,12 +143,12 @@ private struct LibraryBrowser: View {
             Divider()
             HStack {
                 Button { offset -= pageSize } label: { Image(systemName: "chevron.left") }
-                    .disabled(offset == 0 || searching).help("上一页")
+                    .disabled(offset == 0 || searching).help(String(localized: "上一页"))
                 Spacer()
-                Text("第 \(offset / pageSize + 1) 页").font(.caption).foregroundStyle(.secondary)
+                Text(String(localized: "第 \(String(offset / pageSize + 1)) 页")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button { offset += pageSize } label: { Image(systemName: "chevron.right") }
-                    .disabled(results.count <= pageSize || searching).help("下一页")
+                    .disabled(results.count <= pageSize || searching).help(String(localized: "下一页"))
             }.buttonStyle(.borderless).padding(12)
         }
         .onChange(of: query) { offset = 0 }
@@ -193,13 +193,13 @@ private struct LibraryDetail: View {
                 } else if !text.isEmpty {
                     LibraryText(text: text).id(item.stamp)
                 } else {
-                    ContentUnavailableView(item.attachment?.name ?? "正文为空", systemImage: "doc")
+                    ContentUnavailableView(item.attachment?.name ?? String(localized: "正文为空"), systemImage: "doc")
                 }
             } else if !failure.isEmpty {
                 ContentUnavailableView {
-                    Label("读取失败", systemImage: "exclamationmark.circle")
+                    Label(String(localized: "读取失败"), systemImage: "exclamationmark.circle")
                 } description: { Text(failure) } actions: {
-                    Button("重新读取") { retry += 1 }
+                    Button(String(localized: "重新读取")) { retry += 1 }
                 }
             } else { ProgressView().controlSize(.small) }
         }
@@ -216,8 +216,8 @@ private struct LibraryDetail: View {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
-        .alert("无法导出", isPresented: Binding(get: { !exportIssue.isEmpty }, set: { _ in exportIssue = "" })) {
-            Button("好") { exportIssue = "" }
+        .alert(String(localized: "无法导出"), isPresented: Binding(get: { !exportIssue.isEmpty }, set: { _ in exportIssue = "" })) {
+            Button(String(localized: "好")) { exportIssue = "" }
         } message: { Text(exportIssue) }
     }
 
@@ -231,12 +231,12 @@ private struct LibraryDetail: View {
                    url.host?.isEmpty == false, url.user == nil, url.password == nil {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square")
-                    }.help("打开原文 · " + (url.host ?? "")).accessibilityLabel("打开原文")
+                    }.help(String(localized: "打开原文") + " · " + (url.host ?? "")).accessibilityLabel(String(localized: "打开原文"))
                 }
                 if let attachment = item.attachment {
                     if saving { ProgressView().controlSize(.small) }
                     Button { export(item, name: attachment.name) } label: {
-                        Label("导出原件", systemImage: "square.and.arrow.up")
+                        Label(String(localized: "导出原件"), systemImage: "square.and.arrow.up")
                     }.disabled(saving).help(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
                 }
             }.font(.callout).foregroundStyle(.secondary)
@@ -246,7 +246,7 @@ private struct LibraryDetail: View {
                     Text(article.author).lineLimit(1)
                     Text(String(article.published.prefix(10)))
                     Spacer()
-                    if article.count > 0 { Text("离线配图 \(article.offline) / \(article.count)") }
+                    if article.count > 0 { Text(String(localized: "离线配图 \(article.offline.formatted()) / \(article.count.formatted())")) }
                 }.font(.caption).foregroundStyle(.secondary)
             }
             if !item.tags.isEmpty {
@@ -262,7 +262,7 @@ private struct LibraryDetail: View {
     private func export(_ item: LibraryItem, name: String) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (name as NSString).lastPathComponent
-        panel.message = "选择新的文件名，已有文件会保留。"
+        panel.message = String(localized: "选择新的文件名，已有文件会保留。")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         saving = true
         Task {

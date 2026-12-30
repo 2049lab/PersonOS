@@ -21,13 +21,7 @@ import Foundation
                 while !Task.isCancelled {
                     do {
                         let next = try await ReleaseSignal.listen(endpoint, installed: threshold)
-                        try Task.checkCancellation()
-                        if !updates.checkAfterNotification() {
-                            // A check just before publication may have covered an older feed.
-                            try await Task.sleep(for: .seconds(310))
-                            try Task.checkCancellation()
-                            updates.checkAfterNotification()
-                        }
+                        try await ReleaseSignal.checkWhenReady { updates.checkAfterNotification() }
                         threshold = next
                         backoff = 5
                     } catch {

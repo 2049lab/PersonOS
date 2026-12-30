@@ -1,9 +1,27 @@
 [
   {
+    "uuid": "25c4b680-26bc-4d24-ab80-c2ae8d0873be",
+    "status": "completed",
+    "description": "补充车灯电池",
+    "end": "20260401T104500Z"
+  },
+  {
+    "uuid": "ab7d4c4e-b495-4243-b795-baf5373be6d8",
+    "status": "completed",
+    "description": "Check the brakes",
+    "project": "Workshop",
+    "end": "20260403T150000Z"
+  },
+  {
     "uuid": "39DE310C-376E-42C2-B5CD-133AF266F091",
     "status": "completed",
     "project": "Workshop",
     "description": "Replace the bike light",
     "end": "20260402T093000Z"
+  },
+  {
+    "uuid": "f4b4159f-d313-413b-b512-b5a1eb15bcb3",
+    "status": "pending",
+    "description": "Review the riverside route"
   }
 ]

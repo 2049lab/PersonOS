@@ -14,6 +14,10 @@ struct TranscriptSurface: NSViewRepresentable {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.userContentController.add(context.coordinator, name: "pico")
+    let language = Bundle.main.preferredLocalizations.first == "en" ? "en" : "zh-Hans"
+    config.userContentController.addUserScript(WKUserScript(
+      source: "window.personOSLanguage = '\(language)'", injectionTime: .atDocumentStart, forMainFrameOnly: true
+    ))
     let view = WKWebView(frame: .zero, configuration: config)
     view.navigationDelegate = context.coordinator
     context.coordinator.load(view)

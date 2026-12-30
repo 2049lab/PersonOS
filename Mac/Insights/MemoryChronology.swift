@@ -41,11 +41,11 @@ struct MemoryPeriodSummary: View {
         let period = MemoryPeriod(entry, during: interval)
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             if period.saves.isEmpty {
-                Text("区间内没有修订，沿用期初版本。")
+                Text(String(localized: "区间内没有修订，沿用期初版本。"))
                     .font(.posControl).foregroundStyle(POS.posTextSecond)
             } else {
-                boundary("期初", date: interval.start, fact: period.opening)
-                boundary("期末", date: interval.end.addingTimeInterval(-1), fact: period.closing)
+                boundary(String(localized: "期初"), date: interval.start, fact: period.opening)
+                boundary(String(localized: "期末"), date: interval.end.addingTimeInterval(-1), fact: period.closing)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -60,7 +60,7 @@ struct MemoryPeriodSummary: View {
                 .foregroundStyle(POS.posTextSecond).frame(width: 104, alignment: .leading)
             if let fact {
                 VStack(alignment: .leading, spacing: POS.posSpace4) {
-                    Text(verbatim: fact.name == entry.latest.name ? fact.state : fact.name + " · " + fact.state)
+                    Text(verbatim: fact.name == entry.latest.name ? fact.displayState : fact.name + " · " + fact.displayState)
                         .font(.posControl.weight(.medium))
                     let excerpt = fact.focus.isEmpty ? fact.summary : fact.focus
                     if !excerpt.isEmpty {
@@ -69,7 +69,7 @@ struct MemoryPeriodSummary: View {
                     }
                 }
             } else {
-                Text("尚无可核对的版本").font(.posControl).foregroundStyle(POS.posTextMuted)
+                Text(String(localized: "尚无可核对的版本")).font(.posControl).foregroundStyle(POS.posTextMuted)
             }
         }
     }
@@ -93,7 +93,7 @@ struct MemoryTimeline {
         var id: UUID { fact.id }
 
         static func fields(_ fact: InsightFact, in category: Perspective) -> [(label: String, text: String)] {
-            [(category.titleLabel, fact.name), ("简述", fact.summary), (category.focus, fact.focus),
+            [(category.titleLabel, fact.name), (String(localized: "简述"), fact.summary), (category.focus, fact.focus),
              (category.context, fact.context), (category.pending, fact.pending)]
         }
 
@@ -120,18 +120,24 @@ struct MemoryTimeline {
             let changed = zip(before, after).compactMap { old, new in old.text == new.text ? nil : new.label }
             var details = [String]()
             if let first = changed.first {
-                details.append(changed.count > 2 ? "更新了\(first)等 \(changed.count) 项" :
-                               "更新了" + changed.joined(separator: "、"))
+                if changed.count > 2 {
+                    details.append(String(localized: "更新了\(first)等 \(changed.count.formatted()) 项"))
+                } else {
+                    let names = changed.formatted(.list(type: .and, width: .short))
+                    details.append(String(localized: "更新了\(names)"))
+                }
             }
-            if let step = fact.completedStep, previous.completedStep != step { details.append("完成跟进 · " + step) }
-            if previous.horizon != fact.horizon { details.append(fact.horizon?.title ?? "取消目标周期") }
-            if previous.relations != fact.relations { details.append("调整了关联") }
+            if let step = fact.completedStep, previous.completedStep != step {
+                details.append(String(localized: "完成跟进 · \(step)"))
+            }
+            if previous.horizon != fact.horizon { details.append(fact.horizon?.title ?? String(localized: "取消目标周期")) }
+            if previous.relations != fact.relations { details.append(String(localized: "调整了关联")) }
             let oldIDs = Set(previous.links.map(\.id))
             let newIDs = Set(fact.links.map(\.id))
             let added = newIDs.subtracting(oldIDs).count
             let removed = oldIDs.subtracting(newIDs).count
-            if added > 0 { details.append("关联 \(added) 份原件") }
-            if removed > 0 { details.append("移除 \(removed) 份关联") }
+            if added > 0 { details.append(String(localized: "关联 \(added.formatted()) 份原件")) }
+            if removed > 0 { details.append(String(localized: "移除 \(removed.formatted()) 份关联")) }
             changes = details
         }
     }
@@ -183,10 +189,10 @@ struct MemoryChronology: View {
             VStack(alignment: .leading, spacing: POS.posSpace16) {
                 Rule()
                 HStack {
-                    Text(historical ? "保存记录与原件" : "沿时间回看").font(.posTitle).foregroundStyle(POS.posTextMain)
+                    Text(historical ? String(localized: "保存记录与原件") : String(localized: "沿时间回看")).font(.posTitle).foregroundStyle(POS.posTextMain)
                     Spacer()
-                    if timeline.revisionCount > 0 { Text("\(timeline.revisionCount) 次修订") }
-                    if timeline.originalCount > 0 { Text("\(timeline.originalCount) 份原件") }
+                    if timeline.revisionCount > 0 { Text(String(localized: "\(timeline.revisionCount.formatted()) 次修订")) }
+                    if timeline.originalCount > 0 { Text(String(localized: "\(timeline.originalCount.formatted()) 份原件")) }
                 }.font(.posMeta).foregroundStyle(POS.posTextMuted)
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(timeline.days) { day in
@@ -210,13 +216,13 @@ struct MemoryChronology: View {
                 ForEach(day.originals) { original in
                     Button { open(original.id) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: POS.posSpace8) {
-                            Text(verbatim: original.source).font(.posMeta).foregroundStyle(POS.posTextMuted)
-                                .lineLimit(1).help(original.source)
-                            Text(verbatim: original.title).font(.posControl).lineLimit(2)
+                            Text(verbatim: original.displaySource).font(.posMeta).foregroundStyle(POS.posTextMuted)
+                                .lineLimit(1).help(original.displaySource)
+                            Text(verbatim: original.displayTitle).font(.posControl).lineLimit(2)
                             Spacer(minLength: 0)
                             Image(systemName: "arrow.up.right").font(.posMeta).foregroundStyle(POS.posTextMuted)
                         }.multilineTextAlignment(.leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("打开原件 · " + original.title)
+                    }.buttonStyle(.plain).help(String(localized: "打开原件 · \(original.displayTitle)"))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -251,9 +257,9 @@ private struct MemoryRevision: View {
                         Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.posMeta)
                             .foregroundStyle(POS.posTextMuted)
                     }.contentShape(Rectangle())
-                }.buttonStyle(.plain).help(expanded ? "收起旧版" : "查看旧版")
-                    .accessibilityValue(expanded ? "已展开" : "已收起")
-                    .accessibilityHint(expanded ? "收起旧版" : "查看旧版内容和原件")
+                }.buttonStyle(.plain).help(expanded ? String(localized: "收起旧版") : String(localized: "查看旧版"))
+                    .accessibilityValue(expanded ? String(localized: "已展开") : String(localized: "已收起"))
+                    .accessibilityHint(expanded ? String(localized: "收起旧版") : String(localized: "查看旧版内容和原件"))
             }
             if !expanded, let preview = revision.preview {
                 Text(verbatim: preview).font(.posBody).lineLimit(2).lineSpacing(POS.posSpace4)
@@ -269,19 +275,19 @@ private struct MemoryRevision: View {
     private var heading: some View {
         HStack(spacing: POS.posSpace8) {
             if revision.position == .latest {
-                Text(interval != nil ? "期末" : historical ? "当时" : "当前").foregroundStyle(POS.posTextAccent)
+                Text(interval != nil ? String(localized: "期末") : historical ? String(localized: "当时") : String(localized: "当前")).foregroundStyle(POS.posTextAccent)
             } else if revision.position == .first {
                 if let interval, let date = revision.fact.savedAt {
-                    Text(date < interval.start ? "期初" : "首次保存").foregroundStyle(POS.posTextMuted)
+                    Text(date < interval.start ? String(localized: "期初") : String(localized: "首次保存")).foregroundStyle(POS.posTextMuted)
                 } else {
-                    Text("起点").foregroundStyle(POS.posTextMuted)
+                    Text(String(localized: "起点")).foregroundStyle(POS.posTextMuted)
                 }
             }
             if let previous = revision.fromState {
-                Text(verbatim: previous).foregroundStyle(POS.posTextMuted)
+                Text(verbatim: InsightFact.displayState(previous)).foregroundStyle(POS.posTextMuted)
                 Image(systemName: "arrow.right").font(.posMeta).foregroundStyle(POS.posTextMuted)
             }
-            Text(verbatim: revision.fact.state).fontWeight(.medium)
+            Text(verbatim: revision.fact.displayState).fontWeight(.medium)
             Spacer(minLength: 0)
         }.font(.posControl)
     }
@@ -290,10 +296,12 @@ private struct MemoryRevision: View {
         let fact = revision.fact
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
             if historical, let saved = fact.savedAt {
-                Text("保存于 \(saved, format: .dateTime.year().month().day().hour().minute())")
+                let timestamp = saved.formatted(.dateTime.year().month().day().hour().minute())
+                Text(String(localized: "保存于 \(timestamp)"))
                     .font(.posTime).foregroundStyle(POS.posTextMuted)
             }
-            Text("记录日期 \(fact.date, format: .dateTime.year().month().day().hour().minute())")
+            let timestamp = fact.date.formatted(.dateTime.year().month().day().hour().minute())
+            Text(String(localized: "记录日期 \(timestamp)"))
                 .font(.posTime).foregroundStyle(POS.posTextMuted)
             ForEach(MemoryTimeline.Revision.fields(fact, in: category), id: \.label) { field in
                 if !field.text.isEmpty {
@@ -304,7 +312,7 @@ private struct MemoryRevision: View {
                 }
             }
             if !fact.links.isEmpty {
-                Text("当时关联的原件").font(.posMeta).foregroundStyle(POS.posTextMuted)
+                Text(String(localized: "当时关联的原件")).font(.posMeta).foregroundStyle(POS.posTextMuted)
                 POReferenceCards(sources: fact.links, open: open)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(POS.posSpace12)

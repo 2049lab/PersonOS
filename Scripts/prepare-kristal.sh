@@ -16,6 +16,7 @@ else
 fi
 mkdir -p "$dest/fonts"
 /bin/bash Scripts/prepare-library.sh "$dest" "$python"
+/bin/bash Scripts/prepare-retrieval-lab.sh "$dest"
 cache="$PWD/.build/KristalReader"
 if ! cmp -s "$source_dir/package-lock.json" "$cache/installed.lock" || [[ ! -f "$cache/node_modules/markdown-it/dist/markdown-it.min.js" || ! -f "$cache/node_modules/katex/dist/katex.min.js" || ! -f "$cache/node_modules/echarts/dist/echarts.min.js" ]]; then
   mkdir -p "$cache"
@@ -37,4 +38,4 @@ node "$source_dir/bundle-models.mjs" "$dest"
 
 mkdir -p "$1/Helpers"
 xcrun swiftc -swift-version 5 -O -suppress-warnings -target "$(uname -m)-apple-macosx26.0" \
-  Scripts/StoryVision.swift Scripts/StoryTerms.swift -o "$1/Helpers/PersonOSVision"
+  Scripts/StoryVision.swift Scripts/StoryTerms.swift Mac/App/PhotoVision.swift -o "$1/Helpers/PersonOSVision"

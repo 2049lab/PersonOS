@@ -113,6 +113,17 @@ struct Event: Identifiable, Sendable {
     static func newest(_ a: Event, _ b: Event) -> Bool {
         a.stamp == b.stamp ? a.id > b.id : a.stamp > b.stamp
     }
+    var message: WeChatSearch.Hit?
+    init(_ hit: WeChatSearch.Hit) {
+        message = hit
+        id = "wc-" + hit.id
+        kind = .session
+        source = "微信"
+        stamp = Dates.sql.string(from: hit.date)
+        title = hit.title
+        subtitle = hit.sender
+        searchExcerpt = hit.sender.isEmpty ? hit.excerpt : hit.sender + " · " + hit.excerpt
+    }
     init(_ entry: LocalSession) {
         session = entry
         id = entry.key
@@ -146,7 +157,7 @@ struct Event: Identifiable, Sendable {
     var clock: String { String(stamp.dropFirst(11).prefix(5)) }
     var day: String { String(stamp.prefix(10)) }
     var date: Date { Dates.sql.date(from: String(stamp.prefix(19))) ?? .distantPast }
-    var media: Bool { capture == nil && session == nil }
+    var media: Bool { capture == nil && session == nil && message == nil }
     var viewingAttachment = false
     var mediaNote = ""
     var searchExcerpt: String?
@@ -291,7 +302,11 @@ actor LocalStore {
             AND NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')
             LIMIT 1
             """)
-        return rows?.isEmpty == false
+        if rows?.isEmpty == false { return true }
+        // Only the worker checks account, visibility and whether any evidence
+        // is present. Missing or disabled sources never start its encoder.
+        return [WeChatImport.database, HiSource.wechat.folder.appendingPathComponent("enabled"), Library.imported]
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
     }
     private var photos: SQL?
     private var mediaTime: Date?
@@ -299,16 +314,28 @@ actor LocalStore {
     private var mediaGeneration = UUID()
 
     /// Source preferences live in the durable database and do not need a refreshed search index.
-    func policyDB() throws -> SQL {
-        if let local { return local.db }
-        return try archive().db
-    }
+    func policyDB() throws -> SQL { try preparedArchive().db }
 
-    func archive() throws -> Archive {
-        if let local { try local.refresh(); return local }
-        let fresh = try Archive()
+    private func preparedArchive() throws -> Archive {
+        if let local { return local }
+        let fresh = try Archive(loadOriginals: false)
         local = fresh
         return fresh
+    }
+
+    nonisolated let startup = TimelineStartup()
+
+    func archive() throws -> Archive {
+        let library = try preparedArchive()
+        // Background work can build the previous revision before a window
+        // opens. Offer the current first page on any rebuild, never on cache hits.
+        var published = false
+        defer { if published { startup.finish() } }
+        try library.refresh { summaries in
+            published = true
+            self.startup.publish(summaries)
+        }
+        return library
     }
     func mediaDB(using library: Archive? = nil) throws -> SQL? {
         let file = Library.imported
@@ -482,9 +509,9 @@ actor LocalStore {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let a = try archive()
         guard !body.isEmpty || file != nil || (!removeAttachment && prior?.attachment.isEmpty == false) else {
-            throw LocalFailure("请写点什么或添加附件")
+            throw LocalFailure(String(localized: "请写点什么或添加附件"))
         }
-        if let prior, try a.get(prior.id) == nil { throw LocalFailure("手记已删除") }
+        if let prior, try a.get(prior.id) == nil { throw LocalFailure(String(localized: "手记已删除")) }
         var c =
             prior ?? Capture(id: UUID().uuidString, kind: "journal", url: "", title: "", text: "", source: source)
         c.title =
@@ -512,8 +539,8 @@ actor LocalStore {
     }
     func annotate(_ id: String, title: String, note: String) throws -> Event {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { throw LocalFailure("请输入标题") }
-        guard let item = try one(id), item.kind != .journal else { throw LocalFailure("找不到这条记录") }
+        guard !title.isEmpty else { throw LocalFailure(String(localized: "请输入标题")) }
+        guard let item = try one(id), item.kind != .journal else { throw LocalFailure(String(localized: "找不到这条记录")) }
         let a = try archive()
         if item.media {
             try a.db.write {
@@ -526,7 +553,7 @@ actor LocalStore {
         } else {
             guard var record = item.capture,
                   let channel = try a.db.run("SELECT channel FROM originals WHERE id=?", [id]).first?["channel"]
-            else { throw LocalFailure("记录已移除") }
+            else { throw LocalFailure(String(localized: "记录已移除")) }
             record.title = title
             let priorTags = Set(ContextTags.paths(in: record.note).map { $0.lowercased() })
             record.tags.removeAll { priorTags.contains($0.lowercased()) }
@@ -534,7 +561,7 @@ actor LocalStore {
             record.updated = Date().timeIntervalSince1970
             try a.save(record, channel: channel, annotation: true)
         }
-        guard let saved = try one(id) else { throw LocalFailure("记录已移除") }
+        guard let saved = try one(id) else { throw LocalFailure(String(localized: "记录已移除")) }
         return saved
     }
 
@@ -794,6 +821,7 @@ final class PersonModel: ObservableObject {
             if oldValue.keys != timeline.keys { cachedItems = nil }
         }
     }
+    var loadingFirstWindow: Bool { fetching && timeline.version == nil }
     var timelineRecords: TimelineRecords { timeline.page(for: Dates.day(selected)) ?? .empty }
     private var cachedRows: (day: String, rows: [TimelineRow])?
     var expandedRows: [TimelineRow] {
@@ -842,6 +870,7 @@ final class PersonModel: ObservableObject {
     }
 
     func suspendReads() {
+        archiveIssue = nil
         wechatDetail = nil
         searchWarmup?.cancel()
         searchWarmup = nil
@@ -857,6 +886,7 @@ final class PersonModel: ObservableObject {
             indexStarted = false
         }
         request?.cancel()
+        if timeline.version == nil { timeline = .empty }
         detailRefresh?.cancel()
         opening?.cancel()
         find?.cancel()
@@ -879,6 +909,7 @@ final class PersonModel: ObservableObject {
             return
         }
         request?.cancel()
+        if timeline.version == nil && !timeline.pages.isEmpty { timeline = .empty }
         pendingReload = false
         requestedFilter = filter
         refreshing = refresh || refreshing || timeline.center.isEmpty || timeline.index.filter != filter
@@ -888,29 +919,56 @@ final class PersonModel: ObservableObject {
         if refresh { emptyAnchor = day }
         let anchor = emptyAnchor
         request = Task {
+            let preview = observeStartup(filter: filter, month: month)
+            defer { preview?.cancel() }
             do {
                 try Task.checkCancellation()
                 var candidate = previous
                 repeat {
                     pendingReload = false
+                    let inputs = sessionVersion
                     candidate = try await SQL.retryRead {
                         try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
                                                  reusing: candidate, expanded: expandedDay, anchor: anchor,
                                                  sessionVersion: sessionVersion)
                     }
                     try Task.checkCancellation()
+                    // A refresh can arrive while reading. Publish each complete window
+                    // without waiting for a quiet period, unless previews were withdrawn.
+                    if pendingReload && inputs != sessionVersion { continue }
+                    let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
+                    if !timeline.sameContent(as: updated) { timeline = updated }
+                    if fetching { fetching = false }
+                    refreshing = false
                 } while pendingReload
-                let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
-                if !timeline.sameContent(as: updated) { timeline = updated }
-                refreshing = false
+                archiveIssue = nil
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled else { return }
+                if timeline.version == nil { timeline = .empty }
                 reportReadFailure(error)
             }
             activeRequest = nil
             if pendingReload { loadTimeline(refresh: true) }
             else if fetching { fetching = false }
+        }
+    }
+
+    private func observeStartup(filter: TimelineFilter, month: String) -> Task<Void, Never>? {
+        guard timeline.version == nil, filter == TimelineFilter(), month == String(Dates.day(Date()).prefix(7)) else {
+            return nil
+        }
+        return Task {
+            for await events in local.startup.$recent.values {
+                guard !Task.isCancelled, fetching, activeRequest == month, currentFilter == filter,
+                      timeline.version == nil, appLock == nil || canPresent else { return }
+                guard let events else { continue }
+                if events.isEmpty {
+                    if !timeline.pages.isEmpty { timeline = .empty }
+                } else if page == .timeline && timelineSource == nil {
+                    timeline = TimelineWindow(events)
+                }
+            }
         }
     }
 
@@ -971,6 +1029,7 @@ final class PersonModel: ObservableObject {
     @Published var composeFocus = 0
     @Published var error = ""
     @Published var feedback = ""
+    @Published var archiveIssue: String?
     @Published var findFocus = 0
     @Published var connectorFindFocus = 0
     @Published var requestedConnector: Connector?
@@ -1000,7 +1059,9 @@ final class PersonModel: ObservableObject {
     }
     private func reportReadFailure(_ failure: Error) {
         guard !Task.isCancelled, !(failure is CancellationError) else { return }
-        if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
+        if let unavailable = failure as? ArchiveUnavailable {
+            archiveIssue = unavailable.localizedDescription
+        } else if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
             notify(failure.localizedDescription)
         } else {
             error = failure.localizedDescription
@@ -1148,6 +1209,10 @@ final class PersonModel: ObservableObject {
 
     func open(_ id: String, attachment: Bool, match: OriginalVectors.Hit? = nil, media: MediaMatch? = nil,
               citation: SessionReadings.Reference? = nil) {
+        if let message = found.first(where: { $0.id == id })?.message {
+            revealWeChat(message)
+            return
+        }
         let origin = match ?? found.first { $0.id == id }?.searchMatch
         let mediaOrigin = media ?? found.first { $0.id == id }?.mediaMatch
         opening?.cancel()
@@ -1158,13 +1223,13 @@ final class PersonModel: ObservableObject {
                 let event = try await SQL.retryRead { try await local.original(id, fallback: preview, media: mediaOrigin) }
                 guard !Task.isCancelled, appLock == nil || canPresent else { return }
                 guard var e = event, e.session == nil || (showsSessions && sessionPreviews.contains { $0.id == id }) else {
-                    notify("原件已移除或未接入")
+                    notify(String(localized: "原件已移除或未接入"))
                     return
                 }
                 if let citation {
                     guard citation.originalID == id, e.capture?.itemID == citation.item,
                           e.capture?.itemVersion == citation.version else {
-                        notify("原件已更新，请重新核对引用")
+                        notify(String(localized: "原件已更新，请重新核对引用"))
                         return
                     }
                     e.readingCitation = citation
@@ -1177,10 +1242,10 @@ final class PersonModel: ObservableObject {
         }
     }
     func openOriginals() {
-        if !NSWorkspace.shared.open(Library.kristal) { error = "无法打开 Kristal 本机原件库。" }
+        if !NSWorkspace.shared.open(Library.kristal) { error = String(localized: "无法打开 Kristal 本机原件库。") }
     }
     func openMedia() {
-        if !NSWorkspace.shared.open(Library.media) { error = "无法打开照片目录，请检查本机导入位置。" }
+        if !NSWorkspace.shared.open(Library.media) { error = String(localized: "无法打开照片目录，请检查本机导入位置。") }
     }
     func route(_ p: SectionID) {
         // Menu commands and deep links can navigate while the walkthrough is open.

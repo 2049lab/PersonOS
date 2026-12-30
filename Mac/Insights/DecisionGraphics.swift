@@ -9,7 +9,7 @@ struct DecisionLink: View {
                 Text(event.day).font(.posTime).foregroundStyle(Color.muted)
                 Text(event.heading).font(.posControl).lineLimit(2)
                 Spacer(minLength: 5)
-                Text(event.name).font(.posMeta).foregroundStyle(Color.muted)
+                Text(DesktopLabels.source(event.name)).font(.posMeta).foregroundStyle(Color.muted)
                 Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(Color.muted)
             }.frame(minHeight: 24).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -26,16 +26,16 @@ struct DecisionQuote: View {
                 Text(verbatim: event.citation.excerpt).font(.posBody).lineSpacing(3).lineLimit(3)
                     .foregroundStyle(Color.hint).multilineTextAlignment(.leading)
                 HStack(spacing: 5) {
-                    Text("\(event.name)  ·  \(event.actor)")
+                    Text("\(DesktopLabels.source(event.name))  ·  \(event.displayActor)")
                     Text(event.date, format: .dateTime.hour().minute())
                     Spacer()
-                    Text("看原文").foregroundStyle(Color.iris)
+                    Text(String(localized: "看原文")).foregroundStyle(Color.iris)
                     Image(systemName: "arrow.up.right").foregroundStyle(Color.iris)
                 }.font(.posMeta).foregroundStyle(Color.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 12)
             .background(Color.soft, in: RoundedRectangle(cornerRadius: 11))
-        }.buttonStyle(.plain).help("查看引文及其上下文")
+        }.buttonStyle(.plain).help(String(localized: "查看引文及其上下文"))
     }
 }
 
@@ -48,10 +48,10 @@ struct DecisionPath: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("关键节点").font(.posMeta.weight(.medium))
+                Text(String(localized: "关键节点")).font(.posMeta.weight(.medium))
                 Spacer()
                 let sources = Set(topic.events.map(\.name))
-                Text("\(topic.events.count) 条证据  ·  \(sources.count) 种来源").font(.posMeta)
+                Text(String(localized: "\(topic.events.count.formatted()) 条证据  ·  \(sources.count.formatted()) 种来源")).font(.posMeta)
             }.foregroundStyle(Color.hint)
             HStack(alignment: .top, spacing: 0) {
                 ForEach(topic.events.indices, id: \.self) { i in
@@ -116,23 +116,23 @@ struct DecisionShift: View {
         return Button { cite(e.citation) } label: {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text(later ? (e.actor == "其他参与者" ? "讨论中的另一种看法" : "后来的关注点") : "最初的关注点").font(.posMeta.weight(.medium))
+                    Text(later ? (e.actor == "其他参与者" ? String(localized: "讨论中的另一种看法") : String(localized: "后来的关注点")) : String(localized: "最初的关注点")).font(.posMeta.weight(.medium))
                     Spacer()
                     Text(e.day).font(.posTime)
                 }.foregroundStyle(color)
                 Text(claim).font(.posSection).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    Text(e.name)
+                    Text(DesktopLabels.source(e.name))
                     Text("·")
-                    Text(e.actor)
+                    Text(e.displayActor)
                     Spacer(minLength: 1)
                     Image(systemName: "arrow.up.right")
                 }.font(.posMeta).foregroundStyle(color)
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .padding(16).background(later ? Color.lavender : .soft, in: RoundedRectangle(cornerRadius: 14))
-        }.buttonStyle(.plain).multilineTextAlignment(.leading).help("查看依据")
+        }.buttonStyle(.plain).multilineTextAlignment(.leading).help(String(localized: "查看依据"))
     }
 }
 
@@ -144,12 +144,12 @@ struct DecisionGoals: View {
         VStack(alignment: .leading, spacing: 0) {
             if let scores = topic.scores, let i = topic.scoreEvent {
                 Button { cite(topic.events[i].citation) } label: { scoreChart(scores) }
-                    .buttonStyle(.plain).padding(.bottom, 16).help("核对原始评测表")
+                    .buttonStyle(.plain).padding(.bottom, 16).help(String(localized: "核对原始评测表"))
             }
             HStack {
-                Text("验收条件")
+                Text(String(localized: "验收条件"))
                 Spacer()
-                Text("证据状态")
+                Text(String(localized: "证据状态"))
             }.font(.posMeta).foregroundStyle(Color.muted).padding(.bottom, 10)
             ForEach(topic.goals.indices, id: \.self) { i in
                 let g = topic.goals[i]
@@ -172,7 +172,7 @@ struct DecisionGoals: View {
                         }
                     }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 16).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("查看依据")
+                }.buttonStyle(.plain).help(String(localized: "查看依据"))
             }
             Rule()
         }
@@ -181,12 +181,12 @@ struct DecisionGoals: View {
     private func scoreChart(_ scores: [DecisionTopic.Score]) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 10) {
-                Text("答对比例").font(.posControl.weight(.medium))
+                Text(String(localized: "答对比例")).font(.posControl.weight(.medium))
                 Spacer()
                 Circle().fill(POS.posScaleMid).frame(width: 9, height: 9)
-                Text("单次直出")
+                Text(String(localized: "单次直出"))
                 Circle().fill(POS.posScalePeak).frame(width: 9, height: 9)
-                Text("错题复核")
+                Text(String(localized: "错题复核"))
                 Image(systemName: "arrow.up.right").foregroundStyle(Color.iris)
             }.font(.posMeta).foregroundStyle(Color.hint)
             ForEach(scores, id: \.name) { s in
@@ -196,9 +196,10 @@ struct DecisionGoals: View {
                         metric(s.direct, s.count, POS.posScaleMid)
                         metric(s.reviewed, s.count, POS.posScalePeak)
                     }
-                    Text("+\(s.reviewed - s.direct) 题").font(.posTime).foregroundStyle(Color.iris)
+                    let gain = (s.reviewed - s.direct).formatted()
+                    Text(String(localized: "+\(gain) 题")).font(.posTime).foregroundStyle(Color.iris)
                         .frame(width: 55, alignment: .trailing)
-                }.help("共 \(s.count) 题，单次答对 \(s.direct) 题，复核后 \(s.reviewed) 题")
+                }.help(String(localized: "共 \(s.count.formatted()) 题，单次答对 \(s.direct.formatted()) 题，复核后 \(s.reviewed.formatted()) 题"))
             }
         }.padding(16).background(Color.soft, in: RoundedRectangle(cornerRadius: 14))
     }
@@ -229,10 +230,10 @@ struct DecisionReplay: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
-                Text("当时的原话").font(.posMeta).foregroundStyle(Color.muted)
+                Text(String(localized: "当时的原话")).font(.posMeta).foregroundStyle(Color.muted)
                 Spacer()
                 if choice != nil {
-                    Button("重新选择") { choice = nil }.font(.posControl).foregroundStyle(Color.iris)
+                    Button(String(localized: "重新选择")) { choice = nil }.font(.posControl).foregroundStyle(Color.iris)
                 }
             }.padding(.top, 14).padding(.bottom, 8)
             Text(verbatim: event.citation.excerpt).font(.posBody).lineSpacing(3)
@@ -256,11 +257,11 @@ struct DecisionReplay: View {
                 }
             }
             if choice == nil {
-                Button("直接看后来发生的事") { choice = -1 }
+                Button(String(localized: "直接看后来发生的事")) { choice = -1 }
                     .foregroundStyle(Color.iris).font(.posControl).padding(.top, 18)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("下次可以先试").font(.posMeta.weight(.medium)).foregroundStyle(Color.iris)
+                    Text(String(localized: "下次可以先试")).font(.posMeta.weight(.medium)).foregroundStyle(Color.iris)
                     Text(topic.fork.test).font(.posReading).lineSpacing(4)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 20)
             }
@@ -271,9 +272,9 @@ struct DecisionReplay: View {
         return Button { choice = i } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text(choice == nil ? ((i == 0) != flipped ? "路径 A" : "路径 B") : (i == 0 ? "后来有记录" : "另一种推演"))
+                    Text(choice == nil ? ((i == 0) != flipped ? String(localized: "路径 A") : String(localized: "路径 B")) : (i == 0 ? String(localized: "后来有记录") : String(localized: "另一种推演")))
                     Spacer()
-                    if selected { Label("你的选择", systemImage: "checkmark") }
+                    if selected { Label(String(localized: "你的选择"), systemImage: "checkmark") }
                 }.font(.posMeta).foregroundStyle(Color.iris)
                 Text(text).font(.posTitle).lineSpacing(3)
                 if choice != nil {

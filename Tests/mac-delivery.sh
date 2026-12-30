@@ -29,9 +29,12 @@ PERSONOS_TEST_SPARKLE_BIN=$(bash Scripts/sparkle.sh tools)
 for test in developer_id release_assets appcast delivery; do
     python3.11 -IB "Tests/test_$test.py"
 done
-for test in mac-localizations app-updates update-signal browser-extension node-login recovery sync-status; do
+for test in mac-localizations app-updates update-signal browser-extension node-login recovery worker-recovery sync-status; do
     bash "Tests/$test.sh"
 done
+if [[ ${PERSONOS_TEST_REPLACEMENT:-0} == 1 ]]; then
+    python3.11 -IB Tests/update_rehearsal.py
+fi
 bash Tests/private-network.sh --gateway
 bash Tests/personal-host-clips.sh "$runtime"
 bash Tests/node-clips.sh "$runtime"

@@ -35,9 +35,9 @@ struct ContextInsightsView: View {
         Group {
             if model.failed || failed {
                 ContentUnavailableView {
-                    Label("暂时无法核对原件", systemImage: "arrow.clockwise")
+                    Label(String(localized: "暂时无法核对原件"), systemImage: "arrow.clockwise")
                 } actions: {
-                    Button("重新检查") { retry += 1; model.refresh() }.buttonStyle(POSChoice())
+                    Button(String(localized: "重新检查")) { retry += 1; model.refresh() }.buttonStyle(POSChoice())
                 }.posCanvas()
             } else if let stamp = model.stamp, loaded == request {
                 POSSplitView(showsDirectory: !topics.isEmpty || hasHistory) {
@@ -48,32 +48,32 @@ struct ContextInsightsView: View {
                             .id(active.id + request)
                     } else if !query.isEmpty {
                         ContentUnavailableView {
-                            Label("没有匹配的线索", systemImage: "magnifyingglass")
-                        } actions: { Button("清除搜索") { query = "" }.buttonStyle(POSChoice()) }
+                            Label(String(localized: "没有匹配的线索"), systemImage: "magnifyingglass")
+                        } actions: { Button(String(localized: "清除搜索")) { query = "" }.buttonStyle(POSChoice()) }
                     } else {
                         ContentUnavailableView {
-                            Label("还没有重复出现的主题", systemImage: "point.3.connected.trianglepath.dotted")
+                            Label(String(localized: "还没有重复出现的主题"), systemImage: "point.3.connected.trianglepath.dotted")
                         } description: {
-                            Text(count < 2 ? "写下两次关于同一件事的记录，或接入其他来源。" :
-                                "最近的 \(count) 份原件里，暂时没有找到可以相互印证的片段。")
+                            Text(count < 2 ? String(localized: "写下两次关于同一件事的记录，或接入其他来源。") :
+                                String(localized: "最近的 \(count.formatted()) 份原件里，暂时没有找到可以相互印证的片段。"))
                         } actions: {
-                            Button("写手记") { owner.compose() }.buttonStyle(POSChoice(primary: true))
-                            Button("连接来源") { owner.route(.sources) }.buttonStyle(POSChoice())
+                            Button(String(localized: "写手记")) { owner.compose() }.buttonStyle(POSChoice(primary: true))
+                            Button(String(localized: "连接来源")) { owner.route(.sources) }.buttonStyle(POSChoice())
                         }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .sheet(isPresented: $history) {
                     VStack(spacing: POS.posSpace12) {
                         HStack {
-                            Text("历史复盘").font(.posSection)
+                            Text(String(localized: "历史复盘")).font(.posSection)
                             Spacer()
-                            Button("完成") { history = false }.keyboardShortcut(.cancelAction)
+                            Button(String(localized: "完成")) { history = false }.keyboardShortcut(.cancelAction)
                         }
                         DecisionWorkspace(model: model, open: { id in history = false; open(id) })
                     }.padding(POS.posSpace20).frame(minWidth: 900, idealWidth: 1000, minHeight: 580)
                 }
             } else {
-                ProgressView("正在查找有关联的原件").controlSize(.small)
+                ProgressView(String(localized: "正在查找有关联的原件")).controlSize(.small)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).posCanvas()
             }
         }
@@ -82,7 +82,7 @@ struct ContextInsightsView: View {
 
     private func directory(_ matches: [InsightTopic], active: String?) -> some View {
         VStack(alignment: .leading, spacing: POS.posSpace12) {
-            MemorySearchField(title: "查找主题或原文", query: $query, findFocus: model.reviewFindFocus)
+            MemorySearchField(title: String(localized: "查找主题或原文"), query: $query, findFocus: model.reviewFindFocus)
             POSDirectoryRows {
                 ForEach(matches) { topic in
                     Button { selection = topic.id } label: {
@@ -93,7 +93,8 @@ struct ContextInsightsView: View {
                                 Text(topic.last, format: .dateTime.month().day()).font(.posTime)
                                     .foregroundStyle(Color.muted).fixedSize()
                             }
-                            Text("\(topic.count) 份原件  ·  " + topic.sources.joined(separator: "、"))
+                            let sources = topic.sources.map(DesktopLabels.source).formatted(.list(type: .and, width: .short))
+                            Text(String(localized: "\(topic.count.formatted()) 份原件  ·  \(sources)"))
                                 .font(.posMeta).lineLimit(1).foregroundStyle(Color.hint)
                         }
                         .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeEntry)
@@ -102,11 +103,11 @@ struct ContextInsightsView: View {
                 }
             }
             if hasHistory {
-                Button("历史复盘", systemImage: "clock.arrow.circlepath") { history = true }.buttonStyle(POSChoice())
+                Button(String(localized: "历史复盘"), systemImage: "clock.arrow.circlepath") { history = true }.buttonStyle(POSChoice())
             }
-            Text("从最近 \(count) 份原件中提取").font(.posMeta).foregroundStyle(Color.muted)
+            Text(String(localized: "从最近 \(count.formatted()) 份原件中提取")).font(.posMeta).foregroundStyle(Color.muted)
                 .padding(.horizontal, POS.posSpace12)
-                .help("在本机比较标题和正文开头，最多查看最近 400 份有文字的原件。")
+                .help(String(localized: "在本机比较标题和正文开头，最多查看最近 400 份有文字的原件。"))
         }
     }
 
@@ -160,10 +161,10 @@ struct InsightDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: POS.posSpace20) {
                 VStack(alignment: .leading, spacing: POS.posSpace8) {
-                    Text(topic.sources.count > 1 ? "跨来源线索" : "反复出现的线索")
+                    Text(topic.sources.count > 1 ? String(localized: "跨来源线索") : String(localized: "反复出现的线索"))
                         .font(.posMeta.weight(.medium)).foregroundStyle(Color.iris)
                     Text(verbatim: topic.title).font(.posPage).textSelection(.enabled)
-                    Text("\(topic.days) 天有记录  ·  \(topic.count) 份原件  ·  \(topic.sources.count) 个来源")
+                    Text(String(localized: "\(topic.days.formatted()) 天有记录  ·  \(topic.count.formatted()) 份原件  ·  \(topic.sources.count.formatted()) 个来源"))
                         .font(.posBody).foregroundStyle(Color.hint)
                 }
                 if let reading {
@@ -173,7 +174,7 @@ struct InsightDetail: View {
                             Text(verbatim: reading.question).font(.posBody).foregroundStyle(Color.hint)
                         }
                         HStack {
-                            Text(reading.model + " 生成 · 依据").font(.posMeta).foregroundStyle(Color.muted)
+                            Text(String(localized: "\(reading.displayModel) 生成 · 依据")).font(.posMeta).foregroundStyle(Color.muted)
                             ForEach(reading.references) { item in
                                 if let index = topic.samples.firstIndex(where: { $0.id == item.id }) {
                                     Button("[\(index + 1)]") { citation = item.citation }.foregroundStyle(Color.iris)
@@ -186,16 +187,16 @@ struct InsightDetail: View {
                 actions
                 Rule()
                 HStack {
-                    Text("原件摘录").font(.posSection)
+                    Text(String(localized: "原件摘录")).font(.posSection)
                     Spacer()
-                    Text(topic.count == topic.samples.count ? "按时间排列" : "选取 \(topic.samples.count) 份 · 按时间排列")
+                    Text(topic.count == topic.samples.count ? String(localized: "按时间排列") : String(localized: "选取 \(topic.samples.count.formatted()) 份 · 按时间排列"))
                         .font(.posMeta).foregroundStyle(Color.muted)
                 }
                 ForEach(Array(topic.samples.enumerated()), id: \.element.id) { index, item in
                     Button { citation = item.citation } label: {
                         VStack(alignment: .leading, spacing: POS.posSpace8) {
                             HStack {
-                                Text("[\(index + 1)]  " + item.source).foregroundStyle(Color.iris)
+                                Text("[\(index + 1)]  " + DesktopLabels.source(item.source)).foregroundStyle(Color.iris)
                                 Text(item.date, format: .dateTime.year().month().day().hour().minute())
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
@@ -206,7 +207,7 @@ struct InsightDetail: View {
                             Text(verbatim: item.quote).lineSpacing(3).font(.posBody)
                                 .foregroundStyle(Color.hint).lineLimit(4)
                         }.multilineTextAlignment(.leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("查看原文")
+                    }.buttonStyle(.plain).help(String(localized: "查看原文"))
                 }
             }.frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 .padding(.bottom, POS.posSpace48)
@@ -234,29 +235,29 @@ struct InsightDetail: View {
         HStack(spacing: POS.posSpace12) {
             if generation != nil {
                 ProgressView().controlSize(.small)
-                Text("正在对照摘录").font(.posControl)
-                Button("取消") { stop() }.buttonStyle(POSChoice())
+                Text(String(localized: "正在对照摘录")).font(.posControl)
+                Button(String(localized: "取消")) { stop() }.buttonStyle(POSChoice())
             } else {
                 if let route {
                     Button { reviewing = true } label: {
-                        Label(reading == nil ? "选择摘录生成洞察" : "重新选择摘录", systemImage: "text.quote")
-                    }.buttonStyle(POSChoice()).help("先预览，再决定是否发给 " + route.name)
+                        Label(reading == nil ? String(localized: "选择摘录生成洞察") : String(localized: "重新选择摘录"), systemImage: "text.quote")
+                    }.buttonStyle(POSChoice()).help(String(localized: "先预览，再决定是否发给 \(route.name)"))
                 } else if pa.loaded && !InsightReading.onDeviceAvailable {
-                    Button("选择生成模型") {
+                    Button(String(localized: "选择生成模型")) {
                         owner.settingsKey = ControlCenterView.assistantIndex
                         owner.route(.settings)
                     }.buttonStyle(POSChoice())
                 }
                 if InsightReading.onDeviceAvailable && reading == nil {
-                    Button("在本机生成") { generate(topic.samples, via: nil) }.buttonStyle(POSChoice())
+                    Button(String(localized: "在本机生成")) { generate(topic.samples, via: nil) }.buttonStyle(POSChoice())
                 }
-                Menu("整理为记忆") {
+                Menu(String(localized: "整理为记忆")) {
                     ForEach(Perspective.visible, id: \.self) { category in
                         Button(category.name, systemImage: category.icon) {
                             prepare(topic.draft(category, reading: reading))
                         }
                     }
-                }.fixedSize().help("选择分类，核对内容后再保存")
+                }.fixedSize().help(String(localized: "选择分类，核对内容后再保存"))
             }
         }
     }
@@ -274,7 +275,7 @@ struct InsightDetail: View {
         guard owner.canPresent, pa.revision == revision, current.status == "ready", current.stamp == stamp,
               samples.allSatisfy({ live.contains($0.id) }) else {
             owner.timeStories.refresh()
-            throw LocalFailure("原件或授权已变化，请重新核对。")
+            throw LocalFailure(String(localized: "原件或授权已变化，请重新核对。"))
         }
     }
 
@@ -300,7 +301,7 @@ struct InsightDetail: View {
                 reading = result
             } catch {
                 guard !Task.isCancelled else { return }
-                issue = (error as? LocalFailure)?.message ?? "本次没有生成解读，仍可核对下方原件。"
+                issue = (error as? LocalFailure)?.message ?? String(localized: "本次没有生成解读，仍可核对下方原件。")
             }
         }
     }
@@ -316,8 +317,8 @@ private struct InsightSelection: View {
     var body: some View {
         let selected = samples.filter { selectedIDs.contains($0.id) }
         VStack(alignment: .leading, spacing: POS.posSpace16) {
-            Text("选择用于解读的摘录").font(.posSection)
-            Text("将把勾选的日期、来源和摘录发送给 \(route.name)，可能由云端处理。至少选择两条。")
+            Text(String(localized: "选择用于解读的摘录")).font(.posSection)
+            Text(String(localized: "将把勾选的日期、来源和摘录发送给 \(route.name)，可能由云端处理。至少选择两条。"))
                 .font(.posBody).foregroundStyle(Color.hint)
             ScrollView {
                 VStack(alignment: .leading, spacing: POS.posSpace16) {
@@ -326,7 +327,7 @@ private struct InsightSelection: View {
                             if enabled { selectedIDs.insert(item.id) } else { selectedIDs.remove(item.id) }
                         })) {
                             VStack(alignment: .leading, spacing: POS.posSpace4) {
-                                Text(Dates.day(item.date) + " · " + item.source).font(.posMeta).foregroundStyle(Color.hint)
+                                Text(item.date.formatted(.dateTime.year().month().day()) + " · " + DesktopLabels.source(item.source)).font(.posMeta).foregroundStyle(Color.hint)
                                 Text(verbatim: item.quote).font(.posBody).fixedSize(horizontal: false, vertical: true)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.toggleStyle(.checkbox)
@@ -335,8 +336,8 @@ private struct InsightSelection: View {
             }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("发送 \(selected.count) 条并生成") { send(selected) }.buttonStyle(POSChoice(primary: true))
+                Button(String(localized: "取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "发送 \(selected.count.formatted()) 条并生成")) { send(selected) }.buttonStyle(POSChoice(primary: true))
                     .disabled(selected.count < 2)
             }
         }.padding(POS.posSpace24).frame(width: 560, height: 490)

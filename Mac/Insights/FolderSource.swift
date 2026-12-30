@@ -31,14 +31,14 @@ struct FolderSnapshot: Sendable {
     private static let formats: Set<String> = ["md", "markdown", "txt", "html", "htm", "json", "jsonl", "ts", "pdf", "pptx"]
     private static let anchors = ["readme", "index", "volumes", "course", "overview", "目录", "说明", "导读"]
     static func scan(_ selected: URL, progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> Self {
-        guard selected.isFileURL, let raw = realpath(selected.path, nil) else { throw LocalFailure("目录已不可用。") }
+        guard selected.isFileURL, let raw = realpath(selected.path, nil) else { throw LocalFailure(String(localized: "目录已不可用。")) }
         defer { free(raw) }
         let root = URL(fileURLWithFileSystemRepresentation: raw, isDirectory: true, relativeTo: nil)
         let fm = FileManager.default
         guard root.isFileURL, root.path != "/", root.path != fm.homeDirectoryForCurrentUser.path,
               !excluded.contains(root.lastPathComponent.lowercased()), !root.lastPathComponent.hasPrefix("."),
               (try? root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        else { throw LocalFailure("请选择具体的资料目录。") }
+        else { throw LocalFailure(String(localized: "请选择具体的资料目录。")) }
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey,
                                          .isAliasFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
         var ignored = 0, unreadable = 0, omitted = 0
@@ -51,7 +51,7 @@ struct FolderSnapshot: Sendable {
         var paths: [Entry] = []
         guard let it = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles, .skipsPackageDescendants],
-            errorHandler: { _, _ in unreadable += 1; return true }) else { throw LocalFailure("无法读取目录。") }
+            errorHandler: { _, _ in unreadable += 1; return true }) else { throw LocalFailure(String(localized: "无法读取目录。")) }
         for case let url as URL in it {
             try Task.checkCancellation()
             let name = url.lastPathComponent.lowercased()
@@ -107,19 +107,19 @@ struct FolderSnapshot: Sendable {
                 files.append(file)
             } catch { unreadable += 1 }
         }
-        guard !files.isEmpty else { throw LocalFailure("没有找到可读取的文档。") }
+        guard !files.isEmpty else { throw LocalFailure(String(localized: "没有找到可读取的文档。")) }
         return Self(root: root, files: files, ignored: ignored, unreadable: unreadable, omitted: omitted)
     }
 
     private static func read(_ url: URL, size: Int) throws -> Data {
         let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
-        guard fd >= 0 else { throw LocalFailure("无法打开文件。") }
+        guard fd >= 0 else { throw LocalFailure(String(localized: "无法打开文件。")) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1,
               info.st_size == size, let data = try handle.read(upToCount: size), data.count == size
-        else { throw LocalFailure("文件不可用或已变更。") }
+        else { throw LocalFailure(String(localized: "文件不可用或已变更。")) }
         return data
     }
 
@@ -222,7 +222,7 @@ extension FolderSnapshot {
     private static func slideText(_ data: Data) throws -> String {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pptx")
         guard FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { throw LocalFailure("无法准备演示文稿。") }
+        else { throw LocalFailure(String(localized: "无法准备演示文稿。")) }
         defer { try? FileManager.default.removeItem(at: file) }
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
@@ -241,11 +241,11 @@ extension FolderSnapshot {
         }
         var xml = Data()
         while let chunk = try pipe.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
-            guard xml.count + chunk.count <= 8_388_608 else { throw LocalFailure("演示文稿过大。") }
+            guard xml.count + chunk.count <= 8_388_608 else { throw LocalFailure(String(localized: "演示文稿过大。")) }
             xml.append(chunk)
         }
         p.waitUntilExit()
-        guard p.terminationStatus == 0 else { throw LocalFailure("无法读取演示文稿。") }
+        guard p.terminationStatus == 0 else { throw LocalFailure(String(localized: "无法读取演示文稿。")) }
         return try parts(String(decoding: xml, as: UTF8.self), #"<a:t(?: [^>]*)?>([^<]+)</a:t>"#)
             .map(\.title).joined(separator: "\n")
     }

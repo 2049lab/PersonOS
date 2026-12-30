@@ -184,7 +184,7 @@ struct AccessSettings: View {
             }
             POSFormGroup {
                 POSNavigationRow(title: String(localized: "iCloud 同步"), icon: "arrow.triangle.2.circlepath.icloud",
-                                 value: apple.enabled || apple.busy ? apple.status : String(localized: "未开启")) { showingApple = true }
+                                 value: apple.status) { showingApple = true }
             }
             Text(String(localized: "局域网配对无需 iCloud。仅同步你主动加入的文字。"))
                 .font(.posControl).foregroundStyle(Color.hint)

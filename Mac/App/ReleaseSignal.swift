@@ -24,6 +24,17 @@ enum ReleaseSignal {
         return value
     }
 
+    /// A busy updater or a recent pre-publication check cannot consume the new build.
+    /// Only the local eligibility gate is polled. Turning automatic updates off cancels the wait.
+    @MainActor static func checkWhenReady(retryDelay: Duration = .seconds(30),
+                                          check: () -> Bool) async throws {
+        while true {
+            try Task.checkCancellation()
+            if check() { return }
+            try await Task.sleep(for: retryDelay)
+        }
+    }
+
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

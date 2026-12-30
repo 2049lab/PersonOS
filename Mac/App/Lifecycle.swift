@@ -78,6 +78,7 @@ private final class QuickPanel: NSPanel {
     private var pending: ((PersonModel) -> Void)?
     private var refreshWork: DispatchWorkItem?
     private var registryReady = false
+    private var previousRunInterrupted = false
     private var libraryOpening: Task<Void, Never>?
     private var journalCleanup: Task<Void, Never>?
     private let network = NWPathMonitor()
@@ -102,7 +103,10 @@ private final class QuickPanel: NSPanel {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if !isTest { AppUpdates.shared.start() }
+        if !isTest {
+            previousRunInterrupted = WorkspaceRun.begin()
+            AppUpdates.shared.start()
+        }
         buildMenu()
         if !isTest { ReleaseNotices.shared.start() }
         let w = WorkspaceWindow(
@@ -344,6 +348,12 @@ private final class QuickPanel: NSPanel {
         if firstOpen, !isTest, !access.personalHost.config.hosting {
             Task { await BundledNode.refreshInboxAfterUpgrade() }
         }
+        if firstOpen, previousRunInterrupted {
+            // Enter the regular unlocked home without replaying any pending write.
+            previousRunInterrupted = false
+            ArchiveHealth.record(.startup, .unexpectedQuit, .reopened)
+            m.notify(String(localized: "上次未正常退出，已重新打开时间线。"))
+        }
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
         m.reload()
@@ -491,6 +501,7 @@ private final class QuickPanel: NSPanel {
         }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        if !isTest { WorkspaceRun.end() }
         lock.lock()
         model?.suspendReads()
         updateSetup()

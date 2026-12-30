@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from kristal import Kristal, KristalError
@@ -27,6 +28,8 @@ BROWSER_ORIGIN = "x.personos.browser"
 PAGE = 32
 BATCH_PAGES = 4
 BATCH_CHARS = 512 * 1024
+CONTINUATION_BYTES = 8 * 1024 * 1024
+CONTINUATION_SECONDS = 0.25
 ORIGINS = {"ChatGPT": "x.personos.chatgpt", "Codex": "codex", "Claude Code": "claude_code", "Hermes": "x.personos.hermes",
            "OpenCode": "x.personos.opencode", "OpenClaw": "x.personos.openclaw", "DeepSeek Harness": "x.personos.dsh",
            "Gemini CLI": "x.personos.gemini", "Kimi CLI": "x.personos.kimi"}
@@ -400,8 +403,14 @@ class IndexScan:
         return dict(items=batch["items"], complete=True, has_more=offset + PAGE < len(self.ids), total=len(self.ids))
 
 
+def _projected_text_bytes(capture: Record) -> int:
+    # Legacy dialogues carry both a display transcript and the original turns.
+    size = sum(len(value.encode("utf-8")) for value in capture.values() if isinstance(value, str))
+    return size + sum(len(turn["text"].encode("utf-8")) for turn in capture.get("turns") or ())
+
+
 def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Record:
-    """Amortize SDK startup for short records, yielding the lease between bounded batches."""
+    """Amortize SDK startup across pages while yielding the lease between batches."""
     browser = data.get("channel") == "browser"
     scope = dict(kinds=["document"], subtypes=["doc"], origins=[BROWSER_ORIGIN]) if browser else {}
     page = data.get("page", 1)
@@ -411,8 +420,12 @@ def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Reco
     if browser or page == 1 or scan.revision != data.get("revision"):
         scan.ids = None
     scan.revision = data.get("revision")
+    # Keep the first response and scoped reads small. Only a validated owner
+    # cursor can amortize the SDK lease over several transcript-heavy pages.
+    continuation = scan.ids is not None
+    budget = CONTINUATION_BYTES if continuation else BATCH_CHARS
+    deadline = monotonic() + CONTINUATION_SECONDS
     rows = []
-    chars = 0
     for _ in range(BATCH_PAGES):
         result = scan.page(k, page, scope)
         if not result["complete"] or (result["has_more"] and not result["items"]):
@@ -422,10 +435,14 @@ def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Reco
                 raise ArchiveError("剪藏来源与原件通道不符。")
             row = project(k, item)
             rows.append(row)
-            chars += sum(len(value) for value in row["capture"].values() if isinstance(value, str))
-            chars += len(row.get("mediaPassages", ""))
+            if continuation:
+                budget -= _projected_text_bytes(row["capture"])
+            else:
+                budget -= sum(len(value) for value in row["capture"].values() if isinstance(value, str))
+            budget -= len(row.get("mediaPassages", "").encode("utf-8"))
         page += 1
-        if not result["has_more"] or chars >= BATCH_CHARS:
+        # Yield between complete SDK pages so the cursor never loses a row.
+        if not result["has_more"] or budget <= 0 or (continuation and monotonic() >= deadline):
             break
     if not result["has_more"]:
         scan.ids = None

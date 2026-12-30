@@ -311,7 +311,7 @@ private struct SampleTimeline: View {
         }.padding(.horizontal, 14).frame(height: 32).background(.white.opacity(0.78), in: Capsule())
       }.font(.posReading).foregroundStyle(Color.hint).frame(width: 678)
         .offset(y: -121 - 20 * (1 - heading)).opacity(heading)
-      Capsule().fill(.white).frame(width: 468 * heading, height: 2).offset(y: -69.5)
+      Capsule().fill(.white).frame(width: 468 * heading, height: 2).offset(y: -69.5).zIndex(-2)
       ForEach(Array(SampleRecord.allCases.enumerated()), id: \.offset) { index, record in
         let delay = Double(index) * 0.08
         let sort = enter.cue(0.13 + delay, 0.83 + delay)

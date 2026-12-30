@@ -20,7 +20,7 @@ import Network
         parameters.allowLocalEndpointReuse = true
         let port = link.flatMap { NWEndpoint.Port(rawValue: $0.port) } ?? .any
         if let bindAddress {
-            guard let ip = IPv4Address(bindAddress) else { throw LinkFailure("主机地址无效。") }
+            guard let ip = IPv4Address(bindAddress) else { throw LinkFailure(String(localized: "主机地址无效。")) }
             parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(ip), port: port)
             server = try NWListener(using: parameters)
         } else {
@@ -32,7 +32,7 @@ import Network
         try await serve(host: host, name: name, limit: LinkWire.maxRequest, lifetime: 15) { (call: LinkCall) -> LinkReply in
             do { return try await handler(call) }
             catch let error as LinkFailure { return LinkReply(error: error.reason) }
-            catch { return LinkReply(error: "Mac 未能完成操作，请稍后重试。") }
+            catch { return LinkReply(error: String(localized: "Mac 未能完成操作，请稍后重试。")) }
         }
     }
 
@@ -91,7 +91,7 @@ import Network
             }
         }
         let link = LinkedMac(name: name, host: host, port: port, key: key)
-        guard link.valid else { stop(); throw LinkFailure("请检查 Mac 的本地主机名。") }
+        guard link.valid else { stop(); throw LinkFailure(String(localized: "请检查 Mac 的本地主机名。")) }
         return link
     }
 
@@ -102,7 +102,7 @@ import Network
     }
 
     func stop() {
-        waiting?.resume(throwing: LinkFailure("无法启动设备连接。"))
+        waiting?.resume(throwing: LinkFailure(String(localized: "无法启动设备连接。")))
         waiting = nil
         server.cancel()
         cancelClients()

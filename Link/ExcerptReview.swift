@@ -11,7 +11,7 @@ struct ExcerptText: View {
                 Text(verbatim: item.text).lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("无正文").foregroundStyle(.secondary)
+                Text(String(localized: "无正文")).foregroundStyle(.secondary)
             }
             Text(verbatim: item.kind + " · " + item.id)
                 .font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -29,7 +29,7 @@ struct VerifiedExcerpt: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let item {
-                Label("与授权时一致", systemImage: "checkmark.circle")
+                Label(String(localized: "与授权时一致"), systemImage: "checkmark.circle")
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Text(verbatim: item.source + " · " + Date(timeIntervalSince1970: item.created)
                     .formatted(date: .abbreviated, time: .shortened))
@@ -46,7 +46,7 @@ struct VerifiedExcerpt: View {
                 let result = try await fetch()
                 if !Task.isCancelled { item = result }
             } catch {
-                if !Task.isCancelled { failure = (error as? LinkFailure)?.reason ?? "暂时无法核对，请稍后重试。" }
+                if !Task.isCancelled { failure = (error as? LinkFailure)?.reason ?? String(localized: "暂时无法核对，请稍后重试。") }
             }
         }
     }

@@ -62,12 +62,12 @@ import Foundation
         let call = try client.read(packet, epoch: session)
         let now = Date()
         seen = seen.filter { $0.value > now }
-        guard seen.count < 512, seen[packet.id] == nil else { throw LinkFailure("已忽略重复请求。") }
+        guard seen.count < 512, seen[packet.id] == nil else { throw LinkFailure(String(localized: "已忽略重复请求。")) }
         seen[packet.id] = now.addingTimeInterval(65)
         let result: LinkReply
         do { result = try await handle(call) }
         catch let error as LinkFailure { result = LinkReply(error: error.reason) }
-        catch { result = LinkReply(error: "Mac 未能完成操作，请稍后重试。") }
+        catch { result = LinkReply(error: String(localized: "Mac 未能完成操作，请稍后重试。")) }
         if call.action == .disconnect, epoch != session {
             // This listener was just cancelled. Revoke both credentials atomically with the last receipt.
             Task {

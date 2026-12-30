@@ -25,6 +25,7 @@ xcrun actool --platform macosx --target-device mac --minimum-deployment-target 1
     "$source_dir/Brand.xcassets"
 cp "$extension/Contents/Resources/Assets.car" "$contents/Resources/"
 cp "$source_dir/Info.plist" "$info"
+python3 -IB "$source_dir/../Scripts/mac-localizations.py" --target widget --output "$extension/Contents/Resources"
 for key in CFBundleVersion CFBundleShortVersionString; do
     if value=$(plutil -extract "$key" raw "$host_info" 2>/dev/null); then
         plutil -replace "$key" -string "$value" "$info"

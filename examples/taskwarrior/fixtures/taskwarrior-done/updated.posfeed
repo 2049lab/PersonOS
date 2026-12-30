@@ -2,6 +2,22 @@
   {
     "source": "taskwarrior-done",
     "account": "demo",
+    "id": "25c4b680-26bc-4d24-ab80-c2ae8d0873be",
+    "title": "Completed",
+    "text": "补充车灯电池",
+    "timestamp": "2026-04-01T10:45:00Z"
+  },
+  {
+    "source": "taskwarrior-done",
+    "account": "demo",
+    "id": "ab7d4c4e-b495-4243-b795-baf5373be6d8",
+    "title": "Completed · Workshop",
+    "text": "Check the brakes",
+    "timestamp": "2026-04-03T15:00:00Z"
+  },
+  {
+    "source": "taskwarrior-done",
+    "account": "demo",
     "id": "39de310c-376e-42c2-b5cd-133af266f091",
     "title": "Completed · Workshop",
     "text": "Replace the bike light",

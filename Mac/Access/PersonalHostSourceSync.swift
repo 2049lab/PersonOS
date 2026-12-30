@@ -33,7 +33,7 @@ struct PersonalHostSourceExport: Sendable {
             }
             digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
             guard try file.seekToEnd() == UInt64(size), expectedHash.isEmpty || expectedHash.lowercased() == digest
-            else { throw LinkFailure("附件已变化。") }
+            else { throw LinkFailure(String(localized: "附件已变化。")) }
         }
         let manifest = PersonalHostSourceManifest(source: item.source, id: item.key, sequence: sequence,
             contentBytes: body.count, fileBytes: size, contentHash: PersonalHostSourceManifest.hash(body), fileHash: digest)
@@ -65,7 +65,7 @@ extension LocalStore {
             guard !path.hasPrefix("/"), !path.split(separator: "/").contains(where: { $0.hasPrefix(".") }),
                   PersonalHostSource.fileType(filename) == (item.motion ? .videos : item.source),
                   let time = Dates.sql.date(from: row["local_time"])?.timeIntervalSince1970
-            else { throw LinkFailure("照片原件不可用。") }
+            else { throw LinkFailure(String(localized: "照片原件不可用。")) }
             let url = FolderFiles.diskURL(Library.media.resolvingSymlinksInPath()).appendingPathComponent(path)
             let attachment = try LibrarySnapshot.openOriginal(url)
             let event = Event(row)
@@ -127,7 +127,7 @@ enum PersonalHostSourceSync {
         var enabled = Set<PersonalHostSource>()
         for (source, plan) in plans where plan.status.issue.isEmpty {
             if accepted?.contains(source) == true { enabled.insert(source) }
-            else { statuses[source]?.issue = accepted == nil ? "请升级主机或检查连接。" : "请在主机开放此设备的接收权限。" }
+            else { statuses[source]?.issue = accepted == nil ? String(localized: "请升级主机或检查连接。") : String(localized: "请在主机开放此设备的接收权限。") }
         }
         await publish(statuses)
 
@@ -146,17 +146,17 @@ enum PersonalHostSourceSync {
                         statuses[source]?.lastReceipt = date
                     } catch is Interrupted {
                         try? await store.retrySourceFirst(item, peer: peer.id)
-                        statuses[source]?.issue = "主机连接中断，将自动续传。"
+                        statuses[source]?.issue = String(localized: "主机连接中断，将自动续传。")
                         await publish(statuses)
                         return
                     } catch is Denied {
-                        statuses[source]?.issue = "主机已停止接收此来源。"
+                        statuses[source]?.issue = String(localized: "主机已停止接收此来源。")
                         enabled.remove(source)
                         await publish(statuses)
                         break
                     } catch {
                         try Task.checkCancellation()
-                        statuses[source]?.issue = "部分原件未送达，请检查附件和主机副本。将自动重试。"
+                        statuses[source]?.issue = String(localized: "部分原件未送达，请检查附件和主机副本。将自动重试。")
                     }
                     await publish(statuses)
                 }

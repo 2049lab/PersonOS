@@ -39,18 +39,25 @@ section{margin:12px 0 0 3px;padding:4px 0 4px 14px;border-left:1px solid #d6dfde
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const $=id=>document.getElementById(id), all=JSON.parse($("data").textContent), rows=all.rows;
-const labels={action:"行动",decision:"决定",intent:"意向",discussion:"讨论",reference:"资料",unknown:"证据不足",day:"日回顾",session:"会话摘要",segment:"记忆段"};
+const labels={current:"当前决定",unresolved:"待核对",history:"决定历史",action:"行动",decision:"决定",intent:"意向",discussion:"讨论",reference:"资料",unknown:"证据不足",day:"日回顾",session:"会话摘要",segment:"记忆段"};
 const tag=(p,t,v,c)=>{let el=document.createElement(t);if(v!=null) el.textContent=v;if(c) el.className=c;p.appendChild(el);return el};
 const option=(id,value,title)=>{tag($(id),"option",title).value=value};
 const details=(p,label)=>{let d=tag(p,"details");tag(d,"summary",label);return d};
 $("heading").textContent=all.preview?"AI 会话 · 记忆核对":"从当天进展回到原句";
 $("stats").textContent=all.counts;
+if(rows.some(x=>x.events?.length))for(const k of ["current","unresolved","history"])option("level",k,labels[k]);
 for(const k of ["session","day","segment"]) if(rows.some(x=>x.l===k)) option("level",k,labels[k]);
 option("stream","","全部来源"); for(const s of [...new Set(rows.filter(x=>x.l==="segment").map(x=>x.s))].sort())option("stream",s,s);
 let page=0, matched=[], size=18;
 const parts=new Map(rows.filter(x=>x.l==="segment").map(x=>[x.id,x]));
 const events=new Map();
 for(const row of parts.values())for(const e of row.events||[])events.set(e.id,{row,e});
+const decisions=Array.from(events.values(),({row,e})=>({
+ l:"history",s:row.s,at:e.at||row.at,id:row.id,
+ t:e.binding?[e.binding.scope,e.binding.object].join(" · "):e.label,
+ m:row.e[e.ref],a:e.label,events:[e],
+ bucket:e.current?"current":["conflict","insufficient"].includes(e.status)?"unresolved":"history"
+})).sort((a,b)=>b.at.localeCompare(a.at));
 function historyOf(box,entry){
  const d=details(box,"查看决定经过及原句");
  d.ontoggle=()=>{
@@ -62,8 +69,8 @@ function historyOf(box,entry){
   for(let step=events.get(first.id);step&&!seen.has(step.e.id);step=events.get(step.e.next)){
    const {row,e}=step;
    seen.add(e.id);
-   tag(d,"div",row.at+" · "+e.label+(e.id===entry.id?" · 本段":""),"meta");
-   tag(d,"blockquote",row.e[e.ref]);tag(d,"small",row.id+" · "+e.span.join("–"),"meta");
+   tag(d,"div",(e.at||row.at)+" · "+row.s+" · "+e.label+(e.id===entry.id?" · 本段":""),"meta");
+   tag(d,"blockquote",row.e[e.ref]);tag(d,"small",[row.source,row.id,e.span.join("–")].filter(Boolean).join(" · "),"meta");
   }
  };
 }
@@ -83,7 +90,10 @@ function render(){
 }
 function filter(){
  const q=$("q").value.trim().toLowerCase(),s=$("stream").value,d=$("day").value,l=$("level").value;
- $("stream").disabled=l!=="segment";page=0;matched=rows.filter(x=>x.l===l&&(!s||l!=="segment"||s===x.s)&&(!d||x.at.startsWith(d))&&(!q||[x.t,x.m,x.a,x.o,...(x.e||[])].join(" ").toLowerCase().includes(q)));render();
+ const reviewing=["current","unresolved","history"].includes(l);
+ const bySource=reviewing||l==="segment";
+ $("stream").disabled=!bySource;page=0;
+ matched=(reviewing?decisions:rows).filter(x=>(x.l===l||x.bucket===l)&&(!s||!bySource||s===x.s)&&(!d||x.at.startsWith(d))&&(!q||[x.t,x.m,x.a,x.o,...(x.e||[])].join(" ").toLowerCase().includes(q)));render();
 }
 for(const id of ["stream","day","q","level"])$(id).oninput=filter;
 $("prev").onclick=()=>{page--;render();scrollTo(0,0)};$("next").onclick=()=>{page++;render();scrollTo(0,0)};filter()
@@ -99,6 +109,10 @@ def report(path):
             db.execute("""select l.segment_id, case when s.subtype='agent.session' then 'AI 会话'
         else json_extract(i.metadata,'$.library') end from kristal_segment_sources l
         join kristal_items i using(item_id) join kristal_segments s using(segment_id)""")
+        )
+        originals = dict(
+            db.execute("""select l.segment_id,coalesce(json_extract(i.metadata,'$.original'),i.item_id)
+            from kristal_segment_sources l join kristal_items i using(item_id)""")
         )
         names = {
             "image": "图片文字",
@@ -128,12 +142,19 @@ def report(path):
                 r.update(id=ids[0], s=names.get(lib, lib))
                 evidence = a.get("evidence") or [{"quote": a["quote"]}]
                 if "resolution" in a:
+                    r["source"] = originals.get(ids[0])
                     r["events"] = [
                         dict(
                             event,
                             span=evidence[event["ref"]]["span"],
-                            label=LABELS[event["state"]]
-                            + ("（历史）" if event["next"] else ""),
+                            at=datetime.fromtimestamp(
+                                event["at_us"] / 1_000_000
+                            ).strftime("%Y-%m-%d %H:%M")
+                            if "at_us" in event
+                            else r["at"],
+                            label=LABELS[event["state"]] + "（历史）"
+                            if event["status"] == "superseded"
+                            else LABELS[event["status"]],
                         )
                         for event in a["resolution"]["events"]
                     ]

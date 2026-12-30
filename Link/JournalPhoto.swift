@@ -9,7 +9,7 @@ struct JournalPhoto: Codable, Equatable, Sendable {
     let digest: Data
 
     init(id: UUID, bytes: Data) throws {
-        guard (1...32 * 1024 * 1024).contains(bytes.count) else { throw LinkFailure("照片为空或超过 32 MB。") }
+        guard (1...32 * 1024 * 1024).contains(bytes.count) else { throw LinkFailure(String(localized: "照片为空或超过 32 MB。")) }
         self.id = id
         count = bytes.count
         digest = Data(SHA256.hash(data: bytes))
@@ -33,7 +33,7 @@ struct PhotoReceipt: Codable, Sendable {
 extension LinkedMac {
     /// A separate byte-free probe keeps legacy peers from ever receiving image data.
     @MainActor func sendPhoto(_ photo: JournalPhoto, bytes: Data, check: () throws -> Void) async throws {
-        guard try JournalPhoto(id: photo.id, bytes: bytes) == photo else { throw LinkFailure("照片已变化，请重新选择。") }
+        guard try JournalPhoto(id: photo.id, bytes: bytes) == photo else { throw LinkFailure(String(localized: "照片已变化，请重新选择。")) }
         func exchange(_ request: PhotoRequest) async throws -> PhotoReceipt {
             try Task.checkCancellation()
             try check()
@@ -42,7 +42,7 @@ extension LinkedMac {
             try check()
             guard let receipt = reply.photo, receipt.photo == photo, (0...photo.count).contains(receipt.received),
                   !receipt.saved || receipt.received == photo.count else {
-                throw LinkFailure("Mac 未确认照片，请检查两端版本。")
+                throw LinkFailure(String(localized: "Mac 未确认照片，请检查两端版本。"))
             }
             return receipt
         }
@@ -54,10 +54,10 @@ extension LinkedMac {
             let end = min(offset + JournalPhoto.chunk, photo.count)
             let ack = try await exchange(.init(photo: photo, step: .append, offset: offset,
                                                bytes: bytes.subdata(in: offset..<end)))
-            guard !ack.saved, ack.received == end else { throw LinkFailure("照片进度未确认。") }
+            guard !ack.saved, ack.received == end else { throw LinkFailure(String(localized: "照片进度未确认。")) }
             offset = end
         }
         let ack = try await exchange(.init(photo: photo, step: .save))
-        guard ack.saved else { throw LinkFailure("Mac 尚未确认保存。") }
+        guard ack.saved else { throw LinkFailure(String(localized: "Mac 尚未确认保存。")) }
     }
 }

@@ -14,9 +14,9 @@ actor OriginalVectors {
         var copies: [String: Int]? = nil
 
         var label: String {
-            if kind == "摘要" { return "会话摘要" }
-            if kind == "引文" { return citations?.first?.role == "user" ? "用户引文" : "助手引文" }
-            return kind
+            if kind == "摘要" { return String(localized: "会话摘要") }
+            if kind == "引文" { return citations?.first?.role == "user" ? String(localized: "用户引文") : String(localized: "助手引文") }
+            return DesktopLabels.source(kind)
         }
 
         func citedTurn(in turns: [SessionTurn]) -> Int? {
@@ -55,6 +55,7 @@ actor OriginalVectors {
     }
 
     private struct Request: Encodable, Sendable {
+        let retrieval = RetrievalOptions.load()
         let term, archive: String
         let allowed: [String: Int]
         let excluded: [String]

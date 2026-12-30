@@ -46,7 +46,7 @@ struct PersonalHostTranscript: Codable, Sendable {
               turns.allSatisfy({ t in
                   ["user", "assistant"].contains(t.role) && t.images == nil && !t.text.isEmpty
                       && !t.text.utf8.contains(0) && (t.at.map { $0 > 0 && $0 <= bound } ?? true)
-              }) else { throw LinkFailure("会话格式不受支持。") }
+              }) else { throw LinkFailure(String(localized: "会话格式不受支持。")) }
     }
 }
 
@@ -56,7 +56,7 @@ extension LocalStore {
     func ingest(_ packet: PersonalHostTranscript, from device: UUID) throws -> PersonalHostReceipt {
         try packet.validate()
         let a = try archive()
-        guard try a.allowed("agents") else { throw LinkFailure("主机已暂停本地 AI 会话。") }
+        guard try a.allowed("agents") else { throw LinkFailure(String(localized: "主机已暂停本地 AI 会话。")) }
         try a.db.run("""
             CREATE TABLE IF NOT EXISTS studio_origins(
             device TEXT, source TEXT, item TEXT, PRIMARY KEY(device,source,item))
@@ -68,25 +68,25 @@ extension LocalStore {
                                      [device.uuidString, source, base.id])
             guard !known.isEmpty, base.count > 0, base.count <= 50000,
                   try a.allowed("restore:" + base.id), try a.get(base.id) != nil else {
-                throw LinkFailure("主机已移除此会话或无法核对版本。")
+                throw LinkFailure(String(localized: "主机已移除此会话或无法核对版本。"))
             }
             let history = try a.dialogue(base.id)
             guard history.count >= base.count, PersonalHostTranscript.digest(history.prefix(base.count)) == base.digest else {
-                throw LinkFailure("主机的历史已变化，请重新同步。")
+                throw LinkFailure(String(localized: "主机的历史已变化，请重新同步。"))
             }
             turns = Array(history.prefix(base.count)) + turns
         }
-        guard !turns.isEmpty, turns.count <= 50000 else { throw LinkFailure("会话过长。") }
+        guard !turns.isEmpty, turns.count <= 50000 else { throw LinkFailure(String(localized: "会话过长。")) }
         let structured = turns.allSatisfy { $0.at != nil }
         let digest = structured ? PersonalHostTranscript.digest(turns[...]) : ""
         let text = AgentsView.transcript(turns, speaker: packet.agent.name)
-        guard text.utf8.count <= 8 * 1024 * 1024 else { throw LinkFailure("单次会话超过 8 MiB。") }
+        guard text.utf8.count <= 8 * 1024 * 1024 else { throw LinkFailure(String(localized: "单次会话超过 8 MiB。")) }
         // A divergent continuation gets its own stable branch. Replaying a shorter
         // prefix or retrying a lost response must never truncate either conversation.
         var key = "studio-" + source
         var inheritedCount = 0
         for _ in 0..<16 {
-            guard try a.allowed("restore:" + key) else { throw LinkFailure("主机已移除此会话。") }
+            guard try a.allowed("restore:" + key) else { throw LinkFailure(String(localized: "主机已移除此会话。")) }
             let old = try a.get(key)
             var changed = true
             var previousCount = 0
@@ -120,7 +120,7 @@ extension LocalStore {
             if changed { try a.log("access", "Mac 同步 · " + device.uuidString, key) }
             return PersonalHostReceipt(id: key, changed: changed, count: structured ? turns.count : 0, digest: digest)
         }
-        throw LinkFailure("会话分支过多，请在主机核对原件。")
+        throw LinkFailure(String(localized: "会话分支过多，请在主机核对原件。"))
     }
 }
 
@@ -217,7 +217,7 @@ actor PersonalHostOutbox {
                 }
                 guard bytes.count <= 9 * 1024 * 1024,
                       let sealed = try AES.GCM.seal(bytes, using: cipher, authenticating: Data(entry.id.utf8)).combined
-                else { throw LocalFailure("会话过大，原件保留在本机。") }
+                else { throw LocalFailure(String(localized: "会话过大，原件保留在本机。")) }
                 try db.run("INSERT OR REPLACE INTO pending(agent,id,payload) VALUES(?,?,?)",
                            [agent.id, entry.id, sealed.base64EncodedString()])
                 staged += 1
@@ -237,10 +237,10 @@ actor PersonalHostOutbox {
         guard !sources.isEmpty, let row = try db.run("""
             SELECT seq,id,payload FROM pending WHERE seq>? AND agent IN (\(placeholders)) ORDER BY seq LIMIT 1
             """, [String(after)] + sources.map(\.id)).first else { return nil }
-        guard let sealed = Data(base64Encoded: row["payload"]) else { throw LocalFailure("待同步的会话无法打开。") }
+        guard let sealed = Data(base64Encoded: row["payload"]) else { throw LocalFailure(String(localized: "待同步的会话无法打开。")) }
         let bytes = try AES.GCM.open(.init(combined: sealed), using: cipher, authenticating: Data(row["id"].utf8))
         let entry = try JSONDecoder().decode(PersonalHostTranscript.self, from: bytes)
-        guard sources.contains(entry.agent), entry.id == row["id"] else { throw LocalFailure("会话来源不符。") }
+        guard sources.contains(entry.agent), entry.id == row["id"] else { throw LocalFailure(String(localized: "会话来源不符。")) }
         let receipt = try db.run("SELECT * FROM receipts WHERE id=?", [entry.id]).first.map {
             PersonalHostReceipt(id: $0["object"], changed: false, count: Int($0["turns"]) ?? 0, digest: $0["digest"])
         }
@@ -283,7 +283,7 @@ actor PersonalHostOutbox {
             SELECT s.agent, count(*), 1 FROM receipts r
             LEFT JOIN receipt_sources s ON s.id=r.id GROUP BY s.agent
             """) {
-            guard let count = Int(row["n"]) else { throw LocalFailure("无法读取同步统计。") }
+            guard let count = Int(row["n"]) else { throw LocalFailure(String(localized: "无法读取同步统计。")) }
             if let agent = LocalAgent(rawValue: row["agent"]) {
                 if row["sent"] == "1" { result.delivered[agent] = count }
                 else { result.pending[agent] = count }

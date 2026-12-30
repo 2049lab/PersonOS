@@ -49,7 +49,7 @@ fi
 sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Mac/App/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift Mac/Node/*.swift)
 args=(-swift-version 5 -D PERSONOS_NODE -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-Osize -whole-module-optimization -num-threads 6 -Xlinker -dead_strip); fi
-xcrun swiftc "${args[@]}" -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library \
+xcrun swiftc "${args[@]}" -j "${PERSONOS_SWIFT_JOBS:-6}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library \
   "${sources[@]}" -o "$dest/personos-node"
 codesign --force --timestamp=none --identifier com.personos.node --sign "${PERSONOS_SIGN_IDENTITY:--}" "$dest/personos-node"
 if [[ "${1:-}" != --embedded ]]; then Scripts/build-terminal.sh "$dest"; fi

@@ -69,9 +69,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(payload["target_commitish"], self.spec["revision"])
         current = not payload["prerelease"] and not self.spec.get("backport")
         self.assertEqual(payload["make_latest"], "true" if current else "false")
+        self.assertEqual(payload["body"], notes)
+        self.assertNotRegex(notes, r"(?m)^(?:#+ |<summary>).*?[\u4e00-\u9fff]")
         for name in names.values():
-            self.assertIn("/" + self.spec["tag"] + "/" + name + ")", notes)
-            self.assertIn("/" + name + ".sha256)", notes)
+            self.assertEqual(notes.count("/" + self.spec["tag"] + "/" + name + ")"), 1)
+            self.assertEqual(notes.count("/" + name + ".sha256)"), 1)
             self.assertIn("shasum -a 256 -c " + name + ".sha256", notes)
         self.assertNotIn("{{", notes)
         self.assertNotIn("-signed.dmg", notes)
@@ -125,12 +127,11 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tool["check_build"](info | update, spec)
 
-    def test_both_languages_use_chrome_minimum(self):
+    def test_download_table_uses_chrome_minimum(self):
         if "chrome" in self.spec:
             self.spec["chrome"]["minimum"] = 127
             notes = tool["render"](self.spec, self.template)[1]
-            self.assertIn("Chrome 127+", notes)
-            self.assertIn("Chrome 127 及以上", notes)
+            self.assertEqual(notes.count("Chrome 127+"), 1)
 
     @patch("sys.platform", "linux")
     def test_stage_and_verify(self):

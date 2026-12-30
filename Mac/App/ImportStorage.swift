@@ -100,7 +100,12 @@ enum ImportFile {
             stamp = time
         }
         let row = capture(copy, name: url.lastPathComponent, id: id, source: source, time: stamp)
-        return try await store.storeImported(row, file: copy, digest: digest, batch: batch)
+        let added = try await store.storeImported(row, file: copy, digest: digest, batch: batch)
+        if added, UTType(filenameExtension: copy.pathExtension)?.conforms(to: .image) == true {
+            // Recognition reads the committed blob. Failure must not turn a saved original into a failed import.
+            _ = try? await store.scanPhoto(id)
+        }
+        return added
     }
 }
 
@@ -135,11 +140,11 @@ extension LocalStore {
     func folderImportAllowed() throws -> Bool { try archive().allowed("files") }
 
     func importFolderFile(_ file: URL, id: String, title: String, digest: String) async throws -> Bool {
-        guard id.hasPrefix("folder-"), !title.contains("/") else { throw LocalFailure("文件标识无效。") }
+        guard id.hasPrefix("folder-"), !title.contains("/") else { throw LocalFailure(String(localized: "文件标识无效。")) }
         try checkImport("files")
         guard try archive().allowed("restore:" + id) else { return false }
         let row = try await Task.detached(priority: .utility) {
-            guard try ImportFile.digest(file) == digest else { throw LocalFailure("同步副本发生了变化。") }
+            guard try ImportFile.digest(file) == digest else { throw LocalFailure(String(localized: "同步副本发生了变化。")) }
             var time = await OriginalTime.read(file)
             if time?.label == "文件创建" {
                 time = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -149,7 +154,11 @@ extension LocalStore {
         }.value
         try Task.checkCancellation()
         guard try archive().allowed("restore:" + id) else { return false }
-        return try storeImported(row, file: file, digest: digest, batch: nil)
+        let added = try storeImported(row, file: file, digest: digest, batch: nil)
+        if added, UTType(filenameExtension: file.pathExtension)?.conforms(to: .image) == true {
+            _ = try? await scanPhoto(id)
+        }
+        return added
     }
 
     func importStatus(_ row: Capture, digest: String) throws -> ImportDisposition {

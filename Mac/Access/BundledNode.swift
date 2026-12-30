@@ -38,7 +38,7 @@ enum BundledNode {
     static func helper() throws -> URL {
         let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let worker = app.appendingPathComponent("Contents/Helpers/personos-node")
-        let missing = LinkFailure("无法验证内置同步组件，请重新安装 PersonOS。")
+        let missing = LinkFailure(String(localized: "无法验证内置同步组件，请重新安装 PersonOS。"))
         var host: SecCode?, installed: SecStaticCode?, code: SecStaticCode?, info: CFDictionary?, requirement: SecRequirement?
         guard Bundle.main.bundleIdentifier == "com.personos.local", app.pathExtension == "app",
               worker.resolvingSymlinksInPath().path == worker.path,
@@ -99,7 +99,7 @@ enum BundledNode {
                 let locations = [URL(fileURLWithPath: "/Applications"),
                                  FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
                 guard locations.contains(where: { app.deletingLastPathComponent().path == $0.resolvingSymlinksInPath().path })
-                else { throw LinkFailure("请先将 PersonOS 移入「应用程序」文件夹再管理后台同步。") }
+                else { throw LinkFailure(String(localized: "请先将 PersonOS 移入「应用程序」文件夹再管理后台同步。")) }
             }
             let output = Pipe(), pipe = Pipe()
             child.executableURL = worker
@@ -127,7 +127,7 @@ enum BundledNode {
             var data = Data()
             var announced = false
             while let chunk = try output.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
-                guard data.count + chunk.count <= 65536 else { throw LinkFailure("同步组件响应异常。") }
+                guard data.count + chunk.count <= 65536 else { throw LinkFailure(String(localized: "同步组件响应异常。")) }
                 data.append(chunk)
                 if let request, !announced, let newline = data.firstIndex(of: 10) {
                     let code = String(decoding: data[..<newline], as: UTF8.self)
@@ -142,7 +142,10 @@ enum BundledNode {
             child.waitUntilExit()
             guard child.terminationStatus == 0 else {
                 let issue = try? JSONDecoder().decode([String: String].self, from: data)
-                throw LinkFailure(issue?["error"] ?? "未能完成后台同步设置，请刷新后重试。")
+                if let message = issue?["error"] {
+                    throw LinkFailure(DesktopLabels.nodeError(message))
+                }
+                throw LinkFailure(String(localized: "未能完成后台同步设置，请刷新后重试。"))
             }
             return data
         }

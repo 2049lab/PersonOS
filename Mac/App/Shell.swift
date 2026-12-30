@@ -78,11 +78,13 @@ struct POShell: View {
       }
       .scrollIndicators(.never).task { m.agents.start(m) }
       .task(id: readingScope) {
+        guard !Task.isCancelled else { return }
         guard readingScope != nil else { m.sessionReadingStore.clear(); return }
         await m.sessionReadingStore.observe(m)
       }
-      .task(id: readingScope) {
-        guard readingScope != nil else { m.timelineContext.clear(); return }
+      .task(id: connectorScope) {
+        guard !Task.isCancelled else { return }
+        guard connectorScope != nil else { m.timelineContext.clear(); return }
         await m.timelineContext.observe(m)
       }
       .onChange(of: personalHost.remoteView) { _, remote in
@@ -98,8 +100,12 @@ struct POShell: View {
       .preferredColorScheme(.light).ignoresSafeArea(.container, edges: .top)
   }
   private var readingScope: Int? {
-    guard !remote, m.page == .timeline || m.page == .memory else { return nil }
-    return m.revision
+    !remote && m.page == .memory ? m.revision : nil
+  }
+  // Keep the same observation when the chart opens a connector day.
+  private var connectorScope: Int? {
+    if !remote, m.page == .timeline, m.timelineSource != nil { return m.revision }
+    return readingScope
   }
   private var workspace: some View {
     HStack(spacing: POS.posSpace16) {
@@ -136,7 +142,9 @@ struct POShell: View {
     .background { POSBackdrop() }
     .ignoresSafeArea(.container, edges: .top)
     .overlay(alignment: .bottom) {
-      if !m.feedback.isEmpty {
+      if m.archiveIssue != nil {
+        ArchiveRecoveryBar(model: m)
+      } else if !m.feedback.isEmpty {
         Text(m.feedback).font(.posControl).foregroundStyle(.white).padding(
           .horizontal, 22
         ).padding(.vertical, 12).background(Color.ink, in: Capsule()).shadow(radius: 6).padding(

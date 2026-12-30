@@ -7,12 +7,12 @@ struct MemorySnapshot: Decodable, Identifiable {
         case goal, project, cognition, person, profile, knowledge
         var name: String {
             switch self {
-            case .goal: "目标"
-            case .project: "项目"
-            case .cognition: "认知"
-            case .person: "人物"
-            case .profile: "画像"
-            case .knowledge: "知识"
+            case .goal: String(localized: "目标")
+            case .project: String(localized: "项目")
+            case .cognition: String(localized: "认知")
+            case .person: String(localized: "人物")
+            case .profile: String(localized: "画像")
+            case .knowledge: String(localized: "知识")
             }
         }
     }
@@ -35,14 +35,24 @@ struct MemorySnapshot: Decodable, Identifiable {
         struct ProjectGoal: Decodable {
             let setBy, period, validity: String
             var label: String {
-                let actor = ["self": "本人", "team": "团队"][setBy] ?? "制定方未核实"
-                return "当时的项目目标 · " + actor + " · " + period + " · 现行性未核"
+                let actor = switch setBy {
+                case "self": String(localized: "本人")
+                case "team": String(localized: "团队")
+                default: String(localized: "制定方未核实")
+                }
+                return String(localized: "当时的项目目标 · \(actor) · \(period) · 现行性未核")
             }
         }
         let projectGoal: ProjectGoal?
         let metric: Metric?
         var attribution: String {
-            ["self":"本人侧", "team":"团队", "material":"资料", "unknown":"推断"][owner] ?? "待核"
+            switch owner {
+            case "self": String(localized: "本人侧")
+            case "team": String(localized: "团队")
+            case "material": String(localized: "资料")
+            case "unknown": String(localized: "推断")
+            default: String(localized: "待核")
+            }
         }
     }
     let version: Int
@@ -116,12 +126,54 @@ struct MemorySnapshotView: View {
     typealias Snapshot = MemorySnapshot
     let snapshot: Snapshot
     let close: () -> Void
+    var displayChannel: (String) -> String = { $0 }
     var openCard: ((String) -> Void)?
     @State private var kind: Snapshot.Kind = .goal
     @State private var selected = ""
     @State private var excluded = ""
     @State private var day = ""
     @State private var back: [String] = []
+
+    // Only the enumerated level, state and horizon fields in a v1 snapshot are labels.
+    // Names, claims, relationship descriptions, excerpts and metric units belong to the author.
+    private static func tag(_ value: String) -> String {
+        switch value {
+        case "意愿": String(localized: "意愿")
+        case "探索": String(localized: "探索")
+        case "计划": String(localized: "计划")
+        case "行动": String(localized: "行动")
+        case "决定": String(localized: "决定")
+        case "否决": String(localized: "否决")
+        case "未做": String(localized: "未做")
+        case "达成": String(localized: "达成")
+        case "判断": String(localized: "判断")
+        case "线索": String(localized: "线索")
+        case "分工": String(localized: "分工")
+        case "资料": String(localized: "资料")
+        case "长期": String(localized: "长期")
+        case "年度": String(localized: "年度")
+        case "阶段": String(localized: "阶段")
+        case "项目": String(localized: "项目")
+        case "未定": String(localized: "未定")
+        case "生活": String(localized: "生活")
+        case "方向": String(localized: "方向")
+        case "能力": String(localized: "能力")
+        case "结果": String(localized: "结果")
+        default: value
+        }
+    }
+
+    private static let isoDay: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    private static func displayDay(_ value: String) -> String {
+        guard let date = isoDay.date(from: value), isoDay.string(from: date) == value else { return value }
+        return date.formatted(.dateTime.year().month().day())
+    }
 
     private func go(_ item: Snapshot.Entity, from: String?) {
         if let from { back.append(from) }
@@ -139,25 +191,25 @@ struct MemorySnapshotView: View {
         let index = Dictionary(uniqueKeysWithValues: snapshot.evidence.map { ($0.id,$0) })
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("记忆预览").font(.title2.bold())
-                Text("只读 · 未写入").foregroundStyle(.secondary)
+                Text(String(localized: "记忆预览")).font(.title2.bold())
+                Text(String(localized: "只读 · 未写入")).foregroundStyle(.secondary)
                 Spacer()
-                Picker("视角", selection: $kind) {
+                Picker(String(localized: "视角"), selection: $kind) {
                     ForEach(Snapshot.Kind.allCases, id: \.self) { Text($0.name).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
-                Button("关闭", action: close).keyboardShortcut(.cancelAction)
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 470)
+                Button(String(localized: "关闭"), action: close).keyboardShortcut(.cancelAction)
             }
             HStack {
-                Picker("截至", selection: $day) {
-                    Text("全部，含未注明日期").tag("")
-                    ForEach(Set(snapshot.claims.compactMap(\.at)).sorted().reversed(), id: \.self) { Text($0).tag($0) }
+                Picker(String(localized: "截至"), selection: $day) {
+                    Text(String(localized: "全部，含未注明日期")).tag("")
+                    ForEach(Set(snapshot.claims.compactMap(\.at)).sorted().reversed(), id: \.self) { Text(Self.displayDay($0)).tag($0) }
                 }.fixedSize()
-                Picker("模拟移除", selection: $excluded) {
-                    Text("不移除").tag("")
-                    ForEach(Set(snapshot.evidence.map(\.channel)).sorted(), id: \.self) { Text($0).tag($0) }
+                Picker(String(localized: "模拟移除"), selection: $excluded) {
+                    Text(String(localized: "不移除")).tag("")
+                    ForEach(Set(snapshot.evidence.map(\.channel)).sorted(), id: \.self) { Text(displayChannel($0)).tag($0) }
                 }.fixedSize()
                 Spacer()
-                Text("\(lookup.count) 个对象 · \(visible.count) 条陈述").foregroundStyle(.secondary).monospacedDigit()
+                Text(String(localized: "\(lookup.count.formatted()) 个对象 · \(visible.count.formatted()) 条陈述")).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(alignment: .top, spacing: 20) {
                 ScrollView {
@@ -187,9 +239,9 @@ struct MemorySnapshotView: View {
                                     Label(prev.name, systemImage: "chevron.left")
                                 }.buttonStyle(.link)
                             }
-                            Text([item.level,item.name].compactMap { $0 }.joined(separator: " · ")).font(.title2.weight(.medium)).textSelection(.enabled)
+                            Text([item.level.map(Self.tag), item.name].compactMap { $0 }.joined(separator: " · ")).font(.title2.weight(.medium)).textSelection(.enabled)
                             if let id = item.cardID, let openCard {
-                                Button("查看本机知识卡") { openCard(id) }
+                                Button(String(localized: "查看本机知识卡")) { openCard(id) }
                             }
                             let historical = Set(visible.compactMap(\.replaces))
                             ForEach(visible.filter { $0.subject == item.id }) { c in
@@ -199,7 +251,7 @@ struct MemorySnapshotView: View {
                                 !historical.contains(c.id) && c.links.contains { $0.to == item.id }
                             }
                             if !incoming.isEmpty {
-                                Text("还在哪里用到").font(.headline)
+                                Text(String(localized: "还在哪里用到")).font(.headline)
                                 ForEach(incoming) { c in
                                     if let from = lookup.first(where: { $0.id == c.subject }) {
                                         Button { go(from, from: item.id) } label: {
@@ -211,7 +263,7 @@ struct MemorySnapshotView: View {
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 14)
                     }.id(item.id)
                 } else {
-                    ContentUnavailableView("这一范围没有相关依据", systemImage: "doc.text.magnifyingglass")
+                    ContentUnavailableView(String(localized: "这一范围没有相关依据"), systemImage: "doc.text.magnifyingglass")
                 }
             }
         }.padding(24)
@@ -223,7 +275,8 @@ struct MemorySnapshotView: View {
     private func section(_ c: Snapshot.Claim, _ item: Snapshot.Entity, _ prior: Bool,
                          _ lookup: [Snapshot.Entity], _ index: [String: Snapshot.Evidence]) -> some View {
         VStack(alignment: .leading, spacing: 9) {
-            let badges = [prior ? "曾经" : nil, c.at ?? "含未注明日期的材料", c.attribution, c.horizon, c.state]
+            let badges = [prior ? String(localized: "曾经") : nil, c.at.map(Self.displayDay) ?? String(localized: "含未注明日期的材料"),
+                          c.attribution, c.horizon.map(Self.tag), Self.tag(c.state)]
             Text(badges.compactMap { $0 }.joined(separator: "   ·   ")).font(.callout).foregroundStyle(.secondary)
             if let goal = c.projectGoal {
                 Text(goal.label).font(.callout.weight(.medium))
@@ -243,11 +296,11 @@ struct MemorySnapshotView: View {
                     }.buttonStyle(.link)
                 }
             }
-            DisclosureGroup("核对 \(c.refs.count) 处依据") {
+            DisclosureGroup(String(localized: "核对 \(c.refs.count.formatted()) 处依据")) {
                 ForEach(c.refs, id: \.self) { key in
                     if let e = index[key] {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text([e.at, e.channel, e.title, key].compactMap { $0 }.joined(separator: " · "))
+                            Text([e.at.map(Self.displayDay), displayChannel(e.channel), e.title, key].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(e.excerpt).lineSpacing(4).textSelection(.enabled)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)

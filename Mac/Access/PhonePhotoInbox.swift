@@ -30,7 +30,7 @@ import UniformTypeIdentifiers
         case .append:
             guard current == photo, request.offset == buffer.count, !request.bytes.isEmpty,
                   request.bytes.count <= JournalPhoto.chunk, request.bytes.count <= photo.count - buffer.count
-            else { throw LinkFailure("照片进度已变化，请重试。") }
+            else { throw LinkFailure(String(localized: "照片进度已变化，请重试。")) }
             buffer.append(request.bytes)
         case .save:
             guard current == photo, request.bytes.isEmpty, request.offset == 0, buffer.count == photo.count
@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
             let data = buffer
             clear()
             guard try JournalPhoto(id: photo.id, bytes: data) == photo,
-                  try await store(photo, data) else { throw LinkFailure("照片尚未保存。") }
+                  try await store(photo, data) else { throw LinkFailure(String(localized: "照片尚未保存。")) }
             return reply(saved: true)
         }
         expiry?.cancel()
@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
               CGImageSourceGetStatus(image) == .statusComplete, CGImageSourceGetCount(image) > 0,
               let identifier = CGImageSourceGetType(image), let type = UTType(identifier as String),
               [UTType.jpeg, .png, .heic, .heif, .gif, .webP, .tiff].contains(type),
-              let ext = type.preferredFilenameExtension else { throw LinkFailure("不支持的照片格式。") }
+              let ext = type.preferredFilenameExtension else { throw LinkFailure(String(localized: "不支持的照片格式。")) }
         return "Photo." + ext
     }
 }

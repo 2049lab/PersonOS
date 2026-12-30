@@ -21,8 +21,24 @@ struct PersonalHostReader: View {
         personalHost.unlocked ? (personalHost.config.upstream?.id ?? personalHost.config.owner) : nil
     }
     private var scopes: [(String, String)] {
-        memory ? [("thread","主线"),("day","每日"),("matter","事项"),("person","人物"),("goal","目标"),("memory","手动记忆")]
-            : [("all","全部原件"),("session","AI 会话"),("note","手记"),("web","剪藏"),("library","连接器"),("knowledge","知识卡")]
+        if memory {
+            return [
+                ("thread", String(localized: "主线")),
+                ("day", String(localized: "每日")),
+                ("matter", String(localized: "事项")),
+                ("person", String(localized: "人物")),
+                ("goal", String(localized: "目标")),
+                ("memory", String(localized: "手动记忆")),
+            ]
+        }
+        return [
+            ("all", String(localized: "全部原件")),
+            ("session", String(localized: "AI 会话")),
+            ("note", String(localized: "手记")),
+            ("web", String(localized: "剪藏")),
+            ("library", String(localized: "连接器")),
+            ("knowledge", String(localized: "知识卡")),
+        ]
     }
     private var title: String { personalHost.config.upstream?.name ?? personalHost.name }
 
@@ -33,16 +49,16 @@ struct PersonalHostReader: View {
                     ForEach(scopes, id: \.0) { option in
                         Button(option.1) { scope = option.0; reload() }
                     }
-                } label: { Text(scopes.first { $0.0 == scope }?.1 ?? "原件") }.frame(width: 129)
+                } label: { Text(scopes.first { $0.0 == scope }?.1 ?? String(localized: "原件")) }.frame(width: 129)
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.hint)
-                TextField("搜索\(title)的资料", text: $query).focused($focused).textFieldStyle(.plain).onSubmit { reload() }
+                TextField(String(localized: "搜索\(title)的资料"), text: $query).focused($focused).textFieldStyle(.plain).onSubmit { reload() }
                 if updating { ProgressView().controlSize(.small) }
-                POSIconButton(symbol: "arrow.clockwise", label: "刷新资料") { reload(reset: false) }
+                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新资料")) { reload(reset: false) }
                 Rule().frame(width: 1, height: 18)
                 Button { personalHost.presenting = true } label: {
                     Label(title, systemImage: "desktopcomputer").font(.posControl).lineLimit(1)
                 }.buttonStyle(POSChoice())
-                Button("本机资料") { personalHost.remoteView = false }.buttonStyle(POSChoice())
+                Button(String(localized: "本机资料")) { personalHost.remoteView = false }.buttonStyle(POSChoice())
             }.padding(.horizontal, 14).frame(height: 54).posPaper()
             HStack(spacing: 14) {
                 list.frame(minWidth: 258, idealWidth: 310, maxWidth: 332)
@@ -64,6 +80,11 @@ struct PersonalHostReader: View {
         .onDisappear { clear() }
     }
 
+    private func heading(_ item: LinkedItem) -> String {
+        if item.title.isEmpty, !item.source.isEmpty { return DesktopLabels.source(item.source) }
+        return item.displayTitle
+    }
+
     private var list: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -75,11 +96,11 @@ struct PersonalHostReader: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text(item.source).lineLimit(1)
+                                    Text(DesktopLabels.source(item.source)).lineLimit(1)
                                     Spacer()
                                     Text(Date(timeIntervalSince1970: item.created), format: .dateTime.month().day())
                                 }.font(.posMeta).foregroundStyle(Color.hint)
-                                Text(item.displayTitle).font(.posBody).lineLimit(2).multilineTextAlignment(.leading)
+                                Text(heading(item)).font(.posBody).lineLimit(2).multilineTextAlignment(.leading)
                             }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                                 .background(selection?.id == item.id ? Color.lavender : .clear, in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
@@ -89,12 +110,13 @@ struct PersonalHostReader: View {
             }
             Rule()
             HStack {
-                POSIconButton(symbol: "chevron.left", label: "上一页") { page -= 1; reload(reset: false) }
+                POSIconButton(symbol: "chevron.left", label: String(localized: "上一页")) { page -= 1; reload(reset: false) }
                     .disabled(page == 0 || updating)
                 Spacer()
-                Text("第 \(page + 1) 页 · \(items.count) 条").font(.posMeta).foregroundStyle(Color.hint)
+                let pageNumber = (page + 1).formatted()
+                Text(String(localized: "第 \(pageNumber) 页 · \(items.count.formatted()) 条")).font(.posMeta).foregroundStyle(Color.hint)
                 Spacer()
-                POSIconButton(symbol: "chevron.right", label: "下一页") { page += 1; reload(reset: false) }
+                POSIconButton(symbol: "chevron.right", label: String(localized: "下一页")) { page += 1; reload(reset: false) }
                     .disabled(items.count < 24 || updating)
             }.padding(12)
         }.posPaper()
@@ -104,12 +126,14 @@ struct PersonalHostReader: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let item = selection {
-                    Text(item.displayTitle).font(.posPage).fixedSize(horizontal: false, vertical: true)
-                    Text(item.source + "  ·  " + Date(timeIntervalSince1970: item.created).formatted() + "  ·  摘录")
+                    Text(heading(item)).font(.posPage).fixedSize(horizontal: false, vertical: true)
+                    let sourceName = DesktopLabels.source(item.source)
+                    let timestamp = Date(timeIntervalSince1970: item.created).formatted()
+                    Text(sourceName + "  ·  " + timestamp + "  ·  " + String(localized: "摘录"))
                         .font(.posControl).foregroundStyle(Color.hint)
                     Text(verbatim: item.text).font(.posBody).lineSpacing(5).textSelection(.enabled)
                 } else if !updating {
-                    Text(term.isEmpty ? "暂无资料" : "没有匹配的资料").font(.posTitle)
+                    Text(term.isEmpty ? String(localized: "暂无资料") : String(localized: "没有匹配的资料")).font(.posTitle)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }.frame(maxWidth: .infinity, maxHeight: .infinity).id(selection?.id)

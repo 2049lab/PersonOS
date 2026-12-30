@@ -42,8 +42,8 @@
 #sky svg, #backSky svg {width:16px;height:16px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
 #sky .sky-stats {position:absolute;left:22px;bottom:18px;font-size:12px;line-height:18px;
   color:var(--fade);pointer-events:none;font-variant-numeric:tabular-nums}
-#sky .sky-stats b {color:var(--fg);font-weight:500;margin-right:5px}
-#sky .sky-stats b+b {margin-left:16px}
+#sky .sky-stats b {color:var(--fg);font-weight:500;margin-left:5px}
+#sky .sky-stats b:not(:last-child) {margin-right:16px}
 #finder {display:flex;align-items:center;gap:7px;height:32px;border-radius:18px;padding:0 12px;color:var(--fade);width:clamp(138px,18vw,230px)}
 #finder:focus-within {border-color:var(--tone)}
 #finder input {padding:0;outline:none;color:var(--fg);flex:1}
