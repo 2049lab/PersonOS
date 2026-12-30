@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import subprocess
 import sys
@@ -186,7 +185,6 @@ class ContextStats(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.samples()
 
-    @unittest.skipUnless(os.getenv("TIMEM_SRC"), "set TIMEM_SRC to run with the local TiMem checkout")
     def test_real_kernels_on_fictional_inputs(self):
         for room in ("bay", "sea"):
             self.records[self.hi].append(chat(
@@ -195,7 +193,7 @@ class ContextStats(unittest.TestCase):
                   for i in range(10))))
         self.records[self.voice] = [recording("first", turn("a", 0), turn("b", 8000)),
                                     recording("second", turn("c", 2000), final=False)]
-        report = stats.report(self.root, stats.features(Path(os.environ["TIMEM_SRC"])), ["Kite"])
+        report = stats.report(self.root, stats.features(None), ["Kite"])
         term, = report["contrast"]["terms"]
         self.assertEqual((term["term"], term["matched_ratio"]), ("kite", 5))
         self.assertEqual(report["speech_rate"]["accepted"]["segments"], 1)

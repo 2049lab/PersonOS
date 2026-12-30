@@ -49,6 +49,9 @@ def check_bundle():
     assert {p.name for p in (resources / "Runtime").iterdir()} == {"Archive"}
     assert (scripts / "timem_kristal/production.py").is_file()
     assert (scripts / "TiMem-LICENSE").is_file()
+    assert (scripts / "evidence_adapter/__init__.py").is_file()
+    assert (scripts / "evidence_adapter/LICENSE").is_file()
+    assert not (scripts / "local_passages.py").exists()
     markers = [os.fsencode(str(Path.home()) + "/"), os.fsencode(tempfile.gettempdir() + "/")]
     for path in contents.rglob("*"):
         if path.is_symlink():

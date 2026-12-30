@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 import sys
 import unittest
@@ -14,8 +13,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
-if os.environ.get("TIMEM_SRC"):
-    sys.path.insert(1, os.environ["TIMEM_SRC"])
 
 from memory_decisions import check_dialogue, project, verify_session
 
@@ -72,7 +69,6 @@ class BoundClaims(unittest.TestCase):
             verify_session([("a", dict(result["a"], memory="已定旧版本"))])
 
 
-@unittest.skipUnless(os.getenv("TIMEM_SRC"), "requires TiMem production extensions")
 class NativeDecisions(unittest.TestCase):
     # The semantic reader is scripted. The entire publishing, attribution,
     # evidence binding and verification path runs against real temporary databases.

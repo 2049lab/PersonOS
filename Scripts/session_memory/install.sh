@@ -13,7 +13,6 @@ base="$runtime/session-memory"
 domain="gui/$(id -u)"
 source Scripts/retrieval-runtime.sh
 prepare_retrieval_runtime "$runtime/kristal-0.2.3"
-check_retrieval_runtime "$python"
 mkdir -p "$base" "$HOME/Library/LaunchAgents" "$HOME/.local/bin" "$support/TiMem/sessions"
 if [[ -e "$bin" || -L "$bin" ]]; then
     [[ -L "$bin" && "$(readlink "$bin")" == "$base/current/personos-memory" ]] || {
@@ -22,13 +21,8 @@ if [[ -e "$bin" || -L "$bin" ]]; then
     }
 fi
 build=$(mktemp -d "$base/release.XXXXXXXX")
-mkdir -p "$build/Mac/Kristal" "$build/Scripts/session_memory" "$build/Scripts/stream_stats"
-cp Mac/Kristal/{story_sources,story_media,model_config,local_passages}.py "$build/Mac/Kristal/"
-cp Scripts/session_memory/{worker.py,reading.py,maas.py,features.py,previous.py,changes.py,timeline.py,retrieval.py,merge_plan.py,l2.md} "$build/Scripts/session_memory/"
-cp Scripts/context_stats.py "$build/Scripts/"
-for file in Scripts/stream_stats/*.py; do
-    [[ "${file##*/}" == test_* ]] || cp "$file" "$build/Scripts/stream_stats/"
-done
+/bin/bash Scripts/session_memory/prepare.sh "$build"
+check_retrieval_runtime "$python" "$build/Mac/Kristal"
 nlp="${PERSONOS_NLP_PATH:-$base/current/Scripts/stream_stats}"
 if [[ -d "$nlp/jieba-0.42.1.dist-info" ]]; then
     cp -R "$nlp/jieba" "$nlp/jieba-0.42.1.dist-info" "$build/Scripts/stream_stats/"

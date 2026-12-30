@@ -5,8 +5,8 @@ h11==0.16.0
 httpcore==1.0.9
 httpx==0.29.0
 idna==3.22
-kristal[timem]==0.2.3
-timem-core==0.6.1
+kristal==0.2.3
+timem-core==0.7.0
 xberg==1.5.5
 loguru==0.8.0
 pydantic==2.14.4

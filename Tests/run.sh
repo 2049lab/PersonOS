@@ -82,9 +82,16 @@ elif [[ "${1:-}" == --host-sources ]]; then
     cp Mac/Kristal/archive.py "$run/Resources/Kristal/"
 else
     python3 Hub/connectors/agent-sessions/build.py "$run"
-    runtime="$HOME/Library/Application Support/PersonOS/Runtime"
     mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
-    ln -s "$runtime" "$run/home/Library/Application Support/PersonOS/Runtime"
+    runtime="$run/home/Library/Application Support/PersonOS/Runtime"
+    if [[ "${1:-}" == --timem ]]; then
+        source Scripts/retrieval-runtime.sh
+        prepare_retrieval_runtime "$build/timem-test-runtime"
+        mkdir "$runtime"
+        ln -s "$build/timem-test-runtime" "$runtime/kristal-0.2.3"
+    else
+        ln -s "$HOME/Library/Application Support/PersonOS/Runtime" "$runtime"
+    fi
     ditto Hub/connectors/cloud-apps/resources "$run/Resources/CloudApps"
     /bin/bash Scripts/prepare-library.sh "$run/Resources/Kristal"
     /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal" --test-fixtures
@@ -100,7 +107,15 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
     python="$runtime/kristal-0.2.3/bin/python"
-    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_session_ranking test_search_media test_search_wechat test_memory_publication StoryMedia test_story_authorship \
+    check_retrieval_runtime "$python" "$run/Resources/Kristal"
+    /bin/bash Scripts/session_memory/prepare.sh "$run/worker"
+    "$python" -IB "$run/worker/Scripts/session_memory/worker.py" --help >/dev/null
+    /bin/bash Scripts/prepare-memory-production.sh "$runtime/production"
+    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration \
+        test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context \
+        test_evidence_adapter test_local_retrieval test_session_ranking test_retrieval_quality test_context_intent \
+        test_search_sources test_search_media test_search_wechat test_memory_publication test_memory_decisions \
+        test_memory_history StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"

@@ -1,88 +1,72 @@
 #!/bin/bash
 # Shared by the app, inbox and command-line workers. Source from the project root.
-check_retrieval_wheels() {
-    [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]] || return 0
-    python3 -ISB - "${KRISTAL_WHEEL:-}" "${TIMEM_WHEEL:-}" <<'PY'
+copy_evidence_adapter() {
+    local package="$1/evidence_adapter"
+    mkdir -p "$package"
+    cp Mac/Kristal/evidence_adapter/{*.py,LICENSE} "$package/"
+    # Development builds can reuse an older staging directory.
+    rm -f "$1/local_passages.py"
+}
+
+check_retrieval_packages() {
+    "$1" -IB - Mac/Kristal/requirements.txt <<'PY'
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 import sys
-from zipfile import ZipFile
 
-for path, package, modules in (
-    (sys.argv[1], "kristal-0.2.3", ["kristal/starter/passages.py",
-                                  "kristal/infrastructure/memory_frameworks/passage_sources.py"]),
-    (sys.argv[2], "timem_core-0.6.1", ["timem/passages.py", "timem/vectors.py"]),
-):
-    if not path:
-        continue
-    wheel = Path(path)
-    if not wheel.name.startswith(package + "-") or wheel.suffix != ".whl" or not wheel.is_file():
-        raise SystemExit(f"Expected a local {package} wheel. See docs/shared-retrieval.md.")
-    with ZipFile(wheel) as archive:
-        if not set(modules).issubset(archive.namelist()):
-            raise SystemExit(f"Missing retrieval modules in {wheel.name}. See docs/shared-retrieval.md.")
+for pin in Path(sys.argv[1]).read_text().splitlines():
+    name, expected = pin.split("==")
+    try:
+        actual = version(name)
+    except PackageNotFoundError:
+        raise SystemExit(f"Missing {pin}") from None
+    if actual != expected:
+        raise SystemExit(f"Expected {pin}, found {actual}")
 PY
 }
 
-# Keep a compatible local installation when provisioning another reader.
 prepare_retrieval_runtime() {
-    local runtime="$1" python="$1/bin/python" source_dir="$PWD/Mac/Kristal"
-    check_retrieval_wheels
+    local runtime="$1" python="$1/bin/python" pins="Mac/Kristal/requirements.txt"
     if [[ ! -x "$python" ]]; then python3.11 -I -m venv "$runtime"; fi
-    if [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]]; then
-      "$python" -IB -m pip --isolated install --disable-pip-version-check \
-        --no-index --no-deps --force-reinstall --only-binary=:all: \
-        ${KRISTAL_WHEEL:+"$KRISTAL_WHEEL"} ${TIMEM_WHEEL:+"$TIMEM_WHEEL"}
-    fi
-    if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt" || ! "$python" -IB -c \
-        'from importlib.metadata import version; assert (version("kristal"), version("timem-core"), version("xberg")) == ("0.2.3", "0.6.1", "1.5.5")' 2>/dev/null; then
-      "$python" -IB -m pip --isolated install --disable-pip-version-check \
-        --index-url https://pypi.org/simple --only-binary=:all: -r "$source_dir/requirements.txt"
+    if ! cmp -s "$pins" "$runtime/requirements.txt" || ! check_retrieval_packages "$python" 2>/dev/null; then
+        # Older installs may have a locally patched wheel with the same version.
+        "$python" -IB -m pip --isolated install --disable-pip-version-check --force-reinstall \
+            --index-url https://pypi.org/simple --only-binary=:all: -r "$pins"
+        check_retrieval_packages "$python"
+        cp "$pins" "$runtime/"
     fi
     "$python" -IB -m pip --isolated check
-    if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt"; then
-      cp "$source_dir/requirements.txt" "$runtime/"
-    fi
 }
 
 check_retrieval_runtime() {
-    local mode="${3:-auto}"
-    if [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]]; then mode=hybrid; fi
-    "$1" -IB - "${2:-}" "$mode" <<'PY'
-from importlib.metadata import version
+    check_retrieval_packages "$1" || return 1
+    "$1" -IB - "${2:-Mac/Kristal}" <<'PY'
 from inspect import signature
+from pathlib import Path
 import sqlite3, ssl, sys, xberg
 from kristal import Kristal
-from timem.retrieval import tokens
-
-if (version("kristal"), version("timem-core")) != ("0.2.3", "0.6.1"):
-    raise SystemExit("Unexpected retrieval runtime versions")
-sys.path.insert(0, sys.argv[1] or "Mac/Kristal")
-from local_passages import HYBRID, PassageMemory, PassageSource
-
-if sys.argv[1]:
-    import original_search
-if not HYBRID:
-    if sys.argv[2] == "hybrid":
-        raise SystemExit("Vector indexing needs a compatible passage API. Local text search is available. See docs/shared-retrieval.md.")
-    print("PersonOS retrieval: local text and citations", file=sys.stderr)
-    raise SystemExit(0)
-
-from timem.passages import PassageIndex
+from timem.evidence import EvidencePolicy
+from timem.passages import PassageIndex, Turn
 from timem.vectors import VectorCollection
 
-if not all(hasattr(owner, "prune") for owner in (PassageMemory, VectorCollection)):
-    raise SystemExit("Missing offline withdrawal support in the local retrieval runtime")
+lib = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(lib))
+from evidence_adapter import PassageMemory, PassageSource
+if (lib / "original_search.py").is_file():
+    import original_search
+
 for method, required in (
+    (EvidencePolicy, {"context_type", "intent", "max_chars"}),
+    (PassageSource, {"turns", "channel", "context_types", "quotes"}),
     (PassageMemory.connect, {"existing_only"}),
     (PassageMemory.prepare, {"originals", "load_originals"}),
-    (PassageMemory.context, {"vectors", "readings"}),
-    (PassageMemory.sync_vectors, {"load_originals", "best_effort"}),
-    (PassageIndex.recall, {"exact"}),
+    (PassageMemory.context, {"vectors", "readings", "policy", "trace"}),
+    (PassageMemory.sync_vectors, {"load_originals", "best_effort", "versions", "max_chunks"}),
+    (PassageIndex.recall, {"exact", "policy", "trace"}),
     (VectorCollection.prune, {"reconcile"}),
     (PassageMemory.prune, {"reconcile"}),
 ):
     if not required <= signature(method).parameters.keys():
-        raise SystemExit(f"Missing hybrid retrieval support in {method.__qualname__}")
-print("PersonOS retrieval: hybrid passage API", file=sys.stderr)
+        raise SystemExit(f"Missing retrieval support in {method.__qualname__}")
 PY
 }

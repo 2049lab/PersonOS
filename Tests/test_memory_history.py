@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 import sys
 import unittest
@@ -14,8 +13,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
-if os.environ.get("TIMEM_SRC"):
-    sys.path.insert(1, os.environ["TIMEM_SRC"])
 
 from memory_decision_history import binding, read
 
@@ -75,7 +72,6 @@ class Contract(unittest.TestCase):
                 )
 
 
-@unittest.skipUnless(os.getenv("TIMEM_SRC"), "requires TiMem production extensions")
 class CrossSource(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

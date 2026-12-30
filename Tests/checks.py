@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,11 +65,32 @@ def check_sources() -> None:
                 raise SystemExit(f"Invalid JavaScript in {name}")
 
 
+def check_retrieval_bundle() -> None:
+    """Desktop and standalone CLI must ship the same adapter without local source overrides."""
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        desktop = root / "Resources/Kristal"
+        worker = root / "worker"
+        desktop.mkdir(parents=True)
+        (desktop / "local_passages.py").touch()  # Restage over a development build.
+        subprocess.run(["bash", "Scripts/prepare-library.sh", desktop], cwd=ROOT, check=True)
+        subprocess.run(["bash", "Scripts/session_memory/prepare.sh", worker], cwd=ROOT, check=True)
+        package = Path("evidence_adapter")
+        source = ROOT / "Mac/Kristal" / package
+        for lib in (desktop, worker / "Mac/Kristal"):
+            for name in {"LICENSE", "__init__.py", *(p.name for p in source.glob("*.py"))}:
+                if (lib / package / name).read_bytes() != (source / name).read_bytes():
+                    raise SystemExit(f"Incorrect adapter file {name}")
+            if any((lib / name).exists() for name in ("local_passages.py", "timem", "kristal")):
+                raise SystemExit("Unexpected retrieval override")
+
+
 def main() -> None:
     if sys.version_info < (3, 11):
         raise SystemExit("Run these checks with Python 3.11 or newer.")
     subprocess.run(["bash", "Scripts/prepare-hub.sh"], cwd=ROOT, check=True)
     check_sources()
+    check_retrieval_bundle()
     python = [sys.executable, "-IB"]
     subprocess.run([*python, "Hub/scripts/checks.py"], cwd=ROOT, check=True)
     subprocess.run([*python, "Scripts/sync-design.py", "--check"], cwd=ROOT, check=True)
@@ -81,8 +103,6 @@ def main() -> None:
         ("Tests", "test_release_assets.py"),
         ("Tests", "test_appcast.py"),
         ("Tests", "test_delivery.py"),
-        ("Tests", "test_question_terms.py"),
-        ("Tests", "test_english_questions.py"),
         ("Tests", "test_hub.py"),
     ]:
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],

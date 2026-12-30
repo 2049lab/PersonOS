@@ -5,7 +5,6 @@ umask 022
 cd "$(dirname "$0")/.."
 target="${1:?Pass the app Contents directory}/Resources/Runtime"
 source Scripts/retrieval-runtime.sh
-check_retrieval_wheels
 cache="$PWD/.build/ReleasePython"
 uv python install --no-bin --install-dir "$cache" 3.11.15
 case "$(uname -m)" in
@@ -28,8 +27,7 @@ rsync -a --exclude=__pycache__ --exclude='*.pyc' --exclude='*.pyo' --exclude=sit
 "$python" -IB Scripts/relocate-python.py "$root/$stdlib/_sysconfigdata__darwin_darwin.py"
 packages="$root/$stdlib/site-packages"
 "$python" -IB -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple \
-    --no-compile --only-binary=:all: --target "$packages" -r Mac/Kristal/requirements.txt \
-    ${KRISTAL_WHEEL:+"$KRISTAL_WHEEL"} ${TIMEM_WHEEL:+"$TIMEM_WHEEL"}
+    --no-compile --only-binary=:all: --target "$packages" -r Mac/Kristal/requirements.txt
 # Console entry points and pip's wheel provenance embed absolute build paths.
 rm -rf "$packages/bin"
 find "$packages" -name direct_url.json -delete

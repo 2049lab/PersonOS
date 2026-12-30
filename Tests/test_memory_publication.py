@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import sqlite3
 import sys
 import unittest
@@ -12,12 +11,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
-if os.environ.get("TIMEM_SRC"):
-    sys.path.insert(1, os.environ["TIMEM_SRC"])
 
 
 class Publication(unittest.TestCase):
-    @unittest.skipUnless(os.getenv("TIMEM_SRC"), "requires TiMem production extensions")
     def test_sealed_inputs_and_grounded_output(self):
         from kristal import Kristal
         from memory_build import encode

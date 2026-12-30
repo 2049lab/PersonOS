@@ -13,7 +13,7 @@ worker="$resources/Kristal/original_search.py"
     exit 1
 }
 source Scripts/retrieval-runtime.sh
-check_retrieval_runtime "$python" "$resources/Kristal" hybrid
+check_retrieval_runtime "$python" "$resources/Kristal"
 bash Scripts/install-embeddings.sh
 label=com.personos.kristal-retrieval
 domain="gui/$(id -u)"
