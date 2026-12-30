@@ -4,7 +4,7 @@ import Foundation
 /// Never infer a project from a title, a working directory or a nearby turn.
 struct AgentHandoff {
     private static let prefix = "@personos/handoff:"
-    private static let writers: [LocalAgent] = [.codex, .claude, .hermes]
+    static let writers: [LocalAgent] = [.codex, .claude, .hermes]
     let project: String
     let since: Double
 
@@ -28,7 +28,7 @@ struct AgentHandoff {
         }
     }
 
-    private func header(_ agent: LocalAgent) -> String { "#handoff/\(agent.id)/\(project)" }
+    func header(_ agent: LocalAgent) -> String { "#handoff/\(agent.id)/\(project)" }
 
     /// A disconnect or removal may race an archive read or a contended audit
     /// write. Check the durable policy once more before releasing any text.
@@ -36,8 +36,10 @@ struct AgentHandoff {
         guard !items.isEmpty else { return true }
         var sources = Set<String>(), keys = ["agents"]
         for item in items {
-            guard let writer = writers.first(where: { $0.name == item.source }) else { return false }
-            sources.insert(writer.key)
+            if item.id.hasPrefix("session-") {
+                guard let writer = writers.first(where: { $0.name == item.source }) else { return false }
+                sources.insert(writer.key)
+            } else if !item.id.hasPrefix("studio-") { return false }
             keys += ["restore:" + item.id, "local-journal:" + item.id]
         }
         keys += sources
@@ -53,6 +55,7 @@ struct AgentHandoff {
     /// client. Only the original speaker's explicitly marked, dated turn counts.
     private func latest(_ turns: [SessionTurn], writer: LocalAgent, row: DBRow) -> LinkedItem? {
         let marker = header(writer)
+        let origin = row["node"].isEmpty ? "" : " · 节点 " + Library.hash(row["node"]).prefix(8)
         var newest: LinkedItem?
         for (index, turn) in turns.enumerated() {
             guard turn.role == "assistant", let stamp = turn.at, stamp.isFinite, stamp > since,
@@ -67,39 +70,62 @@ struct AgentHandoff {
             // as well as the exact text, source, time and unchanged session ID.
             newest = LinkedItem(id: row["id"], kind: "session",
                                 title: "\(project) · 第 \(index + 1) 条 · v\(row["version"])",
-                                text: turn.text, source: writer.name, created: stamp)
+                                text: turn.text, source: writer.name + origin, created: stamp)
         }
+        // An explicit follow-up in this same project, session and source can
+        // withdraw its earlier handoff without deleting any original turns.
+        if let text = newest?.text, text.drop(while: { !$0.isNewline })
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "!withdraw" { return nil }
         return newest
     }
 
     fileprivate func read(in archive: Archive, visibility: String, client: String, limit: Int,
-                          originalID: String?) throws -> [LinkedItem] {
+                          originalID: String?, devices: Set<UUID>, reader: UUID?) throws -> [LinkedItem] {
         guard (1...20).contains(limit) else { throw LinkFailure() }
         let revision = archive.revision
         // The client label is only a negative filter. It never confers a right.
         let name = client.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let writers = Self.writers.filter { $0.name.lowercased() != name && $0.id != name }
+        // A received session has no local sync:<agent> setting. Its authority
+        // comes from a still-paired uploader recorded by ingest, never a label.
+        var join = ""
+        var node = "NULL"
         var clauses = [String](), parameters = [String]()
-        for writer in writers {
+        if !devices.isEmpty, try !archive.db.run(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_origins'"
+        ).isEmpty {
+            parameters = devices.map(\.uuidString).sorted()
+            let marks = Array(repeating: "?", count: parameters.count).joined(separator: ",")
+            join = """
+                LEFT JOIN (SELECT item,min(device) AS node FROM studio_origins
+                           WHERE device IN (\(marks)) GROUP BY item) ON item=originals.id
+                """
+            node = "node"
+        }
+        for writer in Self.writers {
+            let same = writer.name.lowercased() == name || writer.id == name
+            let local = same && reader == nil ? "0" : "EXISTS (SELECT 1 FROM policy WHERE key=? AND value='on')"
             clauses.append("""
-                (source=? AND EXISTS (SELECT 1 FROM policy WHERE key=? AND value='on')
+                (source=? AND ((id GLOB 'session-*' AND \(local))
+                    OR (id GLOB 'studio-*' AND \(node) IS NOT NULL AND \(node)<>?))
                  AND (instr(body,?)>0 OR instr(body,?)>0))
                 """)
-            parameters += [writer.name, writer.key, header(writer) + "\n", header(writer) + "\r\n"]
+            parameters.append(writer.name)
+            if local != "0" { parameters.append(writer.key) }
+            parameters += [same ? reader?.uuidString ?? "" : "", header(writer) + "\n", header(writer) + "\r\n"]
         }
         if let originalID { parameters.append(originalID) }
         // Bound dialogue loads. Only the structured archive can distinguish an
         // actual assistant turn from a quoted speaker label in a user's message.
         let rows = try archive.db.cancellableRead("""
-            SELECT id,source,version FROM originals
-            WHERE \(visibility) AND channel='agents' AND id GLOB 'session-*'
+            SELECT id,source,version,\(node) AS node FROM originals \(join)
+            WHERE \(visibility) AND channel='agents'
               AND (\(clauses.joined(separator: " OR "))) \(originalID == nil ? "" : "AND id=?")
             ORDER BY updated DESC,id LIMIT 40
             """, parameters)
         var items = [LinkedItem]()
         for row in rows {
             try Task.checkCancellation()
-            guard let writer = writers.first(where: { $0.name == row["source"] }) else { continue }
+            guard let writer = Self.writers.first(where: { $0.name == row["source"] }) else { continue }
             let turns = try archive.dialogue(row["id"])
             guard archive.revision == revision else { throw LinkFailure("会话已变化，请重新申请。") }
             if let item = latest(turns, writer: writer, row: row) { items.append(item) }
@@ -119,8 +145,8 @@ struct AgentHandoff {
 
 extension LocalStore {
     func agentHandoffs(_ request: AgentHandoff, client: String, limit: Int,
-                       originalID: String? = nil) throws -> [LinkedItem] {
+                       originalID: String? = nil, devices: Set<UUID> = [], reader: UUID? = nil) throws -> [LinkedItem] {
         try request.read(in: archive(), visibility: agentScope(.session), client: client,
-                         limit: limit, originalID: originalID)
+                         limit: limit, originalID: originalID, devices: devices, reader: reader)
     }
 }

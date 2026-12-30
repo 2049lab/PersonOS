@@ -556,6 +556,12 @@ import SwiftUI
 
     static func run() async throws {
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
+        if CommandLine.arguments.contains("--handoff-inbox") {
+            try verify(root.lastPathComponent.hasPrefix("smoke.") &&
+                       Library.support == root.appendingPathComponent("handoff-inbox", isDirectory: true))
+            try await handoffInbox()
+            return
+        }
         try verify(root.lastPathComponent.hasPrefix("smoke.") &&
                     Library.support.path == root.appendingPathComponent("library").path)
         if CommandLine.arguments.contains("--personos-background") {
@@ -788,6 +794,7 @@ import SwiftUI
         try await pluginCheck(preferences)
         try await automaticReadCheck(preferences)
         try await handoffCheck(preferences)
+        try await remoteHandoffCheck(preferences)
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
@@ -1111,6 +1118,151 @@ import SwiftUI
         try hermes.call("context_read", request())
         try await hermes.expect("denied")
         print("PASS project handoff, exact MCP subset, source review, recent changes, no echoes and revocation")
+    }
+
+    /// A second process has its own registry and Kristal worker. The pairing is
+    /// synthetic and passed over a pipe. All listeners bind only to loopback.
+    private static func handoffInbox() async throws {
+        guard let line = readLine(), let bytes = Data(base64Encoded: line) else { throw LinkFailure() }
+        let vault = Rules()
+        vault.data = bytes
+        let gateway = PersonalHostGateway(vault: vault, name: "Fixture")
+        defer { gateway.lock(stopping: true) }
+        func ready() async throws {
+            gateway.resume()
+            try await wait { gateway.active.count == 3 }
+        }
+        func signal() { FileHandle.standardOutput.write(Data("OK\n".utf8)) }
+        try await ready()
+        signal()
+        while let command = await Task.detached(operation: { readLine() }).value {
+            switch command {
+            case "offline": gateway.lock(stopping: true)
+            case "online": try await ready()
+            case "revoke": try gateway.revoke(gateway.config.peers[0].id)
+            case "stop": return
+            default: throw LinkFailure()
+            }
+            signal()
+        }
+    }
+
+    private static func remoteHandoffCheck(_ preferences: UserDefaults) async throws {
+        let root = Bundle.main.executableURL!.deletingLastPathComponent()
+        let home = root.appendingPathComponent("handoff-inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        var ports = Set<UInt16>()
+        func peer(_ right: PersonalHostRight, read: Bool = false) -> PersonalHostPeer {
+            var port = UInt16.random(in: 49152...65535)
+            while !ports.insert(port).inserted { port = UInt16.random(in: 49152...65535) }
+            return PersonalHostPeer(id: UUID(), name: "Fixture", port: port, key: PersonalHostWire.secret(),
+                                    rights: [right], address: "127.0.0.1", mcp: right == .browse, readsLibrary: read)
+        }
+        let sender = peer(.collect), node = peer(.collect, read: true), mac = peer(.browse)
+        let state = PersonalHostConfiguration(hosting: true, bindAddress: "127.0.0.1", peers: [sender, node, mac])
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = Bundle.main.executableURL
+        process.arguments = ["--handoff-inbox"]
+        process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "TMPDIR": home.path + "/",
+                               "PERSONOS_HOME": home.path, "PATH": "/usr/bin:/bin"]
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        func control(_ message: String) async throws {
+            try input.fileHandleForWriting.write(contentsOf: Data((message + "\n").utf8))
+            let reply = await Task.detached { output.fileHandleForReading.availableData }.value
+            try verify(reply == Data("OK\n".utf8))
+        }
+        try await control(JSONEncoder().encode(state).base64EncodedString())
+        let vault = Rules()
+        vault.data = try JSONEncoder().encode(PersonalHostConfiguration(upstream: mac))
+        let access = LocalAccess(preferences: preferences, lifetime: 15, ruleStore: Rules(),
+                                 verifyPlugin: { _, _, _ in false }, authenticate: { _, _ in true })
+        access.personalHost = PersonalHostGateway(vault: vault, name: "Reader")
+        access.sessionActive = { true }
+        access.setEnabled(true)
+        access.start()
+        access.personalHost.resume()
+        defer { access.stop() }
+        let file = Library.support.appendingPathComponent("bay-session")
+        try Data("synthetic".utf8).write(to: file)
+        let folder = Library.support.appendingPathComponent("test-queue")
+        let selector = "@personos/handoff:bay"
+        let read = AgentHandoffRead(route: .node, selector: selector, limit: 3, receiver: .claude)
+        let args = ["purpose": "接续海湾项目", "query": selector, "scope": "session"]
+        let first = "#handoff/codex/bay\n浮标已归位"
+        let updated = "#handoff/codex/bay\n航线已更新"
+        var turns = [SessionTurn(role: "user", text: "不交付的历史", at: 1750000000),
+                     SessionTurn(role: "assistant", text: first, at: 1750000001),
+                     SessionTurn(role: "assistant", text: "#handoff/codex/bay/test\n子项目", at: 1750000002),
+                     SessionTurn(role: "assistant", text: "#handoff/codex/bay\n转贴\n" + first, at: 1750000003)]
+        func stage() async throws {
+            let box = try PersonalHostOutbox(folder: folder, peer: sender)
+            let session = AgentsView.Conversation(id: "bay", title: "不交付的标题", started: 1750000000, turns: turns)
+            guard let capture = SessionText.normalized(session, from: .codex), let log = AgentFile(file) else { throw LinkFailure() }
+            try await box.stage([capture], file: log, agent: .codex)
+        }
+        func send(_ count: Int) async throws {
+            let box = try PersonalHostOutbox(folder: folder, peer: sender)
+            guard let delivery = try await box.next(sources: [.codex]) else { throw LinkFailure() }
+            try verify(delivery.packet.turns.count == count)
+            guard let receipt = try await sender.call(.upload(delivery.packet)).receipt,
+                  let retry = try await sender.call(.upload(delivery.packet)).receipt else { throw LinkFailure() }
+            try verify(receipt.changed && !retry.changed && receipt.id == retry.id)
+            try await box.confirm(delivery, receipt: retry)
+            try verify(try await box.count() == 0)
+        }
+        try await stage()
+        try await send(turns.count)
+        let received = try await read.fromNode(node)
+        try verify(received.count == 1 && received.first?.text == first && received.first?.id.hasPrefix("studio-") == true)
+        try verify(received.first?.source.contains("节点 " + Library.hash(sender.id.uuidString).prefix(8)) == true)
+        do {
+            _ = try await read.fromNode(sender)
+            throw LocalFailure("Upload-only peer read handoffs")
+        } catch is LinkFailure {}
+        let reader = try Plugin(.claude)
+        defer { reader.client.terminate() }
+        try reader.call("context_read", args)
+        try await wait { access.first != nil }
+        guard let ticket = access.first, let item = received.first else { throw LinkFailure() }
+        try verify(ticket.items == received)
+        try await access.respond(id: ticket.id, allowed: [item.id])
+        try verify(try await reader.answer().items == received)
+        try verify(try await access.reviewExcerpt(receipt: ticket.id, position: 0) == item)
+        try await control("offline")
+        turns.append(SessionTurn(role: "assistant", text: updated, at: 1750000004))
+        try await stage()
+        try reader.call("context_read", args)
+        try await reader.expect("unavailable")
+        try await control("online")
+        try await send(1)
+        try verify(try await read.fromNode(node).map(\.text) == [updated])
+        do {
+            _ = try await access.reviewExcerpt(receipt: ticket.id, position: 0)
+            throw LocalFailure("Reviewed stale remote evidence")
+        } catch is LinkFailure {}
+        try reader.call("context_read", args)
+        try await wait { access.first != nil }
+        guard let stale = access.first else { throw LinkFailure() }
+        turns.append(SessionTurn(role: "assistant", text: "#handoff/codex/bay\n!withdraw", at: 1750000005))
+        try await stage()
+        try await send(1)
+        try verify(try await read.fromNode(node).isEmpty)
+        do {
+            try await access.respond(id: stale.id, allowed: [item.id])
+            throw LocalFailure("Delivered withdrawn handoff")
+        } catch is LinkFailure {}
+        try await reader.expect("unavailable")
+        let child = AgentHandoffRead(route: .node, selector: selector + "/test", limit: 1, receiver: .codex)
+        try verify(try await child.fromNode(node).count == 1)
+        try await control("revoke")
+        try verify(try await child.fromNode(node).isEmpty)
+        try input.fileHandleForWriting.write(contentsOf: Data("stop\n".utf8))
+        try await wait { !process.isRunning }
+        try verify(process.terminationStatus == 0)
+        print("PASS independent host, Node grants, MCP approval and review, offline delta, replay, withdrawal and device revoke")
     }
 
     private static func automaticReadCheck(_ preferences: UserDefaults) async throws {

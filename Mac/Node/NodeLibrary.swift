@@ -7,6 +7,7 @@ import Foundation
     nonisolated private static let help = """
       personos library                                    Open the reader
       personos library search [words] [--scope web] [--limit 20] [--offset 0] [--json]
+      personos library handoff <codex|claude|hermes> <selector> <limit>  Approved project updates as JSON
       personos library get <id> [--json]                  Read text and metadata
       personos library open <id>                          Open the original
       personos library verify <id>                        Hash the original attachment or text
@@ -49,6 +50,16 @@ import Foundation
         let json = (command == "search" || command == "get") && args.last == "--json"
         if json { args.removeLast() }
         switch command {
+        case "handoff":
+            guard args.count == 3, let agent = LocalAgent(rawValue: args[0]),
+                  AgentHandoff.writers.contains(agent), let limit = Int(args[2]) else { throw LinkFailure(help) }
+            let read = AgentHandoffRead(route: .node, selector: args[1], limit: limit, receiver: agent)
+            _ = try read.request()
+            let state = try NodeMain.paired()
+            guard try NodeReport.Role.load().mode == "node", !state.hosting,
+                  let upstream = state.upstream else { throw LinkFailure("请先连接已授权的接收端。") }
+            let peer = try NodeSettings.read().applying(to: upstream)
+            try emit(await read.fromNode(peer))
         case "search":
             let q = try Search(args)
             let hits = try await resolve().search(scope: q.scope, term: q.term, limit: q.limit, offset: q.offset)

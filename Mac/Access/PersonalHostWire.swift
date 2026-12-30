@@ -53,6 +53,7 @@ enum PersonalHostCall: Codable, Sendable {
     case join(UUID)
     case status
     case library(LibraryRequest)
+    case handoff(AgentHandoffRead)
     case page(scope: String, term: String, offset: Int, limit: Int, literalOnly: Bool? = nil)
     case upload(PersonalHostTranscript)
     case folder(PersonalHostFolderPacket)
@@ -77,6 +78,7 @@ struct PersonalHostReply: Codable, Sendable {
     var joined: PersonalHostPeer?
     var name: String?
     var items: [LinkedItem]?
+    var handoffs: [LinkedItem]?
     // Nil means a legacy host that cannot attest which excerpts allow a repeat read.
     var oneTimeIDs: Set<String>?
     var library: LibraryResult?
