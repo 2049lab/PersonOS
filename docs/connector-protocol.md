@@ -2,6 +2,10 @@
 
 PersonOS builds its reviewed source connectors from [PersonOS Hub](https://github.com/2049lab/personos-hub). The `Hub` Git submodule fixes the exact revision. A catalog describes available source packages. Listing a package or building one never grants access to data.
 
+## Contributing and shipping
+
+[PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) accepts direct pull requests for compatible packages. Its [version rules](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#compatibility-and-versioning) apply to both standalone distributions and bundled packages submitted there. A compatible package can reach the market on refresh. A native integration needs host support and a reviewed submodule update. Include the minimum client version and test the transition from the previous grant and record identity. Catalog updates alone confer no new permissions.
+
 ## Ownership
 
 | Hub | Host |
