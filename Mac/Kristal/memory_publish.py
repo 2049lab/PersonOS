@@ -14,7 +14,9 @@ from kristal.domain.observation.model import ObservationState
 from kristal.domain.observation.repositories import CommitBatch
 from kristal.infrastructure.clients.sqlite import SQLite
 from memory_build import encode
+from memory_decisions import check_dialogue, overview, verify_session
 from memory_refine import grounded
+from memory_verify import verify_dialogue_sources
 from memory_views import calendar_day, group_sources
 
 
@@ -56,6 +58,22 @@ def init(snapshot, target, segments):
             "create view timem_review as select s.segment_id,s.observation_id,s.start_ms,s.end_ms,s.local_day,json_extract(s.data,'$.seq') seq,s.title,s.summary,s.text, json_extract(m.data,'$.interpretation.kind') phase,json_extract(m.data,'$.interpretation.memory') memory,json_extract(m.data,'$.interpretation.open') unresolved,json_extract(m.data,'$.interpretation.quote') quote,json_extract(m.data,'$.interpretation.span') span,m.memory_id from kristal_segments s join kristal_memory_sources l using(segment_id) join kristal_memories m using(memory_id) where m.level='segment'"
         )
 
+        out.execute("""create view timem_decisions as
+            select r.segment_id, r.observation_id, r.memory_id, r.start_ms, r.end_ms,
+                json_extract(d.value,'$.id') event_id,
+                json_extract(d.value,'$.state') state,
+                json_extract(d.value,'$.status') status,
+                json_extract(d.value,'$.current') is_current,
+                json_extract(d.value,'$.previous') previous_id,
+                json_extract(d.value,'$.next') next_id,
+                json_extract(e.value,'$.role') role,
+                json_extract(e.value,'$.span') span,
+                json_extract(e.value,'$.quote') quote
+            from timem_review r join kristal_memories m using(memory_id)
+            join json_each(m.data,'$.interpretation.resolution.events') d
+            join json_each(m.data,'$.interpretation.evidence') e on e.key=json_extract(d.value,'$.ref')
+        """)
+
 
 def understood(s, a):
     if not grounded(s, a):
@@ -74,19 +92,41 @@ def understood(s, a):
 
 
 def write_native(build, target, rows, answers, views, *, derived=()):
-    db = SQLite(path=str(target))
     key = build.key
     domain, user = key.account_domain, key.user_id
-    repos = sql_repos(db)
     model = build.model
     mt = model.memory_type
     stamp = datetime.now(UTC).isoformat()
+    for group in group_sources(build, rows, "session").values():
+        ordered = []
+        for row in sorted(group, key=lambda s: s.seq):
+            answer = answers[row.segment_id]
+            if (
+                "evidence" in answer
+                or "resolution" in answer
+                or answer["kind"] in ("decision", "action", "intent")
+            ):
+                check_dialogue(row.text, row.entries, answer)
+            ordered.append((row.segment_id, answer))
+        verify_session(ordered)
+
+    def check_overview(children, data):
+        expected = overview(
+            [s.segment_id for s in children], answers, model.model.version
+        )
+        if expected and data != expected:
+            raise ValueError("Stale decision overview")
+
     by_line = collections.defaultdict(list)
     for row in rows:
+        if row.subtype != "agent.session" and "resolution" in answers[row.segment_id]:
+            raise ValueError("Decision outside a dialogue")
         by_line[row.observation_id].append(understood(row, answers[row.segment_id]))
     labels = {s.label for s in rows}
-    repos.labels.ensure(domain, user, list(labels))
+    db = SQLite(path=str(target))
     try:
+        repos = sql_repos(db)
+        repos.labels.ensure(domain, user, list(labels))
         for oid, items in by_line.items():
             obs = repos.observations.get(domain, user, oid)
             if not obs:
@@ -140,6 +180,7 @@ def write_native(build, target, rows, answers, views, *, derived=()):
                 raise ValueError("Incomplete grouping")
             for name, children in groups.items():
                 data = results[name]
+                check_overview(children, data)
                 if not data["evidence"] or not set(data["evidence"]) <= {
                     s.segment_id for s in children
                 }:
@@ -154,6 +195,8 @@ def write_native(build, target, rows, answers, views, *, derived=()):
                 )
                 save(inp, model.overview(inp, level, data))
         for unit, level, children, data in derived:
+            if level in ("session", "day"):
+                check_overview(children, data)
             inp = BuildInput(
                 key,
                 unit,
@@ -192,19 +235,30 @@ def publish(build, rows, parents, answers, views, *, preview=False):
         "views": {k: len(v) for k, v in views.items()},
         "days_with_evidence": len({calendar_day(s) for s in rows}),
         "kind": collections.Counter(a["kind"] for a in answers.values()),
+        "decisions": collections.Counter(
+            event["status"]
+            for a in answers.values()
+            for event in a.get("resolution", {}).get("events", [])
+        ),
         "preview": preview,
     }
     with tempfile.TemporaryDirectory(dir=folder) as stage:
         target = type(folder)(stage) / "new.db"
         init(folder / "inputs.db", target, rows)
         write_native(build, target, rows, answers, views)
-        with closing(sqlite3.connect(target)) as conn, conn:
+        with closing(sqlite3.connect(target, uri=True)) as conn, conn:
             conn.executemany(
                 "insert into timem_provenance values(?,?)",
                 ((sid, p) for sid, refs in parents.items() for p in refs),
             )
+            conn.execute(
+                "attach database ? as source",
+                ((folder / "inputs.db").as_uri() + "?mode=ro",),
+            )
+            verify_dialogue_sources(conn)
             conn.execute("insert into timem_build values(?)", (encode(stats),))
             conn.commit()
+            conn.execute("detach database source")
             conn.execute("pragma wal_checkpoint(truncate)")
             conn.execute("pragma journal_mode=delete")
 
@@ -214,6 +268,12 @@ def publish(build, rows, parents, answers, views, *, preview=False):
             checks = [
                 one("pragma quick_check") == "ok",
                 one("select count(*) from timem_review") == len(rows),
+                dict(
+                    conn.execute(
+                        "select status,count(*) from timem_decisions group by status"
+                    )
+                )
+                == stats["decisions"],
                 one("select count(distinct parent) from timem_provenance")
                 == len(source_ids),
                 one("select count(*) from kristal_memories")

@@ -6,6 +6,8 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
+from memory_conclusions import LABELS
+
 TEMPLATE = """<!doctype html><html lang="zh-Hans"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
@@ -47,12 +49,31 @@ for(const k of ["session","day","segment"]) if(rows.some(x=>x.l===k)) option("le
 option("stream","","全部来源"); for(const s of [...new Set(rows.filter(x=>x.l==="segment").map(x=>x.s))].sort())option("stream",s,s);
 let page=0, matched=[], size=18;
 const parts=new Map(rows.filter(x=>x.l==="segment").map(x=>[x.id,x]));
+const events=new Map();
+for(const row of parts.values())for(const e of row.events||[])events.set(e.id,{row,e});
+function historyOf(box,entry){
+ const d=details(box,"查看决定经过及原句");
+ d.ontoggle=()=>{
+  if(!d.open||d.children.length>1)return;
+  let first=entry;
+  const seen=new Set();
+  while(events.has(first.previous)&&!seen.has(first.id)){seen.add(first.id);first=events.get(first.previous).e}
+  seen.clear();
+  for(let step=events.get(first.id);step&&!seen.has(step.e.id);step=events.get(step.e.next)){
+   const {row,e}=step;
+   seen.add(e.id);
+   tag(d,"div",row.at+" · "+e.label+(e.id===entry.id?" · 本段":""),"meta");
+   tag(d,"blockquote",row.e[e.ref]);tag(d,"small",row.id+" · "+e.span.join("–"),"meta");
+  }
+ };
+}
 function draw(p,x,child=false){
  let box=tag(p,child?"section":"article"), r=tag(box,"div",null,"row meta");
  tag(r,"span",x.at); tag(r,"span",x.s);tag(r,"span",labels[x.k]||labels[x.l],"tag");
  tag(box,"h2",x.t); tag(box,"p",x.a);tag(box,"p",x.m,"prominent");
  if(x.o)tag(box,"p","未决 · "+x.o);
  if(x.refs){let d=details(box,"查看 "+x.refs.length+" 段依据");d.ontoggle=()=>{if(d.open&&d.children.length===1)for(const id of x.refs){let v=parts.get(id);if(v)draw(d,v,true)}}}
+ if(x.events)for(const e of x.events)historyOf(box,e);
  if(x.e){let d=details(box,"核对原句"); for(const a of x.e){tag(d,"blockquote",a)}tag(d,"small",x.id,"meta")}
 }
 function render(){
@@ -106,6 +127,16 @@ def report(path):
                 lib = sources[ids[0]]
                 r.update(id=ids[0], s=names.get(lib, lib))
                 evidence = a.get("evidence") or [{"quote": a["quote"]}]
+                if "resolution" in a:
+                    r["events"] = [
+                        dict(
+                            event,
+                            span=evidence[event["ref"]]["span"],
+                            label=LABELS[event["state"]]
+                            + ("（历史）" if event["next"] else ""),
+                        )
+                        for event in a["resolution"]["events"]
+                    ]
                 r["e"] = [
                     {"user": "用户 · ", "assistant": "助手 · "}.get(e.get("role"), "")
                     + e["quote"]

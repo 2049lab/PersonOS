@@ -86,7 +86,7 @@ def sessions(build, workers):
     a = finish(build, rows, "session_parts", workers)
     if len(a) != len(rows):
         raise ValueError("Missing session parts")
-    from memory_refine import verify_claims
+    from memory_refine import review_conclusions, verify_claims
 
     reviewed = audit_dialogues(build, rows, a, workers)
     verify_claims(build, reviewed, workers)
@@ -97,6 +97,7 @@ def sessions(build, workers):
     groups = group_sources(build, rows, "session")
     if set(groups) != {s.observation_id for s in originals}:
         raise ValueError("Missing conversations")
+    review_conclusions(build, groups, reviewed, workers)
     rollups = summaries(build, groups, reviewed, "session", workers)
     publish(build, rows, parents, reviewed, {"session": rollups}, preview=True)
     report(build.folder / "preview.db")

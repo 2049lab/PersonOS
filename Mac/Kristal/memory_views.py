@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 
 from memory_build import encode, safe
+from memory_decisions import overview
 from memory_segments import batches
 from timem.production import SYNTHESIS
 
@@ -34,10 +35,17 @@ def group_sources(build, rows, level):
 
 def summaries(build, groups, answers, level, workers):
     requests = []
+    resolved = {}
     for key, rows in groups.items():
         parts = []
         if not rows:
             raise ValueError("Empty rollup")
+        bound = overview(
+            [s.segment_id for s in rows], answers, build.model.model.version
+        )
+        if bound:
+            resolved[key] = bound
+            continue
         for s in rows:
             a = answers[s.segment_id]
             parts.append(
@@ -148,4 +156,4 @@ def summaries(build, groups, answers, level, workers):
                 for i in middle[c]["evidence"]
             ]
         answer["evidence"] = [groups[key][i].segment_id for i in indices]
-    return results
+    return {**results, **resolved}
