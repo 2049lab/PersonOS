@@ -11,14 +11,18 @@ export PERSONOS_STAGING_DIR="$run/staging space"
 unset PERSONOS_UPDATE_CHANNEL PERSONOS_UPDATE_PUBLIC_KEY PERSONOS_HOME PERSONOS_DISTRIBUTION
 app="$PERSONOS_STAGING_DIR/PersonOS.app"
 info="$app/Contents/Info.plist"
-binary="$app/Contents/MacOS/PersonOS"
+binary="$app/Contents/MacOS/PersonOSUpdateCheck"
 framework="$app/Contents/Frameworks/Sparkle.framework"
 mkdir -p "$HOME" "$TMPDIR" "$app/Contents/"{MacOS,Resources}
 args=(-swift-version 5 -warnings-as-errors -module-cache-path .build/modules -parse-as-library
-      Mac/App/AppUpdatePolicy.swift Mac/App/AppUpdates.swift Tests/AppUpdateTests.swift -o "$binary")
+      Mac/App/AppUpdatePolicy.swift Mac/App/AppUpdates.swift Tests/CheckFailure.swift Tests/AppUpdateTests.swift -o "$binary")
 
 reset_info() {
     cp Mac/Info.plist "$info"
+    for field in CFBundleExecutable CFBundleName CFBundleDisplayName; do
+        plutil -replace "$field" -string PersonOSUpdateCheck "$info"
+    done
+    plutil -remove CFBundleURLTypes "$info" 2>/dev/null || true
     plutil -replace CFBundleIdentifier -string "org.example.updates.$(uuidgen)" "$info"
 }
 run_test() {

@@ -6,7 +6,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 mkdir -p .build
 work=$(mktemp -d .build/signals.XXXXXXXX)
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
-xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ReleaseSignal.swift Tests/UpdateSignalCheck.swift -o "$work/client"
+xcrun swiftc -swift-version 5 -parse-as-library Mac/App/ReleaseSignal.swift Tests/CheckFailure.swift Tests/UpdateSignalCheck.swift -o "$work/client"
 "$work/client"
 echo 27 > "$work/stable"
 echo 24 > "$work/preview"
