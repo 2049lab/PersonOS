@@ -149,7 +149,7 @@ def _question_results(query, groups, limit):
             pool = [c for c in pool if context <= terms[c.identity] or c.strength >= 1]
             # A common heading on its own does not support a different, long
             # question about that collection. Avoid returning a page of it.
-            if len(pool) >= 4 and not q.codes and len(q.pairs) >= len(context) + 4:
+            if len(pool) >= 4 and not q.codes and len(q.terms) >= len(context) + 4:
                 pool = [c for c in pool if terms[c.identity] != context or c.strength >= 1]
         if not q.multiple and not q.history:
             # A strict subset often names only the same project, or the same
@@ -188,8 +188,8 @@ def _question_results(query, groups, limit):
             # primary on single-fact searches and SDK order breaks ties.
             extra = len(terms[c.identity] - covered) if q.multiple and result else 0
             phase = q.history and q.multiple and c.state not in states and c.state != 0
-            return (int(phase), c.strength + extra / (1 + len(q.pairs)), c.priority,
-                    c.channel not in channels, not c.forward)
+            return (int(phase), c.strength + extra / (1 + len(q.terms)),
+                    c.state if q.current else 0, c.priority, c.channel not in channels, not c.forward)
 
         selected = max(pool, key=rank)
         pool.remove(selected)

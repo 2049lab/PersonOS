@@ -50,7 +50,7 @@ class QuestionTerms:
         self.codes = [_cue(w) for w in _ID.findall(term) if any(c.isdigit() for c in w)]
         words = _HAN.findall(_PARTS.sub(" ", term))
         pairs = dict.fromkeys(w[i:i+2] for w in words for i in range(len(w)-1))
-        self.pairs = tuple(pairs)[:32]
+        self.terms = tuple(pairs)[:32]
         # Temporal scope belongs to the request. A request for the original
         # proposal is different from a request to compare it with an amendment.
         self.history = bool(re.search(
@@ -68,13 +68,13 @@ class QuestionTerms:
         # A punctuation break inside a phrase should not make a weaker
         # namesake look as if it alone supports a discriminating bigram.
         joined = re.sub(r"[，、：,: \t]", "", excerpt)
-        return frozenset(p for p in self.pairs if p in title or p in joined)
+        return frozenset(p for p in self.terms if p in title or p in joined)
 
     def context(self, supports, leading):
         """Find a repeated multi-character qualifier, not a single shared bigram."""
         repeated = {}
-        for i, left in enumerate(self.pairs[:-1]):
-            right = self.pairs[i + 1]
+        for i, left in enumerate(self.terms[:-1]):
+            right = self.terms[i + 1]
             if left[-1] != right[0] or left not in leading or right not in leading:
                 continue
             pair = frozenset((left, right))
@@ -87,7 +87,7 @@ class QuestionTerms:
         # by similar names (two locations offering the same course, for example).
         common = max(repeated.items(), key=lambda item: (len(item[0]), len(item[1])))[1]
         first = next(iter(repeated.values()))
-        return common | first if self.pairs[0] in first else common
+        return common | first if self.terms[0] in first else common
 
     def locate(self, text, title=""):
         positions = []
@@ -96,13 +96,13 @@ class QuestionTerms:
             if match is None:
                 return None
             positions.append(match.span())
-        hits = [(i, i + 2) for pair in self.pairs if (i := text.find(pair)) >= 0]
+        hits = [(i, i + 2) for pair in self.terms if (i := text.find(pair)) >= 0]
         if not hits and not positions:
             return None
         # A heading can disambiguate a real body hit. It cannot supply the
         # only match, satisfy a missing identifier or move a quote's offsets.
-        extra = min(2, sum(p in title and p not in text for p in self.pairs)) if title else 0
-        minimum = min(len(self.pairs), 1 if self.codes or extra else 2) + len(positions)
+        extra = min(2, sum(p in title and p not in text for p in self.terms)) if title else 0
+        minimum = min(len(self.terms), 1 if self.codes or extra else 2) + len(positions)
         if len(hits) + len(positions) < minimum:
             return None
         # Rank the strongest contiguous evidence first. Keep a partial match
@@ -122,7 +122,70 @@ class QuestionTerms:
         if best is None:
             return None
         score, start, end = best
-        return (score + 0.8 * extra) / (1 + len(self.pairs) + len(self.codes)), start, end
+        return (score + 0.8 * extra) / (1 + len(self.terms) + len(self.codes)), start, end
+
+
+_ENGLISH_QUESTION = re.compile(
+    r"^\s*(?:who|whose|where|when|which|what|why|how)\b|[?？]\s*$", re.I)
+_FUNCTION_WORDS = frozenset("""
+    a an the and as at by for from in into of on or to with about
+    am are be been being can could did do does had has have is may might
+    must shall should was were will would i it he she we you they us me
+    my our their this that those these there please tell find show remind
+    who whose where when which what why how much many
+""".split())
+
+
+class EnglishQuestion:
+    """Use whole English words and exact codes in a single, visible body passage."""
+
+    def __init__(self, term):
+        words = dict.fromkeys(w.lower() for w in _ID.findall(term))
+        self.codes = frozenset(w for w in words if any(c.isdigit() for c in w))
+        self.terms = tuple(w for w in words if len(w) > 1 and w not in _FUNCTION_WORDS
+                           and w not in self.codes)[:24]
+        self.names = {w.lower() for w in _ID.findall(term) if w[0].isupper() and w.lower() in self.terms}
+        tokens = "|".join(map(re.escape, (*self.terms, *sorted(self.codes))))
+        self.pattern = re.compile(r"(?<![a-z0-9_-])(?:" + tokens + r")(?![a-z0-9_-])", re.I) if tokens else None
+        self.history = bool(words.keys() & {"original", "originally", "previous", "initial", "earliest", "draft"})
+        self.current = not self.history and bool(words.keys() & {"current", "latest", "final", "now"})
+        self.comparison = bool(words.keys() & {"compare", "versus", "both", "differences"})
+        self.cross_scope = self.comparison
+        self.multiple = self.comparison or "and" in words
+
+    def support(self, title, excerpt):
+        if not self.pattern:
+            return frozenset()
+        return frozenset(m[0].lower() for part in (title, excerpt) for m in self.pattern.finditer(part))
+
+    def context(self, supports, leading):
+        # Retain a repeated proper name as a qualifier across complementary excerpts.
+        names = self.names & leading
+        return names if names and sum(names <= hit for hit in supports) >= 2 else set()
+
+    def locate(self, text, title=""):
+        if not self.pattern:
+            return None
+        headings = self.support(title, "") - self.codes
+        matches = {}
+        best = None
+        for match in self.pattern.finditer(text):
+            # Update the latest occurrence of each term. A distant mention
+            # must not mask a second occurrence next to the actual evidence.
+            end = match.end()
+            matches[match[0].lower()] = match.start()
+            nearby = {key: pos for key, pos in matches.items() if end - pos <= 180}
+            if not self.codes <= nearby.keys():
+                continue
+            body = nearby.keys() - self.codes
+            extra = min(2, len(headings - body))
+            if len(body) < min(len(self.terms), 1 if self.codes or extra else 2):
+                continue
+            start = min(nearby.values())
+            score = (len(nearby) + 0.8 * extra) / (1 + len(self.terms) + len(self.codes))
+            if best is None or (score, start - end) > (best[0], best[1] - best[2]):
+                best = score, start, end
+        return best
 
 
 class PassageQuery:
@@ -133,7 +196,12 @@ class PassageQuery:
         self.words = tuple(dict.fromkeys(term.split()))
         self.cues = tuple(map(_cue, self.words))
         self.phrase = _cue(term)
-        self.question = QuestionTerms(term) if _QUESTION.search(term) and _HAN.search(term) else None
+        self.question = None
+        if _HAN.search(term):
+            if _QUESTION.search(term):
+                self.question = QuestionTerms(term)
+        elif _ENGLISH_QUESTION.search(term) and _ID.search(term):
+            self.question = EnglishQuestion(term)
         self.near = None
         if re.fullmatch(r"[\u3400-\u9fff]{2,8}", term):
             # Preserve every character, in order and within one statement. A lexical
