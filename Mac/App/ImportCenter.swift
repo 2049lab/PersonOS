@@ -28,7 +28,7 @@ private final class PickedOriginal: Transferable, Sendable {
 }
 
 @MainActor
-private final class ImportFlow: ObservableObject {
+private final class ImportFlow: NSObject, ObservableObject, NSOpenSavePanelDelegate {
     enum Page { case directory, guide, preparing, preview, saving, history, receipt }
     @Published var page: Page = .directory
     @Published var choice: ImportChoice = .files
@@ -77,6 +77,11 @@ private final class ImportFlow: ObservableObject {
         if selection == .files || selection == .folder { pickFiles() } else { page = .guide }
     }
 
+    // AppKit filters by the final extension only. Keep unrelated Zstandard files disabled.
+    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
+        url.hasDirectoryPath || choice.acceptsLogFile(url)
+    }
+
     func pickFiles() {
         let panel = NSOpenPanel()
         panel.title = String(localized: "导入\(choice.displayName)")
@@ -89,10 +94,12 @@ private final class ImportFlow: ObservableObject {
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.allowsMultipleSelection = false
-        case .log:
+        case .log(let agent):
             panel.showsHiddenFiles = true
             panel.canChooseDirectories = true
-            panel.allowedContentTypes = [UTType(filenameExtension: "jsonl") ?? .data]
+            let extensions = agent == .codex ? ["jsonl", "zst"] : ["jsonl"]
+            panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+            panel.delegate = self
         case .format(let f):
             panel.canChooseDirectories = f == .notes || f == .mail || f == .transcript
             panel.allowsMultipleSelection = f != .health

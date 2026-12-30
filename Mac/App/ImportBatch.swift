@@ -115,6 +115,7 @@ enum ImportChoice: Hashable, Sendable, Identifiable {
         case .audio: String(localized: "选择录音文件。保留原音频、可读取的时长和时间，按内容判重。不会自动发起转写。")
         case .wechat: String(localized: "在 WeFlow 导出私聊和群聊的 JSON 数据，然后选整个导出文件夹。仅保存到本机微信导入库，不读取附件，不开启同步。")
         case .chatgpt: String(localized: "选择解压后含 conversations.json 或编号分片的文件夹。仅导入个人对话当前分支文字和语音转写，跳过附件。")
+        case .log(.codex): String(localized: "选择 Codex 的 .jsonl 或 .jsonl.zst 会话文件或目录。读取压缩文件需要 zstd。只保留用户与助手对话，不安装插件，不开启同步。")
         case .log: String(localized: "选择 \(displayName) 的 JSONL 会话或目录。只保留用户与助手对话，不安装插件，不开启同步。")
         case .format(let f): f.displayInstructions
         }
@@ -190,7 +191,8 @@ struct ImportPlan: Sendable {
             }
         default:
             let files = try plan.gather(selection, singleFile: singleFile)
-            let threads = choice == .log(.codex) ? SessionIndex.codexThreads(home: Library.agentHome) : [:]
+            let internalLogs = choice == .log(.codex)
+                ? SessionIndex.internalCodexPaths(home: Library.agentHome, matching: Set(files.map(\.path))) : []
             for (index, file) in files.enumerated() {
                 try Task.checkCancellation()
                 if let channel = choice.channel { try await store.checkImport(channel) }
@@ -212,8 +214,8 @@ struct ImportPlan: Sendable {
                             try await plan.include(row, store: store)
                         }
                     case .log(let agent):
-                        guard threads[file.path]?.isInternal != true,
-                            let capture = try SessionText.readLog(file, from: agent)
+                        guard !internalLogs.contains(file.path),
+                            let capture = try Self.readLog(file, from: agent)
                         else {
                             plan.skip("已跳过内部任务或无可读对话的日志。")
                             continue
@@ -237,6 +239,41 @@ struct ImportPlan: Sendable {
             throw LocalFailure(plan.issue.isEmpty ? String(localized: "没有可导入的记录，请检查来源与文件格式。") : plan.issue)
         }
         return plan
+    }
+
+    private static func readLog(_ file: URL, from agent: LocalAgent) throws -> Capture? {
+        if agent == .codex && file.pathExtension == "zst" {
+            try validateCodexArchive(file)
+        }
+        return try SessionText.readLog(file, from: agent)
+    }
+
+    // A live rollout reader can tolerate an unfinished tail or merge a second header.
+    // For a selected archive, check the complete stream before previewing any turns.
+    private static func validateCodexArchive(_ file: URL) throws {
+        var info = stat()
+        guard file.resolvingSymlinksInPath().path == file.path,
+            lstat(file.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+            info.st_size > 0, info.st_size <= ImportFile.maximum
+        else { throw LocalFailure(String(localized: "只接受非空普通文件，单个文件不超过 200 MiB。")) }
+        var expanded = 0
+        var sessionID: String?
+        try AgentLog.read(file) { line in
+            expanded += line.count + 1
+            guard expanded <= ImportFile.maximum else { throw LocalFailure(String(localized: "文件过大。")) }
+            guard let record = try? JSONSerialization.jsonObject(with: line) as? SessionText.Object,
+                let type = record["type"] as? String
+            else { throw LocalFailure(String(localized: "日志尚未写完。")) }
+            guard type == "session_meta" else { return }
+            guard let payload = record["payload"] as? SessionText.Object,
+                let id = payload["id"] as? String, !id.isEmpty
+            else { throw LocalFailure(String(localized: "会话格式无法识别")) }
+            guard !CodexOrigin.isInternal(payload["thread_source"] as? String, payload["source"]) else {
+                throw LocalFailure(String(localized: "已跳过内部任务或无可读对话的日志。"))
+            }
+            if let sessionID, sessionID != id { throw LocalFailure(String(localized: "单个日志混有不同会话，已跳过。")) }
+            sessionID = id
+        }
     }
 
     private struct CapacityError: LocalizedError {
@@ -292,9 +329,7 @@ struct ImportPlan: Sendable {
             case .photos:
                 let type = UTType(filenameExtension: ext)
                 return type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true
-            case .log:
-                return ext == "jsonl"
-                    && !["history", "session_index"].contains(file.deletingPathExtension().lastPathComponent.lowercased())
+            case .log: return selected.acceptsLogFile(file)
             case .format(let f): return f.extensions.contains(ext)
             default: return true
             }
@@ -395,6 +430,15 @@ struct ImportPlan: Sendable {
 }
 
 extension ImportChoice {
+    func acceptsLogFile(_ file: URL) -> Bool {
+        guard case .log(let agent) = self else { return false }
+        // The reader recognizes a lowercase .zst suffix. Apply the same exclusions
+        // to the underlying JSONL name so compression cannot hide an index or credential.
+        let log = agent == .codex && file.pathExtension == "zst" ? file.deletingPathExtension() : file
+        return log.pathExtension.lowercased() == "jsonl" && !excludes(log)
+            && !["history", "session_index"].contains(log.deletingPathExtension().lastPathComponent.lowercased())
+    }
+
     fileprivate static let stores = [Library.support, Library.media, Library.kristal].map {
         FolderFiles.diskURL($0.standardizedFileURL).path.lowercased()
     }

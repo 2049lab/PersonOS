@@ -1,0 +1,3 @@
+{
+  "选择 Codex 的 .jsonl 或 .jsonl.zst 会话文件或目录。读取压缩文件需要 zstd。只保留用户与助手对话，不安装插件，不开启同步。": "Choose Codex .jsonl or .jsonl.zst files or a folder. Compressed files require zstd. Only user and assistant messages are kept. No plugins are installed and sync stays off."
+}
