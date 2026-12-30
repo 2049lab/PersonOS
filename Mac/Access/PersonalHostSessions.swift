@@ -136,6 +136,9 @@ actor PersonalHostOutbox {
         try db.run("CREATE TABLE IF NOT EXISTS baseline(agent TEXT,token TEXT,PRIMARY KEY(agent,token))")
         try db.run("CREATE TABLE IF NOT EXISTS pending(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent TEXT,id TEXT UNIQUE,payload TEXT)")
         try db.run("CREATE TABLE IF NOT EXISTS receipts(id TEXT PRIMARY KEY, object TEXT, turns INTEGER, digest TEXT)")
+        // Keep the four-column receipt format usable by older apps. Historical
+        // receipts have opaque IDs and cannot safely be assigned to an agent.
+        try db.run("CREATE TABLE IF NOT EXISTS receipt_sources(id TEXT PRIMARY KEY, agent TEXT NOT NULL)")
     }
 
     /// A marker distinguishes an empty initial inventory from a source that has
@@ -237,12 +240,47 @@ actor PersonalHostOutbox {
         try db.write {
             try db.run("INSERT OR REPLACE INTO receipts VALUES(?,?,?,?)",
                        [delivery.packet.id, receipt.id, String(receipt.count), receipt.digest])
+            try db.run("INSERT OR REPLACE INTO receipt_sources VALUES(?,?)",
+                       [delivery.packet.id, delivery.packet.agent.id])
             try db.run("DELETE FROM pending WHERE seq=?", [delivery.seq])
         }
     }
 
     func confirmed() throws -> Int {
         Int(try db.run("SELECT count(*) AS n FROM receipts").first?["n"] ?? "") ?? 0
+    }
+
+    struct Totals: Sendable {
+        var pending = [LocalAgent: Int]()
+        var delivered = [LocalAgent: Int]()
+        var unattributed = 0
+        var confirmed: Int { delivered.values.reduce(unattributed, +) }
+
+        func receipts(for agent: LocalAgent) -> Int? {
+            // Do not show a false zero or a partial count as the lifetime total.
+            unattributed == 0 ? delivered[agent, default: 0] : nil
+        }
+    }
+
+    /// One consistent view of acknowledgements and pending revisions. No
+    /// decryption or transcript reads are needed to display the queue.
+    func totals() throws -> Totals {
+        var result = Totals()
+        for row in try db.run("""
+            SELECT agent, count(*) AS n, 0 AS sent FROM pending GROUP BY agent
+            UNION ALL
+            SELECT s.agent, count(*), 1 FROM receipts r
+            LEFT JOIN receipt_sources s ON s.id=r.id GROUP BY s.agent
+            """) {
+            guard let count = Int(row["n"]) else { throw LocalFailure("无法读取同步统计。") }
+            if let agent = LocalAgent(rawValue: row["agent"]) {
+                if row["sent"] == "1" { result.delivered[agent] = count }
+                else { result.pending[agent] = count }
+            } else if row["sent"] == "1" {
+                result.unattributed += count
+            }
+        }
+        return result
     }
 
     func count() throws -> Int { Int(try db.run("SELECT count(*) AS n FROM pending").first?["n"] ?? "") ?? 0 }

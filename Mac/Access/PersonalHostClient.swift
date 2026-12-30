@@ -9,6 +9,9 @@ import Foundation
     @Published private(set) var issue = ""
     @Published private(set) var pending = 0
     @Published private(set) var lastContact: Date?
+    @Published private(set) var permissions: SyncHostPermissions?
+    @Published private(set) var syncing = false
+    @Published private(set) var failedSources = Set<LocalAgent>()
     private(set) var box: PersonalHostOutbox?
     private var refresh: Task<Void, Never>?
     private var upload: Task<Void, Never>?
@@ -16,6 +19,7 @@ import Foundation
     private var dirty = false
     private var peer: PersonalHostPeer?
     private static let outboxIssue = "待同步队列无法打开，将自动重试。"
+    var queueUnavailable: Bool { issue == Self.outboxIssue }
 
     private nonisolated static func openOutbox(_ peer: PersonalHostPeer) throws -> PersonalHostOutbox {
         try PersonalHostOutbox(folder: Library.support.appendingPathComponent("Studio"), peer: peer)
@@ -46,6 +50,9 @@ import Foundation
         upload = nil
         dirty = false
         lastContact = nil
+        permissions = nil
+        syncing = false
+        failedSources = []
         issue = ""
         pending = 0
         connected = false
@@ -56,11 +63,13 @@ import Foundation
         guard upload == nil else { dirty = true; return }
         dirty = false
         let token = epoch
+        syncing = true
         upload = Task { [weak self] in
             guard let self, token == self.epoch, !Task.isCancelled else { return }
             defer {
                 if token == epoch {
                     upload = nil
+                    syncing = false
                     if dirty && connected { flush() }
                 }
             }
@@ -83,12 +92,18 @@ import Foundation
                 let count = try await box?.count() ?? 0
                 guard epoch == token else { return }
                 pending = count
-                _ = try await peer.call(.status)
+                let status = try await peer.call(.status)
                 guard token == epoch else { return }
                 connected = true
                 lastContact = Date()
+                permissions = SyncHostPermissions(status)
+                failedSources = []
                 issue = ""
                 guard let box, count > 0 else { return }
+                guard status.acceptsSessions != false else {
+                    issue = "主机未开放会话同步，请检查设备授权和会话权限。"
+                    return
+                }
                 var after = 0
                 for index in 0..<32 {
                     guard try await gateway.local.agentsAllowed() else { issue = "已暂停同步"; return }
@@ -101,8 +116,13 @@ import Foundation
                         try await box.confirm(item, receipt: receipt)
                     } catch let error as LinkFailure {
                         guard token == epoch else { return }
+                        failedSources.insert(item.packet.agent)
                         issue = error.reason
-                        if case .none = try? await peer.call(.status) { throw error }
+                        let updated = try await peer.call(.status)
+                        guard token == epoch else { return }
+                        permissions = SyncHostPermissions(updated)
+                        lastContact = Date()
+                        if updated.acceptsSessions == false { break }
                     }
                     if index == 31 && issue.isEmpty { dirty = true }
                 }
@@ -112,7 +132,11 @@ import Foundation
             } catch {
                 guard token == epoch else { return }
                 connected = false
-                issue = "主机暂不可用，待同步内容保留在本机。"
+                permissions = nil
+                if let failure = error as? LinkFailure {
+                    issue = failure.reason == PersonalHostWire.incompatible
+                        ? PersonalHostWire.incompatible : "主机暂不可用，待同步内容保留在本机。"
+                } else { issue = Self.outboxIssue }
             }
         }
     }

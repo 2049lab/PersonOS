@@ -135,7 +135,10 @@ struct ControlCenterView: View {
                         AccessLogView(access: m.localAccess, revision: m.revision, findFocus: m.auditFindFocus, open: m.open)
                     }
                 } else if selectedTab == 0 {
-                    AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
+                    VStack(spacing: POS.posSpace16) {
+                        SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)
+                        AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
+                    }
                 } else {
                     sourceControls
                 }
