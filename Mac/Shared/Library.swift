@@ -190,6 +190,11 @@ struct Capture: Codable, Sendable {
 struct ImportMark: Sendable {
     let digest: String
     let batch: String?
+    var clipVersion: Int? = nil
+
+    func mark(at version: Int) -> String {
+        clipVersion.map { "\($0):\(version):" + digest } ?? digest
+    }
 }
 
 final class Archive {
@@ -369,6 +374,11 @@ final class Archive {
 
     static let tagPredicate = "id IN (SELECT item FROM original_tags WHERE folded=?)"
 
+    private static func tracksRemoval(_ id: String) -> Bool {
+        PersonalHostClipPacket.isImport(id) || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-")
+            || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-")
+    }
+
     @discardableResult
     func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
               annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil) throws -> Capture {
@@ -380,11 +390,11 @@ final class Archive {
         do {
             let result: ArchiveReply = try db.write {
                 if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
-                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-") || c.id.hasPrefix("app-activity-") || c.id.hasPrefix("apple-planner-"), !annotation, try !allowed("restore:" + c.id) {
+                if Self.tracksRemoval(c.id), !annotation, try !allowed("restore:" + c.id) {
                     throw LocalFailure("该原件已移除。")
                 }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
-                if imported?.batch != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
+                if imported?.batch != nil || imported?.clipVersion != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
                     throw LocalFailure("预览后资料有变化，请重新预览。")
                 }
                 if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure("记录标识冲突") }
@@ -398,7 +408,7 @@ final class Archive {
                 try db.run("DELETE FROM originals WHERE id=?", [c.id])
                 try index(stored)
                 if let imported {
-                    try db.run("INSERT OR REPLACE INTO import_marks VALUES(?,?)", [c.id, imported.digest])
+                    try db.run("INSERT OR REPLACE INTO import_marks VALUES(?,?)", [c.id, imported.mark(at: stored.version)])
                     if let batch = imported.batch {
                         try db.run("INSERT INTO import_items VALUES(?,?)", [batch, c.id])
                         let field = old == nil ? "added" : "updated"
@@ -433,11 +443,19 @@ final class Archive {
         }
     }
 
-    func remove(_ id: String, keepingJournal: Bool = false) throws {
+    func remove(_ id: String, keepingJournal: Bool = false, expectedClipMark: String? = nil) throws {
         try refresh()
         let next: String? = try db.write {
-            guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") {
+            guard let old = try db.run("SELECT channel,version FROM originals WHERE id=?", [id]).first else { return revision }
+            if let expectedClipMark {
+                guard old["channel"] == "browser", PersonalHostClipPacket.isImport(id),
+                      try allowed("browser"), expectedClipMark.split(separator: ":").dropFirst().first.map(String.init) == old["version"],
+                      try db.run("SELECT digest FROM import_marks WHERE item=?", [id]).first?["digest"] == expectedClipMark
+                else { throw LocalFailure("主机剪藏已变化，保留主机版本。") }
+            } else if old["channel"] == "browser", !PersonalHostClipPacket.isImport(id) {
+                try recordClipRemoval(id)
+            }
+            if old["channel"] == "agents" || Self.tracksRemoval(id) {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))

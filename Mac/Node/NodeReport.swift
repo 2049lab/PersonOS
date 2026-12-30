@@ -5,6 +5,7 @@ struct NodeReport: Codable {
     typealias Source = NodeAgents.Source
     var folders: [String: NodeFolders.Stats]?
     var sentBytes: Int?
+    var clips: PersonalHostClipSync.Result?
     var lastPass: Date?
     var sources = [String: Source]()
     var delivered = 0, pending = 0
@@ -35,6 +36,16 @@ struct NodeReport: Codable {
                 report.failures += result.rejected
             }
             try await report.send(box, to: peer, sources: settings.agents)
+        }
+        if let scope = settings.clips {
+            let result = try await NodeClips.sync(scope, peer: peer, call: peer.call)
+            report.clips = result
+            report.sources["clips"] = Source(eligible: result.eligible, staged: result.sent,
+                                             skipped: max(0, (result.confirmed ?? 0) - result.sent), rejected: result.errors)
+            report.delivered += result.confirmed ?? 0
+            report.pending += result.pending ?? 0
+            report.failures += result.errors
+            if let connected = result.connected { report.connected = connected && report.connected != false }
         }
         let enabled = (settings.folders ?? []).filter(\.enabled)
         if !enabled.isEmpty {
@@ -105,6 +116,28 @@ struct NodeReport: Codable {
         }
     }
 
+    func showClips(json: Bool) throws {
+        guard try Role.load().mode == "node" else { throw LinkFailure("Pair a capture node first.") }
+        let settings = try NodeSettings.read()
+        if json {
+            var fields: [String: Any] = ["enabled": settings.clips != nil, "scope": settings.clips?.rawValue ?? "off"]
+            if let clips, clips.scope.rawValue == settings.clips?.rawValue, let lastPass {
+                fields["lastPass"] = ISO8601DateFormatter().string(from: lastPass)
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                fields["sync"] = try JSONSerialization.jsonObject(with: encoder.encode(clips))
+            }
+            print(String(decoding: try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys), as: UTF8.self))
+        } else {
+            print("  Manual browser clips   \(NodeClips.label(settings.clips))   →   \(settings.host)")
+            print("  Automatic visits, bookmarks, conversations and reading activity are excluded.")
+            if let clips, clips.scope.rawValue == settings.clips?.rawValue, let lastPass {
+                print("  Last scan   \(lastPass.formatted())   ·   \(clips.summary)")
+                if let issue = clips.issue { print("  \(issue.rawValue)") }
+            } else if settings.clips != nil { print("  Waiting for the next scan.") }
+        }
+    }
+
     func show(_ role: Role, json: Bool) throws {
         let mode = role.mode
         let settings = mode == "node" ? try NodeSettings.read() : nil
@@ -122,6 +155,7 @@ struct NodeReport: Codable {
             if mode == "node" {
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
+                fields["clipScope"] = settings?.clips?.rawValue ?? "off"
                 fields["intervalMinutes"] = minutes
                 fields["sync"] = try JSONSerialization.jsonObject(with: encoder.encode(self))
             }
@@ -143,6 +177,13 @@ struct NodeReport: Codable {
             if count > 0 { print("  Folders      \(count) enabled") }
             if let links = settings.connections, !links.isEmpty {
                 print("  Connections  " + links.joined(separator: "  ·  "))
+            }
+            if let scope = settings.clips {
+                print("  Browser clips  " + NodeClips.label(scope))
+                if let clips, clips.scope.rawValue == scope.rawValue {
+                    print("                 " + clips.summary)
+                    if let issue = clips.issue { print("                 " + issue.rawValue) }
+                }
             }
             print("  Interval     Every \(minutes) min")
             let outcome = connected.map { $0 ? "  ·  sent" : "  ·  waiting" } ?? (lastPass == nil ? "" : "  ·  no changes")

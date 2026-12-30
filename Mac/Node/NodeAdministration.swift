@@ -13,19 +13,22 @@ extension NodeMain {
         guard state.hosting, state.upstream == nil, state.peers.allSatisfy({ $0.rights == [.collect] })
         else { throw LinkFailure("Manage upload access on the inbox Mac.") }
         if args.count != 1 {
-            guard args.count == 4, ["read", "files", "connections"].contains(args[1]), args[2].count >= 8,
-                  ["on", "off"].contains(args[3]) else { throw LinkFailure("Use devices read|files|connections <id> on|off.") }
+            guard args.count == 4, ["read", "files", "connections", "clips"].contains(args[1]), args[2].count >= 8,
+                  ["on", "off"].contains(args[3]) else { throw LinkFailure("Use devices read|files|connections|clips <id> on|off.") }
             let matches = state.peers.indices.filter { state.peers[$0].id.uuidString.hasPrefix(args[2].uppercased()) }
             guard matches.count == 1, let index = matches.first else { throw LinkFailure("Check the device ID.") }
             if args[1] == "read" { state.peers[index].readsLibrary = args[3] == "on" }
             else if args[1] == "files" { state.peers[index].acceptsFiles = args[3] == "on" }
-            else { state.peers[index].acceptsConnections = args[3] == "on" }
+            else if args[1] == "clips" {
+                state.peers[index].acceptsClips = args[3] == "on"
+                state.peers[index].acceptsClipRemovals = args[3] == "on"
+            } else { state.peers[index].acceptsConnections = args[3] == "on" }
             try vault.replace(JSONEncoder().encode(state))
         }
         try NodeActivity.devices(state.peers)
         for peer in state.peers {
             let name = NodeSettings.printable(peer.name, limit: 256) ? peer.name : "Mac"
-            print("  \(peer.id.uuidString)  \(name)  ·  sessions\(peer.acceptsFiles == true ? " + files" : "")\(peer.acceptsConnections == true ? " + connections" : "")\(peer.readsLibrary == true ? " · library read" : "")")
+            print("  \(peer.id.uuidString)  \(name)  ·  sessions\(peer.acceptsFiles == true ? " + files" : "")\(peer.acceptsConnections == true ? " + connections" : "")\(peer.acceptsClips == true ? " + clips" : "")\(peer.readsLibrary == true ? " · library read" : "")")
         }
     }
 

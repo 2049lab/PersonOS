@@ -37,7 +37,9 @@ import Foundation
       Folders   personos-node folder add <path> [--exclude <pattern>] [--yes]
                 personos-node folder list | enable|disable|remove <id>
       Mirror    personos-node connection enable|disable <source>
-      Devices   personos-node devices [read|files|connections <id> on|off]
+      Clips     personos-node clips enable [--include-history]  New manual browser clips by default
+                personos-node clips disable | status [--json]
+      Devices   personos-node devices [read|files|connections|clips <id> on|off]
       Read      personos-node library [search|get|open|save|verify]
       Settings  personos-node host <host> | name <display-name>
       Send      personos-node sync         Run one incremental pass
@@ -69,6 +71,10 @@ import Foundation
                                                     attributes: [.posixPermissions: 0o700])
             if argv == ["status"] || argv == ["status", "--json"] {
                 try NodeReport.read().show(NodeReport.Role.load(), json: argv.count == 2)
+                return
+            }
+            if argv == ["clips", "status"] || argv == ["clips", "status", "--json"] {
+                try NodeReport.read().showClips(json: argv.count == 3)
                 return
             }
             if argv == ["doctor"] { try doctor(); return }
@@ -136,7 +142,7 @@ import Foundation
             else {
                 let quick = argv[0] == "setup"
                 let start = quick ? 3 : 2
-                guard argv.count > start else { throw LinkFailure("Supply a host and at least one source.") }
+                guard argv.count >= start else { throw LinkFailure("Supply a host.") }
                 let selected = argv.dropFirst(start)
                 let ids = selected.map { $0.hasSuffix("=new") ? String($0.dropLast(4)) : $0 }
                 var history: [String: NodeHistory] = [:]

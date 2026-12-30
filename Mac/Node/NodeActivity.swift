@@ -25,7 +25,7 @@ enum NodeActivity {
             NodePeerInfo(id: $0.id.uuidString,
                          name: NodeSettings.printable($0.name, limit: 256) ? $0.name : "Mac",
                          allowFiles: $0.acceptsFiles == true, allowConnections: $0.acceptsConnections == true,
-                         readsLibrary: $0.readsLibrary == true)
+                         readsLibrary: $0.readsLibrary == true, allowClips: $0.acceptsClips == true)
         }
         let file = NodeMain.root.appendingPathComponent("devices.json")
         try JSONEncoder().encode(rows).write(to: file, options: .atomic)

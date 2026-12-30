@@ -31,7 +31,8 @@ import Foundation
       personos folder add <path> [--exclude <glob>] [--yes]
       personos folder list | enable|disable|remove <id>
       personos connection enable|disable <source>
-      personos devices [read|files|connections <id> on|off]
+      personos clips enable [--include-history] | disable | status [--json]
+      personos devices [read|files|connections|clips <id> on|off]
       personos host <host> | name <display-name>
 
     Agents   \(NodeSettings.agentsInOrder.joined(separator: " · "))

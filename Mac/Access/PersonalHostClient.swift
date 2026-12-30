@@ -12,6 +12,7 @@ import Foundation
     private(set) var box: PersonalHostOutbox?
     private var refresh: Task<Void, Never>?
     private var upload: Task<Void, Never>?
+    private var clipUpload: Task<Void, Never>?
     private var epoch = UUID()
     private var dirty = false
     private var peer: PersonalHostPeer?
@@ -41,6 +42,9 @@ import Foundation
         refresh?.cancel()
         refresh = nil
         upload?.cancel()
+        clipUpload?.cancel()
+        clipUpload = nil
+        gateway?.clipStatus.removeAll()
         peer = nil
         box = nil
         upload = nil
@@ -53,6 +57,7 @@ import Foundation
 
     func flush() {
         guard let peer, let gateway, gateway.current else { return }
+        flushClips(peer, gateway: gateway)
         guard upload == nil else { dirty = true; return }
         dirty = false
         let token = epoch
@@ -114,6 +119,29 @@ import Foundation
                 connected = false
                 issue = "主机暂不可用，待同步内容保留在本机。"
             }
+        }
+    }
+
+    // Clip scans have their own queue. Even an offline session probe or a
+    // failed session outbox must leave local saves and withdrawals retryable.
+    private func flushClips(_ peer: PersonalHostPeer, gateway: PersonalHostGateway) {
+        guard clipUpload == nil, let scope = peer.clipScope else { return }
+        let token = epoch
+        clipUpload = Task { [weak self, weak gateway] in
+            guard let self, let gateway else { return }
+            defer { if epoch == token { clipUpload = nil } }
+            do {
+                let result = try await PersonalHostClipSync.sync(scope, peer: peer, root: PersonalHostClipSync.desktop) { request in
+                    try await MainActor.run {
+                        guard self.epoch == token, gateway.current, gateway.config.upstream?.clipApproval == peer.clipApproval
+                        else { throw CancellationError() }
+                    }
+                    try Task.checkCancellation()
+                    return try await peer.call(request)
+                }
+                guard token == epoch, gateway.current, !Task.isCancelled else { return }
+                gateway.clipStatus[peer.id] = result
+            } catch { return } // Only cancellation escapes the sync report.
         }
     }
 }

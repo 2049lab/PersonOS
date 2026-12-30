@@ -19,6 +19,7 @@ struct NodeSettings: Codable, Equatable, Sendable {
     var folders: [Folder]?
     var displayName: String?
     var connections: [String]?
+    var clips: NodeHistory?
     // Decode historical selections even after uninstall so they can still be revoked.
     static let connectionIDs = Set(WorkerSource.labels.keys)
 
@@ -57,7 +58,7 @@ struct NodeSettings: Codable, Equatable, Sendable {
 
     static func decode(_ data: Data) -> Self? {
         guard data.count <= maxBytes, let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(raw.keys).isSubset(of: ["host", "sources", "interval", "history", "folders", "displayName", "connections"]),
+              Set(raw.keys).isSubset(of: ["host", "sources", "interval", "history", "folders", "displayName", "connections", "clips"]),
               let value = try? JSONDecoder().decode(Self.self, from: data), value.valid else { return nil }
         if let folders = raw["folders"] as? [[String: Any]],
            folders.contains(where: { Set($0.keys) != ["id", "path", "enabled", "exclude"] }) { return nil }
@@ -79,4 +80,5 @@ struct NodePeerInfo: Codable, Equatable {
     var allowFiles: Bool
     var allowConnections = false
     var readsLibrary: Bool?
+    var allowClips: Bool?
 }

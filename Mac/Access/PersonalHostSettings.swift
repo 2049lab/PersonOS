@@ -28,6 +28,7 @@ struct PersonalHostSettings: View {
     @State private var copied = false
     @State private var mcp = false
     @State private var sources = Set<LocalAgent>()
+    @State private var clipScope: PersonalHostClipScope?
     @State private var busy = false
     @State private var message = ""
     @State private var removing: PersonalHostPeer?
@@ -98,6 +99,7 @@ struct PersonalHostSettings: View {
         phone = personalHost.config.phoneAdmin
         mcp = upstream?.mcp ?? false
         sources = upstream?.sources ?? []
+        clipScope = upstream?.clipScope
         address = upstream?.address ?? ""
         mode = host || !personalHost.config.peers.isEmpty ? 1 : 0
         message = ""
@@ -169,7 +171,7 @@ struct PersonalHostSettings: View {
             Button("生成配对请求") {
                 perform { try personalHost.join(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
             }.buttonStyle(POSChoice(primary: true)).disabled(address.isEmpty)
-            note("已有本机资料保持原样。连接后再选择要同步的会话来源。")
+            note("已有本机资料保持原样。连接后再选择要同步的会话和剪藏。")
         }
     }
 
@@ -254,7 +256,22 @@ struct PersonalHostSettings: View {
                         else { Text(personalHost.active.contains(device.id) ? "等待连接" : "已暂停").font(.posMeta) }
                         Button("移除") { removing = device }.buttonStyle(POSChoice())
                     }.padding(.vertical, 10)
+                    if host && device.rights.contains(.collect) {
+                        option("接收 \(device.name) 的手动剪藏", icon: "bookmark", flag: Binding(
+                            get: { device.acceptsClips == true },
+                            set: { enabled in
+                                perform {
+                                    if enabled {
+                                        try await personalHost.authenticate("允许该设备发送手动剪藏和撤回未编辑的副本")
+                                    }
+                                    try personalHost.allowClips(from: device.id, enabled: enabled)
+                                }
+                            }))
+                    }
                 }
+            }
+            if host && personalHost.config.peers.contains(where: { $0.rights.contains(.collect) }) {
+                note("接收含附件的剪藏，允许原设备撤回未编辑的副本。双方都需开启浏览器剪藏。关闭接收会保留已有副本。")
             }
         }
         if host {
@@ -315,6 +332,7 @@ struct PersonalHostSettings: View {
             }
             POSFormGroup { AgentIntervalRow(sync: sync) }
             note("所选来源的历史和新会话将发送到主机，原日志保留在本机。其他来源仍按本机设置处理。")
+            PersonalHostClipSettings(personalHost: personalHost, peer: peer, scope: $clipScope)
         }
         HStack {
             Button("停止连接") { disconnect = true }.buttonStyle(POSChoice())
@@ -325,8 +343,11 @@ struct PersonalHostSettings: View {
                     updated.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
                     updated.sources = sources
                     updated.mcp = mcp
-                    if updated.mcp != peer.mcp || updated.sources != peer.sources {
+                    if updated.mcp != peer.mcp || updated.sources != peer.sources || (clipScope != nil && clipScope != peer.clipScope) {
                         try await personalHost.authenticate("更新本机向个人主机开放的权限")
+                    }
+                    if clipScope != peer.clipScope {
+                        updated = try await PersonalHostClipSync.preparing(clipScope, for: updated)
                     }
                     try personalHost.configure(updated)
                     await sync.connect(sources, installPlugins: false)

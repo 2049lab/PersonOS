@@ -14,10 +14,10 @@ For browsing, searching and selected AI conversations, install [PersonOS for Mac
 
 1. Open **授权 → AI 与设备 → 个人主机** on both Macs. On the Mac that holds your library select **使用这台 Mac 托管**. Leave it awake with PersonOS running.
 2. On the other Mac select **连接已有主机**. Find the host or enter its private address. Create a request and approve it on the host within two minutes.
-3. Allow **浏览与搜索资料** for remote browsing and search. Enable **同步 AI 会话** separately to upload selected conversations. On the sending Mac review the sources and click **应用并完成**. This can include past conversations.
+3. Allow **浏览与搜索资料** for remote browsing and search. Enable **同步 AI 会话及另行授权的来源** separately to upload selected conversations. On the sending Mac review the sources and click **应用并完成**. This can include past conversations.
 4. Test search with a sample note. If you enabled uploads, confirm that a test conversation arrives once. Remote search needs an available host. Local work can continue offline.
 
-The desktop pairing in Preview 4 does not forward Chrome clips or replicate the entire library. The desktop app now includes the scheduled worker. The standalone tools below also manage folders, local connectors and receiver permissions. If Node already manages a source, leave its pairing and queue in place and avoid enabling the same source again in the app.
+For [manual browser clips](#manual-browser-clips), grant access on the host and select a scope on the sender. Preview 4 saves clips locally. The desktop app now includes the scheduled worker. The standalone tools below also manage folders, local connectors and receiver permissions. If Node already manages a source, leave its pairing and queue in place and avoid enabling the same source again in the app.
 
 ## Background sync in the app
 
@@ -87,11 +87,25 @@ The dashboard refreshes local state every 10 seconds, or every 2 seconds while a
 
 | Source | Content | Limits per scan |
 | --- | --- | --- |
+| Manual browser clips | Saved text, URL, notes, tags, metadata and archived attachment. | Up to 32 operations and 32 MiB per scan, at most 8 MiB per encoded clip. |
 | Agent sessions | User and assistant text plus session metadata. A verified prefix lets later requests carry only new turns. | Up to 256 requests and 32 MiB of encoded session JSON. Each complete conversation is limited to 8 MiB of text and 50,000 turns. |
 | Selected folders | Full originals of supported new or changed files in 2 MiB chunks. | Up to 256 files and 128 MiB of file content across folders. Each file is at most 64 MiB. |
 | Local connections | Approved text snapshots from existing local connections, such as WeChat, imported as documents. | Up to four pages and 8 MiB of encoded requests per connection. Each text body is at most 512 KiB. |
 
 The budgets are independent. `personos status --json` reports **sync.sentBytes** for attempted session requests only. Network traffic also includes framing, replies and probes. A history import can span many scans. These limits do not cap total archive size.
+
+### Manual browser clips
+
+The desktop [clip settings](personal-host.md#手动剪藏) and the Node commands below are separate pairings. Use one sender for a given source. Both Macs need browser capture enabled. For a standalone collector that reads clips, use the full `Scripts/build-node.sh --inbox` build with its archive worker and runtime. The lightweight collector lacks them. Running the full build as a collector does not turn on receiving.
+
+1. Pair as usual. To skip AI sessions, use `personos pair inbox.example.ts.net` without agent names.
+2. On the inbox check `personos devices`, then run `personos devices clips <id> on` for the selected device. This allows uploads and withdrawal of that device’s unedited copies.
+3. On the sender run `personos clips enable` for future manual saves. To include earlier saves use `personos clips enable --include-history`. Run `personos sync`, then check `personos clips status --json` or inspect the inbox directly. Library reads require a separate grant.
+4. Stop sending with `personos clips disable` or revoke receipt with `personos devices clips <id> off`. Both keep existing inbox copies.
+
+Offline changes retry from the local archive. The per-peer manifest holds opaque identifiers, versions, timestamps and receipts. A receipt confirms a saved version and attachment readback. Automatic visits, bookmark imports, subscriptions, WeRead and other devices’ copies are excluded. Review URLs and attachments for sensitive content before enabling history.
+
+An explicit local deletion during an active grant queues withdrawal of that grant’s attempted deliveries. Missing pages, unavailable workers and disabled sources never imply deletion. Host edits are protected, and a host deletion blocks later replays. Exported files remain outside this mechanism. Legacy peers receive only supported operations. Upgrade both Macs and renew clip permissions if withdrawals remain pending.
 
 ### Agent sessions
 
