@@ -12,7 +12,9 @@ import Foundation
         }
         let store = LocalStore()
         try await seed(store)
+        try await rankedEvidence(store)
         try await pages(store)
+        try await unchangedRoutes(store)
         try await deadlines(store)
         try await visibility(store)
     }
@@ -39,7 +41,47 @@ import Foundation
         let mixed = try store.originalCandidates(scope: .all, term: "苔原", limit: 4, offset: 0, phone: false,
                                                  sharedOnly: true, context: context, review: true)
         check(Set(mixed.items) == Set(page), "Repeated ranked copies displaced distinct discussions")
+        let burst = try store.linkedOriginals(scope: .all, term: "Aster", limit: 4)
+        check(burst.count == 4 && burst.first?.id == "probe-39" && burst.contains { $0.id == "design" },
+              "A single burst of distinct follow-ups hid the opening discussion")
         print("PASS  literal and ranked discussion coverage, stable paging and per-item validation")
+    }
+
+    private static func unchangedRoutes(_ store: LocalStore) async throws {
+        let recent = ["repeat-39", "repeat-38", "repeat-37", "repeat-36"]
+        let automatic = try await store.linkedItems(scope: .session, query: "苔原", limit: 4, sharedOnly: true)
+        let phone = try await store.phonePage(scope: "session", query: "苔原", limit: 4, offset: 0, literalOnly: true)
+        check(automatic.map(\.id) == recent && phone.items.map(\.id) == recent, "Automatic or phone ordering changed")
+        check(try await store.linkedOriginals(scope: .session, term: "#苔原", limit: 4).isEmpty, "Tag became a keyword")
+        check(try await store.linkedOriginals(scope: .all, term: "苔原 Aster", limit: 4).isEmpty, "Matched across records")
+        check(try await store.linkedOriginals(scope: .note, term: "苔原", limit: 4).isEmpty, "Escaped category filter")
+        print("PASS  automatic reads, phone browsing, tags, multi-word matching and category filters")
+    }
+
+    private static func rankedEvidence(_ store: isolated LocalStore) throws {
+        guard let row = try store.agentOriginals(scope: .session, items: ["item-plan"])["item-plan"] else {
+            throw LocalFailure("Missing synthetic discussion")
+        }
+        let quote = "沿坡面划分三个海拔带，每带随机选两个样方。"
+        let turns = [SessionTurn(role: "assistant", text: quote, at: 100)]
+        let citation = OriginalVectors.Citation(id: "turn-0", role: "assistant", at: "1970-01-01T00:01:40Z")
+        let hit = OriginalVectors.Hit(item: "item-plan", kind: "摘要", segment: "sample", version: 1,
+                                      excerpt: "Generated interpretation", citations: [citation])
+        let ref = try AgentReference(hit: hit, row: row, turns: turns)
+        let item = try ref.excerpt(row, topic: "苔原", turns: turns)
+        let ranked = (21...39).reversed().map { "repeat-\($0)" } + ["plan"]
+        let page = try store.originalCandidates(scope: .session, term: "苔原", limit: 4, offset: 0, phone: false,
+                                                sharedOnly: true, rankedIDs: ranked, review: true) { selected in
+            check(selected.count == 4 && selected.contains("plan"), "Loaded excess candidates or missed evidence")
+            return AgentCandidates(items: [item], references: ["plan": ref])
+        }
+        check(page.items.count == 4 && page.items[1].id == "plan" && page.items[1].text == quote && page.oneTimeIDs == ["plan"],
+              "Worker copies consumed highlights or a citation was replaced by its full body")
+        do {
+            _ = try ref.excerpt(row, topic: "苔原", turns: [SessionTurn(role: "assistant", text: "Edited", at: 100)])
+            check(false, "Changed source accepted")
+        } catch is LinkFailure {}
+        print("PASS  bounded resolution, duplicate highlights and verified one-time evidence")
     }
 
     private static func deadlines(_ store: LocalStore) async throws {
@@ -68,7 +110,8 @@ import Foundation
         try db.run("INSERT INTO policy VALUES('local-journal:plan','off')")
         let shared = try store.originalCandidates(scope: .session, term: "苔原", limit: 4, offset: 0,
                                                   phone: false, sharedOnly: true, context: AgentCandidates(), review: true)
-        check(shared.items.count == 4 && !shared.items.contains(original[0]), "Local-only discussion in shared results")
+        check(original.count == 1 && shared.items.count == 4 && !shared.items.contains { $0.id == "plan" },
+              "Local-only discussion in shared results")
         do {
             try store.validateApproval(original, references: [:], scope: .session, query: "苔原",
                                        client: "Reader", sharedOnly: true)
@@ -90,7 +133,9 @@ import Foundation
         try add("plan", "我\n苔原样方怎么选？\n\nGuide\n沿坡面划分三个海拔带，每带随机选两个样方。\n\n我\n苔原植被覆盖率用方格记录。", 100)
         try add("survey", "沿东北坡标记苔原样方边界。", 86400)
         try add("map", "苔原图例的绿色表示地衣。", 172800)
+        try add("design", "Aster plots need flat ground and a sheltered exposure.", 201000)
         for i in 0..<40 {
+            try add("probe-\(i)", "Can you find the ASTER record from run \(i)?", 202000 + i)
             try add("repeat-\(i)", "我\n再找一遍苔原的记录？", 400000 + i)
         }
     }

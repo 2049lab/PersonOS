@@ -200,7 +200,7 @@ enum AgentShortlist {
             && AgentQuery.hybridTopic(topic, in: scope) != nil && !topic.contains(where: \.isWhitespace)
     }
 
-    struct Key: Identifiable {
+    private struct Key: Identifiable {
         let id: String
         let at: Double
         let discussion: String?
@@ -209,19 +209,23 @@ enum AgentShortlist {
             self.id = id
             self.at = at
             discussion = text.map {
-                String($0.unicodeScalars.prefix(256).filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
+                String($0.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
             }
         }
     }
 
     /// Sample the opening discussion of each recent day alongside the newest
-    /// matches. Both lists come from the same scoped scan. Only bounded prefixes
-    /// of the sampled conversations are read before choosing the final IDs.
-    static func select(in db: SQL, matching predicate: String, values: [String],
-                       context: AgentCandidates, end: Int) throws -> (direct: Set<String>, ordered: [String]) {
+    /// matches. Both lists come from the same scoped scan. Compare short spans
+    /// around the keyword so identical preambles do not hide different replies.
+    static func select(in db: SQL, visibility: String, term: String,
+                       rankedIDs: [String], end: Int) throws -> (direct: Set<String>, ordered: [String]) {
+        let keyword = OriginalText(words: [term])
+        let predicate = keyword.predicate(in: ["title", "source", "body", "note"])
+        let marks = rankedIDs.isEmpty ? "NULL" : Array(repeating: "?", count: rankedIDs.count).joined(separator: ",")
         let rows = try db.cancellableRead("""
             WITH matches AS MATERIALIZED (
-                SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at FROM originals WHERE \(predicate)
+                SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at
+                FROM originals WHERE \(visibility) AND \(predicate)
             ), openings AS (
                 SELECT id FROM (
                     SELECT id,at,row_number() OVER (PARTITION BY CAST(at/86400 AS INTEGER) ORDER BY at,id) AS position
@@ -230,45 +234,50 @@ enum AgentShortlist {
             ), recent AS (
                 SELECT id FROM matches ORDER BY at DESC,id LIMIT \(window)
             ), candidates AS (
-                SELECT id,at,kind,(id IN recent OR id IN openings) AS sampled FROM matches
+                SELECT id,at,kind,(id IN recent OR id IN openings OR id IN (\(marks))) AS sampled FROM matches
                 ORDER BY sampled DESC,at DESC,id LIMIT ?
             )
             SELECT id,at,sampled,CASE WHEN sampled AND kind='conversation' THEN
-                (SELECT substr(body,1,256) FROM originals WHERE id=candidates.id) END AS sample
+                (SELECT \(keyword.excerpt("body")) FROM originals WHERE id=candidates.id) END AS sample
             FROM candidates ORDER BY sampled DESC,at DESC,id
-            """, values + [String(end + 2 * window)])
+            """, [term] + rankedIDs + [String(end + 2 * window + rankedIDs.count)])
         let head = rows.prefix { $0["sampled"] == "1" }
         let literal = head.map { Key(id: $0["id"], at: Double($0["at"]) ?? 0, text: $0.values["sample"]) }
         let byID = Dictionary(uniqueKeysWithValues: literal.map { ($0.id, $0) })
-        let ranked = context.items.map { item in
-            byID[item.id] ?? Key(id: item.id, at: item.created, text: item.kind == "session" ? item.text : nil)
-        }
-        let merged = OriginalResults.ordered(literal: literal, context: ranked, limit: literal.count + ranked.count)
-        let tail = rows.dropFirst(head.count).map { $0["id"] }
-        let seen = Set(merged.map(\.id))
-        let ordered = diversify(merged) + tail.filter { !seen.contains($0) }
+        // A ranked-only hit stays opaque until its own original has been verified.
+        let ranked = rankedIDs.map { byID[$0] ?? Key(id: $0, at: 0, text: nil) }
+        // Copies must not consume the limited highlights before merging. Run
+        // the same rule across both lists to catch copies of the pinned result.
+        let merged = OriginalResults.ordered(literal: literal, context: diversify(ranked),
+                                             limit: literal.count + ranked.count)
+        let ordered = diversify(merged).map(\.id) + rows.dropFirst(head.count).map { $0["id"] }
         return (Set(rows.map { $0["id"] }), Array(ordered.prefix(end)))
     }
 
     /// Defer copies and bursts, never discard an original. A sparse literal
     /// page must still wait for the ranked reader, and later pages must not skip IDs.
-    private static func diversify(_ keys: [Key]) -> [String] {
+    private static func diversify(_ keys: [Key]) -> [Key] {
         var seen = Set<String>()
-        var recent = [Double]()
-        var leading = [String](), nearby = [String](), copies = [String]()
+        var times = [Double]()
+        var leading = [Key](), nearby = [Key](), copies = [Key]()
         for key in keys {
             if let text = key.discussion, !text.isEmpty {
                 if !seen.insert(text).inserted {
-                    copies.append(key.id)
+                    copies.append(key)
                     continue
                 }
-                if recent.filter({ abs($0 - key.at) < 3600 }).count >= 2 {
-                    nearby.append(key.id)
+                if times.filter({ abs($0 - key.at) < 3600 }).count >= 2 {
+                    nearby.append(key)
                     continue
                 }
-                recent.append(key.at)
+                times.append(key.at)
             }
-            leading.append(key.id)
+            leading.append(key)
+        }
+        // Even when the entire discussion fits in an hour, surface its
+        // beginning before further variations of the latest follow-up.
+        if let first = nearby.indices.min(by: { nearby[$0].at < nearby[$1].at }) {
+            leading.append(nearby.remove(at: first))
         }
         return leading + nearby + copies
     }
@@ -292,13 +301,12 @@ extension LocalStore {
                           sharedOnly: Bool = false, phone: Bool = false,
                           manualMac: Bool = false) async throws -> AgentCandidates {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
-        func page(_ context: AgentCandidates = AgentCandidates()) throws -> AgentCandidates {
+        func page() throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
-                                   phone: phone, sharedOnly: sharedOnly, context: context, review: true)
+                                   phone: phone, sharedOnly: sharedOnly, context: AgentCandidates(), review: true)
         }
-        var result = AgentCandidates()
-        let count = AgentShortlist.applies(to: topic, scope: scope, phone: phone)
-            ? AgentShortlist.window : min(20, max(limit, OriginalResults.highlights + 1))
+        let shortlist = AgentShortlist.applies(to: topic, scope: scope, phone: phone)
+        let count = shortlist ? AgentShortlist.window : min(AgentShortlist.window, max(limit, OriginalResults.highlights + 1))
         let library = try archive()
         let revision = library.revision
         let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + agentScope(scope))
@@ -327,23 +335,44 @@ extension LocalStore {
         try Task.checkCancellation()
         // The actor can process edits and revocations during the context request.
         guard !hits.isEmpty, try archive().revision == revision else { return try page() }
-        if phone { try Self.registerLibraryURL(in: library.db) }
         guard hits.count <= count else { throw LinkFailure() }
+        let rankedIDs = try hits.map { hit -> String in
+            guard !hit.segment.isEmpty else { throw LinkFailure() }
+            if hit.source != nil {
+                guard sources.contains(hit.kind), allowed[hit.item] == nil else { throw LinkFailure() }
+                return "source-" + Library.hash(hit.item)
+            }
+            guard allowed[hit.item] == hit.version, let id = ids[hit.item] else { throw LinkFailure() }
+            return id
+        }
+        guard Set(rankedIDs).count == hits.count else { throw LinkFailure() }
+        return try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
+                                      phone: phone, sharedOnly: sharedOnly, rankedIDs: rankedIDs, review: true) { page in
+            // The wider ranking pool must not multiply full-body and dialogue
+            // reads on the store actor while the fallback is waiting to run.
+            let selected = shortlist ? zip(hits, rankedIDs).compactMap { page.contains($1) ? $0 : nil } : hits
+            return try verifiedCandidates(selected, in: library, ids: ids, scope: scope, topic: topic,
+                                          phone: phone, sources: sources, readings: readings)
+        }
+    }
+
+    private func verifiedCandidates(_ hits: [OriginalVectors.Hit], in library: Archive, ids: [String: String],
+                                    scope: ContextScope, topic: String, phone: Bool, sources: [String],
+                                    readings: Bool) throws -> AgentCandidates {
+        var result = AgentCandidates()
         let originals = hits.filter { $0.source == nil }.map(\.item)
         let visible = try originals.isEmpty ? [:] : agentOriginals(scope: scope, items: originals, phone: phone)
         for hit in hits {
             try Task.checkCancellation()
             if let source = hit.source {
-                guard !sources.isEmpty, !hit.segment.isEmpty, allowed[hit.item] == nil else { throw LinkFailure() }
                 let (item, locator) = try sourceCandidate(source, term: topic, item: hit.item)
                 guard sources.contains(item.kind), result.references[item.id] == nil else { throw LinkFailure() }
                 result.references[item.id] = try AgentReference(hit: hit, locator: locator, candidate: item)
                 result.items.append(item)
                 continue
             }
-            guard !hit.segment.isEmpty, allowed[hit.item] == hit.version, let row = visible[hit.item],
-                  ids[hit.item] == row["id"], !result.items.contains(where: { $0.id == row["id"] })
-            else { throw LinkFailure() }
+            guard let row = visible[hit.item], ids[hit.item] == row["id"],
+                  Int(row["version"]) == hit.version else { throw LinkFailure() }
             let ref: AgentReference
             var turns = [SessionTurn]()
             if hit.citations != nil {
@@ -356,7 +385,7 @@ extension LocalStore {
             result.items.append(try ref.excerpt(row, topic: topic, turns: turns, phone: phone))
             result.references[row["id"]] = ref
         }
-        return try page(result)
+        return result
     }
 
     /// Approval, delivery and receipt review read from the same current projection.
