@@ -50,8 +50,27 @@ def swift_sources():
     yield source("Mac/App/Model", "enum Category:", "    var marker:") + "}"
     yield source("Mac/App/Model", "extension SQL {", "    // A status refresh")
     yield source("Mac/App/Model", "    let vectors = OriginalVectors()", "    /// A speculative")
-    yield source("Mac/App/Model", "    func archive() throws", "    func mediaDB(") + "}"
-    yield source("Mac/App/TimelineWindow", "struct TimelineFilter:", "    var mediaPredicate:") + "}"
+    yield source("Mac/App/Model", "    private var photos:", "    private let fields =") + "}"
+    yield source("Mac/App/Model", "enum Dates {", "    var session: LocalSession?")
+    yield source("Mac/App/Model", "    var timeSource =", "    init(_ entry: LocalSession)")
+    yield source("Mac/App/Model", "    var date: Date {", "    var media: Bool {")
+    yield source("Mac/App/Model", "    var mediaNote =", "    var readingCitation:")
+    yield source("Mac/App/Model", "    var videoTime:", "    var url: URL?")
+    yield source("Mac/App/Model", "    init(_ c: Capture)", "extension SQL {")
+    yield source("Mac/App/TimelineWindow", stop="    func accepts(_ event:") + "}"
+    yield source("Mac/App/TimelineWindow", "struct TimelineVersion:", "struct TimelineWindow {")
+    yield source("Mac/App/OriginalSearch", "struct OriginalText {", "enum OriginalResults {")
+    yield source("Mac/App/SourceEvidence")
+    yield source("Mac/App/PhotoVision", stop="struct PhotoPassage:")
+    yield source("Mac/App/MediaEvidence", stop="extension Archive {")
+    yield "extension LocalStore {" + source("Mac/App/MediaSearch", "    func sourceMedia(", "    func currentMediaMatch(") + "}"
+    yield source("Mac/App/WorkerPackage", "enum WorkerSource:", "    private func receiptURL(") + "}"
+    yield source("Mac/App/LibraryConnector", "extension WorkerSource {", "    var token:") + "}"
+    yield source("Mac/App/SourceDirectory", "enum SourcePreference:", "    struct ScopeSettings:") + "}"
+    yield source("Hub/connectors/weflow/mac/WeChatImport", "enum WeChatImport {", "    static var available:") + "}"
+    yield source("Mac/App/WeChat", "struct WeChatMessage:", "struct WeChatMessages:")
+    yield source("Mac/App/WeChatSearch", "enum WeChatSearch {", "struct WeChatMessageText:")
+    yield source("Mac/App/ChatEvidence", "struct ChatEvidence:", "    @concurrent static func locate(") + "}"
     yield source("Mac/App/OriginalVectors", stop="        var label: String {")
     yield source("Mac/App/OriginalVectors", "        func citedTurn(in turns:", "    private struct StoryRequest:")
     yield source("Mac/App/OriginalVectors", "    private let pipe =", "    func story(")

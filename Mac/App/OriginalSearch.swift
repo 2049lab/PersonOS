@@ -133,10 +133,17 @@ extension LocalStore {
             // Access may have changed while recognition ran, even if no rows were published.
             hits = try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
         }
-        guard !query.isEmpty, ContextTags.filter(query) == nil,
-              let predicate = filter.capturePredicate else { return hits }
+        guard !query.isEmpty, ContextTags.filter(query) == nil else { return hits }
+        let predicate = filter.capturePredicate ?? "0"
+        let sources: [String]
+        switch filter.category {
+        case .all where !filter.liveOnly: sources = ["wechat", "photo", "video"]
+        case .all, .photo: sources = ["photo"]
+        case .video where !filter.liveOnly: sources = ["video"]
+        default: sources = []
+        }
         let words = OriginalText.components(query)
-        if hits.count < limit, !words.isEmpty {
+        if predicate != "0", hits.count < limit, !words.isEmpty {
             let seen = Set(hits.map(\.id))
             let matches = try matchingOriginals(words, tag: nil, predicate: predicate, limit: limit, excerpts: true)
             hits += matches.lazy.filter { !seen.contains($0.id) }.prefix(limit - hits.count)
@@ -156,12 +163,21 @@ extension LocalStore {
             let eligible = try archive().db.cancellableRead("SELECT item_id,version FROM originals" + scope)
             let allowed = Dictionary(uniqueKeysWithValues: eligible.map { ($0["item_id"], Int($0["version"]) ?? 0) })
             related = try await vectors.context(query, allowed: allowed, readings: readings, excluded: [],
-                                                limit: max(limit, OriginalResults.highlights + 1))
+                                                limit: max(limit, OriginalResults.highlights + 1), sources: sources)
         } catch is IndexRevisionChanged {
             return try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
-        } catch is LocalFailure where !hits.isEmpty {
-            // Keep usable literal matches when the separate context worker is unavailable.
+        } catch let error as LocalFailure {
             try Task.checkCancellation()
+            if sources.contains("wechat") {
+                let messages = await WeChatSearch.search(query, limit: limit)
+                try Task.checkCancellation()
+                let current = try literalMatches(query, filter: filter, limit: limit, sessions: sessions, mediaFallback: true)
+                return OriginalResults.ordered(literal: current, context: messages.map(Event.init), limit: limit)
+            }
+            if filter.mediaPredicate != nil {
+                return try literalMatches(query, filter: filter, limit: limit, sessions: sessions, mediaFallback: true)
+            }
+            guard !hits.isEmpty else { throw error }
             related = []
         }
         try Task.checkCancellation()
@@ -181,13 +197,14 @@ extension LocalStore {
         }
         guard !related.isEmpty else { return hits }
         let scope = predicate.isEmpty ? "" : " AND " + predicate
-        let placeholders = Array(repeating: "?", count: related.count).joined(separator: ",")
+        let originals = related.filter { $0.source == nil }.map(\.item)
+        let placeholders = Array(repeating: "?", count: originals.count).joined(separator: ",")
         // Preferences can change while the worker is reading, independently of an archive edit.
-        let rows = try library.db.cancellableRead("""
+        let rows = originals.isEmpty ? [] : try library.db.cancellableRead("""
             SELECT \(Archive.summary) FROM originals WHERE item_id IN (\(placeholders))\(scope)
             AND \(Self.visibleSource) AND \(Self.sharedOriginal)
             AND NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')
-            """, related.map(\.item))
+            """, originals)
         let current = Dictionary(uniqueKeysWithValues: rows.map { ($0["item_id"], $0) })
         var excerpts = [String: String]()
         var mediaMatches = [String: MediaMatch]()
@@ -197,6 +214,18 @@ extension LocalStore {
         }
         var context = [Event]()
         for hit in related {
+            if let source = hit.source {
+                try Task.checkCancellation()
+                if source.imported != nil {
+                    if source.item == hit.item, let message = try? sourceMessage(source, term: query) {
+                        context.append(Event(message))
+                    }
+                } else if let event = try? sourceMedia(source, term: query, filter: filter),
+                          hit.kind == (event.kind == .video ? "video" : "photo") {
+                    context.append(event)
+                }
+                continue
+            }
             guard let row = current[hit.item], Int(row["version"]) == hit.version,
                   !hit.segment.isEmpty else { continue }
             if hit.citations != nil {

@@ -12,6 +12,7 @@ actor OriginalVectors {
         // A verbatim scalar span, including any space between the query words.
         var focus: String? = nil
         var copies: [String: Int]? = nil
+        var source: SourceEvidence? = nil
 
         var label: String {
             if kind == "摘要" { return String(localized: "会话摘要") }
@@ -61,6 +62,7 @@ actor OriginalVectors {
         let excluded: [String]
         let readings: Bool
         let limit: Int
+        let sources: [String]
     }
 
     private struct Reply: Decodable, Sendable {
@@ -86,13 +88,20 @@ actor OriginalVectors {
     }
 
     func context(_ term: String, allowed: [String: Int], readings: Bool,
-                 excluded: [String], limit: Int) async throws -> [Hit] {
+                 excluded: [String], limit: Int, sources: [String] = []) async throws -> [Hit] {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty, !allowed.isEmpty, limit > 0 else { return [] }
+        guard !query.isEmpty, !allowed.isEmpty || !sources.isEmpty, limit > 0 else { return [] }
         let request = Request(term: query, archive: Library.kristal.path, allowed: allowed,
-                              excluded: excluded, readings: readings, limit: min(limit, 20))
+                              excluded: excluded, readings: readings, limit: min(limit, 20), sources: sources)
         let reply = try await pipe.call(request, as: Reply.self)
         try Task.checkCancellation()
-        return reply.hits.filter { allowed[$0.item] == $0.version && !excluded.contains($0.item) }
+        return reply.hits.filter { hit in
+            guard !excluded.contains(hit.item), !hit.segment.isEmpty else { return false }
+            if let source = hit.source {
+                return sources.contains(hit.kind) && source.item == hit.item
+                    && (source.imported != nil) == (hit.kind == "wechat")
+            }
+            return allowed[hit.item] == hit.version
+        }
     }
 }

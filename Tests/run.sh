@@ -100,7 +100,7 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
     python="$runtime/kristal-0.2.3/bin/python"
-    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_memory_publication StoryMedia test_story_authorship \
+    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_search_media test_search_wechat test_memory_publication StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"
@@ -111,6 +111,10 @@ if [[ "${1:-}" == --benchmark-unlock ]]; then entry=Tests/UnlockBenchmark.swift;
 if [[ "${1:-}" == --lock ]]; then entry=Tests/AppLockCheck.swift; fi
 if [[ "${1:-}" == --libraries ]]; then entry=Tests/KnowledgeLibraryCheck.swift; fi
 if [[ "${1:-}" == --access ]]; then entry=Tests/AccessCheck.swift; fi
+if [[ "${1:-}" == --source-access ]]; then entry=Tests/SourceAccessCheck.swift; fi
+if [[ "${1:-}" == --source-evidence ]]; then entry=Tests/SourceEvidenceCheck.swift; fi
+if [[ "${1:-}" == --unified-search ]]; then entry=Tests/UnifiedSearchCheck.swift; fi
+if [[ "${1:-}" == --timeline-startup ]]; then entry=Tests/TimelineStartupCheck.swift; fi
 if [[ "${1:-}" == --verified-plugin ]]; then entry=Tests/VerifiedPluginCheck.swift; fi
 if [[ "${1:-}" == --session-readings ]]; then entry=Tests/SessionReadingsCheck.swift; fi
 if [[ "${1:-}" == --opencode-backfill ]]; then entry=Tests/OpenCodeBackfillCheck.swift; fi
@@ -124,6 +128,10 @@ if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
 if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
 if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
 sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
+case "$entry" in
+    Tests/SourceAccessCheck.swift|Tests/SourceEvidenceCheck.swift|Tests/UnifiedSearchCheck.swift)
+        sources+=(Tests/SourceEvidenceFixtures.swift) ;;
+esac
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then
     sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift Tests/HubChecks.swift Tests/HubMailProgressChecks.swift Tests/CollectorScopes.swift Tests/SyncBusyCheck.swift)

@@ -22,6 +22,7 @@ enum AccessHistory {
         let event: LinkedAudit
         let proofs: [Proof]
         let handoffHost: UUID?
+        var localOnly: Bool { proofs.contains { $0.reference?.source != nil } }
 
         enum Keys: String, CodingKey { case proofs, handoffHost }
 
@@ -62,18 +63,23 @@ enum AccessHistory {
         try db.run("INSERT INTO access_history VALUES(?,?,?)", [event.id, String(event.created), encoded])
     }
 
-    private static func load(receipt: String, position: Int) throws -> StoredReceipt {
+    private static func load(receipt: String, position: Int, phone: Bool) throws -> StoredReceipt {
         let rows = try open().run("SELECT receipt FROM access_history WHERE id=?", [receipt])
         guard let row = rows.first else { throw LinkFailure(String(localized: "找不到这条授权记录。")) }
         let saved = try JSONDecoder().decode(StoredReceipt.self, from: Data(row["receipt"].utf8))
-        guard saved.event.canReview == true, ["已允许", "自动允许"].contains(saved.event.outcome),
+        guard !phone || !saved.localOnly, saved.event.canReview == true,
+              ["已允许", "自动允许"].contains(saved.event.outcome),
               saved.proofs.indices.contains(position) else { throw LinkFailure(String(localized: "这条记录无法核对。")) }
+        if saved.localOnly {
+            guard saved.handoffHost == nil, saved.event.device == "Mac",
+                  saved.event.outcome == "已允许", saved.event.grantID == nil else { throw LinkFailure() }
+        }
         return saved
     }
 
-    static func remoteHandoff(receipt: String, position: Int) throws
+    static func remoteHandoff(receipt: String, position: Int, phone: Bool = false) throws
         -> (host: UUID, query: AgentQuery, id: String, digest: String)? {
-        let saved = try load(receipt: receipt, position: position)
+        let saved = try load(receipt: receipt, position: position, phone: phone)
         guard let host = saved.handoffHost else { return nil }
         let event = saved.event, proof = saved.proofs[position]
         let query = AgentQuery(client: event.client, purpose: event.purpose, query: event.query,
@@ -82,8 +88,9 @@ enum AccessHistory {
         return (host, query, proof.id, proof.digest)
     }
 
-    static func verify(receipt: String, position: Int, in store: isolated LocalStore) throws -> LinkedItem {
-        let saved = try load(receipt: receipt, position: position)
+    static func verify(receipt: String, position: Int, in store: isolated LocalStore,
+                       phone: Bool = false) throws -> LinkedItem {
+        let saved = try load(receipt: receipt, position: position, phone: phone)
         guard saved.handoffHost == nil, let scope = ContextScope(rawValue: saved.event.scope) else { throw LinkFailure() }
         let proof = saved.proofs[position]
         let item = try store.approvalOriginal(id: proof.id, reference: proof.reference, scope: scope,
@@ -92,10 +99,15 @@ enum AccessHistory {
         return item
     }
 
-    static func recent() throws -> [LinkedAudit] {
+    static func recent(phone: Bool = false) throws -> [LinkedAudit] {
         let db = try open()
-        return try db.run("SELECT receipt FROM access_history ORDER BY stamp DESC LIMIT 250").map {
-            try JSONDecoder().decode(LinkedAudit.self, from: Data($0["receipt"].utf8))
+        return try db.run("SELECT receipt FROM access_history ORDER BY stamp DESC LIMIT 250").compactMap {
+            let data = Data($0["receipt"].utf8)
+            if phone {
+                let receipt = try JSONDecoder().decode(StoredReceipt.self, from: data)
+                return receipt.localOnly ? nil : receipt.event
+            }
+            return try JSONDecoder().decode(LinkedAudit.self, from: data)
         }
     }
 }
@@ -107,7 +119,15 @@ extension LocalStore {
                           query: String, client: String) throws -> LinkedItem {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let items: [LinkedItem]
-        if let reference {
+        if let reference, let source = reference.source {
+            guard scope == .all, AgentQuery.hybridTopic(term, in: scope) != nil,
+                  source.isLocator(for: reference.item) else { throw LinkFailure() }
+            guard let current = try? sourceItem(source, term: term, item: reference.item) else {
+                try Task.checkCancellation()
+                throw LinkFailure(String(localized: "原件已变化或不可用，无法还原当时的摘录。"))
+            }
+            items = [current]
+        } else if let reference {
             guard AgentQuery.permitsTopic(term, in: scope),
                   let row = try agentOriginals(scope: scope, items: [reference.item])[reference.item],
                   row["id"] == id else { throw LinkFailure() }
@@ -138,9 +158,9 @@ extension LocalStore {
         guard library.revision == revision else { throw LinkFailure(String(localized: "资料已变化，请重新申请。")) }
     }
 
-    func auditHistory() throws -> [LinkedAudit] { try AccessHistory.recent() }
-    func reviewExcerpt(receipt: String, position: Int) throws -> LinkedItem {
-        try AccessHistory.verify(receipt: receipt, position: position, in: self)
+    func auditHistory(phone: Bool = false) throws -> [LinkedAudit] { try AccessHistory.recent(phone: phone) }
+    func reviewExcerpt(receipt: String, position: Int, phone: Bool = false) throws -> LinkedItem {
+        try AccessHistory.verify(receipt: receipt, position: position, in: self, phone: phone)
     }
 }
 

@@ -48,10 +48,14 @@ import QuartzCore
             }
         }
         try check(try search("灯塔")?.id == "media-photo")
-        try check(try search("路标甲")?.label == MediaCopy.text("画面文字", "Image text"))
+        try check(try search("路标甲")?.label == String(localized: "画面文字"))
         try check(try search("隐藏") == nil && search("photo") == nil)
         try check(try search("集合") == nil && search("集合", "stale") == nil)
         try check(try search("集合", "token")?.end == 3.5)
+        try db.run("UPDATE vision.frames SET data=json_set(data,'$.text','摘要隐藏段落') WHERE id='photo'")
+        try check(try search("隐藏") == nil && search("灯塔")?.id == "media-photo")
+        try db.run("UPDATE vision.frames SET data=json_remove(data,'$.passages[0].publication') WHERE id='clip'")
+        try check(try search("集合", "token") == nil)
         try db.run("UPDATE visible_media SET sha256='new'")
         try check(try search("灯塔") == nil && search("集合", "token") == nil)
         try db.run("DELETE FROM visible_media")

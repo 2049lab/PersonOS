@@ -121,8 +121,23 @@ import SwiftUI
 }
 
 private extension LinkedItem {
+    // Localize only the fixed source metadata. The sender and quote are user content.
+    var approvalSource: String {
+        guard localSourceTitle != nil else { return DesktopLabels.source(source) }
+        if kind == "wechat" {
+            let label = source.hasPrefix("微信导入") ? String(localized: "微信导入") : String(localized: "微信同步")
+            return label + source.dropFirst(4)
+        }
+        var fields = source.components(separatedBy: " · ")
+        guard fields.count >= 3, let key = SourceEvidence.labels.first(where: { $0.value == fields[2] })?.key,
+              let label = MediaMatch.displayLabel(key) else { return source }
+        fields[1] = DesktopLabels.source(fields[1])
+        fields[2] = label
+        return fields.joined(separator: " · ")
+    }
+
     var approvalTitle: String {
-        title.isEmpty && !source.isEmpty ? DesktopLabels.source(source) : displayTitle
+        title.isEmpty && !source.isEmpty ? approvalSource : displayTitle
     }
 }
 
@@ -173,11 +188,13 @@ struct ApprovalSelection {
     }
 
     func contents(for request: LinkedRequest) -> [LinkedItem] {
-        request.items.count == 1 ? request.items : request.items.filter { ids.contains($0.id) }
+        request.preselectedSingle ? request.items : request.items.filter { ids.contains($0.id) }
     }
 }
 
 extension LinkedRequest {
+    var preselectedSingle: Bool { items.count == 1 && items[0].localSourceTitle == nil }
+
     var mayRepeat: Bool {
         guard identity != nil, let limit, !items.isEmpty else { return false }
         return AgentQuery(client: client, purpose: purpose, query: query, scope: scope, limit: limit).eligibleForGrant
@@ -231,7 +248,7 @@ struct AgentApprovalView: View {
     private var secondaryInk: Color { island ? .white.opacity(0.66) : .hint }
     private var accentInk: Color { island ? Color(po: 0x9DCBFF) : .iris }
     private var separator: some View { (island ? Color.white.opacity(0.16) : Color.line).frame(height: 1) }
-    private var single: Bool { ticket.items.count == 1 }
+    private var single: Bool { ticket.preselectedSingle }
     private var sending: [LinkedItem] { selection.contents(for: ticket) }
     private var canRepeat: Bool { ticket.mayRepeat && access.canRepeat(ticket.id, selected: Set(sending.map(\.id))) }
     private var period: RepeatDuration? { canRepeat ? selection.period : nil }
@@ -338,7 +355,9 @@ struct AgentApprovalView: View {
                 let groups = ApprovalBatch.group(ticket.items)
                 ForEach(groups) { group in
                     if group.id != groups.first?.id { separator }
-                    if group.items.count == 1, let item = group.items.first {
+                    if group.items.first?.localSourceTitle != nil {
+                        ForEach(group.items) { item in itemRow(item, source: item.approvalSource) }
+                    } else if group.items.count == 1, let item = group.items.first {
                         itemRow(item, source: group.title)
                     } else {
                         batchRow(group)

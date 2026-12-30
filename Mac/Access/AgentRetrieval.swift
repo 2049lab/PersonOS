@@ -14,8 +14,8 @@ extension AgentQuery {
     }
 }
 
-/// Keep only versioned scalar offsets on the Mac. The ranking and generated text
-/// can disappear without invalidating a receipt for an unchanged, visible original.
+/// Store locators and digests on the Mac. Ranking and generated text can
+/// disappear without invalidating a receipt for an unchanged, visible original.
 struct AgentReference: Codable, Equatable, Sendable {
     let item: String
     let version: Int
@@ -31,6 +31,23 @@ struct AgentReference: Codable, Equatable, Sendable {
         let quote: Range<Int>?
     }
     let evidence: [Evidence]?
+    let source: SourceEvidence?
+
+    init(hit: OriginalVectors.Hit, locator: SourceEvidence, candidate: LinkedItem) throws {
+        let prefix = candidate.kind == "wechat" ? "wc-" : "gm-"
+        guard hit.source?.item == hit.item, hit.kind == candidate.kind,
+              hit.item.hasPrefix(prefix), locator.isLocator(for: hit.item),
+              candidate.id == "source-" + Library.hash(hit.item), candidate.localSourceTitle != nil,
+              candidate.originalURL == nil, candidate.ownerTags == nil, candidate.speakerNames == nil,
+              candidate.durationSeconds == nil, candidate.text.unicodeScalars.count <= LinkedItem.excerptLimit
+        else { throw LinkFailure() }
+        item = hit.item
+        version = hit.version
+        source = locator
+        turn = nil
+        anchor = nil
+        evidence = nil
+    }
 
     init(hit: OriginalVectors.Hit, row: DBRow, turns: [SessionTurn]) throws {
         guard row["kind"] == "conversation" else { throw LinkFailure() }
@@ -60,6 +77,7 @@ struct AgentReference: Codable, Equatable, Sendable {
         turn = nil
         anchor = nil
         evidence = sources
+        source = nil
     }
 
     init(hit: OriginalVectors.Hit, text: String, hint: String?, turn: Int?) throws {
@@ -67,6 +85,7 @@ struct AgentReference: Codable, Equatable, Sendable {
         version = hit.version
         self.turn = turn
         evidence = nil
+        source = nil
         if let hint, !hint.isEmpty, let match = text.range(of: hint, options: .literal) {
             // A long turn can be larger than the approval excerpt. Only narrow it to
             // a quotation we can verify inside that turn, never to a generated claim.
@@ -132,6 +151,19 @@ struct AgentReference: Codable, Equatable, Sendable {
     }
 }
 
+extension LinkedItem {
+    /// The title in the receipt must not identify a conversation, contact or file.
+    var localSourceTitle: String? {
+        guard id.hasPrefix("source-") else { return nil }
+        switch kind {
+        case "wechat": return String(localized: "微信消息")
+        case "photo": return String(localized: "图库照片")
+        case "video": return String(localized: "图库视频")
+        default: return nil
+        }
+    }
+}
+
 struct AgentCandidates: Sendable {
     var items = [LinkedItem]()
     var references = [String: AgentReference]()
@@ -159,8 +191,8 @@ struct AgentCandidates: Sendable {
 }
 
 extension LocalStore {
-    /// The desktop includes local-only records, media and session previews. An agent may
-    /// rank only the currently shared, stored originals in the requested category.
+    /// For archived originals, rank only shared records in the requested category.
+    /// WeChat and gallery evidence use separate live checks on the Mac.
     func agentScope(_ scope: ContextScope) -> String {
         let kind = TimelineFilter(category: scope.category).capturePredicate ?? "0"
         return [
@@ -173,7 +205,8 @@ extension LocalStore {
     /// Preserve direct matches and their approval text. Only an explicitly reviewed
     /// request (or a paired reader) may receive additional evidence from Kristal.
     func hybridCandidates(scope: ContextScope, topic: String, limit: Int, offset: Int = 0,
-                          sharedOnly: Bool = false, phone: Bool = false) async throws -> AgentCandidates {
+                          sharedOnly: Bool = false, phone: Bool = false,
+                          manualMac: Bool = false) async throws -> AgentCandidates {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
         func page(_ context: AgentCandidates = AgentCandidates()) throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
@@ -191,12 +224,15 @@ extension LocalStore {
             allowed[row["item_id"]] = version
             ids[row["item_id"]] = row["id"]
         }
-        guard !allowed.isEmpty else { return try page() }
+        let sources = manualMac && scope == .all && !phone && !sharedOnly
+            ? ["wechat", "photo", "video"] : []
+        guard !allowed.isEmpty || !sources.isEmpty else { return try page() }
         let readings = try (scope == .all || scope == .session) && library.allowed("agents")
             && FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3").path)
         let hits: [OriginalVectors.Hit]
         do {
-            hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [], limit: count)
+            hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [],
+                                             limit: count, sources: sources)
         } catch is LocalFailure {
             try Task.checkCancellation()
             return try page()
@@ -208,8 +244,17 @@ extension LocalStore {
         guard !hits.isEmpty, try archive().revision == revision else { return try page() }
         if phone { try Self.registerLibraryURL(in: library.db) }
         guard hits.count <= count else { throw LinkFailure() }
-        let visible = try agentOriginals(scope: scope, items: hits.map(\.item), phone: phone)
+        let originals = hits.filter { $0.source == nil }.map(\.item)
+        let visible = try originals.isEmpty ? [:] : agentOriginals(scope: scope, items: originals, phone: phone)
         for hit in hits {
+            if let source = hit.source {
+                guard !sources.isEmpty, !hit.segment.isEmpty, allowed[hit.item] == nil else { throw LinkFailure() }
+                let (item, locator) = try sourceCandidate(source, term: topic, item: hit.item)
+                guard sources.contains(item.kind), result.references[item.id] == nil else { throw LinkFailure() }
+                result.references[item.id] = try AgentReference(hit: hit, locator: locator, candidate: item)
+                result.items.append(item)
+                continue
+            }
             guard !hit.segment.isEmpty, allowed[hit.item] == hit.version, let row = visible[hit.item],
                   ids[hit.item] == row["id"], !result.items.contains(where: { $0.id == row["id"] })
             else { throw LinkFailure() }

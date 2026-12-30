@@ -1,9 +1,11 @@
 import Darwin
 import Foundation
 
-/// A locator in a specific gallery asset or archive version. Never a shared Agent excerpt.
+/// A locator in a specific gallery asset or archive version. Only reviewed text can be shared.
 struct MediaMatch: Sendable {
     let id: String
+    let kind: String
+    let digest: String
     let sha: String
     let generation: String?
     let publication: String?
@@ -27,7 +29,7 @@ struct MediaMatch: Sendable {
     }
 
     static func stamp(_ relative: String) -> String? {
-        let home = open(Library.support.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        let home = open(Library.support.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard home >= 0 else { return nil }
         defer { close(home) }
         let fd = openat(home, relative, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW_ANY)
@@ -40,6 +42,56 @@ struct MediaMatch: Sendable {
 
     static func publicationStamp() -> String? { stamp("TiMem/production/video.json") }
 
+    static func displayLabel(_ kind: String) -> String? {
+        switch kind {
+        case "scene": String(localized: "画面分类")
+        case "ocr": String(localized: "画面文字")
+        case "speech": String(localized: "语音转写")
+        case "color": String(localized: "主色")
+        case "subtitle": String(localized: "字幕")
+        case "description": String(localized: "画面描述")
+        case "title": String(localized: "标题")
+        case "note": String(localized: "备注")
+        default: nil
+        }
+    }
+
+    // Keep search and replay on the same visibility rules. 'm' is the visible
+    // gallery row and 'f' the frame whose ID and checksum matched that row.
+    static let galleryPassages = """
+        JOIN json_each(CASE
+            WHEN NOT json_valid(f.data) THEN '[]'
+            WHEN json_extract(f.data,'$.id') IS NOT m.id OR json_extract(f.data,'$.withheld') THEN '[]'
+            ELSE json_insert(CASE WHEN json_type(f.data,'$.passages')='array'
+                THEN json_extract(f.data,'$.passages') ELSE '[]' END,
+                '$[#]',json_object('legacy',1,'kind','ocr','text',json_extract(f.data,'$.text'),
+                                   'seconds',json_extract(f.data,'$.frame')),
+                '$[#]',json_object('legacy',1,'kind','ocr','text',CASE WHEN m.kind='photo'
+                    THEN json_extract(f.data,'$.ocr') END),
+                '$[#]',json_object('legacy',1,'kind','description','text',CASE WHEN m.kind='photo'
+                    THEN json_extract(f.data,'$.description') END),
+                '$[#]',json_object('legacy',1,'kind','scene','seconds',json_extract(f.data,'$.frame'),
+                    'text',(SELECT group_concat(value,' ') FROM json_each(f.data,'$.labels'))))
+            END) AS p
+        WHERE p.type='object' AND json_type(p.value,'$.text')='text'
+          AND NOT coalesce(json_extract(p.value,'$.withheld'),0)
+          AND instr(json_extract(p.value,'$.text'),char(0))=0
+          AND (json_extract(p.value,'$.legacy') IS NULL OR NOT EXISTS (
+              SELECT 1 FROM json_each(f.data,'$.passages') hidden
+              WHERE hidden.type='object' AND json_extract(hidden.value,'$.withheld')
+                AND json_type(hidden.value,'$.text')='text' AND json_extract(hidden.value,'$.text')<>''
+                AND instr(json_extract(p.value,'$.text'),json_extract(hidden.value,'$.text'))>0
+          ))
+          AND (json_extract(p.value,'$.kind') IN ('ocr','scene','color','description')
+               OR (m.kind='video' AND json_extract(p.value,'$.kind') IN ('speech','subtitle')))
+        """
+
+    static let galleryPublication = """
+          AND ((json_type(p.value,'$.publication') IS NULL
+                AND (m.kind='photo' OR json_extract(p.value,'$.kind') NOT IN ('speech','description')))
+               OR (m.kind='video' AND json_extract(p.value,'$.publication')=? AND ?<>''))
+        """
+
     static func galleryQuery(predicate: String, raw: String, matching: String, limit: Int) -> String {
         // Keep index-only metadata, JSON keys and timestamps out of the matching text.
         // json_each preserves passage boundaries, including the locator of each video frame.
@@ -48,25 +100,9 @@ struct MediaMatch: Sendable {
                 SELECT m.*, p.value AS passage, min(p.key) AS ordinal
                 FROM (SELECT * FROM temp.visible_media WHERE \(predicate)) AS m
                 JOIN vision.frames f ON f.id=m.id AND f.sha=m.sha256 AND length(f.sha)>0 AND \(raw)
-                JOIN json_each(CASE
-                    WHEN NOT json_valid(f.data) THEN '[]'
-                    WHEN json_extract(f.data,'$.id') IS NOT m.id OR json_extract(f.data,'$.withheld') THEN '[]'
-                    ELSE json_insert(CASE WHEN json_type(f.data,'$.passages')='array'
-                        THEN json_extract(f.data,'$.passages') ELSE '[]' END,
-                        '$[#]',json_object('kind','ocr','text',json_extract(f.data,'$.text'),
-                                           'seconds',json_extract(f.data,'$.frame')),
-                        '$[#]',json_object('kind','ocr','text',CASE WHEN m.kind='photo'
-                            THEN json_extract(f.data,'$.ocr') END),
-                        '$[#]',json_object('kind','description','text',CASE WHEN m.kind='photo'
-                            THEN json_extract(f.data,'$.description') END),
-                        '$[#]',json_object('kind','scene','seconds',json_extract(f.data,'$.frame'),
-                            'text',(SELECT group_concat(value,' ') FROM json_each(f.data,'$.labels'))))
-                    END) AS p
-                WHERE p.type='object' AND json_type(p.value,'$.text')='text'
-                  AND NOT coalesce(json_extract(p.value,'$.withheld'),0)
+                \(galleryPassages)
                   AND \(matching)
-                  AND (json_type(p.value,'$.publication') IS NULL OR
-                       (m.kind='video' AND json_extract(p.value,'$.publication')=? AND ?<>''))
+                  \(galleryPublication)
                 GROUP BY m.id ORDER BY m.local_time DESC,m.id DESC LIMIT \(limit)
             )
             SELECT *,json_extract(passage,'$.kind') AS match_kind,
@@ -79,19 +115,22 @@ struct MediaMatch: Sendable {
     }
 
     init?(_ row: DBRow, words: [String], publication: String? = nil, generation: String? = nil) {
-        guard let label = ["scene": String(localized: "画面分类"), "ocr": String(localized: "画面文字"),
-                           "speech": String(localized: "语音转写"), "color": String(localized: "主色"),
-                           "subtitle": String(localized: "字幕"), "description": String(localized: "画面描述")][row["match_kind"]] else { return nil }
+        let kind = row["match_kind"]
+        guard let label = Self.displayLabel(kind) else { return nil }
         let text = row["match_text"]
-        guard let first = words.first, let hit = text.range(of: first, options: .caseInsensitive) else { return nil }
-        let start = text.index(hit.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
+        guard !text.isEmpty else { return nil }
+        // A ranked match can be semantic, with no literal occurrence of the search term.
+        let hit = words.lazy.compactMap { text.range(of: $0, options: .caseInsensitive) }.first
+        let start = hit.flatMap { text.index($0.lowerBound, offsetBy: -24, limitedBy: text.startIndex) } ?? text.startIndex
+        self.kind = kind
+        self.digest = Library.hash(text)
         self.label = label
         visionToken = row.values["vision_token"]
         ocrWords = row["match_kind"] == "ocr" ? words : []
         highlights = PhotoLine.highlights(row["match_lines"], words: ocrWords)
         self.excerpt = String(text[start...].prefix(220))
         self.generation = generation
-        if generation == nil {
+        if generation == nil && !["title", "note"].contains(kind) {
             guard row["channel"] == "files", !row["item_id"].isEmpty, let version = Int(row["version"]) else { return nil }
             id = row["id"]
             file = (row["item_id"], version)

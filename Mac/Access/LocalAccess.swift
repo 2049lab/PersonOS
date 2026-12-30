@@ -46,6 +46,16 @@ extension AgentCandidates {
         var previewHost: UUID?
         var handoffHost: UUID?
         var references = [String: AgentReference]()
+        var phonePreview: LinkedRequest? {
+            guard let preview else { return nil }
+            let items = preview.items.filter { references[$0.id]?.source == nil }
+            if items.count == preview.items.count { return preview }
+            guard !items.isEmpty else { return nil }
+            return LinkedRequest(id: preview.id, client: preview.client, purpose: preview.purpose,
+                                 query: preview.query, scope: preview.scope, expires: preview.expires,
+                                 items: items, identity: preview.identity, limit: preview.limit,
+                                 signedApplication: preview.signedApplication)
+        }
         var oneTimeIDs = Set<String>()
         var loading = false
         var lookup: Task<Void, Never>?
@@ -115,7 +125,7 @@ extension AgentCandidates {
         return (ticket.id, ticket.expires)
     }
     var process: Int32? { tickets.first?.pid }
-    var pending: [LinkedRequest] { tickets.compactMap(\.preview) }
+    var pending: [LinkedRequest] { tickets.compactMap(\.phonePreview) }
 
     init(local: LocalStore = .shared, preferences: UserDefaults = .standard, lifetime: TimeInterval = 90,
          reviewDuration: TimeInterval = 60, ruleStore: (any PAConfigurationStore)? = nil,
@@ -331,7 +341,8 @@ extension AgentCandidates {
                     if AgentHandoff.reserved(q.query) { ticket.handoffHost = host.id }
                 }
                 let result = try await candidates(q, literalOnly: ticket.literalOnly,
-                                                  sharedOnly: ticket.automaticPlugin != nil, handoffHost: ticket.handoffHost)
+                                                  sharedOnly: ticket.automaticPlugin != nil, handoffHost: ticket.handoffHost,
+                                                  manualMac: !ticket.automatic && !ticket.literalOnly)
                 let items = result.items
                 ticket.references = result.references
                 ticket.oneTimeIDs = result.oneTimeIDs
@@ -375,7 +386,7 @@ extension AgentCandidates {
                     guard let ticket, !ticket.authenticating, !ticket.deciding else { return }
                     self?.finish(ticket, .expired)
                 }
-                phone.notify(request)
+                if let phonePreview = ticket.phonePreview { phone.notify(phonePreview) }
                 changed()
             } catch { finish(ticket, .unavailable) }
         }
@@ -388,7 +399,7 @@ extension AgentCandidates {
     }
 
     private func candidates(_ query: AgentQuery, literalOnly: Bool, sharedOnly: Bool = false,
-                            handoffHost: UUID? = nil) async throws -> AgentCandidates {
+                            handoffHost: UUID? = nil, manualMac: Bool = false) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
         if AgentHandoff.reserved(query.query) {
             if let handoffHost {
@@ -415,7 +426,7 @@ extension AgentCandidates {
                 return AgentCandidates(items: direct)
             }
             let result = try await AgentCandidates.reviewPage(limit: query.limit, ranked: { [local] in
-                try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit)
+                try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, manualMac: manualMac)
             }, literal: { [local] in
                 try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
             })
@@ -462,7 +473,7 @@ extension AgentCandidates {
             let original = ["all", "note", "web", "file", "audio", "session"].contains(preview.scope)
             let event = LinkedAudit(id: ticket.id, client: ticket.query.client, purpose: ticket.query.purpose,
                 query: ticket.query.query, scope: ticket.query.scope, device: device, outcome: outcome ?? label,
-                created: Date().timeIntervalSince1970, titles: items.map(\.receiptTitle),
+                created: Date().timeIntervalSince1970, titles: items.map { $0.localSourceTitle ?? $0.receiptTitle },
                 candidates: preview.items.count, characters: items.reduce(0) { $0 + $1.text.count },
                 canReview: original && !items.isEmpty, identity: ticket.identity?.label,
                 grantID: grant?.id, expires: grant?.expires, signedApplication: preview.signedApplication)
@@ -591,6 +602,10 @@ extension AgentCandidates {
         guard let ticket = tickets.first(where: { $0.id == id }), valid(ticket),
               let preview = ticket.preview, !ticket.deciding,
               device == "Mac" || !ticket.authenticating else { throw ended }
+        if device != "Mac" {
+            guard let phonePreview = ticket.phonePreview,
+                  allowed.isSubset(of: phonePreview.items.map(\.id)) else { throw ended }
+        }
         let selected = preview.items.filter { allowed.contains($0.id) }
         guard selected.count == allowed.count else { throw LinkFailure(String(localized: "选择的资料不在本次申请内。")) }
         guard !reportEmpty || preview.items.isEmpty else { throw LinkFailure(String(localized: "本次申请有匹配的资料。")) }
@@ -620,7 +635,8 @@ extension AgentCandidates {
                 // Empty reports, upstream pages, derived items and withdrawals
                 // need their own authority to confirm what is current.
                 let latest = try await candidates(q, literalOnly: ticket.literalOnly || duration != 0,
-                                                  handoffHost: ticket.handoffHost)
+                                                  handoffHost: ticket.handoffHost,
+                                                  manualMac: device == "Mac" && !ticket.literalOnly && duration == 0)
                 guard reportEmpty ? latest.items.isEmpty : Set(selected).isSubset(of: Set(latest.items)),
                       selected.allSatisfy({ ticket.references[$0.id] == latest.references[$0.id] }) else {
                     throw LinkFailure(String(localized: "资料已变化，请重新申请。"))
@@ -653,15 +669,15 @@ extension AgentCandidates {
         }
     }
 
-    func reviewExcerpt(receipt: String, position: Int) async throws -> LinkedItem {
+    func reviewExcerpt(receipt: String, position: Int, phone: Bool = false) async throws -> LinkedItem {
         guard sessionActive() else { throw LinkFailure() }
-        if let proof = try AccessHistory.remoteHandoff(receipt: receipt, position: position) {
+        if let proof = try AccessHistory.remoteHandoff(receipt: receipt, position: position, phone: phone) {
             let rows = try await personalHost.remoteHandoffs(proof.query, host: proof.host)
             guard sessionActive(), let item = rows.first(where: { $0.id == proof.id }),
                   try AccessHistory.digest(item) == proof.digest else { throw LinkFailure(String(localized: "交接已变化或已撤回。")) }
             return item
         }
-        return try await local.reviewExcerpt(receipt: receipt, position: position)
+        return try await local.reviewExcerpt(receipt: receipt, position: position, phone: phone)
     }
 
     private func handle(_ call: LinkCall) async throws -> LinkReply {
@@ -686,7 +702,7 @@ extension AgentCandidates {
             let result = try await local.pairedJournals(change: call.journal, after: call.afterVersion)
             if result.changed && sessionActive() { saved() }
             return LinkReply(journals: result.rows)
-        case .history: return LinkReply(history: try await local.auditHistory())
+        case .history: return LinkReply(history: try await local.auditHistory(phone: true))
         case .grants: return LinkReply(grants: grants)
         case .revokeGrant:
             guard let id = call.id else { throw LinkFailure() }
@@ -694,7 +710,7 @@ extension AgentCandidates {
         case .requestIDs: return LinkReply(requestIDs: pending.filter { $0.expires > Date().timeIntervalSince1970 }.map(\.id))
         case .review:
             guard let id = call.id, let position = call.position else { throw LinkFailure() }
-            let item = try await reviewExcerpt(receipt: id, position: position)
+            let item = try await reviewExcerpt(receipt: id, position: position, phone: true)
             try await local.logDeviceAccess("iPhone · 核对授权摘录")
             revision += 1
             return LinkReply(items: [item])

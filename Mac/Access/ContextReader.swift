@@ -199,6 +199,7 @@ extension LocalStore {
         let ordered = OriginalResults.ordered(literal: ids, context: context.items.map { Key(id: $0.id) }, limit: end)
         let page = ordered.dropFirst(offset - skip)
         let direct = Set(ids.map(\.id))
+        guard !direct.contains(where: { context.references[$0]?.source != nil }) else { throw LinkFailure() }
         let visible = page.map(\.id).filter { direct.contains($0) && context.references[$0]?.evidence == nil }
         var items = Dictionary(uniqueKeysWithValues: context.items.map { ($0.id, $0) })
         var references = context.references
