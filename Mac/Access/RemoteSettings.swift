@@ -9,35 +9,33 @@ struct RemoteSettings: View {
     @State private var error = ""
 
     var body: some View {
-        if phone.paired {
-            POSFormGroup {
-                POSFormRow(title: String(localized: "跨网络连接"), icon: "network") {
-                    if relay.endpoint != nil {
-                        Text(relay.online ? String(localized: "已连接") : String(localized: "正在连接")).foregroundStyle(Color.hint)
-                        Button(String(localized: "关闭中继")) { closing = true }.buttonStyle(POSChoice())
-                    } else {
-                        Button(String(localized: "设置中继")) { showing = true }.buttonStyle(POSChoice()).disabled(phone.busy)
-                    }
-                }
-                if let endpoint = relay.endpoint {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: [endpoint.server, relay.push].filter { !$0.isEmpty }.joined(separator: " · "))
-                        Text(String(localized: "首次开启后，请在同一局域网打开一次 iPhone 端。Mac 锁定或睡眠期间连接暂停。"))
-                    }.font(.posControl).foregroundStyle(Color.hint).padding(.vertical, 12)
-                }
-                if !relay.issue.isEmpty || !error.isEmpty {
-                    Text(error.isEmpty ? relay.issue : error).font(.posControl)
-                        .foregroundStyle(POS.posTextWarning).padding(.vertical, 12)
+        VStack(alignment: .leading, spacing: 0) {
+            POSFormRow(title: String(localized: "跨网络连接"), icon: "network") {
+                if relay.endpoint != nil {
+                    Text(relay.online ? String(localized: "已连接") : String(localized: "正在连接")).foregroundStyle(Color.hint)
+                    Button(String(localized: "关闭中继")) { closing = true }.buttonStyle(POSChoice()).fixedSize()
+                } else {
+                    Button(String(localized: "设置中继")) { showing = true }.buttonStyle(POSChoice()).fixedSize().disabled(phone.busy)
                 }
             }
-            .sheet(isPresented: $showing) { RelayEnrollment(phone: phone) }
-            .alert(String(localized: "关闭跨网络连接？"), isPresented: $closing) {
-                Button(String(localized: "取消"), role: .cancel) {}
-                Button(String(localized: "关闭中继"), role: .destructive) {
-                    do { try phone.disableRemote(); error = "" } catch { self.error = error.localizedDescription }
-                }
-            } message: { Text(String(localized: "手机将停止通过中继访问这台 Mac 和接收审批通知，局域网配对会保留。")) }
+            if let endpoint = relay.endpoint {
+                VStack(alignment: .leading, spacing: POS.posSpace8) {
+                    Text(verbatim: [endpoint.server, relay.push].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text(String(localized: "首次开启后，请在同一局域网打开一次 iPhone 端。Mac 锁定或睡眠期间连接暂停。"))
+                }.font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true).padding(.bottom, POS.posSpace12)
+            }
+            if !relay.issue.isEmpty || !error.isEmpty {
+                Text(error.isEmpty ? relay.issue : error).font(.posControl)
+                    .foregroundStyle(POS.posTextWarning).fixedSize(horizontal: false, vertical: true).padding(.bottom, POS.posSpace12)
+            }
         }
+        .sheet(isPresented: $showing) { RelayEnrollment(phone: phone) }
+        .alert(String(localized: "关闭跨网络连接？"), isPresented: $closing) {
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "关闭中继"), role: .destructive) {
+                do { try phone.disableRemote(); error = "" } catch { self.error = error.localizedDescription }
+            }
+        } message: { Text(String(localized: "手机将停止通过中继访问这台 Mac 和接收审批通知，局域网配对会保留。")) }
     }
 }
 
