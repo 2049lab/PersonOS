@@ -25,7 +25,7 @@ if [[ "$app" == "$PWD/.build/PersonOS.app" ]]; then
   rm -rf "$app/Contents/Resources/AgentPlugins" "$app/Contents/Resources/Connectors"
 fi
 /bin/bash Hub/connectors/agent-access/package.sh "$app/Contents/Resources"
-/bin/bash Hub/connectors/browser/prepare-browser.sh "$app/Contents/Resources/Browser"
+python3 -IB Scripts/prepare-browser.py "$app/Contents"
 cp Mac/Info.plist "$app/Contents/Info.plist"
 cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"
@@ -33,7 +33,7 @@ ditto Hub/connectors/agent-sessions/icons "$app/Contents/Resources/AgentIcons"
 ditto Mac/Resources/HardwareIcons "$app/Contents/Resources/HardwareIcons"
 args=(-swift-version 5 -j 6 -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-O); fi
-xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
+xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/App/BrowserExtension.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
 # SwiftUI.VideoPlayer needs the AVPlayerView superclass at runtime, even without direct AppKit references.
 xcrun swiftc "${args[@]}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library Mac/Shared/*.swift Mac/App/*.swift "${hub_sources[@]}" Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift -o "$app/Contents/MacOS/PersonOS"
 if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then

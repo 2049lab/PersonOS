@@ -2,7 +2,21 @@ import AppKit
 import Darwin
 import Foundation
 
-let origin = "chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/"
+// The parent identifies the browser for the setup UI only. It never grants access.
+func confirmBrowserConnection() {
+    var path = [CChar](repeating: 0, count: Int(PROC_PIDPATHINFO_SIZE))
+    guard proc_pidpath(getppid(), &path, UInt32(path.count)) > 0 else { return }
+    var container = URL(fileURLWithPath: String(cString: path)).deletingLastPathComponent()
+    while container.path != "/" {
+        if container.pathExtension == "app", let id = Bundle(url: container)?.bundleIdentifier,
+           let browser = BrowserExtension.Browser.allCases.first(where: { $0.bundleIdentifier == id }) {
+            try? browser.confirm(in: Library.support)
+            return
+        }
+        container.deleteLastPathComponent()
+    }
+}
+
 typealias Object = [String: Any]
 func message(_ entry: Capture, limit: Int) -> Object {
     [
@@ -161,7 +175,7 @@ func readExactly(_ size: Int) throws -> Data? {
     return data
 }
 umask(0o077)
-guard CommandLine.arguments.dropFirst().first == origin else { exit(64) }
+guard let origin = CommandLine.arguments.dropFirst().first, BrowserExtension.origins.contains(origin) else { exit(64) }
 // A cold Mac launch can hold the index writer past SQLite's first busy timeout.
 // Retry opening once, before dispatch. Never replay a save after dispatch.
 var connectedArchive: Archive?
@@ -182,6 +196,9 @@ while let head = try readExactly(4) {
     do {
         guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure("格式错误") }
         result = try handle(req, store: browserArchive())
+        if req["action"] as? String == "ping", result["enabled"] as? Bool == true {
+            confirmBrowserConnection()
+        }
     } catch { result = ["ok": false, "error": error.localizedDescription] }
     var body = try JSONSerialization.data(withJSONObject: result)
     if body.count > 1_000_000 {

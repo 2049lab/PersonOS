@@ -29,23 +29,16 @@ fi
 if [[ -d "$stage/previous.app" ]];then mv "$stage/previous.app" "$PWD/.build/previous-$(date +%s).bundle";fi
 rmdir "$stage"
 if [[ "${1:-}" != "--app-only" ]]; then
-mkdir -p "$support/Browser"
-ditto "$source_app/Contents/Resources/Browser" "$support/Browser"
-python3 - "$destination/Contents/Helpers/PersonOSBridge" <<'PY'
-from pathlib import Path
-import sys, os, json
-config = dict(name="com.personos.local", description="PersonOS for Mac", path=sys.argv[1],type="stdio",
-              allowed_origins=["chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/"])
-for app in ("Google/Chrome","Dia/User Data"):
-    dest=Path.home()/"Library/Application Support"/app/"NativeMessagingHosts"
-    dest.mkdir(parents=True,exist_ok=True)
-    manifest=dest/'com.personos.local.json'
-    if manifest.exists() and json.loads(manifest.read_text())['path']!=sys.argv[1]:
-        raise RuntimeError('Conflicting native messaging host')
-    temp=dest/f'.personos.{os.getpid()}.tmp'
-    temp.write_text(json.dumps(config,indent=2))
-    temp.replace(manifest)
-PY
+  registration=$(mktemp -d "$PWD/.build/browser-registration.XXXXXXXX")
+  trap 'rm -rf "$registration"' EXIT
+  xcrun swiftc -parse-as-library Mac/App/BrowserExtension.swift Scripts/RegisterBrowser.swift -o "$registration/register"
+  "$registration/register" "$destination" "$HOME/Library/Application Support"
+  # Keep the original developer ID for users who already load this unpacked folder.
+  ditto "$source_app/Contents/Resources/Browser" "$registration/Browser"
+  key=$(plutil -extract key raw Hub/connectors/browser/manifest.json)
+  plutil -replace key -string "$key" "$registration/Browser/manifest.json"
+  plutil -convert json "$registration/Browser/manifest.json"
+  ditto "$registration/Browser" "$support/Browser"
 fi
 # ditto preserves the original directory date, even when a new icon was packaged.
 touch "$destination"

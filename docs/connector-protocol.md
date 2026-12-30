@@ -25,6 +25,14 @@ An installed default-market receipt retains its publisher and selected version. 
 
 Each source retains its actual interface. Swift adapters compile into their host target. The Go reader, Python worker, browser native messaging and Node adapters keep their existing request and result formats. One-time file imports do not schedule recurring reads. Cloud preview does not import a timeline. Approval to read PersonOS is independent from permission to collect a conversation.
 
+## Browser registration
+
+Chrome and Dia each have their own native messaging manifest. The Mac registers only the selected browser on an explicit setup action. The development installer without `--app-only` requests both. The manifest and compiled bridge accept exactly `chrome-extension://kcfaekcoilogeijnbcdoimegpgaapcip/` (store and public preview) and `chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/` (development). Only the original development-only manifest pointing to the same helper is migrated. No browser profile settings are read to infer installation.
+
+An enabled v1 ping can update an empty local file's modification time. The parent app bundle identifies the browser for this diagnostic only. An unknown parent leaves the status unconfirmed. The bridge never uses this information to grant access. A paused channel still answers ping with `enabled: false` and rejects all clip operations. Existing archive IDs and native request formats are unchanged.
+
+The Mac stages the [public 0.5.3 preview](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-Chrome-Extension-0.5.3.zip) separately from the older pinned Hub development build. [The staging script](../Scripts/prepare-browser.py) verifies the archive digest before extraction and updates the bundled catalog and disclosure. For an offline rebuild, set `PERSONOS_BROWSER_ZIP` to a byte-identical copy. Run `bash Tests/browser-extension.sh` to check the installer and native host in a disposable home.
+
 ## Collection
 
 A collector starts with a specific event (`triggered`), a host timer (`scheduled`), or a live subscription (`continuous`). Examples include an explicit import, a periodic sync and a filesystem watcher. Multiple modes may coexist. A timer can recover missed events. A collector does not accept a prompt, a chat query or a free-form tool invocation. Availability checks, setup previews and scope selection do not publish records.
