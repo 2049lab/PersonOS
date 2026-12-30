@@ -19,6 +19,8 @@ import Foundation
         try await compoundQueries(store)
         try await workerResults(store)
         try await budgets(store)
+        try await sourceFilter(store)
+        try await signedClient()
         try await visibility(store)
     }
 
@@ -32,7 +34,11 @@ import Foundation
     private static func requestOptions() throws {
         func decode(_ options: [String: Any]) throws -> AgentQuery {
             let base: [String: Any] = ["client": "Guide", "purpose": "plan", "query": "moss", "scope": "all", "limit": 4]
-            let data = try JSONSerialization.data(withJSONObject: base.merging(options) { _, new in new })
+            var fields = base.merging(options) { _, new in new }
+            if !options.isEmpty && fields["operation"] == nil {
+                fields["operation"] = fields["source"] == nil ? "context-v1" : "source-v1"
+            }
+            let data = try JSONSerialization.data(withJSONObject: fields)
             return try JSONDecoder().decode(AgentQuery.self, from: data)
         }
         let legacy = try decode([:])
@@ -42,7 +48,12 @@ import Foundation
               "Context is missing from the authenticated request")
         check(try decode(["intent": "verify"]).fields == legacy.fields + ["context-v1", "auto", "verify", "4000"],
               "Request defaults diverged")
+        let sourced = try decode(["source": "codex", "plugin": "codex", "client": "Codex"])
+        check(sourced.valid && sourced.fields.suffix(7) == ["codex", "context-v1", "auto", "auto", "4000", "source-v1", "codex"],
+              "The source was not bound after the plugin identity")
         let invalid: [[String: Any]] = [
+            ["source": "Codex"], ["source": "codex", "operation": "context-v1"],
+            ["source": "codex", "operation": "review-shared-v1"], ["intent": "continue", "operation": "source-v1"],
             ["context_type": "sessions"], ["intent": "answer"], ["max_chars": 255], ["max_chars": 16_001],
             ["intent": "review", "query": "#garden"], ["query": "", "context_type": "knowledge"],
             ["context_type": "session", "scope": "session", "query": "@personos/handoff:garden"],
@@ -52,6 +63,36 @@ import Foundation
             check((try? decode(input))?.valid != true, "Invalid or unsupported context accepted")
         }
         print("PASS  authenticated context, defaults, unsupported combinations and limits")
+    }
+
+    @MainActor private static func signedClient() async throws {
+        // This listener only verifies the protocol. It never dispatches a search.
+        let vault = AgentVault()
+        let token = try vault.create(name: "Guide")
+        let socket = AgentSocket()
+        var verified = false
+        socket.received = { [weak socket] id, query, pid, challenge in
+            if let challenge, vault.verify(query, challenge: challenge, pid: pid) != nil {
+                verified = query.context == AgentContext(type: .decision, intent: .verify, maxChars: 870, source: .codex)
+            }
+            socket?.answer(id, AgentAnswer(status: verified ? .approved : .invalid))
+        }
+        try socket.start(directory: Library.support)
+        defer { socket.stop() }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "read",
+                             "--client", "Guide", "--purpose", "review", "--scope", "session", "--query", "moss",
+                             "--source", "codex", "--context-type", "decision", "--intent", "verify",
+                             "--max-chars", "870", "--credential-env", "TEST_IDENTITY"]
+        process.environment = ["HOME": Library.support.path, "PERSONOS_HOME": Library.support.path,
+                               "TEST_IDENTITY": token]
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        for _ in 0..<250 where process.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        check(!process.isRunning && process.terminationStatus == 0 && verified, "Hub signature and Swift context differed")
+        print("PASS  signed Hub CLI to isolated approval socket, no search or application launch")
     }
 
     private static func pages(_ store: isolated LocalStore) throws {
@@ -211,6 +252,55 @@ import Foundation
             check(false, "Changed source replayed from a budgeted receipt")
         } catch is LinkFailure {}
         print("PASS  aggregate Unicode budget, approval and exact receipt replay")
+    }
+
+    private struct OfflineReader: AgentContextReader {
+        func context(_ term: String, allowed: [String: Int], readings: Bool,
+                     excluded: [String], limit: Int, sources: [String],
+                     context: AgentContext?) async throws -> [OriginalVectors.Hit] {
+            check(allowed == ["typed-a": 1] && context?.source == .codex && !readings && sources.isEmpty,
+                  "The source, literal, or sharing scope expanded before ranking")
+            throw LocalFailure("Offline")
+        }
+    }
+
+    private static func sourceFilter(_ store: isolated LocalStore) async throws {
+        let db = try store.archive().db
+        func add(_ id: String, _ channel: String, _ source: String, _ body: String = "池塘设计") throws {
+            try db.run("""
+                INSERT INTO originals(id,channel,kind,title,body,source,note,tags,created,occurred,item_id,version)
+                VALUES(?,?,'conversation','Field',?,?,'','[]',22,22,?,1)
+                """, [id, channel, body, source, "typed-\(id)"])
+        }
+        try add("a", "agents", "Codex")
+        try add("b", "agents", "Claude Code")
+        try add("c", "browser", "Claude")
+        try add("d", "agents", "Codex", "温泉")
+        try add("e", "agents", "Codex")
+        try add("f", "browser", "ChatGPT")
+        try add("g", "files", "Codex")
+        try db.run("INSERT INTO policy VALUES('local-journal:e','off')")
+        for (source, ids) in [(AgentContext.Source.claude, ["b", "c"]), (.codex, ["a"]), (.browser, ["c", "f"]),
+                              (.chatgpt, ["f"]), (.gemini, []), (.wechat, []), (.manual, []), (.files, ["g"])] {
+            let rows = try store.originalCandidates(scope: .all, term: "池塘设计", limit: 4, offset: 0,
+                                                   phone: false, sharedOnly: true, context: AgentCandidates(),
+                                                   review: true, source: source)
+            check(Set(rows.items.map(\.id)) == Set(ids), "Offline results widened the requested source")
+        }
+        let request = AgentContext(type: .project, intent: .review, source: .codex)
+        let results = try await store.hybridCandidates(scope: .all, topic: "池塘设计", limit: 4,
+                                                      sharedOnly: true, context: request,
+                                                      literalScope: true, reader: OfflineReader())
+        check(results.items.map(\.id) == ["a"], "Offline fallback widened a source")
+        try store.validateApproval(results.items, references: results.references, scope: .all,
+                                   query: "池塘设计", client: "Guide", sharedOnly: true)
+        try db.run("UPDATE originals SET channel='files' WHERE id='a'")
+        do {
+            try store.validateApproval(results.items, references: results.references, scope: .all,
+                                       query: "池塘设计", client: "Guide", sharedOnly: true)
+            check(false, "Changed channel passed an otherwise identical receipt")
+        } catch is LinkFailure {}
+        print("PASS  source intersection before recall, scoped fallback and channel recheck")
     }
 
     private static func visibility(_ store: isolated LocalStore) throws {

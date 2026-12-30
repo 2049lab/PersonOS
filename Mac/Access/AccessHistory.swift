@@ -149,7 +149,7 @@ extension LocalStore {
             items = [current]
         } else if let reference {
             guard AgentQuery.permitsTopic(term, in: scope),
-                  let row = try agentOriginals(scope: scope, items: [reference.item])[reference.item],
+                  let row = try agentOriginals(scope: scope, items: [reference.item], source: reference.sourceFilter)[reference.item],
                   row["id"] == id else { throw LinkFailure() }
             let turns = try reference.evidence == nil ? [] : archive().dialogue(id)
             items = [try reference.excerpt(row, topic: term, turns: turns)]

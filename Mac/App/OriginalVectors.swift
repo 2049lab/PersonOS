@@ -66,6 +66,7 @@ actor OriginalVectors {
         var context_type: AgentContext.Kind?
         var intent: AgentContext.Intent?
         var max_chars: Int?
+        var source: AgentContext.Source?
     }
 
     private struct Reply: Decodable, Sendable {
@@ -97,7 +98,8 @@ actor OriginalVectors {
         guard !query.isEmpty, !allowed.isEmpty || !sources.isEmpty, limit > 0 else { return [] }
         let request = Request(term: query, archive: Library.kristal.path, allowed: allowed,
                               excluded: excluded, readings: readings, limit: min(limit, 20), sources: sources,
-                              context_type: context?.type, intent: context?.intent, max_chars: context?.maxChars)
+                              context_type: context?.type, intent: context?.intent, max_chars: context?.maxChars,
+                              source: context?.source)
         let reply = try await pipe.call(request, as: Reply.self)
         try Task.checkCancellation()
         return reply.hits.filter { hit in

@@ -27,6 +27,11 @@ extension PersonalHostGateway {
     func handle(_ call: PersonalHostCall, peer: PersonalHostPeer) async throws -> PersonalHostReply {
         let device = peer.id
         let source = String(device.uuidString.prefix(8))
+        func deliver(_ page: (title: String, items: [LinkedItem], oneTimeIDs: Set<String>)) async throws -> PersonalHostReply {
+            try await local.logDeviceAccess("Mac \(source) · \(page.title) · \(page.items.count) 条")
+            try check(peer, .browse)
+            return PersonalHostReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
+        }
         switch call {
         case let .handoff(read):
             return try await handoff(read, from: peer)
@@ -61,9 +66,9 @@ extension PersonalHostGateway {
                 // a plugin identity, an automatic rule or a reusable permission.
                 let subject = String(topic.prefix(120))
                 let query = AgentQuery(client: String(localized: "\(agent) · 配对设备 \(source)"),
-                    purpose: String(localized: "在配对设备上继续讨论「\(subject)」，仅申请本次选中的摘录。"),
-                    query: topic, scope: kind.rawValue, limit: limit, contextType: context?.type,
-                    intent: context?.intent, maxChars: context?.maxChars)
+                    purpose: String(localized: "在配对设备上查阅「\(subject)」，仅申请本次选中的摘录。"),
+                    query: topic, scope: kind.rawValue, limit: limit, operation: context?.operation,
+                    contextType: context?.type, intent: context?.intent, maxChars: context?.maxChars, source: context?.source)
                 guard query.valid else { throw LinkFailure() }
                 result = .page(try await reviewSearch(query, peer))
             } else {
@@ -147,17 +152,13 @@ extension PersonalHostGateway {
             let page = try await local.hybridCandidates(scope: kind, topic: topic, limit: limit, sharedOnly: true,
                                                         context: context)
                 .bounded(to: context.maxChars, topic: topic)
-            try await local.logDeviceAccess("Mac \(source) · \(kind.title) · \(page.items.count) 条")
-            try check(peer, .browse)
-            return PersonalHostReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
+            return try await deliver((kind.title, page.items, page.oneTimeIDs))
         case let .page(scope, term, offset, limit, literalOnly):
             try check(peer, .browse)
             guard (1...24).contains(limit) else { throw LinkFailure(String(localized: "请减少条数。")) }
             let page = try await local.phonePage(scope: scope, query: term, limit: limit, offset: offset,
                                                  literalOnly: literalOnly == true)
-            try await local.logDeviceAccess("Mac \(source) · \(page.title) · \(page.items.count) 条")
-            try check(peer, .browse)
-            return PersonalHostReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
+            return try await deliver(page)
         case .join, .leave: throw LinkFailure()
         }
     }

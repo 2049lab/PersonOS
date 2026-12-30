@@ -26,7 +26,7 @@ import LocalAuthentication
         var automatic: Bool { autoID != nil || automaticPlugin != nil }
         var preview: LinkedRequest?
         var previewHost: UUID?
-        var pairedReview: Bool { peer != nil || query.operation == NodeReview.operation }
+        var pairedReview: Bool { peer != nil || query.nodeReview }
         var peer: PersonalHostPeer?
         var peerAnswer: CheckedContinuation<AgentAnswer, Never>?
         var handoffHost: UUID?
@@ -298,7 +298,7 @@ import LocalAuthentication
     private func receive(_ id: String, _ query: AgentQuery, _ pid: Int32, _ challenge: String?) {
         guard accepts(query.plugin) else { socket.answer(id, AgentAnswer(status: .denied)); return }
         guard tickets.count < 5 else { socket.answer(id, AgentAnswer(status: .busy)); return }
-        if query.operation == NodeReview.operation {
+        if query.nodeReview {
             // The local bridge only ever requests shared excerpts with a fresh
             // owner decision. Its label carries no app identity or grant.
             guard personalHost.config.upstream?.mcp != true else {
@@ -485,21 +485,20 @@ import LocalAuthentication
         }
         let topic = AgentQuery.hybridTopic(query.query, in: scope)
         let context = query.context ?? AgentContext()
-        if sharedOnly, let topic, query.context != nil {
+        if sharedOnly, let topic {
             // Existing application permissions cover only shared originals in
             // these categories. Never enable private sources for an automatic read.
             return try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true,
-                                                    context: context)
+                                                    context: context, literalScope: true)
                 .bounded(to: context.maxChars, topic: topic)
         }
         if sharedOnly {
             let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit, sharedOnly: true)
-            let page = AgentCandidates(items: items)
-            return topic.map { page.bounded(to: context.maxChars, topic: $0) } ?? page
+            return AgentCandidates(items: items)
         }
         if personalHost.config.upstream?.mcp == true {
             let reply: PersonalHostReply
-            if let topic, !literalOnly {
+            if let topic, !literalOnly || query.source != nil {
                 reply = try await personalHost.request(.context(scope: scope.rawValue, term: topic,
                                                                limit: query.limit, context: context))
             } else {
@@ -512,8 +511,9 @@ import LocalAuthentication
         if let topic {
             let result: AgentCandidates
             if literalOnly {
-                let direct = try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
-                result = AgentCandidates(items: direct)
+                result = try await local.originalCandidates(scope: scope, term: topic, limit: query.limit, offset: 0,
+                                                            phone: false, sharedOnly: query.source != nil,
+                                                            context: AgentCandidates(), review: true, source: query.source)
             } else {
                 result = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit,
                                                           manualMac: manualMac, context: context)

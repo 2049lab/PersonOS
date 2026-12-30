@@ -263,6 +263,6 @@
   "申请未获批准或已结束，请勿自动重试。": "This request was declined or has ended. Do not retry automatically.",
   "本次仅支持申请一页原文摘录。": "Request one page of excerpts at a time.",
   "%@ · 配对设备 %@": "%@ · Paired Device %@",
-  "在配对设备上继续讨论「%@」，仅申请本次选中的摘录。": "Continue discussing “%@” on the paired device. Only excerpts selected for this request will be shared.",
+  "在配对设备上查阅「%@」，仅申请本次选中的摘录。": "Look up “%@” on the paired device. Only excerpts selected for this request will be shared.",
   "请在接收端打开支持逐次审批的 PersonOS。": "On the receiving Mac, open a version of PersonOS that supports per-request review."
 }

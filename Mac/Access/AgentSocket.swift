@@ -10,12 +10,21 @@ struct AgentContext: Codable, Equatable, Sendable {
         case auto, `continue`, review, research, verify
     }
 
+    enum Source: String, Codable, CaseIterable, Sendable {
+        case codex, claude, chatgpt, gemini, hermes, opencode, openclaw, dsh, kimi
+        case browser, manual, files, agents, wechat
+    }
+
     var type = Kind.auto
     var intent = Intent.auto
     var maxChars = 4_000
+    var source: Source?
 
     var valid: Bool { (256...16_000).contains(maxChars) }
-    var fields: [String] { ["context-v1", type.rawValue, intent.rawValue, String(maxChars)] }
+    var operation: String { source == nil ? "context-v1" : "source-v1" }
+    var fields: [String] {
+        ["context-v1", type.rawValue, intent.rawValue, String(maxChars)] + (source.map { ["source-v1", $0.rawValue] } ?? [])
+    }
 }
 
 struct AgentQuery: Codable, Sendable {
@@ -27,16 +36,18 @@ struct AgentQuery: Codable, Sendable {
     var contextType: AgentContext.Kind?
     var intent: AgentContext.Intent?
     var maxChars: Int?
+    var source: AgentContext.Source?
+    var nodeReview: Bool { operation == (context == nil ? NodeReview.operation : NodeReview.contextOperation) }
 
     enum CodingKeys: String, CodingKey {
-        case client, purpose, query, scope, limit, authentication, plugin, operation, intent
+        case client, purpose, query, scope, limit, authentication, plugin, operation, intent, source
         case contextType = "context_type", maxChars = "max_chars"
     }
 
     var context: AgentContext? {
-        guard contextType != nil || intent != nil || maxChars != nil else { return nil }
+        guard contextType != nil || intent != nil || maxChars != nil || source != nil else { return nil }
         return AgentContext(type: contextType ?? .auto, intent: intent ?? .auto,
-                            maxChars: maxChars ?? AgentContext().maxChars)
+                            maxChars: maxChars ?? AgentContext().maxChars, source: source)
     }
 
     var valid: Bool {
@@ -54,10 +65,13 @@ struct AgentQuery: Codable, Sendable {
             guard context.valid, let scope = ContextScope(rawValue: scope),
                   AgentQuery.hybridTopic(query, in: scope) != nil, !AgentHandoff.reserved(query) else { return false }
         }
-        if let operation {
-            guard operation == NodeReview.operation, authentication == nil, plugin == nil,
+        if nodeReview {
+            guard authentication == nil, plugin == nil,
                   let scope = ContextScope(rawValue: scope), AgentQuery.hybridTopic(query, in: scope) != nil,
                   !AgentHandoff.reserved(query) else { return false }
+        } else if operation != context?.operation {
+            // Older apps reject unknown operations before displaying a review.
+            return false
         }
         if let plugin, !plugin.hasPlugin || client != plugin.name { return false }
         if AgentHandoff.reserved(query), scope != "session" || AgentHandoff(query) == nil { return false }
@@ -192,7 +206,7 @@ struct AgentAnswer: Codable, Sendable {
         }
         guard end + 1 == peer.bytes.count,
               let fields = try? JSONSerialization.jsonObject(with: peer.bytes) as? [String: Any],
-              fields["operation"] == nil || fields["operation"] as? String == NodeReview.operation,
+              fields["operation"] == nil || fields["operation"] is String,
               fields["text"] == nil, fields["requestID"] == nil,
               let query = try? JSONDecoder().decode(AgentQuery.self, from: peer.bytes),
               query.valid, (query.authentication == nil) == (peer.challenge == nil) else {
@@ -250,6 +264,7 @@ struct AgentAnswer: Codable, Sendable {
 /// copy the peer key to the app or substitute a direct library read.
 enum NodeReview {
     static let operation = "review-shared-v1"
+    static let contextOperation = "review-shared-v2"
 
     private final class Cancellation: @unchecked Sendable {
         private let lock = NSLock()
@@ -274,7 +289,7 @@ enum NodeReview {
     private static func exchange(_ query: AgentQuery, directory: URL, token: Cancellation) throws -> [LinkedItem] {
         let unavailable = LinkFailure(String(localized: "请在接收端打开支持逐次审批的 PersonOS。"))
         var request = query
-        request.operation = operation
+        request.operation = query.context == nil ? operation : contextOperation
         guard request.valid, !token.cancelled else { throw unavailable }
         let path = directory.appendingPathComponent("access.sock").path
         var info = stat()
@@ -308,7 +323,9 @@ enum NodeReview {
             response.append(contentsOf: chunk.prefix(count))
             if response.last == 10 {
                 let answer = try JSONDecoder().decode(AgentAnswer.self, from: response)
-                guard answer.status == .approved, answer.items.count <= query.limit else {
+                guard answer.status == .approved, answer.items.count <= query.limit,
+                      answer.items.reduce(0, { $0 + $1.text.unicodeScalars.count }) <= (query.context ?? AgentContext()).maxChars
+                else {
                     throw LinkFailure(String(localized: "申请未获批准或已结束，请勿自动重试。"))
                 }
                 return answer.items

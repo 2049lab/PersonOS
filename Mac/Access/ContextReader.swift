@@ -140,7 +140,7 @@ extension LocalStore {
 
     func originalCandidates(scope: ContextScope, term: String, limit: Int, offset: Int, originalID: String? = nil,
                             phone: Bool, sharedOnly: Bool, context: AgentCandidates,
-                            review: Bool = false) throws -> AgentCandidates {
+                            review: Bool = false, source: AgentContext.Source? = nil) throws -> AgentCandidates {
         let rankedIDs = context.items.map(\.id)
         try Task.checkCancellation()
         let archive = try archive()
@@ -153,6 +153,8 @@ extension LocalStore {
             terms.append(Self.sharedOriginal)
         }
         if !predicate.isEmpty { terms.append(predicate) }
+        if review && sharedOnly { terms = [agentScope(scope, source: source)] }
+        else if let source { terms.append(source.predicate) }
         let visibility = terms.joined(separator: " AND ")
         let shortlist = review && originalID == nil && AgentShortlist.applies(to: term, scope: scope, phone: phone)
         if let originalID {
@@ -216,22 +218,28 @@ extension LocalStore {
         let visible = page.filter { direct.contains($0) && context.references[$0]?.evidence == nil }
         var items = Dictionary(uniqueKeysWithValues: context.items.map { ($0.id, $0) })
         var references = context.references.filter { selected.contains($0.key) }
+        var repeatable = Set<String>()
         if !visible.isEmpty {
             let marks = Array(repeating: "?", count: visible.count).joined(separator: ",")
             let rows = try archive.db.cancellableRead("""
-                SELECT id,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
+                SELECT id,item_id,version,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
                        \(content),coalesce(\(Archive.eventTime),created) AS at \(metadata)
                 FROM originals WHERE id IN (\(marks)) AND \(visibility)
                 """, visible)
             guard rows.count == visible.count else { throw LinkFailure() }
             for row in rows {
                 items[row["id"]] = try Self.originalItem(row, term: term, phone: phone)
-                references[row["id"]] = nil
+                if let source {
+                    references[row["id"]] = try AgentReference(literal: row, source: source)
+                    repeatable.insert(row["id"])
+                } else {
+                    references[row["id"]] = nil
+                }
             }
         }
         let resolved = page.compactMap { items[$0] }
         guard resolved.count == page.count else { throw LinkFailure() }
-        return AgentCandidates(items: resolved, references: references)
+        return AgentCandidates(items: resolved, references: references, repeatable: repeatable)
     }
 
     static func originalText(_ row: DBRow) -> String {

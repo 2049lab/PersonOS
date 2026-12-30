@@ -7,7 +7,7 @@ import Foundation
     nonisolated private static let help = """
       personos library                                    Open the reader
       personos library search [words] [--scope web] [--limit 20] [--offset 0] [--json]
-      personos library search <words> --scope review-v1.<agent>.<scope> [--context-type session]
+      personos library search <words> --scope review-v1.<agent>.<scope> [--source codex] [--context-type session]
                               [--intent continue] [--max-chars 4000] [--limit 4] [--json]
       personos library handoff <codex|claude|hermes> <selector> <limit>  Approved project updates as JSON
       personos library get <id> [--json]                  Read text and metadata
@@ -112,6 +112,10 @@ import Foundation
                 case "--scope":
                     guard let name = input.next() else { throw LinkFailure(help) }
                     scope = name
+                case "--source":
+                    guard let source = input.next().flatMap(AgentContext.Source.init(rawValue:)) else { throw LinkFailure(help) }
+                    if context == nil { context = AgentContext() }
+                    context?.source = source
                 case "--context-type":
                     guard let kind = input.next().flatMap(AgentContext.Kind.init(rawValue:)) else { throw LinkFailure(help) }
                     if context == nil { context = AgentContext() }

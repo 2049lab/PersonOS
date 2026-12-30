@@ -32,6 +32,18 @@ struct AgentReference: Codable, Equatable, Sendable {
     }
     let evidence: [Evidence]?
     let source: SourceEvidence?
+    var sourceFilter: AgentContext.Source?
+
+    init(literal row: DBRow, source: AgentContext.Source) throws {
+        guard !row["item_id"].isEmpty, let version = Int(row["version"]), version > 0 else { throw LinkFailure() }
+        item = row["item_id"]
+        self.version = version
+        turn = nil
+        anchor = nil
+        evidence = nil
+        self.source = nil
+        sourceFilter = source
+    }
 
     init(hit: OriginalVectors.Hit, locator: SourceEvidence, candidate: LinkedItem) throws {
         let prefix = candidate.kind == "wechat" ? "wc-" : "gm-"
@@ -154,7 +166,7 @@ struct AgentReference: Codable, Equatable, Sendable {
 extension LinkedItem {
     /// Never deliver phone-only metadata to an Agent.
     func limited(to limit: Int?, topic: String) -> Self {
-        guard let limit, (3...Self.excerptLimit).contains(limit), text.unicodeScalars.count > limit else { return self }
+        guard let limit, limit >= 3, text.unicodeScalars.count > limit else { return self }
         let term = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         return LinkedItem(id: id, kind: kind, title: title, text: Self.excerpt(text, matching: term, limit: limit),
                           source: source, created: created)
@@ -332,6 +344,30 @@ enum AgentShortlist {
     }
 }
 
+extension AgentContext.Source {
+    /// Closed constants only. Never use a caller-supplied display name as a SQL fragment.
+    var predicate: String {
+        switch self {
+        case .browser, .manual, .files, .agents:
+            return "channel='\(rawValue)'"
+        case .wechat:
+            return "0"  // Separate live source, available only to a manual Mac review.
+        default:
+            let name = self == .chatgpt ? "ChatGPT" : LocalAgent(rawValue: rawValue)?.name
+            guard let name else { return "0" }
+            let archive = "(channel='agents' AND source='\(name.replacingOccurrences(of: "'", with: "''"))')"
+            let site: String? = switch self {
+            case .chatgpt: "ChatGPT"
+            case .claude: "Claude"
+            case .gemini: "Gemini"
+            default: nil
+            }
+            let browser = site.map { " OR (channel='browser' AND source='\($0)')" } ?? ""
+            return "(kind='conversation' AND (\(archive)\(browser)))"
+        }
+    }
+}
+
 protocol AgentContextReader: Sendable {
     func context(_ term: String, allowed: [String: Int], readings: Bool,
                  excluded: [String], limit: Int, sources: [String], context: AgentContext?) async throws -> [OriginalVectors.Hit]
@@ -342,12 +378,12 @@ extension OriginalVectors: AgentContextReader {}
 extension LocalStore {
     /// For archived originals, rank only shared records in the requested category.
     /// WeChat and gallery evidence use separate live checks on the Mac.
-    func agentScope(_ scope: ContextScope) -> String {
+    func agentScope(_ scope: ContextScope, source: AgentContext.Source? = nil) -> String {
         let kind = TimelineFilter(category: scope.category).capturePredicate ?? "0"
         return [
             Self.visibleSource, Self.sharedOriginal,
             "NOT EXISTS (SELECT 1 FROM policy WHERE key='restore:'||originals.id AND value='off')",
-            kind
+            kind, source?.predicate ?? ""
         ].filter { !$0.isEmpty }.joined(separator: " AND ")
     }
 
@@ -356,11 +392,12 @@ extension LocalStore {
     func hybridCandidates(scope: ContextScope, topic: String, limit: Int, offset: Int = 0,
                           sharedOnly: Bool = false, phone: Bool = false,
                           manualMac: Bool = false, context: AgentContext? = nil,
-                          reader: (any AgentContextReader)? = nil) async throws -> AgentCandidates {
+                          literalScope: Bool = false, reader: (any AgentContextReader)? = nil) async throws -> AgentCandidates {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
         func page() throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
-                                   phone: phone, sharedOnly: sharedOnly, context: AgentCandidates(), review: true)
+                                   phone: phone, sharedOnly: sharedOnly || context != nil, context: AgentCandidates(),
+                                   review: true, source: context?.source)
         }
         if let context {
             guard context.valid, !phone, offset == 0, limit <= 20 else { throw LinkFailure() }
@@ -368,7 +405,15 @@ extension LocalStore {
         let count = context != nil ? limit : min(AgentShortlist.window, max(limit, OriginalResults.highlights + 1))
         let library = try archive()
         let revision = library.revision
-        let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + agentScope(scope))
+        var predicate = agentScope(scope, source: context?.source)
+        let words = literalScope ? LinkedItem.searchWords(topic) : []
+        if literalScope {
+            guard sharedOnly else { throw LinkFailure() }
+            // Automatic application grants already allow these direct matches.
+            // Constrain the input before ranking, even for an explicit intent.
+            predicate += " AND " + OriginalText(words: words).predicate(in: ["title", "source", "body", "note"])
+        }
+        let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + predicate, words)
         var allowed = [String: Int]()
         var ids = [String: String]()
         for row in rows {
@@ -376,10 +421,10 @@ extension LocalStore {
             allowed[row["item_id"]] = version
             ids[row["item_id"]] = row["id"]
         }
-        let sources = manualMac && scope == .all && !phone && !sharedOnly
-            ? ["wechat", "photo", "video"] : []
+        let sources: [String] = manualMac && scope == .all && !phone && !sharedOnly
+            ? ["wechat", "photo", "video"].filter { context?.source == nil || context?.source?.rawValue == $0 } : []
         guard !allowed.isEmpty || !sources.isEmpty else { return context == nil ? try page() : AgentCandidates() }
-        let readings = try (scope == .all || scope == .session) && library.allowed("agents")
+        let readings = try !literalScope && (scope == .all || scope == .session) && library.allowed("agents")
             && FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3").path)
         let hits: [OriginalVectors.Hit]
         do {
@@ -405,7 +450,7 @@ extension LocalStore {
         }
         guard Set(rankedIDs).count == hits.count else { throw LinkFailure() }
         let verified = try verifiedCandidates(hits, in: library, ids: ids, scope: scope, topic: topic,
-                                              phone: phone, sources: sources, readings: readings)
+                                              phone: phone, sources: sources, readings: readings, sourceFilter: context?.source)
         guard library.revision == revision else { throw IndexRevisionChanged() }
         if context != nil { return verified }
         return try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
@@ -414,10 +459,10 @@ extension LocalStore {
 
     private func verifiedCandidates(_ hits: [OriginalVectors.Hit], in library: Archive, ids: [String: String],
                                     scope: ContextScope, topic: String, phone: Bool, sources: [String],
-                                    readings: Bool) throws -> AgentCandidates {
+                                    readings: Bool, sourceFilter: AgentContext.Source?) throws -> AgentCandidates {
         var result = AgentCandidates()
         let originals = hits.filter { $0.source == nil }.map(\.item)
-        let visible = try originals.isEmpty ? [:] : agentOriginals(scope: scope, items: originals, phone: phone)
+        let visible = try originals.isEmpty ? [:] : agentOriginals(scope: scope, items: originals, phone: phone, source: sourceFilter)
         for hit in hits {
             try Task.checkCancellation()
             if let source = hit.source {
@@ -429,7 +474,7 @@ extension LocalStore {
             }
             guard let row = visible[hit.item], ids[hit.item] == row["id"],
                   Int(row["version"]) == hit.version else { throw LinkFailure() }
-            let ref: AgentReference
+            var ref: AgentReference
             var turns = [SessionTurn]()
             if hit.citations != nil {
                 guard hit.raw == true || readings, row["kind"] == "conversation" else { throw LinkFailure() }
@@ -438,6 +483,7 @@ extension LocalStore {
             } else {
                 ref = try AgentReference(hit: hit, text: Self.originalText(row), hint: hit.excerpt, turn: nil)
             }
+            ref.sourceFilter = sourceFilter
             let item = try ref.excerpt(row, topic: topic, turns: turns, phone: phone)
             // Only an ordinary, reproducible literal excerpt can use a fixed
             // repeat grant. A cited turn or a related match stays one-time.
@@ -452,14 +498,15 @@ extension LocalStore {
     }
 
     /// Approval, delivery and receipt review read from the same current projection.
-    func agentOriginals(scope: ContextScope, items: [String], phone: Bool = false) throws -> [String: DBRow] {
+    func agentOriginals(scope: ContextScope, items: [String], phone: Bool = false,
+                        source: AgentContext.Source? = nil) throws -> [String: DBRow] {
         guard (1...20).contains(items.count) else { throw LinkFailure() }
         let marks = Array(repeating: "?", count: items.count).joined(separator: ",")
         let metadata = phone ? ",phone_url(url) AS original_url,tags,duration" : ""
         let rows = try archive().db.cancellableRead("""
             SELECT id,item_id,version,kind,substr(title,1,320) AS title,substr(source,1,120) AS source,
                    body,note,coalesce(\(Archive.eventTime),created) AS at \(metadata)
-            FROM originals WHERE \(agentScope(scope)) AND item_id IN (\(marks))
+            FROM originals WHERE \(agentScope(scope, source: source)) AND item_id IN (\(marks))
             """, items)
         guard rows.count == items.count else { throw LinkFailure(String(localized: "原件已变化或已停止共享。")) }
         return Dictionary(uniqueKeysWithValues: rows.map { ($0["item_id"], $0) })
