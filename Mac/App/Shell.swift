@@ -136,7 +136,9 @@ struct POShell: View {
     .background { POSBackdrop() }
     .ignoresSafeArea(.container, edges: .top)
     .overlay(alignment: .bottom) {
-      if !m.feedback.isEmpty {
+      if m.archiveIssue != nil {
+        ArchiveRecoveryBar(model: m)
+      } else if !m.feedback.isEmpty {
         Text(m.feedback).font(.posControl).foregroundStyle(.white).padding(
           .horizontal, 22
         ).padding(.vertical, 12).background(Color.ink, in: Capsule()).shadow(radius: 6).padding(

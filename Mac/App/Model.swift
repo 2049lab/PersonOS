@@ -842,6 +842,7 @@ final class PersonModel: ObservableObject {
     }
 
     func suspendReads() {
+        archiveIssue = nil
         wechatDetail = nil
         searchWarmup?.cancel()
         searchWarmup = nil
@@ -901,6 +902,7 @@ final class PersonModel: ObservableObject {
                     try Task.checkCancellation()
                 } while pendingReload
                 let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
+                archiveIssue = nil
                 if !timeline.sameContent(as: updated) { timeline = updated }
                 refreshing = false
             } catch is CancellationError { return }
@@ -971,6 +973,7 @@ final class PersonModel: ObservableObject {
     @Published var composeFocus = 0
     @Published var error = ""
     @Published var feedback = ""
+    @Published var archiveIssue: String?
     @Published var findFocus = 0
     @Published var connectorFindFocus = 0
     @Published var requestedConnector: Connector?
@@ -1000,7 +1003,9 @@ final class PersonModel: ObservableObject {
     }
     private func reportReadFailure(_ failure: Error) {
         guard !Task.isCancelled, !(failure is CancellationError) else { return }
-        if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
+        if let unavailable = failure as? ArchiveUnavailable {
+            archiveIssue = unavailable.localizedDescription
+        } else if (failure as? LocalFailure)?.databaseBusy == true || failure is IndexRevisionChanged {
             notify(failure.localizedDescription)
         } else {
             error = failure.localizedDescription
