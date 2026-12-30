@@ -293,3 +293,32 @@ def read(path, *, subject=None, scope=None):
                 e for e in history if e["status"] in ("conflict", "insufficient")
             ],
         )
+
+
+if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(
+        description="Read verified local decisions and source citations"
+    )
+    parser.add_argument("snapshot", type=Path)
+    parser.add_argument("--subject")
+    parser.add_argument("--scope")
+    parser.add_argument(
+        "--view", choices=("current", "history", "unresolved"), default="current"
+    )
+    args = parser.parse_args()
+    if (args.subject is None) != (args.scope is None):
+        parser.error("supply both --subject and --scope")
+    result = read(args.snapshot.absolute(), subject=args.subject, scope=args.scope)
+    print(
+        json.dumps(
+            {
+                "status": result["status"],
+                "edition": result.get("edition"),
+                args.view: result.get(args.view, []),
+            },
+            ensure_ascii=False,
+        )
+    )

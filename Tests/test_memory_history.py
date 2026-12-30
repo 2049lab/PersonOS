@@ -299,6 +299,25 @@ class CrossSource(unittest.TestCase):
             [r["original"] for r in unfiltered["current"]], ["chat-e", "chat-g"]
         )
 
+    def test_single_session_schema_preserves_citations_without_claiming_new_scope(self):
+        self.publish("a")
+        path = self.root / "kristal.db"
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript("""
+                create table legacy as select segment_id,observation_id,memory_id,start_ms,end_ms,
+                  event_id,state,status,is_current,previous_id,next_id,role,span,quote from timem_decisions;
+                drop view timem_decisions;
+                create view timem_decisions as select * from legacy;
+                drop table timem_retired;
+            """)
+        result = read(path)
+        self.assertEqual(result["edition"], 1)
+        self.assertEqual(result["current"][0]["quote"], CASES["a"][0])
+        self.assertEqual(result["current"][0]["locator"]["message_id"], "m-a")
+        self.assertEqual(
+            read(path, subject="渡轮", scope="秋游")["status"], "unavailable"
+        )
+
     def test_unresolved_branches_remain_side_by_side(self):
         for visible, statuses in (
             ("ad", ["conflict", "conflict"]),
@@ -308,6 +327,13 @@ class CrossSource(unittest.TestCase):
             self.assertEqual(result["current"], [])
             self.assertEqual([e["status"] for e in result["unresolved"]], statuses)
             self.assertTrue(all(e["next_id"] is None for e in result["history"]))
+            report = (self.root / "kristal.html").read_text()
+            data = json.loads(report.split('id="data">')[1].split("</script>")[0])
+            events = [e for r in data["rows"] for e in r.get("events", [])]
+            self.assertEqual(len(events), 2)
+            self.assertTrue(
+                all(not e["current"] and "已定" not in e["label"] for e in events)
+            )
 
 
 if __name__ == "__main__":
