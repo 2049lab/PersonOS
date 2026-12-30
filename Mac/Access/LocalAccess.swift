@@ -366,7 +366,7 @@ extension AgentCandidates {
                 }
                 guard reviewEnd > Date() else {
                     finish(ticket, .expired)
-                    reportFailure("查找用时过长，未发送资料。请缩小申请范围后重试。")
+                    reportFailure(String(localized: "查找用时过长，未发送资料。请缩小申请范围后重试。"))
                     return
                 }
                 ticket.reviewTimeout = Task { [weak self = self, weak ticket = ticket] in

@@ -1206,30 +1206,77 @@ Mac/App/PhotoVision.swift	search	"building": "建筑", "bridge": "桥", "compute
 Mac/App/PhotoVision.swift	search	"receipt": "收据", "document": "文档", "screenshot": "截图"
 Mac/App/PhotoVision.swift	search	return ["红色 red", "黄色 yellow", "绿色 green", "青色 cyan", "蓝色 blue",
 Mac/App/PhotoVision.swift	search	"紫红色 magenta", "黑色 black", "白色 white", "灰色 gray"][index]
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	if ambiguous { return AttributionText.value("多人符合相同线索，请逐一核对") }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	if reason == "intro" { return AttributionText.value("对方提到了另一个平台的称呼") }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	if reason == "alias" { return AttributionText.value("称呼和谈到的内容相符") }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	return AttributionText.value("多条对话线索相符")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "decide": return AttributionText.value("明确决策或提出要求")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "deliver": return AttributionText.value("讨论进度与交付")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "care": return AttributionText.value("关心对方的生活和休息")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "help": return AttributionText.value("主动提出帮忙")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "invite": return AttributionText.value("发出邀约")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	case "consult": return AttributionText.value("征询意见")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	default: return AttributionText.value("对话线索")
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("综合画像")).font(.headline)
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("共同话题") + "  " + summary.common.joined(separator: " · "))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(scene.id == "work" ? AttributionText.value("谈到工作时") : AttributionText.value("谈到日常生活时"))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	DisclosureGroup(AttributionText.value("比较各来源的表达")) {
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(shared ? AttributionText.value("多个平台都出现") : AttributionText.value("目前只在一个平台看到"))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("只概括可核对的发言，不能据此判断一个人的固定性格。"))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("可能是同一个人")).font(.headline)
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("不是同一个人")) { separate(partner.id) }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("核对并归并")) { choose(partner) }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	if item.excerpt == true { Text(AttributionText.value("片段")) }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(item.me == true ? AttributionText.value("我") : (item.alias ?? ""))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	else { Text(AttributionText.value("资料已变化或暂时不可用，请重新读取。")) }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Menu(AttributionText.value("飞书私聊")) {
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(imported ? AttributionText.value("替换本机导入…") : AttributionText.value("导入到本机…")) {
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("移除本机导入…"), role: .destructive) { removing = true }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("飞书私聊")).font(.headline)
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("日程和任务不含私聊身份。请选择有权使用的 JSON，包含双方的用户标识、称呼和文本消息。"))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Text(AttributionText.value("仅保留最近的私聊片段供本机画像核对。新导入将替换上一次导入，可单独移除。"))
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("取消")) { showingFormat = false }.keyboardShortcut(.cancelAction)
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("选择 JSON 文件…")) { importing = true }
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	.alert(AttributionText.value("请选择不超过 8 MB 的有效 JSON 文件。"), isPresented: $problem) {}
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	.alert(AttributionText.value("移除导入的飞书私聊片段？"), isPresented: $removing) {
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("取消"), role: .cancel) {}
+Mac/Insights/AttributionProfiles.swift	attribution-bundle	Button(AttributionText.value("移除"), role: .destructive) { submit("removeFeishu", nil) }
+Mac/Insights/AttributionReview.swift	attribution-bundle	case "WeChat": return AttributionText.value("微信")
+Mac/Insights/AttributionReview.swift	attribution-bundle	case "WeChatImport": return AttributionText.value("微信导入")
+Mac/Insights/AttributionReview.swift	attribution-bundle	case "FeishuImport": return AttributionText.value("飞书导入")
+Mac/Insights/AttributionReview.swift	attribution-bundle	case "飞书": return AttributionText.value("飞书")
 Mac/Insights/AttributionReview.swift	attribution-bundle	case "手记": return AttributionText.value("手记")
 Mac/Insights/AttributionReview.swift	attribution-bundle	case "AI 会话": return AttributionText.value("AI 会话")
 Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("核对人物与项目")).font(.title3.weight(.semibold))
-Mac/Insights/AttributionReview.swift	attribution-bundle	Picker(labelText("核对范围"), selection: $projects) {
-Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("人物")).tag(false)
-Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("项目")).tag(true)
+Mac/Insights/AttributionReview.swift	attribution-bundle	Picker(labelText("核对范围"), selection: $section) {
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("人物")).tag(0)
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("我的画像")).tag(1)
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("项目")).tag(2)
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
 Mac/Insights/AttributionReview.swift	attribution-bundle	ContentUnavailableView(labelText("暂时无法核对"), systemImage: "arrow.clockwise")
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("重新读取")) { refresh(); reload += 1 }
 Mac/Insights/AttributionReview.swift	attribution-bundle	Text(saved ? labelText("已保存到本机，原件保持不变。") : labelText("仅显示本机当前可读的证据。"))
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("撤销上次修改"), systemImage: "arrow.uturn.backward") {
+Mac/Insights/AttributionReview.swift	attribution-bundle	ContentUnavailableView(labelText("没有匹配的本人发言"), systemImage: "text.quote")
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("来源画像")).font(.headline)
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("仅使用你本人在双向私聊里的发言。")).foregroundStyle(.secondary)
 Mac/Insights/AttributionReview.swift	attribution-bundle	ContentUnavailableView(labelText("没有可核对的账号"), systemImage: "person.2",
-Mac/Insights/AttributionReview.swift	attribution-bundle	description: Text(labelText("只有双方都发过言的 Hi 私聊才会显示在这里。")))
+Mac/Insights/AttributionReview.swift	attribution-bundle	description: Text(labelText("这里显示微信、Hi 和飞书中有双方发言依据的私聊。")))
 Mac/Insights/AttributionReview.swift	attribution-bundle	TextField(labelText("搜索姓名或别名"), text: $peopleQuery)
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("有待核对的账号")).font(.caption).foregroundStyle(.tint)
 Mac/Insights/AttributionReview.swift	attribution-bundle	TextField(labelText("人物称呼"), text: $name).textFieldStyle(.roundedBorder)
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("保存称呼")) { apply("rename", [current.id], title) }
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("恢复原名")) { apply("reset", [current.id]) }
 Mac/Insights/AttributionReview.swift	attribution-bundle	Menu(labelText("归并到…")) {
 Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("核对账号和原话后再归并。每个账号都可以单独拆出。"))
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("来源画像")).font(.headline)
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("拆分账号")) { apply("split", [member.id]) }
+Mac/Insights/AttributionReview.swift	attribution-bundle	DisclosureGroup(labelText("称呼与原话")) {
 Mac/Insights/AttributionReview.swift	attribution-bundle	.alert(labelText("确认是同一个人？"), isPresented: Binding(
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("取消"), role: .cancel) {}
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("归并账号")) {
-Mac/Insights/AttributionReview.swift	attribution-bundle	Text(verbatim: current.display + "\n→ " + target.display + "\n\n" + labelText("一并移入已关联的账号。可撤销本次修改。"))
+Mac/Insights/AttributionReview.swift	attribution-bundle	Text(verbatim: from + "\n→ " + to + "\n\n" + labelText("一并移入已关联的账号。可撤销本次修改。"))
 Mac/Insights/AttributionReview.swift	attribution-bundle	if item.excluded == true { Text(labelText("仅提及")).foregroundStyle(.secondary) }
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("查看原话")) { citation = item }.buttonStyle(.link)
 Mac/Insights/AttributionReview.swift	attribution-bundle	Text(labelText("选中属于同一项目的原话，指定一个便于区分的名称。同名项目可分批指定不同名称。"))
@@ -1243,11 +1290,14 @@ Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("指定
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("仅为提及")) { apply("exclude", selected) }
 Mac/Insights/AttributionReview.swift	attribution-bundle	.help(labelText("从项目主线和推演中移除所选原话，保留原件。")).disabled(selected.isEmpty)
 Mac/Insights/AttributionReview.swift	attribution-bundle	Button(labelText("恢复自动归属")) { apply("automatic", selected) }.disabled(selected.isEmpty)
+Mac/Insights/AttributionReview.swift	attribution-bundle	issue = labelText("导入失败，请检查私聊格式、发言者和文件大小。")
+Mac/Insights/AttributionReview.swift	attribution-bundle	issue = labelText("组内有已标记为不同人的账号，请先拆出冲突账号。")
 Mac/Insights/AttributionReview.swift	attribution-bundle	issue = labelText("无法应用修改，请核对名称和所选证据。")
 Mac/Insights/AttributionReview.swift	attribution-bundle	issue = labelText("资料已变化或暂时不可用，请重新读取。")
 Mac/Insights/AttributionSheet.swift	attribution-bundle	ProgressView(AttributionText.value("正在核对本机资料")).controlSize(.small)
 Mac/Insights/AttributionSheet.swift	attribution-bundle	Button(AttributionText.value("重新读取")) { model.refresh() }
 Mac/Insights/AttributionSheet.swift	attribution-bundle	Button(AttributionText.value("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+Mac/Insights/InsightsMemory.swift	attribution-bundle	Button(AttributionText.value("跨平台画像"), systemImage: "person.2") {
 Mac/Insights/InsightsMemory.swift	attribution-bundle	Button(AttributionText.value("核对人物与项目"), systemImage: "person.2") {
 Mac/Insights/MemoryEvolution.swift	attribution-bundle	Text(verbatim: group.state == "已校正" ? AttributionText.value("已校正") : group.displayState)
 Mac/Insights/MemoryEvolution.swift	state	if group.state == "已校正" {
