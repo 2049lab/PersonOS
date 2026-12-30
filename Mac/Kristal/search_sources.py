@@ -37,6 +37,10 @@ CHUNKS = 64
 FORMAT = "local-original-1"
 
 
+class InputsChanging(RevisionChanged):
+    """Concurrent writes prevented verification of the current source snapshot."""
+
+
 class _LocalSettings(Settings):
     """The owner archive is a local SQLite store, independent of shell and development settings."""
 
@@ -177,7 +181,7 @@ def _view(support, root, enabled, *, rows):
         try:
             return _inspect(support, root, enabled, rows)
         except session_readings.ReadingChanged as exc:
-            raise RevisionChanged("Reading input is changing") from exc
+            raise InputsChanging("Reading input is changing") from exc
 
 
 def _inspect(support, root, enabled, rows):
@@ -205,7 +209,7 @@ def _inspect(support, root, enabled, rows):
             if enabled and catalog.has_sessions and version != session_readings.stamp(support, root):
                 continue
         return digest([catalog.stamp, version]), catalog, l2
-    raise RevisionChanged("Originals changed during enumeration")
+    raise InputsChanging("Originals changed during enumeration")
 
 
 def _combined(version, generations):
@@ -286,7 +290,7 @@ class Snapshot:
 
     def _check(self):
         if self.stamp != stamp(self._support, self._root, self._sources, readings=self._enabled):
-            raise RevisionChanged("Search inputs changed")
+            raise InputsChanging("Search inputs changed")
 
     def documents(self, ids: Iterable[str], *, include_readings: bool = True) -> Iterator[dict]:
         keys = list(dict.fromkeys(ids))

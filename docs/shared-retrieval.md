@@ -36,7 +36,7 @@ A compatible runtime that already provides `kristal.starter.passages.PassageMemo
 On Apple silicon with the hybrid API available, choose how to update the index.
 
 - For on-demand encoding, run `bash Scripts/install-embeddings.sh`.
-- For scheduled updates, install the Mac app in `~/Applications` and run `bash Scripts/install-retrieval.sh`. The script checks compatibility before downloading files or scheduling the per-user job `com.personos.kristal-retrieval`. The job checks permissions and fingerprints at login and every two minutes. The foreground worker takes over while it owns the database.
+- For scheduled updates, install the Mac app in `~/Applications` and run `bash Scripts/install-retrieval.sh`. The script checks compatibility before downloading files or scheduling the per-user job `com.personos.kristal-retrieval`. The job checks permissions and fingerprints at login and every two minutes. The foreground worker takes over while it owns the database. If source revisions keep changing during three attempts, the scheduled worker releases its lock and retries on the next run. It never publishes an unverified batch.
 
 The installer verifies the pinned Qwen3 Embedding 0.6B Q8_0 weights and llama.cpp runtime. The encoder runs on demand on a private Unix socket, with last-token pooling, truncation to 512 dimensions and normalization. Only queries receive a retrieval instruction. A change of model, dimension or representation requires reindexing. Prepared text remains searchable while the encoder or store is unavailable.
 

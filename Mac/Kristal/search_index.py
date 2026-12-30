@@ -178,7 +178,7 @@ def _lockfile(path):
 
 def _check(reconcile):
     if not reconcile():
-        raise search_sources.RevisionChanged("Index inputs changed")
+        raise search_sources.InputsChanging("Index inputs changed")
 
 
 class SharedIndex:

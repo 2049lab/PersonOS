@@ -691,13 +691,15 @@ class DesktopSearch:
         return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded)
 
 
-def sync(support, archive):
+def sync(support, archive) -> bool | None:
+    """True after verification, False on sustained churn, None when yielding the lock."""
     with closing(DesktopSearch(support)) as worker:
         worker.archive = archive
         shared = worker.shared
         if not shared.acquire(scheduled=True) or shared.requested():
             return
-        for _ in range(3):
+        attempts = 3
+        for attempt in range(attempts):
             try:
                 view = worker.snapshot()
                 if shared.memory.needs_sync(view.items, originals=view.raw_items, readings=set(view.readings)):
@@ -708,12 +710,17 @@ def sync(support, archive):
 
                     shared.scheduled(view, reconcile=current)
                 if view.stamp == search_sources.stamp(support, archive, LOCAL_SOURCES):
-                    return
+                    return True
             except InteractiveRequest:
                 return
+            except search_sources.InputsChanging:
+                # snapshot() rechecks permissions and can reuse unchanged local sources.
+                continue
             except search_sources.RevisionChanged:
+                if attempt + 1 == attempts:
+                    raise
                 worker.view = None
-        raise search_sources.RevisionChanged("Unable to confirm stable input")
+        return False
 
 
 def serve():
@@ -746,6 +753,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, stop)
     if sys.argv[1:] == ["--sync"]:
         home = Path.home()
-        sync(home / "Library/Application Support/PersonOS", home / ".kristal")
+        if sync(home / "Library/Application Support/PersonOS", home / ".kristal") is False:
+            print("Index refresh deferred. Sources changed during sync. Retrying on the next run.", file=sys.stderr)
     else:
         serve()

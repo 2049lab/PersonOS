@@ -86,5 +86,38 @@ class PublicRetrieval(unittest.TestCase):
             encoder.warm.assert_not_called()
 
 
+    def test_scheduled_refresh_defers_churn_and_resumes_on_next_tick(self):
+        import original_search
+        import search_sources
+
+        with (patch.object(original_search, "DesktopSearch") as factory,
+              patch.object(search_sources, "stamp", return_value="new")):
+            worker = factory.return_value
+            worker.shared.requested.return_value = False
+            worker.shared.memory.needs_sync.return_value = False
+            worker.snapshot.return_value = Mock(stamp="old", readings={})
+            self.assertIs(original_search.sync("support", "archive"), False)
+            self.assertEqual(worker.snapshot.call_count, 3)
+            worker.close.assert_called_once()
+            worker.snapshot.return_value.stamp = "new"
+            self.assertIs(original_search.sync("support", "archive"), True)
+            self.assertEqual(worker.snapshot.call_count, 4)
+
+    def test_scheduled_refresh_distinguishes_revision_races_from_invalid_data(self):
+        import original_search
+        import search_sources
+
+        with patch.object(original_search, "DesktopSearch") as factory:
+            worker = factory.return_value
+            worker.shared.requested.return_value = False
+            worker.snapshot.return_value = Mock(stamp="old", readings={})
+            worker.shared.scheduled.side_effect = search_sources.InputsChanging("Index inputs changed")
+            self.assertIs(original_search.sync("support", "archive"), False)
+            self.assertEqual(worker.shared.scheduled.call_count, 3)
+            worker.snapshot.side_effect = search_sources.RevisionChanged("Ambiguous session reading")
+            with self.assertRaisesRegex(search_sources.RevisionChanged, "Ambiguous session reading"):
+                original_search.sync("support", "archive")
+
+
 if __name__ == "__main__":
     unittest.main()
