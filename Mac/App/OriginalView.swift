@@ -75,7 +75,11 @@ struct OriginalView: View {
     @State private var error = ""
     @State private var blocks = [OriginalPassage]()
 
-    private var query: String { m.page == .timeline && m.showingSearch ? m.searchTerm : "" }
+    private var query: String {
+        // Model.open has checked the capture ID and version, even when opening
+        // from the search panel after the query itself has been dismissed.
+        e.searchMatch?.focus ?? (m.page == .timeline && m.showingSearch ? m.searchTerm : "")
+    }
 
     private var raw: URL? {
         guard let url = e.url, FileManager.default.isReadableFile(atPath: url.path) else { return nil }
