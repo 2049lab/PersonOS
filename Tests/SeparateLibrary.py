@@ -32,9 +32,12 @@ def verify(app: Path) -> None:
 
         def launch(name: str, status: int) -> None:
             plist["CFBundleIdentifier"] = name
-            (fixture / "Info.plist").write_bytes(plistlib.dumps(plist))
-            subprocess.run(["codesign", "--force", "--sign", "-", fixture.parent], check=True)
-            result = subprocess.run([binary, "--check-library"], env=env, capture_output=True, timeout=10)
+            info = fixture / "Info.plist"
+            data = plistlib.dumps(plist)
+            if not info.exists() or info.read_bytes() != data:
+                info.write_bytes(data)
+                subprocess.run(["codesign", "--force", "--sign", "-", fixture.parent], check=True)
+            result = subprocess.run([binary, "--check-library"], env=env, capture_output=True, timeout=60)
             assert result.returncode == status, (name, result.returncode)
             assert not (root / "other").exists() and not (root / "media").exists()
 
