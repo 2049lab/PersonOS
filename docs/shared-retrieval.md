@@ -27,6 +27,10 @@ Use `--options-file` with an exported draft, or `--fixtures` with your own local
 
 The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build verifies both package versions and the bundled adapter.
 
+## Concurrent updates
+
+When a combined snapshot changes during an interactive query, the reader can retry once with a fresh snapshot of originals only. It reapplies the request's allowed versions, source filter, exclusions, strategy and budget, then verifies the original generation before returning any excerpt. This temporary view cannot publish, prune or replace the scheduled index. If original verification also fails, the reader returns no evidence.
+
 ## Agent requests
 
 An approved request can combine four independent controls.

@@ -85,6 +85,45 @@ class PublicRetrieval(unittest.TestCase):
             encoder.embed.assert_not_called()
             encoder.warm.assert_not_called()
 
+    def test_unstable_projection_reopens_only_current_originals_without_publishing(self):
+        import original_search
+        import search_sources
+
+        raw = Mock(stamp="raw", local={}, by_kind={}, readings={}, metadata={"source": dict(version=7)},
+                   items={"source": "raw7"}, raw_items={"source": "raw7"})
+        raw.documents.return_value = [
+            dict(item="source", version=7, title="", note="", chunks=[
+                dict(text="  pine path", offset=8, role="user", message="m1", at="2025-01-01T00:00:00Z")
+            ])
+        ]
+
+        def snapshot(*args, readings=True, **kwargs):
+            if readings:
+                raise search_sources.InputsChanging("Updating projection")
+            return raw
+
+        with (TemporaryDirectory() as tmp,
+              patch.object(search_sources, "snapshot", side_effect=snapshot),
+              patch.object(search_sources, "stamp", return_value=raw.stamp) as stamp,
+              closing(original_search.DesktopSearch(Path(tmp), Mock(installed=False))) as worker,
+              patch.object(worker.shared, "prune") as prune,
+              patch.object(worker.shared, "sync_vectors") as sync):
+            request = dict(archive=tmp, term="pine", allowed={"source": 7}, excluded=[], readings=True,
+                           context_type="session", intent="continue", limit=1, max_chars=400)
+            hit, = worker.call(request)["hits"]
+            self.assertEqual((hit["raw"], hit["version"], hit["citations"][0]["offset"]), (True, 7, 10))
+            self.assertFalse(stamp.call_args.kwargs["readings"])
+            self.assertIsNone(worker.view)
+            self.assertFalse(worker.call(dict(request, allowed={"source": 6}))["hits"])
+            self.assertFalse(worker.call(dict(request, excluded=["source"]))["hits"])
+            self.assertFalse(worker.call(dict(request, term="Lake"))["hits"])
+            stamp.return_value = "revoked"
+            self.assertFalse(worker.call(request)["hits"])
+            stamp.side_effect = search_sources.InputsChanging("Changed during verification")
+            self.assertFalse(worker.call(request)["hits"])
+            prune.assert_not_called()
+            sync.assert_not_called()
+
     def test_multiple_readings_share_one_excerpt_budget(self):
         self.check_budget(raw=False)
 

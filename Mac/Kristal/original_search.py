@@ -309,12 +309,33 @@ class DesktopSearch:
                 if not hits and allowed and options.mode != "text" and self.finish_initial_write():
                     hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace, evidence=evidence)
                 if view.stamp == search_sources.stamp(self.support, self.archive, LOCAL_SOURCES):
-                    if trace is not None:
-                        trace["ms"] = round((time.perf_counter() - started) * 1000, 2)
-                    return dict(hits=hits)
+                    break
+                raise search_sources.InputsChanging("Search inputs changed")
+            except search_sources.InputsChanging:
+                # The full projection may be continuously rebuilding.
+                self.view = None
+                hits = self._retry_originals(request, term, limit, options, evidence, trace)
+                break
             except search_sources.RevisionChanged:
                 self.view = None
-        return dict(hits=[])
+        else:
+            hits = []
+        if trace is not None:
+            trace["ms"] = round((time.perf_counter() - started) * 1000, 2)
+        return dict(hits=hits)
+
+    def _retry_originals(self, request, term, limit, options, evidence, trace):
+        """Reopen a fresh, independently verified scope without maintaining the durable index."""
+        sources = LOCAL_SOURCES if request.get("sources") else ()
+        try:
+            raw = search_sources.snapshot(self.support, self.archive, sources, readings=False)
+            hits = self.find(raw, term, _scope(raw, request), limit, readings=False, policy=options,
+                             trace=trace, evidence=evidence)
+            if raw.stamp == search_sources.stamp(self.support, self.archive, sources, readings=False):
+                return hits
+        except search_sources.RevisionChanged:
+            return []
+        return []
 
     def find(self, view, term, allowed, limit, *, readings=True, policy=RetrievalOptions(), trace=None, evidence=None):
         self.shared.prepare(view)

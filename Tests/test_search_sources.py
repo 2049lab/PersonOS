@@ -129,6 +129,27 @@ class Sources(unittest.TestCase):
         db.close()
         self.assertEqual(set(self.snapshot().items), {a})
 
+    def test_live_projection_refresh_does_not_hide_or_reauthorize_originals(self):
+        from contextlib import closing
+        from original_search import DesktopSearch
+        from search_index import TextOnly
+
+        turns = [dict(role="user", text="Cedarleaf measurements are complete", at=1780201012)]
+        item = self.put("one", channel="agents", source="Codex", kind="conversation",
+                        text="我\n" + turns[0]["text"], turns=turns)
+        version = self.snapshot(readings=False).metadata[item]["version"]
+        request = dict(archive=str(self.root), term="Cedarleaf", allowed={item: version}, excluded=[], readings=True,
+                       limit=1, context_type="session", intent="continue", source="codex")
+        with (closing(DesktopSearch(self.support, TextOnly("fixture"))) as reader,
+              patch.object(sources.session_readings, "snapshot", side_effect=sources.session_readings.ReadingChanged)):
+            hit, = reader.call(request)["hits"]
+            self.assertTrue(hit["raw"])
+            self.assertEqual((item, version), (hit["item"], hit["version"]))
+            self.assertFalse(reader.call(dict(request, source="hermes"))["hits"])
+            with self.policy:
+                self.policy.execute("insert into policy values('agents', 'off')")
+            self.assertFalse(reader.call(request)["hits"])
+
     def test_l2_is_bound_to_the_authorized_item_and_version(self):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_session_memory import Model, worker
