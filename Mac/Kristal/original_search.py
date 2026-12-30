@@ -374,6 +374,8 @@ class DesktopSearch:
         else:
             return None
         detail = dict(item=item, version=hit.version, segment=hit.segment, **info)
+        if span and info.get("raw") and span[2] - span[1] <= 256:
+            detail["focus"] = text[span[1]:span[2]]
         strength = span[0] if span else 0
         title_weight = int(bool(title_match)) + int(title.casefold() == query.term.casefold()) if strength else 0
         rank = (strength, title_weight + _revision(query, title, text, span))

@@ -9,6 +9,9 @@ actor OriginalVectors {
         let excerpt: String?
         let citations: [Citation]?
         var raw: Bool? = nil
+        // A verbatim scalar span, including any space between the query words.
+        var focus: String? = nil
+        var copies: [String: Int]? = nil
 
         var label: String {
             if kind == "摘要" { return "会话摘要" }

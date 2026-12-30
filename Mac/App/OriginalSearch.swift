@@ -36,6 +36,30 @@ struct OriginalText {
 enum OriginalResults {
     static let highlights = 3
 
+    /// Only a revalidated original may replace its copies. Local-only items and
+    /// provisional rows absent from the worker keep their direct search priority.
+    static func originals(literal: [Event], context: [Event], query: String, limit: Int) -> [Event] {
+        var copies = [String: (version: Int, representative: Event)]()
+        for event in context {
+            for (item, version) in event.searchMatch?.copies ?? [:] {
+                copies[item] = (version, event)
+            }
+        }
+        var direct = literal.map { event -> Event in
+            guard let capture = event.capture, let item = capture.itemID,
+                  let copy = copies[item], copy.version == capture.itemVersion else { return event }
+            return copy.representative
+        }
+        // A literal hit on an older draft can arrive before its revision. Only
+        // promote an exact raw match when the first result is also in scope.
+        if let first = direct.first, let best = context.first, best.id != first.id,
+           best.searchMatch?.focus?.caseInsensitiveCompare(query) == .orderedSame,
+           context.contains(where: { $0.id == first.id }) {
+            direct.insert(best, at: 0)
+        }
+        return ordered(literal: direct, context: context, limit: limit)
+    }
+
     static func ordered<T: Identifiable>(literal: [T], context: [T], limit: Int) -> [T] {
         guard limit > 0 else { return [] }
         var evidence = [T.ID: T]()
@@ -165,10 +189,11 @@ extension LocalStore {
             }
             var event = Event(Archive.decode(row))
             event.searchMatch = hit
-            event.searchExcerpt = excerpts[event.id] ?? hit.excerpt
+            event.searchExcerpt = hit.raw == true && hit.citations != nil
+                ? hit.excerpt : excerpts[event.id] ?? hit.excerpt
             context.append(event)
         }
         try Task.checkCancellation()
-        return OriginalResults.ordered(literal: hits, context: context, limit: limit)
+        return OriginalResults.originals(literal: hits, context: context, query: query, limit: limit)
     }
 }

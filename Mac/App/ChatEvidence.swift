@@ -44,7 +44,8 @@ struct ChatEvidence: Sendable {
                     text = message
                 }
                 let quote = hit.kind == "引文" ? hit.excerpt : nil
-                let focus = !query.isEmpty && text.localizedCaseInsensitiveContains(query) ? query : quote ?? query
+                let match = hit.focus.flatMap { text.contains($0) ? $0 : nil }
+                let focus = match ?? (!query.isEmpty && text.localizedCaseInsensitiveContains(query) ? query : quote ?? query)
                 result.append(Self(index: index, text: sentence(text, matching: focus)))
             }
         }
@@ -62,6 +63,11 @@ struct ChatEvidence: Sendable {
             return selected
         }
         let literal = matches([query])
+        // The first verified raw turn may be a correction to an earlier literal.
+        if hit?.raw == true, !result.isEmpty {
+            let seen = Set(result.map(\.index))
+            return result + literal.filter { !seen.contains($0.index) }
+        }
         if !literal.isEmpty || !result.isEmpty {
             let seen = Set(literal.map(\.index))
             return literal + result.filter { !seen.contains($0.index) }
