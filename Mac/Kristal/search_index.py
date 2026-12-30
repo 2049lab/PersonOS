@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import search_sources
 from local_embeddings import LocalEmbeddings
-from local_passages import LiteralMemory
+from local_passages import LiteralMemory, raw_questions
 from retrieval import CITATION_LIMIT, ReadingIndex, parts
 
 
@@ -96,7 +96,7 @@ def _original(doc):
             title_count = len(positions)
     at = datetime.fromtimestamp(doc.get("updated") or doc.get("created") or 0, timezone.utc)
     return _Original(dict(item=doc["item"], version=doc["version"], chunks=list(positions),
-                          at=at, order=doc["item"]), tuple(positions.values()), title, title_count)
+                          at=at, order=doc["item"], title=title), tuple(positions.values()), title, title_count)
 
 
 def _cached(raw, keys):
@@ -179,14 +179,13 @@ class SharedIndex:
 
     def question_matches(self, query, scope, limit):
         """Use only the same versioned raw windows the active reader was allowed to index."""
-        allowed = {k: v for k, v in scope.items() if self._fingerprints.get(k) == v and k in self._raw}
-        if not allowed:
+        # A reading changes the authorized item fingerprint, not the raw
+        # fingerprint. Compare like with like before using the raw-only cache.
+        if not self._prepared:
             return []
-        versions = {k: self._raw[k].row["version"] for k in allowed}
-        reader = LiteralMemory()
-        reader.prepare(allowed, versions, lambda _: None, originals=allowed,
-                       load_originals=lambda keys: _cached(self._raw, keys))
-        return reader.context(query.term, allowed=allowed, limit=limit, readings=False, query=query)
+        revisions = self._prepared[1]
+        keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
+        return raw_questions(query, _cached(self._raw, keys), limit)
 
     def original(self, hit):
         original = self._raw.get(hit.item)
@@ -205,6 +204,9 @@ class SharedIndex:
         links = []
         if locators[index] is not None:
             additional = hit.parts if hit.raw else ()
+            if query and query.question and not query.question.multiple:
+                # Secondary candidates can include another edition of this fact.
+                additional = ()
             for i in (index, *additional):
                 if i != index and query and not query.locate(row["chunks"][i]):
                     continue
