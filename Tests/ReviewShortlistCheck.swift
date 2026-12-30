@@ -10,13 +10,15 @@ import Foundation
               !FileManager.default.fileExists(atPath: Library.database.path) else {
             throw LocalFailure("Expected an isolated test home")
         }
+        try requestOptions()
         let store = LocalStore()
         try await seed(store)
         try await rankedEvidence(store)
         try await pages(store)
         try await unchangedRoutes(store)
         try await compoundQueries(store)
-        try await deadlines(store)
+        try await workerResults(store)
+        try await budgets(store)
         try await visibility(store)
     }
 
@@ -25,6 +27,31 @@ import Foundation
             print("FAIL", message)
             exit(1)
         }
+    }
+
+    private static func requestOptions() throws {
+        func decode(_ options: [String: Any]) throws -> AgentQuery {
+            let base: [String: Any] = ["client": "Guide", "purpose": "plan", "query": "moss", "scope": "all", "limit": 4]
+            let data = try JSONSerialization.data(withJSONObject: base.merging(options) { _, new in new })
+            return try JSONDecoder().decode(AgentQuery.self, from: data)
+        }
+        let legacy = try decode([:])
+        check(legacy.valid && legacy.fields == ["Guide", "plan", "moss", "all", "4"], "Legacy binding changed")
+        let request = try decode(["context_type": "session", "intent": "continue", "max_chars": 420])
+        check(request.valid && request.fields == legacy.fields + ["context-v1", "session", "continue", "420"],
+              "Context is missing from the authenticated request")
+        check(try decode(["intent": "verify"]).fields == legacy.fields + ["context-v1", "auto", "verify", "4000"],
+              "Request defaults diverged")
+        let invalid: [[String: Any]] = [
+            ["context_type": "sessions"], ["intent": "answer"], ["max_chars": 255], ["max_chars": 16_001],
+            ["intent": "review", "query": "#garden"], ["query": "", "context_type": "knowledge"],
+            ["context_type": "session", "scope": "session", "query": "@personos/handoff:garden"],
+            ["query": "/tmp", "max_chars": 500], ["scope": "goal", "context_type": "project"]
+        ]
+        for input in invalid {
+            check((try? decode(input))?.valid != true, "Invalid or unsupported context accepted")
+        }
+        print("PASS  authenticated context, defaults, unsupported combinations and limits")
     }
 
     private static func pages(_ store: isolated LocalStore) throws {
@@ -38,14 +65,10 @@ import Foundation
         check(all == chunks && Set(all.map(\.id)).count == 43, "Paging repeated or dropped an original")
         let browse = try store.linkedOriginals(scope: .session, term: "", limit: 4)
         check(browse.map(\.id) == ["repeat-39", "repeat-38", "repeat-37", "repeat-36"], "Browse order changed")
-        let context = AgentCandidates(items: Array(browse.dropFirst()) + [page[3]])
-        let mixed = try store.originalCandidates(scope: .all, term: "苔原", limit: 4, offset: 0, phone: false,
-                                                 sharedOnly: true, context: context, review: true)
-        check(Set(mixed.items) == Set(page), "Repeated ranked copies displaced distinct discussions")
         let burst = try store.linkedOriginals(scope: .all, term: "Aster", limit: 4)
         check(burst.count == 4 && burst.first?.id == "probe-39" && burst.contains { $0.id == "design" },
               "A single burst of distinct follow-ups hid the opening discussion")
-        print("PASS  literal and ranked discussion coverage, stable paging and per-item validation")
+        print("PASS  offline literal discussion coverage, stable paging and per-item validation")
     }
 
     private static func unchangedRoutes(_ store: LocalStore) async throws {
@@ -70,19 +93,14 @@ import Foundation
                                       excerpt: "Generated interpretation", citations: [citation])
         let ref = try AgentReference(hit: hit, row: row, turns: turns)
         let item = try ref.excerpt(row, topic: "苔原", turns: turns)
-        let ranked = (21...39).reversed().map { "repeat-\($0)" } + ["plan"]
-        let page = try store.originalCandidates(scope: .session, term: "苔原", limit: 4, offset: 0, phone: false,
-                                                sharedOnly: true, rankedIDs: ranked, review: true) { selected in
-            check(selected.count == 4 && selected.contains("plan"), "Loaded excess candidates or missed evidence")
-            return AgentCandidates(items: [item], references: ["plan": ref])
-        }
-        check(page.items.count == 4 && page.items[1].id == "plan" && page.items[1].text == quote && page.oneTimeIDs == ["plan"],
-              "Worker copies consumed highlights or a citation was replaced by its full body")
+        let page = AgentCandidates(items: [item], references: ["plan": ref])
+        check(page.items[0].text == quote && page.oneTimeIDs == ["plan"],
+              "A citation was replaced by a generated interpretation or full body")
         do {
             _ = try ref.excerpt(row, topic: "苔原", turns: [SessionTurn(role: "assistant", text: "Edited", at: 100)])
             check(false, "Changed source accepted")
         } catch is LinkFailure {}
-        print("PASS  bounded resolution, duplicate highlights and verified one-time evidence")
+        print("PASS  verified one-time evidence")
     }
 
     private static func compoundQueries(_ store: isolated LocalStore) async throws {
@@ -110,9 +128,6 @@ import Foundation
         print("Compound first page", first.map(\.id))
         check(first.first?.id == repeats[0] && Set(first.map(\.id)).isSuperset(of: ["start", "early"]),
               "Repeated prompts and incidental mentions hid the original conversations")
-        let ranked = try store.originalCandidates(scope: .all, term: term, limit: 4, offset: 0, phone: false,
-                                                 sharedOnly: true, context: AgentCandidates(items: control), review: true)
-        check(Set(ranked.items.map(\.id)).isSuperset(of: ["start", "early"]), "Mixed results displaced the topic")
         let chunks = try stride(from: 0, to: 12, by: 4).flatMap {
             try store.linkedOriginals(scope: .session, term: term, limit: 4, offset: $0)
         }
@@ -123,24 +138,79 @@ import Foundation
         print("PASS  compound terms, differing replies, isolated mentions, selection and pagination")
     }
 
-    private static func deadlines(_ store: LocalStore) async throws {
-        let clock = ContinuousClock()
-        let start = clock.now
-        let fast = try await AgentCandidates.reviewPage(limit: 4, ranked: {
-            try await Task.sleep(for: .seconds(12))
-            throw LinkFailure()
-        }, literal: {
-            try await store.linkedOriginals(scope: .all, term: "苔原", limit: 4)
-        })
-        let elapsed = start.duration(to: clock.now)
-        check(elapsed >= .seconds(3) && elapsed < .seconds(7), "Unexpected fallback delay or uncancelled ranking")
-        check(fast.items.count == 4 && fast.items.contains { $0.id == "plan" }, "Full fallback lost discussion")
-        let partial = try await AgentCandidates.reviewPage(limit: 4, delay: .milliseconds(1), ranked: {
-            try await Task.sleep(for: .milliseconds(50))
-            return fast
-        }, literal: { Array(fast.items.prefix(3)) })
-        check(partial.items == fast.items, "Partial fallback won over ranked results")
-        print("PASS  three-second fallback, cancellation and partial-page wait")
+    private struct ResultReader: AgentContextReader {
+        enum Reply { case empty, partial, unavailable, stale, rejected }
+        let reply: Reply
+        func context(_ term: String, allowed: [String: Int], readings: Bool,
+                     excluded: [String], limit: Int, sources: [String],
+                     context: AgentContext?) async throws -> [OriginalVectors.Hit] {
+            check(term == "苔原" && allowed["item-plan"] == 1 && sources.isEmpty && limit == 4, "Worker scope changed")
+            let expected = AgentContext(type: .decision, intent: .research, maxChars: 560)
+            check(context == expected, "Source category overwrote context or intent")
+            switch reply {
+            case .empty: return []
+            case .unavailable: throw LocalFailure("Offline")
+            case .rejected: throw LinkFailure()
+            case .partial, .stale:
+                return ["item-repeat-2", "item-repeat-5"].map {
+                    OriginalVectors.Hit(item: $0, kind: "原文", segment: "sample", version: reply == .stale ? 2 : 1,
+                                        excerpt: "我\n再找一遍苔原的记录？", citations: nil, raw: true, focus: "苔原")
+                }
+            }
+        }
+    }
+
+    private static func workerResults(_ store: LocalStore) async throws {
+        func read(_ reply: ResultReader.Reply) async throws -> AgentCandidates {
+            try await store.hybridCandidates(scope: .session, topic: "苔原", limit: 4, sharedOnly: true,
+                                             context: AgentContext(type: .decision, intent: .research, maxChars: 560),
+                                             reader: ResultReader(reply: reply))
+        }
+        check(try await read(.empty).items.isEmpty, "Worker's empty result was backfilled")
+        let partial = try await read(.partial)
+        check(partial.items.map(\.id) == ["repeat-2", "repeat-5"], "Partial page was reranked, collapsed or padded")
+        let offline = try await read(.unavailable)
+        check(offline.items.count == 4 && offline.items.contains { $0.id == "plan" }, "Offline fallback lost discussion")
+        for reply in [ResultReader.Reply.stale, .rejected] {
+            do {
+                _ = try await read(reply)
+                check(false, "Stale or rejected results fell back to unreviewed originals")
+            } catch is LinkFailure {}
+        }
+        print("PASS  authoritative TiMem order, empty and partial pages, transport-only fallback")
+    }
+
+    private static func budgets(_ store: isolated LocalStore) throws {
+        let db = try store.archive().db
+        let content = String(repeating: "🌙", count: 600) + "高山湿地" + String(repeating: "🐦", count: 600)
+        for i in 0...3 {
+            try db.run("""
+                INSERT INTO originals(id,channel,kind,title,body,source,note,tags,created,occurred,item_id,version)
+                VALUES(?,'agents','conversation','Camp',?,'Guide','','[]',?,?,?,1)
+                """, ["camp-\(i)", content, String(i + 1), String(i + 1), "item-camp-\(i)"])
+        }
+        let items = try store.linkedOriginals(scope: .session, term: "高山湿地", limit: 4)
+        let candidates = AgentCandidates(items: items)
+        let page = candidates.bounded(to: 560, topic: "高山湿地")
+        check(page.items.map(\.id) == items.map(\.id) && page.items.allSatisfy { $0.text.contains("高山湿地") },
+              "Budget changed ordering or lost the match")
+        for n in [256, 560, 4_000, 16_000] {
+            let visible = candidates.bounded(to: n, topic: "高山湿地").items
+            check(visible.reduce(0, { $0 + $1.text.unicodeScalars.count }) <= n, "Exceeded aggregate budget")
+        }
+        try store.validateApproval(page.items, references: [:], scope: .session, query: "高山湿地",
+                                   client: "Guide", excerptLimits: page.excerptLimits)
+        let event = LinkedAudit(id: UUID().uuidString, client: "Guide", purpose: "plan", query: "高山湿地",
+                                scope: "session", device: "Mac", outcome: "已允许", created: 100,
+                                titles: page.items.map(\.title), candidates: 4, characters: 560, canReview: true)
+        try AccessHistory.record(event, items: page.items, excerptLimits: page.excerptLimits)
+        check(try store.reviewExcerpt(receipt: event.id, position: 1) == page.items[1], "Budgeted receipt diverged")
+        try db.run("UPDATE originals SET body='高山湿地已更正', version=2 WHERE id=?", [page.items[1].id])
+        do {
+            _ = try store.reviewExcerpt(receipt: event.id, position: 1)
+            check(false, "Changed source replayed from a budgeted receipt")
+        } catch is LinkFailure {}
+        print("PASS  aggregate Unicode budget, approval and exact receipt replay")
     }
 
     private static func visibility(_ store: isolated LocalStore) throws {

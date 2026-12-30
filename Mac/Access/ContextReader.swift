@@ -141,14 +141,7 @@ extension LocalStore {
     func originalCandidates(scope: ContextScope, term: String, limit: Int, offset: Int, originalID: String? = nil,
                             phone: Bool, sharedOnly: Bool, context: AgentCandidates,
                             review: Bool = false) throws -> AgentCandidates {
-        try originalCandidates(scope: scope, term: term, limit: limit, offset: offset, originalID: originalID,
-                               phone: phone, sharedOnly: sharedOnly, rankedIDs: context.items.map(\.id),
-                               review: review) { _ in context }
-    }
-
-    func originalCandidates(scope: ContextScope, term: String, limit: Int, offset: Int, originalID: String? = nil,
-                            phone: Bool, sharedOnly: Bool, rankedIDs: [String], review: Bool,
-                            resolve: (Set<String>) throws -> AgentCandidates) throws -> AgentCandidates {
+        let rankedIDs = context.items.map(\.id)
         try Task.checkCancellation()
         let archive = try archive()
         if phone { try Self.registerLibraryURL(in: archive.db) }
@@ -201,10 +194,10 @@ extension LocalStore {
         // duplicate an original nor push the last literal of that page out of reach.
         let direct: Set<String>, page: [String]
         if shortlist {
-            let selected = try AgentShortlist.select(in: archive.db, visibility: visibility, term: term,
-                                                     rankedIDs: rankedIDs, end: limit + offset)
-            direct = selected.direct
-            page = Array(selected.ordered.dropFirst(offset))
+            guard rankedIDs.isEmpty else { throw LinkFailure() }
+            let selected = try AgentShortlist.select(in: archive.db, visibility: visibility, term: term, end: limit + offset)
+            page = Array(selected.dropFirst(offset))
+            direct = Set(page)
         } else {
             struct Key: Identifiable { let id: String }
             let skip = rankedIDs.isEmpty ? offset : 0
@@ -219,10 +212,7 @@ extension LocalStore {
             direct = Set(ids.map(\.id))
         }
         let selected = Set(page)
-        let revision = archive.revision
-        let context = try resolve(selected)
-        guard archive.revision == revision,
-              !direct.contains(where: { context.references[$0]?.source != nil }) else { throw LinkFailure() }
+        guard !direct.contains(where: { context.references[$0]?.source != nil }) else { throw LinkFailure() }
         let visible = page.filter { direct.contains($0) && context.references[$0]?.evidence == nil }
         var items = Dictionary(uniqueKeysWithValues: context.items.map { ($0.id, $0) })
         var references = context.references.filter { selected.contains($0.key) }

@@ -1543,12 +1543,14 @@ import SwiftUI
         for i in 0..<6 {
             _ = try await save("retry-\(i)", "再找一下岛屿测绘 LX 的原讨论。", "尝试了第 \(i + 1) 次。", age: 300 * Double(i + 1))
         }
-        let call = PersonalHostCall.library(.search(scope: "review-v1.hermes.all", term: term, limit: 4, offset: 0))
+        let call = PersonalHostCall.library(.review(scope: "review-v1.hermes.all", term: term, limit: 4,
+                                                    context: AgentContext(type: .session, intent: .continue, maxChars: 600)))
         let response = Task { try await peer.call(call) }
         try await wait { access.first != nil }
         guard let review = access.first else { throw LinkFailure() }
         let selected = Set([design, plan])
-        try verify(review.items.count == 4 && Set(review.items.map(\.id)).isSuperset(of: selected))
+        try verify((2...4).contains(review.items.count) && Set(review.items.map(\.id)).isSuperset(of: selected))
+        try verify(review.items.reduce(0, { $0 + $1.text.unicodeScalars.count }) <= 600)
         try verify(access.pendingReviews.first?.preview?.id == review.id)
         try await access.respond(id: review.id, allowed: selected)
         guard case let .page(items)? = try await response.value.library else { throw LinkFailure() }
@@ -1610,17 +1612,7 @@ import SwiftUI
         try await access.respond(id: original.id, allowed: [id])
         try verify(try await client.answer().items == [choice])
         let (quote, reference) = try await approvalEvidence(store, id: newer)
-        let fast = try await AgentCandidates.reviewPage(limit: 1, delay: .milliseconds(20), ranked: {
-            try await Task.sleep(for: .seconds(2))
-            throw LinkFailure()
-        }, literal: {
-            try await store.linkedOriginals(scope: .session, term: "西岸已核对", limit: 1)
-        })
-        try verify(fast.items.map(\.id) == [id])
-        let related = try await AgentCandidates.reviewPage(limit: 2, delay: .milliseconds(10), ranked: {
-            try await Task.sleep(for: .milliseconds(80))
-            return AgentCandidates(items: [quote], references: [quote.id: reference])
-        }, literal: { [choice] })
+        let related = AgentCandidates(items: [quote], references: [quote.id: reference])
         try verify(related.items == [quote] && related.oneTimeIDs == [newer])
         delay = false
         try client.call("context_read", args)

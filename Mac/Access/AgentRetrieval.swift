@@ -152,6 +152,14 @@ struct AgentReference: Codable, Equatable, Sendable {
 }
 
 extension LinkedItem {
+    /// Never deliver phone-only metadata to an Agent.
+    func limited(to limit: Int?, topic: String) -> Self {
+        guard let limit, (3...Self.excerptLimit).contains(limit), text.unicodeScalars.count > limit else { return self }
+        let term = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LinkedItem(id: id, kind: kind, title: title, text: Self.excerpt(text, matching: term, limit: limit),
+                          source: source, created: created)
+    }
+
     /// The title in the receipt must not identify a conversation, contact or file.
     var localSourceTitle: String? {
         guard id.hasPrefix("source-") else { return nil }
@@ -168,9 +176,32 @@ struct AgentCandidates: Sendable {
     var items = [LinkedItem]()
     var references = [String: AgentReference]()
     var remoteOneTime = Set<String>()
+    var repeatable = Set<String>()
+    var excerptLimits = [String: Int]()
 
     var oneTimeIDs: Set<String> {
-        remoteOneTime.union(references.keys).intersection(items.map(\.id))
+        remoteOneTime.union(Set(references.keys).subtracting(repeatable)).intersection(items.map(\.id))
+    }
+
+    /// The approval, delivery and receipt must all use these exact excerpts.
+    /// Bound Unicode scalars over the whole page, including turn labels.
+    func bounded(to limit: Int, topic: String) -> Self {
+        guard items.reduce(0, { $0 + $1.text.unicodeScalars.count }) > limit else { return self }
+        var page = self
+        page.items = []
+        var remaining = limit
+        for (index, item) in items.enumerated() {
+            // Give a small page to the leading evidence rather than returning
+            // many fragments too short to identify their source.
+            guard remaining >= 3 else { break }
+            let share = min(remaining, max(128, remaining / (items.count - index)))
+            let excerpt = item.limited(to: share, topic: topic)
+            if excerpt != item { page.excerptLimits[item.id] = share }
+            page.items.append(excerpt)
+            remaining -= excerpt.text.unicodeScalars.count
+        }
+        page.references = references.filter { key, _ in page.items.contains { $0.id == key } }
+        return page
     }
 
     static func personalHost(_ reply: PersonalHostReply, term: String, scope: ContextScope) throws -> AgentCandidates {
@@ -190,8 +221,7 @@ struct AgentCandidates: Sendable {
     }
 }
 
-/// Keep the worker's leading evidence and the newest direct hit, but give
-/// earlier discussions a chance before filling a small review with repeats.
+/// Offline fallback for literal-only review. Never reorder a successful TiMem page.
 enum AgentShortlist {
     static let window = 20
 
@@ -224,8 +254,7 @@ enum AgentShortlist {
     /// Sample the opening discussion of each recent day alongside the newest
     /// matches. Both lists come from the same scoped scan. Compare short spans
     /// around the keyword so identical preambles do not hide different replies.
-    static func select(in db: SQL, visibility: String, term: String,
-                       rankedIDs: [String], end: Int) throws -> (direct: Set<String>, ordered: [String]) {
+    static func select(in db: SQL, visibility: String, term: String, end: Int) throws -> [String] {
         let words = LinkedItem.searchWords(term)
         let keyword = OriginalText(words: words)
         let compound = words.count > 1
@@ -237,7 +266,6 @@ enum AgentShortlist {
         let longer = words.filter { $0.count > 2 }
         let focus = compound && !longer.isEmpty ? longer : words
         let predicate = keyword.predicate(in: ["title", "source", "body", "note"])
-        let marks = rankedIDs.isEmpty ? "NULL" : Array(repeating: "?", count: rankedIDs.count).joined(separator: ",")
         let rows = try db.cancellableRead("""
             WITH matches AS MATERIALIZED (
                 SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
@@ -250,7 +278,7 @@ enum AgentShortlist {
             ), recent AS (
                 SELECT id FROM matches ORDER BY exact_phrase DESC,at DESC,id LIMIT \(window)
             ), candidates AS (
-                SELECT id,at,kind,exact_phrase,(id IN recent OR id IN openings OR id IN (\(marks))) AS sampled FROM matches
+                SELECT id,at,kind,exact_phrase,(id IN recent OR id IN openings) AS sampled FROM matches
                 ORDER BY sampled DESC,exact_phrase DESC,at DESC,id LIMIT ?
             )
             SELECT id,at,sampled,CASE WHEN sampled AND kind='conversation' THEN
@@ -258,25 +286,17 @@ enum AgentShortlist {
                 CASE WHEN sampled AND kind='conversation' THEN
                 (SELECT substr(body,1,256) FROM originals WHERE id=candidates.id) END AS opening
             FROM candidates ORDER BY sampled DESC,exact_phrase DESC,at DESC,id
-            """, bindings + rankedIDs + [String(end + 2 * window + rankedIDs.count)])
+            """, bindings + [String(end + 2 * window)])
         let head = rows.prefix { $0["sampled"] == "1" }
         let literal = head.map {
             Key(id: $0["id"], at: Double($0["at"]) ?? 0, text: $0.values["sample"],
                 opening: $0.values["opening"], focus: focus)
         }
-        let byID = Dictionary(uniqueKeysWithValues: literal.map { ($0.id, $0) })
-        // A ranked-only hit stays opaque until its own original has been verified.
-        let ranked = rankedIDs.map { byID[$0] ?? Key(id: $0, at: 0, text: nil) }
-        // Copies must not consume the limited highlights before merging. Run
-        // the same rule across both lists to catch copies of the pinned result.
-        let merged = OriginalResults.ordered(literal: literal, context: diversify(ranked),
-                                             limit: literal.count + ranked.count)
-        let ordered = diversify(merged).map(\.id) + rows.dropFirst(head.count).map { $0["id"] }
-        return (Set(rows.map { $0["id"] }), Array(ordered.prefix(end)))
+        let ordered = diversify(literal).map(\.id) + rows.dropFirst(head.count).map { $0["id"] }
+        return Array(ordered.prefix(end))
     }
 
-    /// Defer copies and bursts, never discard an original. A sparse literal
-    /// page must still wait for the ranked reader, and later pages must not skip IDs.
+    /// Defer copies and bursts without dropping any IDs from later literal pages.
     private static func diversify(_ keys: [Key]) -> [Key] {
         var seen = Set<String>()
         var times = [Double]()
@@ -312,6 +332,13 @@ enum AgentShortlist {
     }
 }
 
+protocol AgentContextReader: Sendable {
+    func context(_ term: String, allowed: [String: Int], readings: Bool,
+                 excluded: [String], limit: Int, sources: [String], context: AgentContext?) async throws -> [OriginalVectors.Hit]
+}
+
+extension OriginalVectors: AgentContextReader {}
+
 extension LocalStore {
     /// For archived originals, rank only shared records in the requested category.
     /// WeChat and gallery evidence use separate live checks on the Mac.
@@ -324,18 +351,21 @@ extension LocalStore {
         ].filter { !$0.isEmpty }.joined(separator: " AND ")
     }
 
-    /// Preserve direct matches and their approval text. Only an explicitly reviewed
-    /// request (or a paired reader) may receive additional evidence from Kristal.
+    /// Agent requests use the worker's page unchanged. A browsing client can
+    /// still page through its separate literal archive beyond the ranked window.
     func hybridCandidates(scope: ContextScope, topic: String, limit: Int, offset: Int = 0,
                           sharedOnly: Bool = false, phone: Bool = false,
-                          manualMac: Bool = false) async throws -> AgentCandidates {
+                          manualMac: Bool = false, context: AgentContext? = nil,
+                          reader: (any AgentContextReader)? = nil) async throws -> AgentCandidates {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
         func page() throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
                                    phone: phone, sharedOnly: sharedOnly, context: AgentCandidates(), review: true)
         }
-        let shortlist = AgentShortlist.applies(to: topic, scope: scope, phone: phone)
-        let count = shortlist ? AgentShortlist.window : min(AgentShortlist.window, max(limit, OriginalResults.highlights + 1))
+        if let context {
+            guard context.valid, !phone, offset == 0, limit <= 20 else { throw LinkFailure() }
+        }
+        let count = context != nil ? limit : min(AgentShortlist.window, max(limit, OriginalResults.highlights + 1))
         let library = try archive()
         let revision = library.revision
         let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + agentScope(scope))
@@ -348,22 +378,21 @@ extension LocalStore {
         }
         let sources = manualMac && scope == .all && !phone && !sharedOnly
             ? ["wechat", "photo", "video"] : []
-        guard !allowed.isEmpty || !sources.isEmpty else { return try page() }
+        guard !allowed.isEmpty || !sources.isEmpty else { return context == nil ? try page() : AgentCandidates() }
         let readings = try (scope == .all || scope == .session) && library.allowed("agents")
             && FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3").path)
         let hits: [OriginalVectors.Hit]
         do {
-            hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [],
-                                             limit: count, sources: sources)
+            hits = try await (reader ?? vectors).context(topic, allowed: allowed, readings: readings, excluded: [],
+                                                         limit: count, sources: sources, context: context)
         } catch is LocalFailure {
             try Task.checkCancellation()
-            return try page()
-        } catch is IndexRevisionChanged {
             return try page()
         }
         try Task.checkCancellation()
         // The actor can process edits and revocations during the context request.
-        guard !hits.isEmpty, try archive().revision == revision else { return try page() }
+        guard try archive().revision == revision else { throw IndexRevisionChanged() }
+        if hits.isEmpty { return context == nil ? try page() : AgentCandidates() }
         guard hits.count <= count else { throw LinkFailure() }
         let rankedIDs = try hits.map { hit -> String in
             guard !hit.segment.isEmpty else { throw LinkFailure() }
@@ -375,14 +404,12 @@ extension LocalStore {
             return id
         }
         guard Set(rankedIDs).count == hits.count else { throw LinkFailure() }
+        let verified = try verifiedCandidates(hits, in: library, ids: ids, scope: scope, topic: topic,
+                                              phone: phone, sources: sources, readings: readings)
+        guard library.revision == revision else { throw IndexRevisionChanged() }
+        if context != nil { return verified }
         return try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
-                                      phone: phone, sharedOnly: sharedOnly, rankedIDs: rankedIDs, review: true) { page in
-            // The wider ranking pool must not multiply full-body and dialogue
-            // reads on the store actor while the fallback is waiting to run.
-            let selected = shortlist ? zip(hits, rankedIDs).compactMap { page.contains($1) ? $0 : nil } : hits
-            return try verifiedCandidates(selected, in: library, ids: ids, scope: scope, topic: topic,
-                                          phone: phone, sources: sources, readings: readings)
-        }
+                                      phone: phone, sharedOnly: sharedOnly, context: verified)
     }
 
     private func verifiedCandidates(_ hits: [OriginalVectors.Hit], in library: Archive, ids: [String: String],
@@ -411,8 +438,15 @@ extension LocalStore {
             } else {
                 ref = try AgentReference(hit: hit, text: Self.originalText(row), hint: hit.excerpt, turn: nil)
             }
-            result.items.append(try ref.excerpt(row, topic: topic, turns: turns, phone: phone))
-            result.references[row["id"]] = ref
+            let item = try ref.excerpt(row, topic: topic, turns: turns, phone: phone)
+            // Only an ordinary, reproducible literal excerpt can use a fixed
+            // repeat grant. A cited turn or a related match stays one-time.
+            if hit.raw == true, hit.citations == nil, hit.focus != nil, !phone,
+               try item == Self.originalItem(row, term: topic, phone: false) {
+                result.repeatable.insert(item.id)
+            }
+            result.items.append(item)
+            result.references[item.id] = ref
         }
         return result
     }

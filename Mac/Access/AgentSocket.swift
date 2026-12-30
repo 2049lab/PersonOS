@@ -1,12 +1,43 @@
 import Darwin
 import Foundation
 
+/// What the caller wants to recover is independent of which sources it may read.
+struct AgentContext: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Sendable {
+        case auto, session, project, decision, person, event, knowledge, preference, original
+    }
+    enum Intent: String, Codable, CaseIterable, Sendable {
+        case auto, `continue`, review, research, verify
+    }
+
+    var type = Kind.auto
+    var intent = Intent.auto
+    var maxChars = 4_000
+
+    var valid: Bool { (256...16_000).contains(maxChars) }
+    var fields: [String] { ["context-v1", type.rawValue, intent.rawValue, String(maxChars)] }
+}
+
 struct AgentQuery: Codable, Sendable {
     let client, purpose, query, scope: String
     let limit: Int
     var authentication: AgentProof?
     var plugin: LocalAgent?
     var operation: String?
+    var contextType: AgentContext.Kind?
+    var intent: AgentContext.Intent?
+    var maxChars: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case client, purpose, query, scope, limit, authentication, plugin, operation, intent
+        case contextType = "context_type", maxChars = "max_chars"
+    }
+
+    var context: AgentContext? {
+        guard contextType != nil || intent != nil || maxChars != nil else { return nil }
+        return AgentContext(type: contextType ?? .auto, intent: intent ?? .auto,
+                            maxChars: maxChars ?? AgentContext().maxChars)
+    }
 
     var valid: Bool {
         func line(_ value: String, maximum: Int) -> Bool {
@@ -18,6 +49,10 @@ struct AgentQuery: Codable, Sendable {
                 default: true
                 }
             }
+        }
+        if let context {
+            guard context.valid, let scope = ContextScope(rawValue: scope),
+                  AgentQuery.hybridTopic(query, in: scope) != nil, !AgentHandoff.reserved(query) else { return false }
         }
         if let operation {
             guard operation == NodeReview.operation, authentication == nil, plugin == nil,

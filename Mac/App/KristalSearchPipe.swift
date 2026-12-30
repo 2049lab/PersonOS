@@ -74,22 +74,33 @@ final class KristalSearchPipe: @unchecked Sendable {
                     return state.generation
                 }) else { return finish(.failure(CancellationError())) }
                 queue.async {
-                    let reply = try? self.pipe.send(request, as: Reply.self, connected: {
-                        self.connected($0, generation: generation)
-                    }) {
-                        pending.withLock { $0 != nil } && self.session.withLock { $0.generation == generation }
+                    let reply = Result {
+                        try self.pipe.send(request, as: Reply.self, connected: {
+                            self.connected($0, generation: generation)
+                        }) {
+                            pending.withLock { $0 != nil } && self.session.withLock { $0.generation == generation }
+                        }
                     }
                     let current = self.session.withLock {
                         guard $0.generation == generation else { return false }
                         $0.requests -= 1
-                        if case .success = reply { $0.lastUse = .now }
+                        if case .success(.success) = reply { $0.lastUse = .now }
                         return true
                     }
                     guard current else { return finish(.failure(CancellationError())) }
-                    if case .success(let value) = reply {
+                    switch reply {
+                    case let .success(.success(value)):
                         finish(.success(value))
-                    } else {
+                    case .failure(let fault as ArchiveHealth.Fault) where fault != .invalidReply:
+                        // An unavailable worker permits an offline read. A worker rejection,
+                        // bad response or changed snapshot must not widen the result set.
                         finish(.failure(LocalFailure(String(localized: "本机搜索暂时不可用，请稍后重试。"))))
+                    case .success(.failure(_, true)):
+                        finish(.failure(IndexRevisionChanged()))
+                    case .failure(let cancellation as CancellationError):
+                        finish(.failure(cancellation))
+                    default:
+                        finish(.failure(LinkFailure()))
                     }
                 }
             }

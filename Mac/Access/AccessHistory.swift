@@ -8,8 +8,10 @@ enum AccessHistory {
         let id: String
         let digest: String
         let reference: AgentReference?
+        let excerptLimit: Int?
 
-        init(_ item: LinkedItem, reference: AgentReference? = nil) throws {
+        init(_ item: LinkedItem, reference: AgentReference? = nil, excerptLimit: Int? = nil) throws {
+            self.excerptLimit = excerptLimit
             id = item.id
             self.reference = reference
             let encoder = JSONEncoder()
@@ -26,10 +28,13 @@ enum AccessHistory {
 
         enum Keys: String, CodingKey { case proofs, handoffHost }
 
-        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference], handoffHost: UUID?) throws {
+        init(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference],
+             excerptLimits: [String: Int], handoffHost: UUID?) throws {
             self.event = event
             self.handoffHost = event.canReview == true ? handoffHost : nil
-            proofs = event.canReview == true ? try items.map { try Proof($0, reference: references[$0.id]) } : []
+            proofs = event.canReview == true ? try items.map {
+                try Proof($0, reference: references[$0.id], excerptLimit: excerptLimits[$0.id])
+            } : []
         }
 
         init(from decoder: Decoder) throws {
@@ -56,9 +61,10 @@ enum AccessHistory {
     static func digest(_ item: LinkedItem) throws -> String { try Proof(item).digest }
 
     static func record(_ event: LinkedAudit, items: [LinkedItem], references: [String: AgentReference] = [:],
-                       handoffHost: UUID? = nil, recheck: () -> LinkedAudit? = { nil }) throws {
+                       excerptLimits: [String: Int] = [:], handoffHost: UUID? = nil, recheck: () -> LinkedAudit? = { nil }) throws {
         let db = try open()
-        let receipt = try StoredReceipt(event, items: items, references: references, handoffHost: handoffHost)
+        let receipt = try StoredReceipt(event, items: items, references: references,
+                                        excerptLimits: excerptLimits, handoffHost: handoffHost)
         let encoded = String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
         // A busy writer can outlast a request. Recheck after the insert, while
         // the receipt is still private to this transaction, before publishing it.
@@ -108,6 +114,7 @@ enum AccessHistory {
         let proof = saved.proofs[position]
         let item = try store.approvalOriginal(id: proof.id, reference: proof.reference, scope: scope,
                                               query: saved.event.query, client: saved.event.client)
+            .limited(to: proof.excerptLimit, topic: saved.event.query)
         guard try Proof(item).digest == proof.digest else { throw LinkFailure(String(localized: "原件已变化或不可用，无法还原当时的摘录。")) }
         return item
     }
@@ -159,13 +166,15 @@ extension LocalStore {
     }
 
     func validateApproval(_ selected: [LinkedItem], references: [String: AgentReference],
-                          scope: ContextScope, query: String, client: String, sharedOnly: Bool = false) throws {
+                          scope: ContextScope, query: String, client: String, sharedOnly: Bool = false,
+                          excerptLimits: [String: Int] = [:]) throws {
         let library = try archive()
         let revision = library.revision
         for item in selected {
             try Task.checkCancellation()
             let current = try approvalOriginal(id: item.id, reference: references[item.id], scope: scope,
                                               query: query, client: client, sharedOnly: sharedOnly)
+                .limited(to: excerptLimits[item.id], topic: query)
             guard current == item else { throw LinkFailure(String(localized: "资料已变化，请重新申请。")) }
         }
         try library.refresh()

@@ -39,9 +39,20 @@ extension PersonalHostGateway {
             // Explicit scope opt-in. Older hosts reject unknown scopes. Ordinary
             // library calls, including original and attachment reads, stay unchanged.
             let result: LibraryResult
-            if case let .search(scope, term, limit, offset) = request, scope.hasPrefix("review-v1.") {
+            let review: (String, String, Int, AgentContext?)?
+            switch request {
+            case let .search(scope, term, limit, offset) where scope.hasPrefix("review-v1."):
+                guard offset == 0 else { throw LinkFailure() }
+                review = (scope, term, limit, nil)
+            case let .review(scope, term, limit, context):
+                guard scope.hasPrefix("review-v1.") else { throw LinkFailure() }
+                review = (scope, term, limit, context)
+            default:
+                review = nil
+            }
+            if let (scope, term, limit, context) = review {
                 let fields = scope.split(separator: ".", omittingEmptySubsequences: false)
-                guard fields.count == 3, offset == 0, (1...20).contains(limit),
+                guard fields.count == 3, (1...20).contains(limit),
                       let agent = ["hermes": "Hermes", "claude": "Claude Code", "codex": "Codex"][String(fields[1])],
                       let kind = ContextScope(rawValue: String(fields[2])),
                       let topic = AgentQuery.hybridTopic(term, in: kind), let reviewSearch
@@ -51,7 +62,8 @@ extension PersonalHostGateway {
                 let subject = String(topic.prefix(120))
                 let query = AgentQuery(client: String(localized: "\(agent) · 配对设备 \(source)"),
                     purpose: String(localized: "在配对设备上继续讨论「\(subject)」，仅申请本次选中的摘录。"),
-                    query: topic, scope: kind.rawValue, limit: limit)
+                    query: topic, scope: kind.rawValue, limit: limit, contextType: context?.type,
+                    intent: context?.intent, maxChars: context?.maxChars)
                 guard query.valid else { throw LinkFailure() }
                 result = .page(try await reviewSearch(query, peer))
             } else {
@@ -126,6 +138,18 @@ extension PersonalHostGateway {
             let receipt = try await local.ingest(packet, from: device)
             if receipt.changed { changed() }
             return PersonalHostReply(receipt: receipt)
+        case let .context(scope, term, limit, context):
+            try check(peer, .browse)
+            guard context.valid, (1...20).contains(limit), term.unicodeScalars.count <= 256,
+                  !term.utf8.contains(0), !AgentHandoff.reserved(term),
+                  let kind = ContextScope(rawValue: scope), let topic = AgentQuery.hybridTopic(term, in: kind)
+            else { throw LinkFailure() }
+            let page = try await local.hybridCandidates(scope: kind, topic: topic, limit: limit, sharedOnly: true,
+                                                        context: context)
+                .bounded(to: context.maxChars, topic: topic)
+            try await local.logDeviceAccess("Mac \(source) · \(kind.title) · \(page.items.count) 条")
+            try check(peer, .browse)
+            return PersonalHostReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
         case let .page(scope, term, offset, limit, literalOnly):
             try check(peer, .browse)
             guard (1...24).contains(limit) else { throw LinkFailure(String(localized: "请减少条数。")) }

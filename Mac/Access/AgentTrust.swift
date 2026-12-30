@@ -95,7 +95,9 @@ extension AgentQuery {
     }
 
     /// Bind all parameters byte-for-byte, including the purpose and the result limit.
-    var fields: [String] { [client, purpose, query, scope, String(limit)] + (plugin.map { [$0.id] } ?? []) }
+    var fields: [String] {
+        [client, purpose, query, scope, String(limit)] + (plugin.map { [$0.id] } ?? []) + (context?.fields ?? [])
+    }
     var binding: Data { Data(fields.joined(separator: "\n").utf8) }
 }
 

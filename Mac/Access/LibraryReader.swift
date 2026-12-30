@@ -5,6 +5,8 @@ import Foundation
 /// A versioned read protocol for paired libraries. Identifiers are not capabilities.
 /// The host re-evaluates visibility for each request, including continuation blocks.
 enum LibraryRequest: Codable, Sendable {
+    // Older receivers must reject an explicit review instead of treating it as a direct read.
+    case review(scope: String, term: String, limit: Int, context: AgentContext)
     case search(scope: String, term: String, limit: Int, offset: Int)
     case item(String)
     case block(LibraryReference, LibraryPart, Int)
@@ -75,9 +77,17 @@ struct LibraryReader: Sendable {
         }
     }
 
-    func search(scope: String = "all", term: String, limit: Int = 20, offset: Int = 0) async throws -> [LinkedItem] {
-        guard case let .page(rows) = try await request(.search(scope: scope, term: term, limit: limit, offset: offset)),
-              rows.count <= limit else { throw Self.invalid }
+    func search(scope: String = "all", term: String, limit: Int = 20, offset: Int = 0,
+                context: AgentContext? = nil) async throws -> [LinkedItem] {
+        let call: LibraryRequest
+        if let context {
+            guard context.valid, scope.hasPrefix("review-v1."), offset == 0 else { throw Self.invalid }
+            call = .review(scope: scope, term: term, limit: limit, context: context)
+        } else {
+            call = .search(scope: scope, term: term, limit: limit, offset: offset)
+        }
+        guard case let .page(rows) = try await request(call), rows.count <= limit else { throw Self.invalid }
+        if let context, rows.reduce(0, { $0 + $1.text.unicodeScalars.count }) > context.maxChars { throw Self.invalid }
         return rows
     }
 

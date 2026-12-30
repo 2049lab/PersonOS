@@ -2,32 +2,6 @@ import Combine
 import Foundation
 import LocalAuthentication
 
-extension AgentCandidates {
-    /// Keep normal ranking when it is ready promptly. A slow related-match
-    /// lookup need not block a complete page of exact, in-scope originals.
-    /// Either way the owner reviews a single immutable selection.
-    static func reviewPage(limit: Int, delay: Duration = .seconds(3),
-                           ranked: @escaping @Sendable () async throws -> AgentCandidates,
-                           literal: @escaping @Sendable () async throws -> [LinkedItem]) async throws -> AgentCandidates {
-        try await withThrowingTaskGroup(of: AgentCandidates?.self) { group in
-            defer { group.cancelAll() }
-            group.addTask { try await ranked() }
-            group.addTask {
-                try await Task.sleep(for: delay)
-                try Task.checkCancellation()
-                guard let rows = try? await literal() else { return nil }
-                // A partial or empty keyword page cannot attest to the rest.
-                return rows.count == limit ? AgentCandidates(items: rows) : nil
-            }
-            for try await page in group {
-                try Task.checkCancellation()
-                if let page { return page }
-            }
-            throw LinkFailure()
-        }
-    }
-}
-
 /// Both devices operate on one request. Only the owner on this Mac may turn
 /// a verified request into a short-lived grant for the exact selected excerpts.
 @MainActor final class LocalAccess: ObservableObject {
@@ -57,6 +31,7 @@ extension AgentCandidates {
         var peerAnswer: CheckedContinuation<AgentAnswer, Never>?
         var handoffHost: UUID?
         var references = [String: AgentReference]()
+        var excerptLimits = [String: Int]()
         var phonePreview: LinkedRequest? {
             guard let preview else { return nil }
             let items = preview.items.filter { references[$0.id]?.source == nil }
@@ -387,12 +362,10 @@ extension AgentCandidates {
               personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
         // Only shared originals. Never follow an upstream or include local-only
         // sources, phone metadata, speaker mappings, raw bodies or attachments.
-        let page = try await AgentCandidates.reviewPage(limit: query.limit, ranked: { [local] in
-            try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true)
-        }, literal: { [local] in
-            try await local.originalCandidates(scope: scope, term: topic, limit: query.limit, offset: 0,
-                                               phone: false, sharedOnly: true, context: AgentCandidates(), review: true).items
-        })
+        let context = query.context ?? AgentContext()
+        let page = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true,
+                                                    context: context)
+            .bounded(to: context.maxChars, topic: topic)
         guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
         return page
     }
@@ -436,6 +409,7 @@ extension AgentCandidates {
                 }
                 let items = result.items
                 ticket.references = result.references
+                ticket.excerptLimits = result.excerptLimits
                 ticket.oneTimeIDs = result.oneTimeIDs
                 guard valid(ticket) else { return }
                 // The existing stdio client closes after 100 s. Keep the 90 s
@@ -509,27 +483,43 @@ extension AgentCandidates {
             guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
             return AgentCandidates(items: items)
         }
+        let topic = AgentQuery.hybridTopic(query.query, in: scope)
+        let context = query.context ?? AgentContext()
+        if sharedOnly, let topic, query.context != nil {
+            // Existing application permissions cover only shared originals in
+            // these categories. Never enable private sources for an automatic read.
+            return try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true,
+                                                    context: context)
+                .bounded(to: context.maxChars, topic: topic)
+        }
         if sharedOnly {
             let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit, sharedOnly: true)
-            return AgentCandidates(items: items)
+            let page = AgentCandidates(items: items)
+            return topic.map { page.bounded(to: context.maxChars, topic: $0) } ?? page
         }
         if personalHost.config.upstream?.mcp == true {
-            let reply = try await personalHost.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
-                                                       limit: min(24, query.limit), literalOnly: literalOnly ? true : nil))
-            return try AgentCandidates.personalHost(reply, term: query.query, scope: scope)
+            let reply: PersonalHostReply
+            if let topic, !literalOnly {
+                reply = try await personalHost.request(.context(scope: scope.rawValue, term: topic,
+                                                               limit: query.limit, context: context))
+            } else {
+                reply = try await personalHost.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
+                                                            limit: query.limit, literalOnly: literalOnly ? true : nil))
+            }
+            let result = try AgentCandidates.personalHost(reply, term: query.query, scope: scope)
+            return topic.map { result.bounded(to: context.maxChars, topic: $0) } ?? result
         }
-        if let topic = AgentQuery.hybridTopic(query.query, in: scope) {
+        if let topic {
+            let result: AgentCandidates
             if literalOnly {
                 let direct = try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
-                return AgentCandidates(items: direct)
+                result = AgentCandidates(items: direct)
+            } else {
+                result = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit,
+                                                          manualMac: manualMac, context: context)
             }
-            let result = try await AgentCandidates.reviewPage(limit: query.limit, ranked: { [local] in
-                try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, manualMac: manualMac)
-            }, literal: { [local] in
-                try await local.linkedOriginals(scope: scope, term: topic, limit: query.limit)
-            })
             guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
-            return result
+            return result.bounded(to: context.maxChars, topic: topic)
         }
         let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
         return AgentCandidates(items: items)
@@ -595,7 +585,8 @@ extension AgentCandidates {
         default: receipt("未交付")
         }
         do {
-            try AccessHistory.record(event, items: items, references: ticket.references, handoffHost: ticket.handoffHost) {
+            try AccessHistory.record(event, items: items, references: ticket.references,
+                                     excerptLimits: ticket.excerptLimits, handoffHost: ticket.handoffHost) {
                 guard result == .approved else { return nil }
                 result = deliveryStatus(ticket, items: items)
                 guard result != .approved else { return nil }
@@ -738,7 +729,8 @@ extension AgentCandidates {
             } else if !selected.isEmpty, ticket.previewHost == nil, !AgentHandoff.reserved(q.query),
                let scope = ContextScope(rawValue: q.scope), [.all, .note, .web, .file, .audio, .session].contains(scope) {
                 try await local.validateApproval(selected, references: ticket.references, scope: scope,
-                                                 query: q.query, client: q.client, sharedOnly: ticket.pairedReview)
+                                                 query: q.query, client: q.client, sharedOnly: ticket.pairedReview,
+                                                 excerptLimits: ticket.excerptLimits)
                 guard personalHost.config.upstream?.mcp != true else { throw ended }
                 once = ticket.oneTimeIDs
             } else {

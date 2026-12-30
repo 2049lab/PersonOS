@@ -54,6 +54,7 @@ enum PersonalHostCall: Codable, Sendable {
     case status
     case library(LibraryRequest)
     case handoff(AgentHandoffRead)
+    case context(scope: String, term: String, limit: Int, context: AgentContext)
     case page(scope: String, term: String, offset: Int, limit: Int, literalOnly: Bool? = nil)
     case upload(PersonalHostTranscript)
     case folder(PersonalHostFolderPacket)
@@ -65,7 +66,7 @@ enum PersonalHostCall: Codable, Sendable {
 
     var timeout: TimeInterval {
         switch self {
-        case .library(.search), .library(.item): 90
+        case .library(.search), .library(.review), .library(.item): 90
         case .source: 90
         case .library(.block), .upload, .folder, .connection, .clip, .withdrawClip: 45
         default: 18

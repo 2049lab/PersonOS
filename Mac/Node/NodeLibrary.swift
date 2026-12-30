@@ -7,6 +7,8 @@ import Foundation
     nonisolated private static let help = """
       personos library                                    Open the reader
       personos library search [words] [--scope web] [--limit 20] [--offset 0] [--json]
+      personos library search <words> --scope review-v1.<agent>.<scope> [--context-type session]
+                              [--intent continue] [--max-chars 4000] [--limit 4] [--json]
       personos library handoff <codex|claude|hermes> <selector> <limit>  Approved project updates as JSON
       personos library get <id> [--json]                  Read text and metadata
       personos library open <id>                          Open the original
@@ -62,7 +64,8 @@ import Foundation
             try emit(await read.fromNode(peer))
         case "search":
             let q = try Search(args)
-            let hits = try await resolve().search(scope: q.scope, term: q.term, limit: q.limit, offset: q.offset)
+            let hits = try await resolve().search(scope: q.scope, term: q.term, limit: q.limit, offset: q.offset,
+                                                  context: q.context)
             if json { try emit(hits); return }
             for hit in hits {
                 if !["all","web","file","session","audio","note"].contains(q.scope) {
@@ -99,6 +102,7 @@ import Foundation
     private struct Search {
         var term: String
         var scope = "all", limit = 20, offset = 0
+        var context: AgentContext?
 
         init(_ args: [String]) throws {
             var words: [String] = []
@@ -108,6 +112,18 @@ import Foundation
                 case "--scope":
                     guard let name = input.next() else { throw LinkFailure(help) }
                     scope = name
+                case "--context-type":
+                    guard let kind = input.next().flatMap(AgentContext.Kind.init(rawValue:)) else { throw LinkFailure(help) }
+                    if context == nil { context = AgentContext() }
+                    context?.type = kind
+                case "--intent":
+                    guard let intent = input.next().flatMap(AgentContext.Intent.init(rawValue:)) else { throw LinkFailure(help) }
+                    if context == nil { context = AgentContext() }
+                    context?.intent = intent
+                case "--max-chars":
+                    guard let chars = input.next().flatMap(Int.init) else { throw LinkFailure(help) }
+                    if context == nil { context = AgentContext() }
+                    context?.maxChars = chars
                 case "--limit":
                     guard let n = input.next().flatMap(Int.init), (1...24).contains(n) else { throw LinkFailure(help) }
                     limit = n
@@ -120,6 +136,10 @@ import Foundation
                 }
             }
             term = words.joined(separator: " ")
+            if let context {
+                guard context.valid, scope.hasPrefix("review-v1."), !term.isEmpty, limit <= 20, offset == 0
+                else { throw LinkFailure(help) }
+            }
         }
     }
 

@@ -55,7 +55,7 @@ actor OriginalVectors {
         var length: Int? = nil
     }
 
-    private struct Request: Encodable, Sendable {
+    struct Request: Encodable, Sendable {
         let retrieval = RetrievalOptions.load()
         let term, archive: String
         let allowed: [String: Int]
@@ -63,6 +63,9 @@ actor OriginalVectors {
         let readings: Bool
         let limit: Int
         let sources: [String]
+        var context_type: AgentContext.Kind?
+        var intent: AgentContext.Intent?
+        var max_chars: Int?
     }
 
     private struct Reply: Decodable, Sendable {
@@ -88,11 +91,13 @@ actor OriginalVectors {
     }
 
     func context(_ term: String, allowed: [String: Int], readings: Bool,
-                 excluded: [String], limit: Int, sources: [String] = []) async throws -> [Hit] {
+                 excluded: [String], limit: Int, sources: [String] = [],
+                 context: AgentContext? = nil) async throws -> [Hit] {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !allowed.isEmpty || !sources.isEmpty, limit > 0 else { return [] }
         let request = Request(term: query, archive: Library.kristal.path, allowed: allowed,
-                              excluded: excluded, readings: readings, limit: min(limit, 20), sources: sources)
+                              excluded: excluded, readings: readings, limit: min(limit, 20), sources: sources,
+                              context_type: context?.type, intent: context?.intent, max_chars: context?.maxChars)
         let reply = try await pipe.call(request, as: Reply.self)
         try Task.checkCancellation()
         return reply.hits.filter { hit in

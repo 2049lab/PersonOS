@@ -9,6 +9,8 @@ extension LocalStore {
     func readLibrary(_ request: LibraryRequest, reader: String) async throws -> LibraryResult {
         let actor = "Mac \(reader) · 资料库"
         switch request {
+        case .review:
+            throw LinkFailure()  // Reviews require the owner's approval gateway.
         case let .search(scope, term, limit, offset):
             guard (1...24).contains(limit), scope.utf8.count <= 64 else { throw LinkFailure(String(localized: "请缩小检索范围。")) }
             let page = try await phonePage(scope: scope, query: term, limit: limit, offset: offset, allowRefresh: false)
