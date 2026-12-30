@@ -52,7 +52,7 @@ def fingerprint(state):
 def _event(account, name, alias, mid, sent, text, me):
     key = digest(json.dumps([account, name, mid, sent, text, me], ensure_ascii=False))
     return dict(id=key, name=name, alias=alias, at=sent / 1000, quote=text[:240],
-                source="contact:" + account + ":" + key, offset=0, me=me)
+                source="contact:" + account + ":" + key, offset=0, me=me, excerpt=len(text) > 240)
 
 
 def _private(text):
@@ -97,7 +97,10 @@ def _wechat(db, name, pin, wanted):
                 alias = person_name(title) if title != chat else ""
             if direction == 1 and not alias:
                 continue
-            events.append(_event(account, name, alias, mid, sent, body, direction == 2))
+            event = _event(account, name, alias, mid, sent, body, direction == 2)
+            if wanted:
+                event.update(quote=body[:8000], excerpt=len(body) > 8000)
+            events.append(event)
         if len(peers) > 1 or {e["me"] for e in events} != {True, False}:
             continue
         # A directory rename may precede a new message. Preserve the original sender name too.
@@ -131,7 +134,7 @@ def _feishu(raw):
         account = feishu_key(digest(owner), peer)
         events = []
         for row in chat["messages"]:
-            if (row.get("deleted") or row.get("withheld") or row.get("msg_type") != "text"
+            if (row.get("deleted") or row.get("withheld") or row.get("revoked") or row.get("msg_type") != "text"
                     or row.get("sender", {}).get("sender_type", "user") != "user"):
                 continue
             sender = row["sender"]

@@ -86,3 +86,5 @@
 "比较各来源的表达" = "Compare conversations across apps";
 "多个平台都出现" = "Seen in multiple apps";
 "目前只在一个平台看到" = "So far seen in one app";
+"组内有已标记为不同人的账号，请先拆出冲突账号。" = "Some linked accounts were marked as different people. Separate them before merging.";
+"片段" = "Excerpt";

@@ -75,6 +75,10 @@ def _parse(raw):
     if (not isinstance(apart, list) or any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{128}", k)
                                           or k[:64] >= k[64:] for k in apart)):
         raise ValueError("Invalid account separation")
+    for key in apart:
+        left, right = key[:64], key[64:]
+        if (people.get(left) or {}).get("sameAs", left) == (people.get(right) or {}).get("sameAs", right):
+            raise ValueError("Contradictory account link")
     for key, value in projects.items():
         if not re.fullmatch("[a-f0-9]{24}", key) or (value is not None and not _label(value)):
             raise ValueError("Invalid passage correction")

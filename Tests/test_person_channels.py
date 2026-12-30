@@ -240,6 +240,33 @@ class CrossPlatform(unittest.TestCase):
         self.assertFalse(self.call("person_detail", id=entry["id"])["steps"])
         self.assertNotEqual(search("小香")[0]["id"], search("香香")[0]["id"])
 
+    def test_indirect_merge_cannot_override_confirmed_separation(self):
+        page = self.edit(self.page(), "importFeishu", value=export())
+        work = next(p["id"] for p in page["people"] if "小香" in p["aliases"])
+        wx = next(p["id"] for p in page["people"] if p["name"] == "WeChat")
+        fs = next(p["id"] for p in page["people"] if p["name"] == "FeishuImport")
+        rejected = self.edit(page, "different", [work], wx)
+        linked = self.edit(rejected, "merge", [work], fs)
+        self.assertFalse(any(s["id"] in (wx+fs, fs+wx) for s in linked["suggestions"]))
+        self.edit(linked, "merge", [fs], wx, status="conflict")
+        self.assertEqual(self.page(), linked)
+        separate = self.edit(linked, "split", [work])
+        direct = self.edit(separate, "merge", [work], wx)
+        self.assertEqual(next(p for p in direct["people"] if p["id"] == work)["parent"], wx)
+
+    def test_modified_wechat_evidence_is_rebound_and_stale_reference_is_denied(self):
+        wx = next(p for p in self.page()["people"] if p["name"] == "WeChat")
+        event = wx["evidence"][0]
+        with closing(sqlite3.connect(self.live)) as db, db:
+            db.execute("update chats set title='新昵称' where id='wx-chat'")
+            db.execute("update messages set body='untrusted edit' where mid='msg-2'")
+        changed = next(p for p in self.page()["people"] if p["name"] == "WeChat")
+        self.assertEqual(changed["id"], wx["id"])
+        self.assertEqual(changed["title"], "新昵称")
+        self.assertIn("天香", changed["aliases"])
+        self.assertNotIn("untrusted edit", str(changed))
+        self.assertEqual(self.call("person_original", id=event["source"])["status"], "changed")
+
     def test_wechat_pins_two_sided_direction_and_import_are_independent(self):
         page = self.page()
         old = next(p["id"] for p in page["people"] if p["name"] == "WeChat")

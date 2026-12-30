@@ -20,6 +20,7 @@ struct AttributionSheet: View {
                     let reply = try await StoryWorker.call("attribution", query: query, id: stamp,
                                                            offset: offset, attribution: edit)
                     guard local, model.stamp == stamp else { throw AttributionIssue.changed }
+                    if reply.status == "conflict" { throw AttributionIssue.conflict }
                     if reply.status == "invalid" { throw AttributionIssue.invalid }
                     guard reply.status == "ready", reply.stamp == stamp, let page = reply.attribution else {
                         throw AttributionIssue.changed

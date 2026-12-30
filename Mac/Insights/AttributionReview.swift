@@ -39,7 +39,7 @@ struct AttributionPage: Decodable, Sendable {
         let at: Double
         let offset: Int
         let original, alias, project: String?
-        let excluded, me: Bool?
+        let excluded, me, excerpt: Bool?
     }
 
     struct Account: Decodable, Identifiable, Sendable {
@@ -97,7 +97,7 @@ struct AttributionPage: Decodable, Sendable {
     }
 }
 
-enum AttributionIssue: Error { case changed, invalid }
+enum AttributionIssue: Error { case changed, invalid, conflict }
 
 /// The editor owns only a revision and the current visible evidence. The worker
 /// checks both again, including for undo. No private state is stored in defaults.
@@ -433,7 +433,9 @@ struct AttributionReview<Original: View>: View {
 
     private func reject(_ error: Error) {
         saved = false
-        if let failure = error as? AttributionIssue, failure == .invalid {
+        if let failure = error as? AttributionIssue, failure == .conflict {
+            issue = labelText("组内有已标记为不同人的账号，请先拆出冲突账号。")
+        } else if let failure = error as? AttributionIssue, failure == .invalid {
             issue = labelText("无法应用修改，请核对名称和所选证据。")
         } else {
             page = nil

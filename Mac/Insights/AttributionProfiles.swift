@@ -214,6 +214,7 @@ struct ContactConversation: View {
                     ForEach(events) { item in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
+                                if item.excerpt == true { Text(AttributionText.value("片段")) }
                                 Text(item.me == true ? AttributionText.value("我") : (item.alias ?? ""))
                                 Text(Date(timeIntervalSince1970: item.at), format: .dateTime.year().month().day().hour().minute())
                             }.font(.caption).foregroundStyle(.secondary)

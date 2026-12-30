@@ -195,6 +195,10 @@ def _undoable(rules, accounts, events):
     return True
 
 
+class SeparationConflict(ValueError):
+    """An indirect merge cannot silently invalidate an earlier separation."""
+
+
 def _edit(rules, command, accounts, events):
     operation = command["operation"]
     if operation == "undo":
@@ -241,7 +245,15 @@ def _edit(rules, command, accounts, events):
                     or people.get(value, {}) is None or "sameAs" in people.get(value, {})
                     or "sameAs" in rule):
                 raise ValueError("Invalid merge")
+            # An explicit, directly confirmed pair may reverse a prior rejection.
+            # An unrelated group operation cannot do so on behalf of either member.
             apart.discard(pair(key, value))
+            for conflict in apart:
+                a, b = conflict[:64], conflict[64:]
+                if a in accounts and b in accounts:
+                    roots = {(people.get(person) or {}).get("sameAs", person) for person in (a, b)}
+                    if roots == {key, value}:
+                        raise SeparationConflict()
             # Keep a single hop even when a previously reviewed group is joined.
             for child, link in people.items():
                 if link and link.get("sameAs") == key:
@@ -296,6 +308,8 @@ def review(support, index, stamp, request, current):
                         updated = _edit(rules, command, accounts, events)
                         write_locked(directory, _encode(updated).encode())
                         rules = updated
+                except SeparationConflict:
+                    return dict(status="conflict")
                 except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                     return dict(status="invalid")
 
