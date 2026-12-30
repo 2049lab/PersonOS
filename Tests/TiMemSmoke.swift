@@ -156,5 +156,49 @@ struct TiMemSmoke {
         let newGoals = try await StoryWorker.call("evolution", mode: 3)
         precondition(newGoals.groups?.isEmpty == true)
         print("TiMem OK: native production, evidence, replay, withdrawal")
+        try await resumeDiscussion()
+    }
+
+    /// Follow the native archive, worker and approval path. A literal fallback
+    /// cannot supply the two original turn references required here.
+    private static func resumeDiscussion() async throws {
+        let store = LocalStore.shared
+        try await store.access("agents", enable: true)
+        let now = Date().timeIntervalSince1970
+        let topic = "沙丘观测 QT"
+        func save(_ key: String, _ source: LocalAgent, _ prompt: String, _ reply: String,
+                  age: Double) async throws -> String {
+            let at = now - age
+            let turns = [SessionTurn(role: "user", text: prompt, at: at),
+                         SessionTurn(role: "assistant", text: reply, at: at + 1)]
+            let session = AgentsView.Conversation(id: "field-" + key, title: "野外记录", started: at, turns: turns)
+            guard let row = SessionText.normalized(session, from: source) else { throw LinkFailure() }
+            try await store.saveSession(row)
+            return row.id
+        }
+
+        let prompt = "沙丘观测应该用哪个模组？"
+        let reply = "采用 qt 模组。"
+        let equipment = try await save("equipment", .codex, prompt, reply, age: 410_000)
+        let plan = try await save("plan", .claude, "沙丘观测 QT 计划如何安排？", "先测量北坡，再测量南坡。", age: 409_000)
+        for i in 1...6 {
+            _ = try await save("retry-\(i)", .codex, "再找一下沙丘观测 QT 的原讨论。", "尝试了第 \(i) 次。", age: Double(i * 300))
+        }
+        let context = AgentContext(type: .session, intent: .continue, maxChars: 600)
+        let page = try await store.hybridCandidates(scope: .all, topic: topic, limit: 4, sharedOnly: true, context: context)
+            .bounded(to: context.maxChars, topic: topic)
+        let chosen = page.items.filter { $0.id == equipment || $0.id == plan }
+        guard page.items.count <= 4, chosen.count == 2,
+              page.items.reduce(0, { $0 + $1.text.unicodeScalars.count }) <= context.maxChars else {
+            throw LocalFailure("Expected both original discussions in the first four, found \(chosen.count) in \(page.items.count)")
+        }
+        guard let item = chosen.first(where: { $0.id == equipment }),
+              item.text.contains(prompt), item.text.contains(reply),
+              let evidence = page.references[equipment]?.evidence, Set(evidence.map(\.index)) == [0, 1] else {
+            throw LocalFailure("The split topic and abbreviation must point to both original turns")
+        }
+        try await store.validateApproval(chosen, references: page.references, scope: .all, query: topic,
+                                         client: "Guide", sharedOnly: true, excerptLimits: page.excerptLimits)
+        print("PASS  native session continuation, two turn references, top four and approval budget")
     }
 }
