@@ -111,7 +111,9 @@ extension ConnectorGallery {
                                 .foregroundStyle(Color.hint)
                         }
                         if !entry.status.isEmpty { Text(entry.status).foregroundStyle(Color.hint) }
-                        if !entry.installed && !entry.canInstall && !entry.reason.isEmpty {
+                        if let issue = entry.publicationIssue {
+                            Text(issue).foregroundStyle(POS.posTextWarning)
+                        } else if !entry.installed && !entry.canInstall && !entry.reason.isEmpty {
                             Text(entry.reason).foregroundStyle(POS.posTextWarning)
                         }
                         DisclosureGroup("权限与来源") {

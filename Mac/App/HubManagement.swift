@@ -210,28 +210,43 @@ struct HubReviewView: View {
         return true
     }
 
+    private var reviewVersion: String {
+        change.useInstalled ? item.installedVersion ?? item.package.version : item.marketVersion
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: POS.posSpace20) {
-            HStack(spacing: POS.posSpace12) {
-                HubBadge(item: item, size: POS.posSpace48)
-                VStack(alignment: .leading, spacing: POS.posSpace4) {
-                    Text(title)
-                        .font(.system(size: 22, weight: .semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
-                    Text(origin).font(.system(size: 15)).foregroundStyle(Color.hint)
-                        .textSelection(.enabled).lineLimit(2).truncationMode(.middle).help(origin)
-                        .accessibilityLabel("插件源 " + origin)
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 12) {
+                HubBadge(item: item, size: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 19, weight: .semibold))
+                        .lineLimit(2).accessibilityAddTraits(.isHeader)
+                    Text(verbatim: item.publisher(useInstalled: change.useInstalled).label)
+                        .foregroundStyle(Color.hint).lineLimit(2).truncationMode(.middle)
                 }
+                Spacer(minLength: 0)
+                Text(verbatim: reviewVersion).monospacedDigit().foregroundStyle(Color.hint)
+                    .lineLimit(2).truncationMode(.middle).help(reviewVersion)
             }
-            HubSheetContent(limit: 320) {
-                VStack(alignment: .leading, spacing: POS.posSpace16) {
+            HubSheetContent(limit: 335) {
+                VStack(alignment: .leading, spacing: 16) {
                     scope
-                    DisclosureGroup("插件详情", isExpanded: $expanded) {
-                        details.padding(.top, POS.posSpace12)
+                    if expanded {
+                        Rule()
+                        details
                     }
-                    .font(.system(size: 15, weight: .medium)).foregroundStyle(Color.hint)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            HStack(spacing: POS.posSpace12) {
+            HStack(spacing: 10) {
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(expanded ? "收起详情" : "查看详情")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .medium))
+                    }.foregroundStyle(Color.hint)
+                }.buttonStyle(.plain).accessibilityValue(expanded ? "已展开" : "已收起")
                 Spacer()
                 Button { dismiss() } label: { Text("取消").font(.posTitle) }
                     .buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
@@ -241,7 +256,7 @@ struct HubReviewView: View {
                 }
             }
         }
-        .font(.system(size: 16)).padding(POS.posSpace24).frame(width: 510)
+        .font(.system(size: 14)).padding(24).frame(width: 466)
         .background(Color.white).foregroundStyle(Color.ink).tint(Color.iris)
     }
 
@@ -251,17 +266,32 @@ struct HubReviewView: View {
             if !item.canInstall {
                 Text(item.reason.isEmpty ? "此插件无法安装。" : item.reason).foregroundStyle(POS.posTextWarning)
             } else {
-                if item.package.runtime?.type == "python-worker-v1" {
-                    if item.isLocal || !item.source.isDefault {
-                        Label("此插件会以你的用户权限运行 Python 脚本。", systemImage: "terminal")
+                VStack(alignment: .leading, spacing: 11) {
+                    if !item.addedPermissions.isEmpty {
+                        fact("新增权限", item.addedPermissions.map {
+                            $0 == "network" ? "访问网络" : HubLabels.permissions[$0] ?? $0
+                        }.joined(separator: "、"))
                     }
-                    if item.isUpdate { Text("更新后请重新连接。") }
-                    HubCollectionPreview(item: item)
-                } else if item.isUpdate {
-                    Text("更新将停止当前采集，已采集的数据会保留。重新授权文件夹后才会恢复。")
-                    fileScope
-                } else {
-                    HubCollectionPreview(item: item)
+                    if let disclosure = item.disclosure {
+                        fact("读取范围", disclosure.reads)
+                        fact("保存内容", disclosure.saves)
+                    } else {
+                        fact("读取范围", item.summary)
+                        fact(item.hasRecordPolicy ? "保存内容" : "数据来源",
+                             item.hasRecordPolicy ? "按自定义规则筛选和整理" : item.dataSources)
+                    }
+                    if !item.isUpdate { fact("同步频率", item.collectionCadence) }
+                    if item.folderProfile && item.isUpdate && !formats.isEmpty {
+                        fact("文件格式", formats.joined(separator: "、"))
+                    }
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.soft, in: RoundedRectangle(cornerRadius: 12))
+                if item.package.runtime?.type == "python-worker-v1" && (item.isLocal || !item.source.isDefault) {
+                    Label("此插件会以你的用户权限运行 Python 脚本。", systemImage: "terminal")
+                }
+                if item.isUpdate {
+                    Text("更新后需重新授权，已有记录会保留。").foregroundStyle(Color.hint)
                 }
             }
         case .remove:
@@ -275,34 +305,46 @@ struct HubReviewView: View {
         }
     }
 
-    @ViewBuilder private var fileScope: some View {
-        if !formats.isEmpty {
-            Text("只读取授权文件夹里的 " + formats.map { "." + $0 }.joined(separator: "、") + " 文件。")
-                .foregroundStyle(Color.hint)
-        }
-    }
-
     private var details: some View {
         let digest = change.useInstalled ? item.installedDigest ?? item.digest : item.digest
-        return VStack(alignment: .leading, spacing: POS.posSpace12) {
+        return VStack(alignment: .leading, spacing: 12) {
+            if case .install = change {
+                if item.isUpdate {
+                    if item.collectionScopeChanged, let previous = item.installedDisclosure {
+                        fact("原先读取", previous.reads)
+                        fact("原先保存", previous.saves)
+                    }
+                    fact("同步频率", item.collectionCadence)
+                }
+                if let disclosure = item.disclosure { fact("记录示例", disclosure.example) }
+            }
+            if let links = item.publisher(useInstalled: change.useInstalled).links {
+                HStack(spacing: 18) {
+                    Link("源码", destination: links.code)
+                    Link("版本历史", destination: links.history)
+                    Link("反馈", destination: links.feedback)
+                }.foregroundStyle(Color.iris)
+            }
             fact("插件标识", item.package.id)
-            fact("版本", change.useInstalled ? item.installedVersion ?? item.package.version : item.marketVersion)
-            if !digest.isEmpty { fact("校验值", digest) }
-            fact("来源", origin)
-            if !(change.useInstalled && item.updateAvailable) {
+            fact("安装来源", origin)
+            if change.useInstalled && item.updateAvailable {
+                if let permissions = item.installedPermissions {
+                    fact("声明权限", HubLabels.text(permissions, HubLabels.permissions))
+                }
+            } else {
+                fact("声明权限", HubLabels.text(item.package.permissions, HubLabels.permissions))
                 fact("采集方式", HubLabels.text(item.package.collection, HubLabels.collection))
                 fact("数据来源", item.dataSources)
-                fact("声明权限", HubLabels.text(item.package.permissions, HubLabels.permissions))
             }
-            if !formats.isEmpty { fact("文件格式", formats.joined(separator: "、")) }
+            if !digest.isEmpty { fact("校验值", digest) }
         }
     }
 
     private func fact(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: POS.posSpace12) {
-            Text(label).foregroundStyle(Color.muted).frame(width: 68, alignment: .leading)
-            Text(value).foregroundStyle(Color.ink).textSelection(.enabled)
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(label).foregroundStyle(Color.hint).fixedSize().frame(width: 58, alignment: .leading)
+            Text(verbatim: value).foregroundStyle(Color.ink).textSelection(.enabled).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-        }.font(.system(size: 15))
+        }.accessibilityElement(children: .combine)
     }
 }

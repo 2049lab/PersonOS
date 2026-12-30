@@ -4,7 +4,15 @@ PersonOS builds its reviewed source connectors from [PersonOS Hub](https://githu
 
 ## Contributing and shipping
 
-[PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) accepts direct pull requests for compatible packages. Its [version rules](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#compatibility-and-versioning) apply to both standalone distributions and bundled packages submitted there. A compatible package can reach the market on refresh. A native integration needs host support and a reviewed submodule update. Include the minimum client version and test the transition from the previous grant and record identity. Catalog updates alone confer no new permissions.
+[PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) accepts direct pull requests for official packages. Independent authors [publish from their own repositories](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md). Its [version rules](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#compatibility-and-versioning) apply to both standalone distributions and bundled packages submitted there. A compatible package can reach the market on refresh. A native integration needs host support and a reviewed submodule update. Include the minimum client version and test the transition from the previous grant and record identity. Catalog updates alone confer no new permissions.
+
+## Community publishers
+
+The default market distinguishes official packages from community releases through the optional [listings map](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#community-listings). It serves the reviewed files directly. The client validates the listing against the exact mirrored manifest and carries its digest through installation confirmation. Only the default source can present this attribution. Local archives and independently added markets retain their own source labels.
+
+The market menu can prefill the GitHub publication form with an explicitly entered public repository, collector ID, version and optional directory. GitHub handles the final submission. Users can search by publisher and inspect the pinned source, releases, feedback link, permissions and record preview before installation. For updates, the confirmation sheet highlights added permissions and shows the previous scope in details.
+
+An installed default-market receipt retains its publisher and selected version. A change of owner, repository or subdirectory requires removal, explicit reinstallation and a new grant. A refreshed market omits withdrawn community releases even if they were in the offline seed. Installed copies remain visible for removal. An existing independent installation can continue taking updates from its own source after the ID enters the default catalog.
 
 ## Ownership
 

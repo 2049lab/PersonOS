@@ -119,7 +119,7 @@ extension HubEntry {
         else if needsExport { mode = "文件导入 手动导出" }
         else if scope == .local || scope == .directory { mode = "本地直连 自动同步" }
         else { mode = snapshotProfile ? "账号直连 自动同步" : "" }
-        let labels = [mode, marketName, cardName, codeCollector?.section ?? "", displayName, package.name, package.id, source.name, dataSources, summary]
+        let labels = [mode, publisher().label, marketName, cardName, codeCollector?.section ?? "", displayName, package.name, package.id, source.name, dataSources, summary]
         let index = (labels + package.sources + (package.runtime?.extensions ?? [])).joined(separator: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy {
             index.localizedCaseInsensitiveContains(String($0))
@@ -427,6 +427,7 @@ extension ConnectorGallery {
                         HubBadge(item: item, size: 46)
                         VStack(alignment: .leading, spacing: 7) {
                             Text(item.displayName).font(.system(size: 20, weight: .semibold))
+                            HubPublisherView(item: item)
                             if item.disclosure == nil { Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint) }
                         }
                     }
@@ -437,7 +438,9 @@ extension ConnectorGallery {
                     }
                     if let folder = item.folder { fact("同步目录", folder) }
                     if !item.status.isEmpty { fact("最近同步", item.status) }
-                    if !item.reason.isEmpty && !item.installed && !item.bundled {
+                    if let issue = item.publicationIssue {
+                        Text(issue).foregroundStyle(POS.posTextWarning)
+                    } else if !item.reason.isEmpty && !item.installed && !item.bundled {
                         Text(item.reason).foregroundStyle(POS.posTextWarning)
                     }
                     if !item.source.issue.isEmpty { Text(item.source.issue).foregroundStyle(POS.posTextWarning) }
@@ -455,6 +458,7 @@ extension ConnectorGallery {
     }
 
     @ViewBuilder func packageFacts(_ item: HubEntry) -> some View {
+        if item.codeCollector != nil { HubPublisherView(item: item) }
         fact("版本", item.marketVersion)
         fact("插件源", item.source.address.isEmpty ? item.source.name : item.source.address)
         fact("插件标识", item.package.id)

@@ -510,13 +510,13 @@ private struct SnapshotSetup: View {
                 }
             }
         }
-        if item.source.isDefault && !item.snapshotUsesGoogle {
+        if !item.snapshotUsesGoogle, let links = item.publisher().links {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 18) {
                     if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
                         Link(help.title, destination: destination)
                     }
-                    Link("查看配置指南", destination: URL(string: "https://github.com/2049lab/personos-hub/tree/main/connectors/" + slug)!)
+                    Link("查看配置指南", destination: links.code)
                 }
             }
         }

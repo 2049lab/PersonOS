@@ -33,6 +33,12 @@ struct HubEntry: Decodable, Hashable, Sendable, Identifiable {
     var folder: String?
     var status: String
     var disclosure: HubDisclosure? = nil
+    var listing, installedListing: HubPublication?
+    var listingDigest: String?
+    var publisherUnknown: Bool?
+    var publicationIssue: String?
+    var installedPermissions: [String]?
+    var installedDisclosure: HubDisclosure?
 }
 
 private struct HubReceipt: Decodable {
@@ -162,6 +168,13 @@ private struct HubReply: Decodable, Sendable {
 
     func install(_ entry: HubEntry) async {
         var request = ["op": "install", "id": entry.id, "digest": entry.digest]
+        if entry.listing != nil {
+            guard let digest = entry.listingDigest, !digest.isEmpty else {
+                issue = "请刷新市场，重新确认发布者。"
+                return
+            }
+            request["listingDigest"] = digest
+        }
         if entry.isLocal {
             guard let selected, selected.digest == entry.digest else {
                 issue = "请重新选择插件文件。"

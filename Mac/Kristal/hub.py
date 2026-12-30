@@ -17,7 +17,7 @@ import zipfile
 
 RESOURCES = Path(__file__).resolve().parent
 sys.path.insert(0, str(RESOURCES))
-from hub_catalog import unique_object, validate, payload, validate_disclosure
+from hub_catalog import manifest_digest, payload, unique_object, validate, validate_disclosure, validate_listing
 
 PUBLIC = "https://github.com/2049lab/personos-hub"
 LOCAL = dict(id="local", isDefault=False, name="本地安装", address="", issue="")
@@ -80,6 +80,7 @@ class Catalog(dict):
     def __init__(self):
         super().__init__()
         self.disclosures = {}
+        self.listings = {}
 
 
 def catalog(data):
@@ -102,6 +103,10 @@ def catalog(data):
     if not isinstance(descriptions, dict) or not descriptions.keys() <= result.keys():
         raise ValueError("Unexpected preview")
     result.disclosures = {key: validate_disclosure(value) for key, value in descriptions.items()}
+    listings = obj.get("listings", {})
+    if not isinstance(listings, dict) or not listings.keys() <= descriptions.keys():
+        raise ValueError("Unexpected community listing or missing preview")
+    result.listings = {key: validate_listing(value, result[key]) for key, value in listings.items()}
     return result
 
 
@@ -225,7 +230,37 @@ def version(row):
 
 def fetch_catalog(src):
     rows = remote(src)
-    return dict(packages=rows, disclosures=rows.disclosures)
+    # Only the default market can associate a reviewed upstream with a mirrored package.
+    return dict(packages=rows, disclosures=rows.disclosures, listings=rows.listings if src["isDefault"] else {})
+
+
+def origin(listing):
+    if listing is None:
+        return None
+    return listing["publisher"], listing["repository"], listing["directory"]
+
+
+def cached_publication(container, row, seed, *, receipt=False):
+    """Old caches and receipts recorded no upstream. Recover only known identities."""
+    key = "listing" if receipt else "listings"
+    slug = row["id"]
+    if key not in container:
+        if slug in seed and (slug not in seed.listings or seed[slug] == row):
+            return seed.listings.get(slug), False
+        return None, True
+    try:
+        if receipt:
+            if container[key] is None:
+                return None, False
+            return validate_listing(container[key], row), False
+        if not isinstance(container[key], dict):
+            return None, True
+        if slug not in container[key]:
+            return None, False
+        return validate_listing(container[key][slug], row), False
+    except (ValueError, KeyError, AttributeError, TypeError):
+        # Keep other collectors available and allow removal of the affected receipt.
+        return None, True
 
 
 class Market:
@@ -237,7 +272,12 @@ class Market:
         if not self.feeds:
             self.feeds = [dict(source=source(PUBLIC), packages={})]
         self.feeds[0]["source"] = dict(source(PUBLIC), issue=self.feeds[0]["source"]["issue"])
+        for feed in self.feeds[1:]:
+            feed["source"]["isDefault"] = False
         self.installed = {p.stem: decode(p.read_bytes()) for p in (root / "installed").glob("*.json")}
+        for receipt in self.installed.values():
+            src = receipt["source"]
+            src["isDefault"] = src["id"] == self.feeds[0]["source"]["id"] and src["address"] == PUBLIC
 
     def listing(self):
         shown = set()
@@ -245,62 +285,101 @@ class Market:
             src = feed["source"]
             rows = feed["packages"]
             if src["isDefault"]:
-                # A stale cache must not hide the newer built-in contract after an app upgrade.
-                rows = self.seed | {
+                # The shipped catalog works offline. Once refreshed, a removed community
+                # package must not reappear just because an older build included it.
+                available = {slug: row for slug, row in self.seed.items()
+                             if slug not in self.seed.listings or "listings" not in feed or slug in rows}
+                rows = available | {
                     key: val for key, val in rows.items() if val.get("runtime") and
                     (key not in self.seed or (self.seed[key].get("runtime") and version(val) > version(self.seed[key])))
                 }
             for slug, row in rows.items():
-                preview = feed.get("disclosures", {}).get(slug) if feed["packages"].get(slug) == row else None
-                entry = self.entry(src, row, preview)
+                from_feed = feed["packages"].get(slug) == row
+                preview = feed.get("disclosures", {}).get(slug) if from_feed else None
+                listing, unknown = None, False
+                if src["isDefault"]:
+                    if from_feed:
+                        listing, unknown = cached_publication(feed, row, self.seed)
+                    else:
+                        listing = self.seed.listings.get(slug)
+                entry = self.entry(src, row, preview, listing, unknown)
                 if entry["installed"]:
                     shown.add(slug)
                 yield entry
         for slug, receipt in self.installed.items():
             if slug not in shown:
-                yield self.entry(receipt["source"], receipt["package"])
+                row = receipt["package"]
+                listing, unknown = self.installed_publication(receipt)
+                entry = self.entry(receipt["source"], row, receipt.get("disclosure"), listing, unknown)
+                if listing and "listings" in self.feeds[0]:
+                    entry["publicationIssue"] = "默认市场已不再收录此插件。已安装的副本可在这里卸载。"
+                yield entry
 
-    def entry(self, src, row, preview=None):
+    def installed_publication(self, receipt):
+        if not receipt or not receipt["source"]["isDefault"]:
+            return None, False
+        return cached_publication(receipt, receipt["package"], self.seed, receipt=True)
+
+    def entry(self, src, row, preview=None, listing=None, unknown=False):
         slug = row["id"]
         spec = row.get("runtime", {})
-        digest = sha(encoded(row))
+        digest = manifest_digest(row)
         current = self.installed.get(slug)
         same = bool(current and current["source"]["id"] == src["id"])
         seed = self.seed.get(slug)
         bundled = bool(seed and ("runtime" not in seed or slug == "weflow"))
+        # Existing independent installations stay on their chosen source even if the
+        # same ID is later accepted into the default market. Native slots stay reserved.
+        independent = same and not src["isDefault"] and not bundled and slug not in WORKERS
+        previous, unverified = self.installed_publication(current if same else None)
+        publication_issue = None
+        if same and unverified:
+            publication_issue = "旧版安装缺少发布者信息。请卸载后重新安装以确认来源。"
+        elif unknown:
+            publication_issue = "发布者信息不完整，请刷新市场后重试。"
+        elif same and origin(listing) != origin(previous):
+            publication_issue = "发布者或代码仓库已变更。请先卸载，再确认新的来源。"
         reason = ""
         if row["kind"] != "collector":
             reason = "此包不提供采集功能。"
         elif current and not same:
             reason = "同名插件已由其他来源安装。请先卸载旧插件。"
+        elif publication_issue:
+            reason = publication_issue
         elif "macos" not in row["platforms"]:
             reason = "请在 iPhone 上配置。"
         elif not spec:
             reason = "随客户端提供。" if bundled else "需要客户端原生支持。"
-        elif seed and not src["isDefault"] and src != LOCAL:
-            reason = "其他源不能覆盖官方插件。"
+        elif seed and not src["isDefault"] and src != LOCAL and not independent:
+            reason = "其他源不能覆盖默认市场的同名插件。"
         elif snapshot(row):
             if bundled:
                 reason = "无法覆盖内置插件。"
         elif slug in WORKERS or spec["type"] == "python-worker-v1":
             if spec["type"] != "python-worker-v1" or set(spec["files"]) != WORKERS.get(slug):
                 reason = "客户端不支持此执行入口。"
-            elif slug == "weflow" and src["isDefault"] and version(row) <= version(seed):
+            elif slug == "weflow" and src["isDefault"] and seed and version(row) <= version(seed):
                 reason = "随客户端提供。"
         elif bundled:
             reason = "无法覆盖内置插件。"
-        if seed and version(row) < version(seed):
+        if seed and not independent and version(row) < version(seed):
             reason = "客户端包含较新的版本。"
         if same and (reason or version(row) <= version(current["package"])):
-            reason = "已安装当前或较新版本。"
-            if row != current["package"] or preview is None:
+            reason = publication_issue or "已安装当前或较新版本。"
+            if row != current["package"] or preview is None or publication_issue:
                 preview = current.get("disclosure")
             row, digest = current["package"], current["digest"]
-        if row == seed:
+            listing, unknown = previous, unverified
+        if row == seed and not publication_issue:
             preview = self.seed.disclosures.get(slug, preview)
         return dict(id=src["id"] + "/" + slug, package=row, source=src, installed=same,
                     bundled=bundled and (src["isDefault"] or same), canInstall=not reason,
                     updateAvailable=same and not reason, reason=reason, digest=digest,
+                    listing=listing, listingDigest=sha(encoded(listing)) if listing else None,
+                    publisherUnknown=unknown, publicationIssue=publication_issue,
+                    installedListing=previous,
+                    installedDisclosure=current.get("disclosure") if same else None,
+                    installedPermissions=current["package"]["permissions"] if same else None,
                     installedDigest=current["digest"] if same else None,
                     installedVersion=current["package"]["version"] if same else None,
                     installedExtensions=current["package"]["runtime"].get("extensions") if same else None,
@@ -344,7 +423,8 @@ class Market:
             entry = self.entry(LOCAL, row)
         else:
             entry = next((v for v in self.listing() if v["id"] == req["id"]), None)
-        if not entry or entry["id"] != req["id"] or entry["digest"] != req["digest"]:
+        if (not entry or entry["id"] != req["id"] or entry["digest"] != req["digest"]
+                or (op == "install" and req.get("listingDigest") != entry["listingDigest"])):
             raise Issue("插件内容已更改，请重新确认。")
         row = entry["package"]
         slug = row["id"]
@@ -375,7 +455,8 @@ class Market:
                 atomic(stage / Path(path).name, data)
             if slug in ("hi", "redoc"):
                 atomic(stage / "sync_defaults.json", (RESOURCES / "sync_defaults.json").read_bytes())
-        receipt = dict(source=entry["source"], package=row, digest=digest, disclosure=entry["disclosure"])
+        receipt = dict(source=entry["source"], package=row, digest=digest,
+                       disclosure=entry["disclosure"], listing=entry["listing"])
         atomic(dest, encoded(receipt))
         grant.unlink(missing_ok=True)
         self.installed[slug] = receipt

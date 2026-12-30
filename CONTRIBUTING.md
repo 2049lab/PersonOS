@@ -4,7 +4,7 @@ Start with a small change you can reproduce in a blank library. Bug reports, doc
 
 ## Where to send a connector change
 
-For a new collector using existing interfaces, a parser fix, a connection preview or an offline fixture, [submit a PR directly to PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md) · [中文贡献指南](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.zh-CN.md). The Hub owns the package sources and generated index.
+For an independent collector, keep the source in the publisher's repository and [submit a release for listing](https://github.com/2049lab/personos-hub/issues/new?template=publish.yml). [Publishing guide](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md) · [中文发布指南](https://github.com/2049lab/personos-hub/blob/main/docs/publishing.md#中文指南). Send fixes to the repository shown on the package details page. For official collectors and shared tooling, [submit a PR to PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md).
 
 For a new permission, expanded read access, record identity migration or new runtime, [propose the contract](https://github.com/2049lab/personos-hub/issues/new?template=design.yml) and link the relevant changes in both repositories. Update the [host contract](docs/connector-protocol.md) and add a host test here when client behavior changes. Pin a reviewed Hub commit when updating bundled sources. Keep personal rules and independent market URLs in the user's configuration.
 

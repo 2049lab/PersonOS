@@ -9,6 +9,7 @@ enum HubChecks {
                              "Opening the market during unlock must join the same background load")
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
+        try HubPublicationChecks.run()
         try CollectorScopes.check(hub.entries)
         try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
@@ -16,7 +17,7 @@ enum HubChecks {
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
-        try LocalSmoke.check(!home.categories.contains(.other) && home.categories.contains(.devices),
+        try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil } && home.categories.contains(.devices),
                              "Every official collector should have a purpose")
         try LocalSmoke.check(installed.devices.isEmpty && installed.groups.values.joined().allSatisfy(\.bundled),
                              "Installed view leaked uninstalled collectors or previews")
@@ -370,5 +371,87 @@ enum HubChecks {
         var denied = false
         do { _ = try await login.renew(invalid) } catch { denied = true }
         try LocalSmoke.check(denied, "Invalid tenant accepted")
+    }
+}
+
+enum HubPublicationChecks {
+    static func sample() throws -> HubEntry {
+        let fixture = """
+        {
+          "id":"catalog/reading", "active":true, "status":"", "reason":"",
+          "package":{"id":"reading","name":"读书划线","version":"1.1.0","platforms":["macos"],
+                     "permissions":["local-client","network"],"sources":["books"],"collection":["scheduled"],
+                     "capabilities":["sync"],"runtime":{"type":"python-worker-v1","files":{"connectors/reading/collect.py":"abc"}}},
+          "source":{"id":"catalog","name":"PersonOS Hub","address":"https://github.com/2049lab/personos-hub",
+                    "isDefault":true,"issue":""},
+          "installed":true,"bundled":false,"canInstall":true,"updateAvailable":true,"isLocal":false,
+          "digest":"abc","listingDigest":"release-2","installedVersion":"1.0.0","installedPermissions":["local-client"],
+          "installedDisclosure":{"reads":"最近读过的书","saves":"书名和阅读进度","example":"海边的风 · 42%"},
+          "disclosure":{"reads":"最近读过的书和划线","saves":"书名、阅读进度和划线原文","example":"海边的风 · 第三章 · 潮汐在夜里变换方向"},
+          "listing":{"publisher":"SampleReader","repository":"https://github.com/SampleReader/reading",
+                     "directory":"packages/books","revision":"1234567890123456789012345678901234567890",
+                     "version":"1.1.0","digest":"abc"}
+        }
+        """
+        return try JSONDecoder().decode(HubEntry.self, from: Data(fixture.utf8))
+    }
+
+    static func run() throws {
+        let draft = HubSubmission(repository: " https://github.com/SampleReader/reading.git/ ", collector: "reading-log",
+                                  release: "reader/v1.1.0+1", directory: "packages/books")
+        guard let url = draft.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let parameters = parts.queryItems else { throw LocalFailure("Missing publish form") }
+        let fields = Dictionary(uniqueKeysWithValues: parameters.map { ($0.name, $0.value ?? "") })
+        try LocalSmoke.check(parts.host == "github.com" && parts.path == "/2049lab/personos-hub/issues/new" &&
+                            !url.absoluteString.contains("+") && fields == [
+                                "template": "publish.yml", "repository": "https://github.com/SampleReader/reading",
+                                "collector": "reading-log", "release": draft.release, "directory": draft.directory
+                            ], "Only user-entered publication fields may be forwarded to GitHub")
+        var initial = HubSubmission(repository: draft.repository, collector: draft.collector)
+        try LocalSmoke.check(initial.url?.query?.contains("release=latest") == true &&
+                             initial.url?.query?.contains("directory=") == false, "Root package at latest release")
+        for invalid in ["../books", "/books", "books/.git/private", "apps//books", "."] {
+            initial.directory = invalid
+            try LocalSmoke.check(initial.url == nil, "Relative publication path only")
+        }
+        for invalid in ["https://github.com.example.invalid/u/pkg", "https://u@github.com/u/pkg",
+                        "https://github.com/u/pkg?secret=example", "https://github.com/u/pkg#main"] {
+            try LocalSmoke.check(HubSubmission(repository: invalid, collector: "reader").url == nil,
+                                 "Do not submit credentials, query parameters or alternate hosts")
+        }
+        var item = try sample()
+        let source = "https://github.com/SampleReader/reading"
+        let links = item.publisher().links
+        try LocalSmoke.check(item.publisher().label.contains("@SampleReader") && item.matchesMarket("samplereader 划线") &&
+                             links?.code.absoluteString == source + "/tree/1234567890123456789012345678901234567890/packages/books" &&
+                             links?.history.absoluteString == source + "/releases" && links?.feedback.absoluteString == source + "/issues",
+                             "An indexed release must preserve its publisher and pinned upstream path")
+        try LocalSmoke.check(item.listingDigest == "release-2" && item.addedPermissions == ["network"] &&
+                             item.collectionScopeChanged && item.marketVersion == "1.0.0 → 1.1.0",
+                             "Review must identify changed access and disclosure")
+        item.installedListing = HubPublication(publisher: "SampleReader", repository: source, directory: "",
+                                                revision: "old", version: "1.0.0", digest: "old")
+        try LocalSmoke.check(item.publisher(useInstalled: true).links?.code.absoluteString == source + "/tree/old",
+                             "Installed release actions must use the installed revision")
+        item.publisherUnknown = true
+        try LocalSmoke.check(item.publisher().links == nil && !item.publisher().label.contains("官方"),
+                             "Missing provenance cannot be presented as official")
+        item.publisherUnknown = nil
+        item.listing = nil
+        item.installedListing = nil
+        let official = "https://github.com/2049lab/personos-hub"
+        try LocalSmoke.check(item.publisher().links?.code.absoluteString == official + "/tree/main/connectors/reading" &&
+                             item.publisher().links?.history.absoluteString == official + "/commits/main/connectors/reading" &&
+                             item.publisher().links?.feedback.absoluteString == official + "/issues/new?template=problem.yml",
+                             "Official packages link to their own source, history and issue form")
+        let external = HubSource(id: "extra", name: "Extra", address: "", isDefault: false, issue: "")
+        for local in [true, false] {
+            let copy = HubEntry(id: "extra/reading", package: item.package, source: external, installed: false,
+                                bundled: false, canInstall: true, updateAvailable: false, reason: "", digest: item.digest,
+                                isLocal: local, installedDigest: nil, installedVersion: nil, installedExtensions: nil,
+                                active: false, status: "", listing: try sample().listing)
+            try LocalSmoke.check(copy.publisher().links == nil && copy.publisher().label.contains(local ? "本地" : "外部"),
+                                 "External packages cannot claim default market attribution")
+        }
     }
 }

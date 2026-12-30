@@ -17,6 +17,7 @@ struct ConnectorGallery: View {
     @ObservedObject var hub = HubStore.shared
     @State var market = HubBrowser()
     @State private var targetingMarket = false
+    @State private var publishing = false
     @State var health = MacHealthStore.Summary()
     @FocusState private var searching: Bool
 
@@ -96,11 +97,14 @@ struct ConnectorGallery: View {
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !hub.busy, !market.managing, market.review == nil,
+            guard !hub.busy, !market.managing, !publishing, market.review == nil,
                   urls.count == 1, let url = urls.first, url.isFileURL else { return false }
             inspect(url)
             return true
         } isTargeted: { targetingMarket = $0 }
+        .sheet(isPresented: $publishing) {
+            HubSubmissionView().preferredColorScheme(.light)
+        }
         .sheet(isPresented: $market.managing) {
             HubSourceManager(hub: hub) { id in
                 switchMarket(marketSources.first { $0.id == id })
@@ -153,6 +157,8 @@ struct ConnectorGallery: View {
             }
             Divider()
             Button("管理市场…") { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
+            Divider()
+            Button("发布我的采集器…") { publishing = true }
             Link("开发采集器…", destination: URL(string: "https://github.com/2049lab/personos-hub/blob/main/docs/develop.md")!)
         } label: {
             HStack(spacing: 8) {

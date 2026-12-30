@@ -1,4 +1,5 @@
 """The shipped Hub must treat catalogs and local packages as untrusted data."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -36,6 +37,8 @@ class MarketTest(unittest.TestCase):
     def call(self, op, entry=None, ok=True, **args):
         if entry:
             args.update(id=entry["id"], digest=entry["digest"])
+            if op == "install" and entry.get("listingDigest"):
+                args["listingDigest"] = entry["listingDigest"]
         content = subprocess.check_output([sys.executable, "-IB", self.worker, self.store],
                                           input=json.dumps(dict(op=op, **args)).encode(), timeout=10)
         result = json.loads(content)
@@ -74,6 +77,207 @@ class MarketTest(unittest.TestCase):
         self.call("forget", source=source)
         result = self.call("remove", newer)
         self.assertEqual(result, public)
+
+    def community_index(self, **fields):
+        self.publish()
+        doc = json.loads((self.repo / "index.json").read_bytes())
+        doc["disclosures"] = {"sample": dict(reads="Calendar", saves="Event titles", example="Garden club")}
+        package = json.dumps(self.package, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        listing = dict(publisher="Garden-Team", repository="https://github.com/Garden-Team/collectors",
+                       directory="packages/agenda", revision="1" * 40, version=self.package["version"],
+                       digest=hashlib.sha256(package.encode()).hexdigest())
+        doc["listings"] = {"sample": listing | fields}
+        return doc
+
+    def refresh(self, doc):
+        market = self.hub.Market(self.store)
+        with patch.object(self.hub, "request_public", return_value=json.dumps(doc).encode()):
+            market.run({"op": "refresh"})
+        return self.call("list")
+
+    def test_listing_follows_reviewed_version_from_cache_to_receipt(self):
+        doc = self.community_index()
+        listing = doc["listings"]["sample"]
+        item = self.find(self.refresh(doc), "sample")
+        self.assertEqual(item["listing"], listing)
+        self.assertEqual(item["digest"], listing["digest"])
+        self.assertNotIn("listing", item["package"])
+        self.call("install", id=item["id"], digest=item["digest"], ok=False)
+        revised = self.find(self.refresh(self.community_index(revision="2" * 40)), "sample")
+        self.assertNotEqual(item["listingDigest"], revised["listingDigest"])
+        self.call("install", item, ok=False)
+        installed = self.find(self.call("install", revised), "sample")
+        self.assertEqual(installed["installedListing"], revised["listing"])
+        receipt = self.store / "installed/sample.json"
+        self.assertEqual(json.loads(receipt.read_bytes())["listing"], revised["listing"])
+        self.package["version"] = "0.2.0"
+        newer = self.find(self.refresh(self.community_index(revision="3" * 40)), "sample")
+        self.assertTrue(newer["updateAvailable"])
+        self.assertEqual(newer["installedListing"], revised["listing"])
+        self.assertEqual(newer["installedDisclosure"], installed["disclosure"])
+        self.assertEqual(newer["installedPermissions"], installed["package"]["permissions"])
+        self.assertEqual(newer["listing"]["revision"], "3" * 40)
+        result = self.find(self.call("install", newer), "sample")
+        self.assertFalse(result["updateAvailable"])
+        self.assertEqual(result["installedListing"], newer["listing"])
+        # Losing the feed leaves the original reviewed publication visible for removal.
+        self.refresh(json.loads((self.base / "hub-index.json").read_bytes()))
+        kept = self.find(self.call("list"), "sample")
+        self.assertEqual(kept["listing"], newer["listing"])
+        self.call("remove", kept)
+
+    def test_community_worker_installs_from_the_reviewed_mirror_and_revokes_on_upgrade(self):
+        runner = b"raise SystemExit('installation must never start this worker')"
+        path = "connectors/sample/collect.py"
+        files = {path: hashlib.sha256(runner).hexdigest()}
+        self.package.update(name="个人日历", permissions=["local-client", "selected-files"],
+                            runtime={"type": "python-worker-v1", "files": files})
+        entry = self.find(self.refresh(self.community_index()), "sample")
+        worker = self.store / "packages/sample" / entry["digest"] / "collect.py"
+        market = self.hub.Market(self.store)
+        request = dict(op="install", id=entry["id"], digest=entry["digest"],
+                       listingDigest=entry["listingDigest"])
+        with patch.object(self.hub, "request_public", return_value=b"changed"):
+            with self.assertRaises(self.hub.Issue):
+                market.run(request)
+        self.assertFalse(worker.exists())
+        with patch.object(self.hub, "request_public", return_value=runner) as fetch:
+            market.run(request)
+            fetch.assert_called_once_with(path)
+        self.assertEqual(worker.read_bytes(), runner)
+        grant = self.store / "grants" / (self.hub.sha(entry["id"].encode()) + ".json")
+        grant.parent.mkdir()
+        grant.write_text("{}")
+        self.package.update(version="0.2.0", permissions=["local-client", "network"])
+        new = self.find(self.refresh(self.community_index(revision="2" * 40)), "sample")
+        self.assertEqual(new["installedPermissions"], ["local-client", "selected-files"])
+        self.assertEqual(new["package"]["permissions"], ["local-client", "network"])
+        with patch.object(self.hub, "request_public", return_value=runner):
+            self.hub.Market(self.store).run(dict(op="install", id=new["id"], digest=new["digest"],
+                                                  listingDigest=new["listingDigest"]))
+        self.assertFalse(grant.exists())
+        self.assertFalse(worker.exists())
+        self.assertEqual(self.find(self.call("list"), "sample")["installedListing"], new["listing"])
+
+    def test_reviewed_origin_cannot_be_changed_by_an_update(self):
+        old = self.find(self.refresh(self.community_index()), "sample")
+        self.call("install", old)
+        self.package["version"] = "0.2.0"
+        official = self.community_index()
+        del official["listings"]
+        for replacement in (self.community_index(publisher="Other", repository="https://github.com/Other/repo"),
+                            self.community_index(repository="https://github.com/Garden-Team/new"),
+                            self.community_index(directory=""), official):
+            with self.subTest(replacement=replacement.get("listings")):
+                item = self.find(self.refresh(replacement), "sample")
+                self.assertTrue(item["installed"])
+                self.assertFalse(item["canInstall"])
+                self.assertFalse(item["updateAvailable"])
+                self.assertTrue(item["publicationIssue"])
+                self.assertEqual(item["listing"], old["listing"])
+                self.assertEqual(item["digest"], old["digest"])
+                self.call("install", item, ok=False)
+        removed = self.call("remove", item)
+        official_item = self.find(removed, "sample")
+        self.assertIsNone(official_item.get("listing"))
+        self.call("install", official_item)
+        self.package["version"] = "0.3.0"
+        item = self.find(self.refresh(self.community_index()), "sample")
+        self.assertTrue(item["publicationIssue"])
+        self.assertFalse(item["canInstall"])
+        self.assertIsNone(item.get("listing"))
+
+    def test_invalid_listing_does_not_replace_the_last_good_catalog(self):
+        accepted = self.find(self.refresh(self.community_index()), "sample")
+        for changed in (dict(repository="https://github.com/Other/repo"),
+                        dict(repository="https://github.com/Garden-Team/repo?x=y"),
+                        dict(publisher="Bad/Name"), dict(directory="../outside"), dict(revision="main"),
+                        dict(version="0.2.0"), dict(digest="f" * 64), dict(isDefault=True)):
+            with self.subTest(changed=changed):
+                bad = self.refresh(self.community_index(**changed))
+                self.assertTrue(bad["sources"][0]["issue"])
+                self.assertEqual(self.find(bad, "sample")["listing"], accepted["listing"])
+        for changed in (dict(listings=[]), dict(listings={"other": accepted["listing"]}), dict(disclosures={})):
+            with self.assertRaises(ValueError):
+                self.hub.catalog(json.dumps(self.community_index() | changed).encode())
+
+    def test_external_ownership_survives_promotion_to_default_market(self):
+        # A third-party mirror can carry the same index, but cannot claim Hub review.
+        index = self.community_index()
+        (self.repo / "index.json").write_text(json.dumps(index))
+        item = self.find(self.call("add", address=str(self.repo)), "sample")
+        self.assertFalse(item["source"]["isDefault"])
+        self.assertIsNone(item.get("listing"))
+        self.call("install", item)
+        self.package["version"] = "0.2.0"
+        self.publish()
+        self.package["version"] = "0.3.0"
+        (self.base / "hub-index.json").write_text(json.dumps(self.community_index()))
+        result = self.refresh(self.community_index())
+        official, external = (e for e in result["entries"] if e["package"]["id"] == "sample")
+        self.assertFalse(official["canInstall"])
+        self.assertTrue(external["updateAvailable"])
+        self.assertIsNone(external.get("listing"))
+        self.call("install", external)
+        result = self.call("remove", external)
+        official, external = (e for e in result["entries"] if e["package"]["id"] == "sample")
+        self.assertTrue(official["canInstall"])
+        self.assertFalse(external["canInstall"])
+
+    def test_refresh_retires_seeded_community_package_but_keeps_its_receipt(self):
+        original = json.loads((self.base / "hub-index.json").read_bytes())
+        doc = self.community_index()
+        (self.base / "hub-index.json").write_text(json.dumps(doc))
+        item = self.find(self.call("list"), "sample")
+        self.assertEqual(item["listing"], doc["listings"]["sample"])
+        self.call("install", item)
+        kept = self.find(self.refresh(original), "sample")
+        self.assertTrue(kept["installed"])
+        self.assertTrue(kept["publicationIssue"])
+        self.assertEqual(kept["listing"], item["listing"])
+        self.assertFalse(kept["updateAvailable"])
+        removed = self.call("remove", kept)
+        self.assertNotIn("sample", {e["package"]["id"] for e in removed["entries"]})
+        self.call("install", item, ok=False)
+
+    def test_stale_or_corrupt_listing_cache_cannot_confer_official_status(self):
+        doc = self.community_index()
+        self.refresh(doc)
+        cache = self.store / "sources.json"
+        for listings in (None, {"sample": doc["listings"]["sample"] | {"revision": "HEAD"}},
+                         {"sample": None}):
+            with self.subTest(listings=listings):
+                feeds = json.loads(cache.read_bytes())
+                if listings is None:
+                    del feeds[0]["listings"]
+                else:
+                    feeds[0]["listings"] = listings
+                cache.write_text(json.dumps(feeds))
+                item = self.find(self.call("list"), "sample")
+                self.assertTrue(item["publisherUnknown"])
+                self.assertFalse(item["canInstall"])
+                self.assertIsNone(item.get("listing"))
+                self.call("install", item, ok=False)
+        item = self.find(self.refresh(doc), "sample")
+        self.assertTrue(item["canInstall"])
+        self.assertEqual(item["listing"], doc["listings"]["sample"])
+
+    def test_unknown_legacy_receipt_does_not_become_official(self):
+        doc = self.community_index()
+        item = self.find(self.refresh(doc), "sample")
+        self.call("install", item)
+        path = self.store / "installed/sample.json"
+        receipt = json.loads(path.read_bytes())
+        del receipt["listing"]
+        path.write_text(json.dumps(receipt))
+        self.package["version"] = "0.2.0"
+        official = self.community_index()
+        del official["listings"]
+        old = self.find(self.refresh(official), "sample")
+        self.assertTrue(old["publisherUnknown"])
+        self.assertTrue(old["publicationIssue"])
+        self.assertFalse(old["canInstall"])
+        self.call("remove", old)
 
     def test_previews_follow_the_selected_manifest_and_installed_receipt(self):
         public = self.call("list")
@@ -124,7 +328,6 @@ class MarketTest(unittest.TestCase):
         self.call("preview", path=path, ok=False)
 
     def test_scheduled_workers_are_installable_but_never_execute_at_install(self):
-        import hashlib
         runner = b"raise SystemExit('do not run this during installation')"
         entry = "connectors/sample/collect.py"
         target = self.repo / entry
