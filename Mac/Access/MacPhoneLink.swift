@@ -59,6 +59,8 @@ extension LinkCall.Action {
     private let store = MacPairStore()
     let relay = RelayHost()
     private var linked: LinkedMac?
+    private(set) var photos = PhonePhotoInbox()
+    var photoPeer: String? { linked.map { Library.hash($0.key.base64EncodedString()) } }
     func notify(_ request: LinkedRequest) {
         guard sessionActive(), paired else { return }
         relay.notify(id: request.id, expires: request.expires)
@@ -107,6 +109,8 @@ extension LinkCall.Action {
     /// Invalidate outstanding reads and approvals while preserving paired sync.
     func restrictToSync() {
         generation = UUID()
+        photos.clear()
+        photos = PhonePhotoInbox()
         activating = nil
         cancelPairing()
         device?.cancelClients()
@@ -241,6 +245,8 @@ extension LinkCall.Action {
 
     private func disconnectListener(graceful: Bool = false) {
         generation = UUID()
+        photos.clear()
+        photos = PhonePhotoInbox()
         if graceful { device?.retire() } else { device?.stop() }
         device = nil
         online = false
@@ -250,7 +256,7 @@ extension LinkCall.Action {
     private func startRelay(_ link: LinkedMac) {
         guard let endpoint = link.relay, paired else { return }
         relay.start(RelayClient(endpoint, key: link.key)) { [weak self] call in
-            guard call.action != .health, let self, self.linked?.relay == endpoint, self.paired else {
+            guard !call.directTransfer, let self, self.linked?.relay == endpoint, self.paired else {
                 throw LinkFailure()
             }
             try self.authorize(call.action)
@@ -293,6 +299,8 @@ extension LinkCall.Action {
         try store.write(link)
         linked = link
         generation = UUID()
+        photos.clear()
+        photos = PhonePhotoInbox()
         relay.stop(revoke: true)
     }
 

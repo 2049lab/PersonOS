@@ -286,6 +286,10 @@ struct PhoneWorkspace: View {
             guard phase == .active, !session.closed else { return }
             await push.reconcileCloud(cloud)
         }
+        .task(id: phase == .active ? session.photoWake : nil) {
+            guard phase == .active else { return }
+            await session.deliverPhotos()
+        }
         .task(id: phase == .active ? session.device : nil) {
             guard phase == .active, session.mac != nil else { return }
             while !Task.isCancelled && !session.closed {

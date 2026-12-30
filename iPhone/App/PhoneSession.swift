@@ -20,6 +20,9 @@ final class PhoneSession {
     var journalProblem: String?
     var journalContact = false
     private(set) var journalWake = UUID()
+    private(set) var photoWake = UUID()
+    private(set) var photoIssues: [UUID: String] = [:]
+    private var unpairing = false
     var syncsNotes: Bool { mac != nil && !journalsPaused }
     var journalPeer: String? { mac?.journalPeer }
     var pendingJournals: Int {
@@ -131,6 +134,7 @@ final class PhoneSession {
         guard notes.contains(note) else { throw LinkFailure("手记已变化，请重新查看。") }
         var copy = note
         if let link = copy.binding { copy.binding?.pendingDraft = link.dirty && link.restoreFrom == nil || link.pendingDraft == true }
+        if copy.photoDelivery?.saved == false { copy.photoDelivery = nil; photoWake = UUID() }
         copy.deletedAt = Date().timeIntervalSince1970
         copy.binding?.dirty = true
         copy.binding?.restoreFrom = nil
@@ -164,6 +168,8 @@ final class PhoneSession {
     }
 
     private func clearDevice() {
+        photoWake = UUID()
+        photoIssues = [:]
         device = UUID()
         requests = []
         mac = nil
@@ -214,7 +220,15 @@ final class PhoneSession {
 
     /// Offline removal forgets the credential here. The user is told to revoke the other end.
     func unpair() async throws -> Bool {
-        guard !closed else { throw CancellationError() }
+        guard !closed, !unpairing else { throw CancellationError() }
+        unpairing = true
+        photoWake = UUID()
+        defer { unpairing = false; photoWake = UUID() }
+        // Stop before the first network suspension. A fresh pairing always has a different peer.
+        for note in notes where note.photoDelivery?.peer == journalPeer && note.photoDelivery?.saved == false {
+            do { try choosePhoto(note, device: device, send: false) }
+            catch { storageError = "未能清理旧配对的发送记录，新配对不会接收这些照片。" }
+        }
         let identity = device
         let revoked: Bool
         if let mac {
@@ -387,5 +401,63 @@ extension PhoneSession {
 
     func hasPairedTag(_ path: String) -> Bool {
         macTags.contains { $0.lowercased() == path.lowercased() }
+    }
+}
+
+extension PhoneSession {
+    func choosePhoto(_ note: HandNote, device expected: UUID, send: Bool) throws {
+        guard !closed, expected == device, let mac, let media = note.attachment, media.kind == .image,
+              let index = notes.firstIndex(where: { $0.id == note.id && $0.attachment == media &&
+                  $0.photoDelivery == note.photoDelivery && $0.deletedAt == nil }),
+              !send || !unpairing else { throw LinkFailure("设备或手记已变化，请重新选择。") }
+        // Preserve text edits and journal receipts that arrived while the dialog was open.
+        var copy = notes[index]
+        if send {
+            let bytes = try Data(contentsOf: library.attachmentURL(note))
+            copy.photoDelivery = try PhotoDelivery(peer: mac.journalPeer, photo: JournalPhoto(id: media.id, bytes: bytes))
+        } else {
+            guard note.photoDelivery?.peer == mac.journalPeer, note.photoDelivery?.saved == false else { return }
+            copy.photoDelivery = nil
+        }
+        try library.save(copy)
+        notes[index] = copy
+        photoIssues[media.id] = nil
+        photoWake = UUID()
+    }
+
+    func deliverPhotos() async {
+        guard let mac, !closed, !unpairing else { return }
+        let peer = mac.journalPeer, wake = photoWake, identity = device
+        while !Task.isCancelled && !closed && wake == photoWake && !unpairing {
+            let queued = notes.filter { $0.photoDelivery?.peer == peer && $0.photoDelivery?.saved == false }
+            if queued.isEmpty { return }
+            for note in queued {
+                guard let delivery = note.photoDelivery, let attachment = note.attachment,
+                      attachment.id == delivery.photo.id, attachment.kind == .image else { continue }
+                func check() throws {
+                    try Task.checkCancellation()
+                    guard !closed, !unpairing, identity == device, photoWake == wake, journalPeer == peer,
+                          notes.contains(where: { $0.id == note.id && $0.photoDelivery == delivery &&
+                              $0.attachment == attachment && $0.deletedAt == nil }) else { throw CancellationError() }
+                }
+                do {
+                    try check()
+                    guard try key.load()?.journalPeer == peer else { return }
+                    let bytes = try Data(contentsOf: library.attachmentURL(note))
+                    try await mac.sendPhoto(delivery.photo, bytes: bytes, check: check)
+                    try check()
+                    guard let index = notes.firstIndex(where: { $0.id == note.id }) else { return }
+                    var updated = notes[index]
+                    updated.photoDelivery?.saved = true
+                    try library.save(updated)
+                    notes[index] = updated
+                    photoIssues[attachment.id] = nil
+                } catch {
+                    guard !closed, wake == photoWake, !Task.isCancelled else { return }
+                    photoIssues[attachment.id] = "等待直连，确认两端已解锁并更新。可取消发送。"
+                }
+            }
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        }
     }
 }

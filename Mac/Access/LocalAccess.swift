@@ -542,6 +542,13 @@ import LocalAuthentication
             let rights = Set(scopes.compactMap(PersonalHostRight.init(rawValue:)))
             guard rights.count == scopes.count, rights.isSubset(of: PersonalHostRight.allCases) else { throw LinkFailure() }
             try await personalHost.approve(code: raw, rights: rights, viaPhone: true)
+        case .journalPhoto:
+            guard let request = call.photo, let peer = phone.photoPeer else { throw LinkFailure() }
+            let reply = try await phone.photos.receive(request) { photo, bytes in
+                try await local.pairedPhoto(photo, bytes: bytes, peer: peer)
+            }
+            if request.step == .save && sessionActive() { saved() }
+            return reply
         case .health:
             return try await MacHealthStore.shared.receive(call.health, peer: phone.generation,
                                                             progress: call.healthProgress, writeOnly: !sessionActive())
