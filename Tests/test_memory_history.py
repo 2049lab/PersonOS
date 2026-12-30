@@ -365,6 +365,49 @@ class CrossSource(unittest.TestCase):
         )
         self.assertEqual(result["current"], [])
 
+    def test_filtered_native_projection_cannot_restore_or_expose_a_hidden_successor(
+        self,
+    ):
+        from unittest.mock import patch
+        import memory_atlas
+        from memory_production import open_build
+        from timem import Model
+
+        source = self.publish("abc")
+        a, b, c = source["history"]
+        build = open_build(self.root, local_model=Model("fixture", self.generate))
+        self.addCleanup(build.store.close)
+        for name, visible in (("first", [a]), ("before", [a, b]), ("last", [c])):
+            with (
+                self.subTest(name=name),
+                patch.object(memory_atlas, "folder", self.root),
+            ):
+                target = self.root / (name + ".db")
+                with redirect_stdout(StringIO()):
+                    memory_atlas.native(
+                        build, {item["segment_id"]: {} for item in visible}, [], target
+                    )
+                data = read(target)
+                self.assertEqual(data["current"], [])
+                self.assertEqual(
+                    [item["quote"] for item in data["history"]],
+                    [item["quote"] for item in visible],
+                )
+                allowed = {item["event_id"] for item in visible} | {None}
+                for item in data["history"]:
+                    self.assertIn(item["next_id"], allowed)
+                    self.assertIn(item["previous_id"], allowed)
+                with closing(sqlite3.connect(target)) as db:
+                    content = " ".join(
+                        row[0]
+                        for row in db.execute(
+                            "select content_template from kristal_memories"
+                        )
+                    )
+                    for item in source["history"]:
+                        if item not in visible:
+                            self.assertNotIn(item["quote"], content)
+
     def test_unresolved_branches_remain_side_by_side(self):
         for visible, statuses in (
             ("ad", ["conflict", "conflict"]),

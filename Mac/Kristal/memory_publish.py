@@ -15,7 +15,7 @@ from kristal.domain.observation.repositories import CommitBatch
 from kristal.infrastructure.clients.sqlite import SQLite
 from memory_build import encode
 from memory_decisions import check_dialogue, check_note, overview, reconcile
-from memory_decision_history import fingerprint, previous
+from memory_decision_history import contested, fingerprint, previous
 from memory_refine import grounded
 from memory_verify import verify_dialogue_sources
 from memory_views import calendar_day, group_sources
@@ -101,7 +101,7 @@ def understood(s, a):
     )
 
 
-def write_native(build, target, rows, answers, views, *, derived=(), retired=None):
+def write_native(build, target, rows, answers, views, *, derived=None, retired=None):
     key = build.key
     domain, user = key.account_domain, key.user_id
     model = build.model
@@ -116,7 +116,14 @@ def write_native(build, target, rows, answers, views, *, derived=(), retired=Non
                 or answer["kind"] in ("decision", "action", "intent")
             ):
                 check_dialogue(row.text, row.entries, answer)
-    if retired is None:
+    if retired is None and derived is not None:
+        # The Atlas projection can omit entire source items. Replay only visible
+        # citations, keeping prior exclusions without leaking links to hidden rows.
+        base = build.folder / "kristal.db"
+        retired = previous(base)
+        answers = dict(answers)
+        reconcile(rows, answers, retired, withheld=contested(base))
+    elif retired is None:
         retired = previous(build.folder / "kristal.db")
     reconcile(rows, answers, retired, verify=True)
     with closing(sqlite3.connect(target)) as conn, conn:
@@ -213,9 +220,14 @@ def write_native(build, target, rows, answers, views, *, derived=(), retired=Non
                     ),
                 )
                 save(inp, model.overview(inp, level, data))
-        for unit, level, children, data in derived:
+        for unit, level, children, data in derived or ():
             if level in ("session", "day"):
-                check_overview(children, data)
+                data = (
+                    overview(
+                        [s.segment_id for s in children], answers, model.model.version
+                    )
+                    or data
+                )
             inp = BuildInput(
                 key,
                 unit,
