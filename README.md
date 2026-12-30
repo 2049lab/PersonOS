@@ -73,7 +73,9 @@ Install with `brew install 2049lab/tap/personos`. For later updates, run `brew u
 
 Install the same app on each Mac. In **授权 → AI 与设备 → 个人主机**, choose **使用这台 Mac 托管** on the Mac that holds your library. On the others choose **连接已有主机**. Approve browsing and AI conversation uploads separately. [Pair your Macs](docs/node.md#connect-two-macs-with-the-desktop-app)
 
-Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. Use [standalone Node](docs/node.md#install-and-pair) for scheduled collection while the app is closed. Enable each source in one place.
+Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. New builds include [background sync](docs/node.md#background-sync-in-the-app). The [terminal tools](docs/node.md#install-and-pair-the-optional-terminal-tools) are optional. Enable each source in one place.
+
+A single Mac works offline. Pairing Macs over a private network requires neither a PersonOS account nor an iPhone. Sources that connect to online providers, remote models and software updates need their own network access. Preview 4 users must install an [update-enabled release](docs/releases/mac-updates.md) manually once it becomes available.
 
 ## What was I trying to do then?
 
@@ -124,7 +126,7 @@ Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.bui
 - [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
 - [Session memory](docs/session-memory.md) · [Sayver sync](docs/sayver-sync.md) · [Cloud accounts](docs/cloud-connectors.md)
-- [Personal host](docs/personal-host.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
+- [Personal host](docs/personal-host.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Optional self-hosted client](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)
 
 PersonOS code is released under the [MIT License](LICENSE). Third-party software, fonts and brand assets retain their own terms. See the [upstream notices](docs/credits.md).

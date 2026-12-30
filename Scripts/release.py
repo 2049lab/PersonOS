@@ -111,6 +111,18 @@ def check_build(info: dict, spec: dict) -> None:
         raise ValueError("The Mac version or build differs from the release record.")
 
 
+def check_provenance(info: dict, spec: dict) -> None:
+    if spec["mac"]["build"] <= 24:
+        return
+    revision = spec["revision"]
+    if info.get("PersonOSSourceRevision") != revision:
+        raise ValueError("The packaged source revision differs from the release record.")
+    hub = subprocess.check_output(["git", "rev-parse", "--verify", revision + ":Hub"],
+                                  cwd=RELEASE, timeout=15).decode().strip()
+    if info.get("PersonOSHubRevision") != hub:
+        raise ValueError("The packaged Hub differs from the pinned revision.")
+
+
 def check_tag(spec: dict) -> None:
     def git(*args: str) -> bytes:
         return subprocess.check_output(["git", *args], cwd=RELEASE, timeout=15)
@@ -137,6 +149,7 @@ def check_mac(image: Path, spec: dict, inspect_app: Callable[[Path, dict], None]
             run("lipo", contents / "MacOS/PersonOS", "-verify_arch", spec["mac"]["arch"])
             info = plistlib.loads((contents / "Info.plist").read_bytes())
             check_build(info, spec)
+            check_provenance(info, spec)
             bundled = json.loads((contents / "Resources/Browser/manifest.json").read_bytes())
             if bundled["version"] != spec["mac"]["bundled_chrome"]:
                 raise ValueError("Unexpected bundled browser version.")

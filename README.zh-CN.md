@@ -73,7 +73,9 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 每台都装同一个客户端。在「授权 → AI 与设备 → 个人主机」中，保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。主机分别批准浏览搜索和 AI 会话上传。[查看配对步骤](docs/personal-host.md#使用桌面-app)
 
-预览版 4 的 Chrome 剪藏保存在当前 Mac。从此分支构建的版本支持在两台 Mac 分别开启[手动剪藏同步](docs/personal-host.md#手动剪藏)。退出应用后仍需定时采集时，可单独配置 [Node](docs/node.md#install-and-pair)。同一来源只在一处开启。
+预览版 4 的 Chrome 剪藏保存在当前 Mac。从此分支构建的版本支持在两台 Mac 分别开启[手动剪藏同步](docs/personal-host.md#手动剪藏)。新构建已内置 [Node 后台同步](docs/personal-host.md#后台同步)，[终端工具](docs/node.md#install-and-pair-the-optional-terminal-tools)按需安装。同一来源只在一处开启。
+
+单台 Mac 可以离线使用。设备直连无需 PersonOS 账号、手机或 iCloud。在线连接器、远程模型与软件更新各自需要网络。预览版 4 需要先手动安装一次后续提供的[可升级版本](docs/releases/mac-updates.md)。
 
 ## 当时，我想做成什么？
 
@@ -124,7 +126,7 @@ open .build/PersonOS.app
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [连接器规范](docs/connector-protocol.md) · [当前构建的连接器源码](Hub)
 - [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)
-- [个人主机与轻量节点](docs/personal-host.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
+- [个人主机与轻量节点](docs/personal-host.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [可选自建资料库客户端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
 - [设计](design.md) · [性能测试](docs/performance.md) · [参与贡献](CONTRIBUTING.md)
 
 PersonOS 代码采用 [MIT 许可证](LICENSE)。第三方软件、字体和品牌素材各自保留原有条款，详见[来源和许可说明](docs/credits.md)。

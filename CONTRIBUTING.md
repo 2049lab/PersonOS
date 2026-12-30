@@ -47,8 +47,12 @@ Follow the [release guide](docs/releases/README.md) for version numbers, channel
 ```sh
 export PERSONOS_DEVELOPER_ID="FULL_CERTIFICATE_NAME_OR_SHA1"
 export PERSONOS_NOTARY_PROFILE="KEYCHAIN_PROFILE_NAME"
+export PERSONOS_UPDATE_CHANNEL=preview
+export PERSONOS_UPDATE_PUBLIC_KEY="YOUR_SPARKLE_PUBLIC_KEY"
 Scripts/dmg.sh --notarize
 ```
+
+Use a clean checkout with the pinned Hub and a higher build number. Follow the [update guide](docs/releases/mac-updates.md) to select the channel and its long-lived Sparkle **public** key. Keep the signing key outside the checkout. A preview build will only read the preview feed.
 
 This signs and tests the app, then sends [only the signed DMG to Apple](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution). After Apple accepts it, the script staples the ticket, checks Gatekeeper on the image and app, then writes the signed image and its checksum to `.build/releases/`. These are internal staging names. Prepare the public files with [Scripts/release.py](docs/releases/README.md#prepare-a-candidate) after testing.
 

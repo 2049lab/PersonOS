@@ -49,7 +49,17 @@ class DeliveryTests(unittest.TestCase):
                     announce.announce(root, "preview", KEY, root / "record")
                 self.assertEqual(target.read_text(), "25\n")
 
-    def test_unsigned_cloud_destinations_opt_in(self):
+    def test_release_records_match_both_sources(self):
+        spec = {"revision": "1" * 40, "mac": {"build": 25}}
+        info = {"PersonOSSourceRevision": "1" * 40, "PersonOSHubRevision": "2" * 40}
+        with patch("subprocess.check_output", return_value=b"2" * 40 + b"\n"):
+            appcast.release.check_provenance(info, spec)
+            for key in info:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    appcast.release.check_provenance(info | {key: "0" * 40}, spec)
+        appcast.release.check_provenance({}, {"mac": {"build": 24}})
+
+    def test_hosted_destinations_opt_in(self):
         root = Path(__file__).resolve().parents[1]
         for name in ("Mac/Info.plist", "iPhone/project.yml"):
             self.assertNotIn("PersonOSEnableHostedLibrary", (root / name).read_text())

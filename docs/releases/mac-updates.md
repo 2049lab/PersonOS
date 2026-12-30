@@ -33,3 +33,18 @@ Each signed bundle fixes its URL to `https://raw.githubusercontent.com/2049lab/P
 Run `bash Tests/app-updates.sh` on macOS with Xcode. The first run needs the pinned SDK download. The disposable app instances deny network access, use ad-hoc signatures and isolated preferences, and never launch the full app. Run `python3.11 -IB Tests/test_developer_id.py` for the offline signing plan.
 
 Before distributing, test two consecutive notarized builds of each channel on a disposable Mac. Verify the update notice, deferral, manual check, installation, relaunch, version and library continuity. Test the cask separately. Confirm that an altered feed or DMG fails and that disabling checks survives a restart. Keep this test separate from production feeds and user libraries.
+
+## Optional private notification
+
+The scheduled updater works without a notification server. To request an interactive check, open `personos://check-for-updates`. Parameters and alternative paths are ignored. The request cannot install software or select a download URL.
+
+For faster checks on managed Macs, run the small read-only service in [Relay/releases.py](../../Relay/releases.py) on a host you control. No pairing relay, Apple push credentials, device registration or public endpoint is needed. The server learns client IP addresses, channel and connection times. It receives no documents, tokens, build history or account identifiers. GitHub still serves the signed feed and disk image.
+
+1. Install [the Python dependencies](../../Relay/requirements.txt). Create an empty local directory writable by the release operator and readable by the service. Set `PERSONOS_RELEASE_NOTICES` to the absolute directory on both sides. Run `python3.11 -IB -m uvicorn --app-dir . Relay.releases:app --host 127.0.0.1 --port 8041 --no-access-log` from the repository root.
+2. Serve only `/v1/releases/preview` and `/v1/releases/stable` through a trusted private HTTPS origin. Use a valid certificate and allow streaming without buffering. Clients reject redirects and origins with credentials, query, fragment or extra path.
+3. Configure the string preference `PersonOSReleaseNoticeOrigin` in `com.personos.local` to that origin, for example `https://updates.example.org`. Restart the direct-install app with automatic checks enabled. Remove the preference and restart to disconnect.
+4. After [publishing and verifying the signed feed](appcast.md), run `python3.11 -IB Scripts/announce.py` on the release Mac with the same channel, public key and mounted announcement directory. Use `--record` for a different reviewed release record. This repeats the live verification, rejects a paused or stale release and atomically writes a build number. The server has no write API.
+
+The service checks for changes every ten seconds. It replays the current build when the client reconnects. A running client checks its built-in signed feed when it sees a higher build. A recent check can delay that trigger by around five minutes. Sparkle decides whether to offer an update. Closing the app stops the stream. Launch and wake checks cover missed notifications. This is an optional prompt to check, with no forced install or silent restart.
+
+Run `bash Tests/update-signal.sh` with the relay dependencies for a loopback stream test. Test the full replacement separately using two signed Mac builds, including the offline queue, the running helper and a second launch. Never send a test release to the regular channel.

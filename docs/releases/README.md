@@ -2,7 +2,7 @@
 
 [Downloads](https://github.com/2049lab/PersonOS/releases) · [Release record](current.toml) · [Release notes template](notes.md) · [Mac signing](../../CONTRIBUTING.md#build-a-mac-release)
 
-A GitHub release describes a tested combination. The Mac app ships with its local connector. PersonOS Node is a separate installation. The Chrome extension has its own update cycle. Publish only the components that changed and identify compatible builds of the others.
+A GitHub release describes a tested combination. The Mac app ships with its local connector. New builds include the background Node helper. The standalone CLI remains optional. The Chrome extension has its own update cycle. Publish only the components that changed and identify compatible builds of the others.
 
 ## Versions and channels
 
@@ -37,7 +37,7 @@ Use `PersonOS vX.Y.Z[-stage.N]` as the title. GitHub supplies the date and chann
 ## Prepare a candidate
 
 1. Start with a clean source commit including the app, bridge and pinned Hub revision. Check the build number against the last published build. Run `python3.11 -IB Tests/checks.py` and [the Mac tests](../../CONTRIBUTING.md#test-your-change). Record the exact source commit and create an annotated tag there. Never move a published tag.
-2. [Sign and notarize the Mac disk image](../../CONTRIBUTING.md#build-a-mac-release). Test the stapled DMG on a fresh install and an upgrade using a disposable library. Check unlock, save, search and restart. For Chrome, load the actual public ZIP, verify the connector and test an offline clip. If sync changed, test disconnection, retry and duplicate prevention with a paired host.
+2. Select the [update channel and signing key](mac-updates.md#build). [Sign and notarize the Mac disk image](../../CONTRIBUTING.md#build-a-mac-release). Test the stapled DMG on a fresh install and an upgrade using a disposable library. Check unlock, save, search and restart. For Chrome, load the actual public ZIP, verify the connector and test an offline clip. If sync changed, test disconnection, retry and duplicate prevention with a paired host.
 3. Compute SHA-256 on the final tested files. Record the tag, source commit, Mac build, bundled browser version and digests in [current.toml](current.toml) on a release branch. For a Mac-only release omit `[chrome]` and remove extension-specific copy. Update both READMEs and the template. The record describes the distributed build even when development has moved ahead.
 4. Prepare a local draft. Supply the actual files from the previous steps. Use a new directory per attempt.
 
