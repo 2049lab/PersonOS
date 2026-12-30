@@ -58,7 +58,7 @@ struct ConnectorDetail: View {
         case .appActivity:
             return String(localized: "仅在 PersonOS 运行且解锁时统计前台应用名称、标识和活跃时长。不读取窗口标题、网页或输入内容。每天一条汇总写入原件库和时间线，沿用原件库的读取授权。关闭后保留已有记录。")
         case .wechat:
-            return String(localized: "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。原文仅在本机明文保存，不发送给模型。")
+            return String(localized: "可导入 WeFlow 导出的微信记录，或凭应用授权自动同步。消息以明文保存在本机，可用本机模型搜索。只有你在 Mac 上勾选并批准的摘录才会交给 Agent。")
         case .hi:
             guard m.hi.source.worker != nil else { return "" }
             return String(localized: "会话同步到本机。在洞察中，勾选并确认的摘录可发给所选模型。关闭类别后停止同步，保留已存记录和偏好。来源中撤回的消息可能仍保留在本机。")

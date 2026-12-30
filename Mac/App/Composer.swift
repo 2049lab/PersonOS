@@ -180,6 +180,20 @@ struct RecordSurface: View {
             }
             if let prefix = tagInput.fragment {
                 tagChoices(prefix)
+                    .task(id: m.revision) {
+                        do {
+                            let paths = try await SQL.retryRead { try await m.local.tagDirectory().map(\.path) }
+                            try Task.checkCancellation()
+                            tagInput.paths = paths
+                            tagLoadFailed = false
+                        } catch {
+                            guard !Task.isCancelled, !(error is CancellationError) else { return }
+                            tagInput.paths = []
+                            tagLoadFailed = true
+                            if !quick, let offline = error as? ArchiveUnavailable { m.archiveIssue = offline.localizedDescription }
+                        }
+                    }
+                    .onDisappear { tagInput.paths = []; tagLoadFailed = false }
             }
             if draft.file != nil || previousFile {
                 attachment
@@ -234,19 +248,6 @@ struct RecordSurface: View {
         .modifier(RecordChrome(quick: quick, editing: editing))
         .animation(reduce ? nil : .smooth(duration: 0.2), value: editing)
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
-        .task(id: m.revision) {
-            do {
-                let paths = try await SQL.retryRead { try await m.local.tagDirectory().map(\.path) }
-                try Task.checkCancellation()
-                tagInput.paths = paths
-                tagLoadFailed = false
-            } catch {
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
-                tagInput.paths = []
-                tagLoadFailed = true
-                if !quick, let offline = error as? ArchiveUnavailable { m.archiveIssue = offline.localizedDescription }
-            }
-        }
         .onExitCommand(perform: leave)
         .fileImporter(isPresented: $picking, allowedContentTypes: [fileType]) { result in
             do { draft.attach(try result.get()) }

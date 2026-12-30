@@ -38,6 +38,7 @@ struct DaySummary: View {
     let selected: Bool
     let expanded: Bool
     let monthBoundary: Bool
+    var partial = false
     let emptyLabel: String
     let toggle: () -> Void
     @State private var hovering = false
@@ -63,10 +64,10 @@ struct DaySummary: View {
                         .font(.posMeta).foregroundStyle(monthBoundary ? Color.iris : Color.muted)
                 }.frame(width: POS.posSpace40)
                 VStack(alignment: .leading, spacing: POS.posSpace8) {
-                    Text(expanded && !items.isEmpty ? String(localized: "\(label)  ·  \(items.count.formatted()) 条") : headline)
+                    Text(expanded && !items.isEmpty ? (partial ? label : String(localized: "\(label)  ·  \(items.count.formatted()) 条")) : headline)
                         .font(.posTitle).foregroundStyle(items.isEmpty ? Color.muted : Color.ink)
                         .lineLimit(1).truncationMode(.tail)
-                    if !items.isEmpty { breakdown }
+                    if !partial && !items.isEmpty { breakdown }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if !expanded {
                     let photos = card.photos
@@ -98,7 +99,7 @@ struct DaySummary: View {
         .buttonStyle(POSNavigationButton())
         .onHover { hovering = $0 }
         .animation(reduce ? nil : .smooth(duration: POS.posDurationPress), value: hovering)
-        .accessibilityLabel(String(localized: "\(label) \(weekday) \(headline)，共\(items.count.formatted())条"))
+        .accessibilityLabel(partial ? "\(label) \(weekday) \(headline)" : String(localized: "\(label) \(weekday) \(headline)，共\(items.count.formatted())条"))
         .accessibilityValue(expanded ? String(localized: "已展开") : String(localized: "已收起"))
         .disabled(items.isEmpty)
     }

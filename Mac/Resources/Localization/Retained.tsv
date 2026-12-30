@@ -1303,3 +1303,6 @@ Mac/Insights/MemoryEvolution.swift	attribution-bundle	Text(verbatim: group.state
 Mac/Insights/MemoryEvolution.swift	state	if group.state == "已校正" {
 Mac/Insights/MemoryEvolution.swift	attribution-bundle	Text(verbatim: AttributionText.value("你指定了这些原话的项目归属。可在「核对人物与项目」中修改。"))
 Mac/Insights/MemoryEvolution.swift	attribution-bundle	Text(verbatim: event.kind == "本人发言" ? AttributionText.value("本人发言") : event.displayKind)
+Mac/App/Model.swift	metadata	source = "微信"
+Mac/Insights/ProjectTimeline.swift	state	let goal = steps.last { $0.change?.kind == "goal" && $0.change?.path?.stage == "目标" }
+Mac/Insights/ProjectTimeline.swift	protocol	if let prefix = ["项目 · ", "目标 · "].first(where: title.hasPrefix) {

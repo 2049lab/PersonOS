@@ -95,9 +95,10 @@ extension LocalStore {
     }
 
     func purgeDeletedJournals(now: Double = Date().timeIntervalSince1970) throws {
+        let rows = try policyDB().run("SELECT * FROM journal_bin WHERE CAST(deleted AS REAL)<=?",
+                                      [String(now - JournalChange.retention)])
+        guard !rows.isEmpty else { return }
         let store = try archive()
-        let rows = try store.db.run("SELECT * FROM journal_bin WHERE CAST(deleted AS REAL)<=?",
-                                    [String(now - JournalChange.retention)])
         for row in rows {
             let id = row["item"]
             let gone = try store.get(id) == nil

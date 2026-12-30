@@ -156,6 +156,7 @@ final class KristalJSONPipe {
         p.executableURL = runtime
         p.arguments = ["-IB", script.path] + arguments
         p.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
+        if name == "original_search" { p.environment?["PERSONOS_MEDIA"] = Library.media.path }
         p.currentDirectoryURL = script.deletingLastPathComponent()
         p.standardInput = request
         p.standardOutput = reply

@@ -155,8 +155,8 @@ private struct FeedCell: View, Equatable {
                 let card = page?.cards[item.day] ?? .empty
                 let date = card.items.first?.date ?? Dates.sql.date(from: item.day + "T12:00:00") ?? m.selected
                 DaySummary(date: date, card: card, selected: selected,
-                           expanded: expanded, monthBoundary: item.monthBoundary,
-                           emptyLabel: page == nil ? "" : (m.category == .all ? String(localized: "暂无记录") : String(localized: "没有匹配的记录"))) {
+                           expanded: expanded, monthBoundary: item.monthBoundary, partial: m.loadingFirstWindow,
+                           emptyLabel: page == nil || m.loadingFirstWindow ? "" : (m.category == .all ? String(localized: "暂无记录") : String(localized: "没有匹配的记录"))) {
                     toggle(date)
                 }
                 .padding(.bottom, POS.posSpace12)

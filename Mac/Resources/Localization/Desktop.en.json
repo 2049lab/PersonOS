@@ -164,7 +164,6 @@
   "本机仅列出最近 200 条摘要。请在时间线查看原件。": "Only the latest 200 summaries appear here. Open Timeline to view originals.",
   "当日连接器资料过多。": "Too much connector data for this day.",
   "连接器资料发生变化，请重新读取。": "Connector data changed. Reload to see it.",
-  "本机": "Local",
   "资料已更新或连接已变化": "Data or connection changed",
   "当天没有可查看的%@资料": "No %@ records to show for this day",
   "展开全文": "Show Full Text",
@@ -360,5 +359,8 @@
   "选择新的文件名，已有文件会保留。": "Choose a new file name. Existing files will be kept.",
   "iPhone 照片": "iPhone Photo",
   "Trello API 密钥": "Trello API Key",
-  "PersonOS · 分析模型": "PersonOS · Analysis Model"
+  "PersonOS · 分析模型": "PersonOS · Analysis Model",
+  "无法核对微信引文。": "Couldn’t verify the WeChat excerpt.",
+  "查看这段时间内最近有记录的一天 · %@": "Show the latest day with records in this period · %@",
+  "正在读取…": "Loading…"
 }

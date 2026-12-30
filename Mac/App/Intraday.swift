@@ -40,20 +40,21 @@ struct TimelineDirectory: View, Equatable {
     let counts: [String: Int]
     let source: TimelineSeries?
     let revision: String
+    let loading: Bool
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.m === rhs.m && lhs.date == rhs.date && lhs.records === rhs.records &&
-        lhs.revision == rhs.revision && lhs.source?.kind == rhs.source?.kind && lhs.counts == rhs.counts
+        lhs.loading == rhs.loading && lhs.revision == rhs.revision && lhs.source?.kind == rhs.source?.kind && lhs.counts == rhs.counts
     }
 
     var body: some View {
         let day = Dates.day(date)
         ScrollView {
             VStack(spacing: POS.posSpace12) {
-                MonthCalendar(m: m, records: records, selected: date, activity: counts, source: source)
+                MonthCalendar(m: m, records: records, selected: date, activity: counts, source: source, loading: loading)
                 if let source {
                     ConnectorHistogram(date: date, source: source) { m.choose(date, hour: $0) }
-                } else {
+                } else if !loading {
                     DayHistogram(date: date, card: records.cards[day] ?? .empty,
                                  data: records.activity[day] ?? .empty) { hour in
                         m.choose(date, hour: hour)

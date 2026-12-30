@@ -122,7 +122,7 @@ open .build/PersonOS.app
 
 ### 从另一台 Mac 采集会话
 
-用 `Scripts/build-node.sh` 构建[轻量节点](docs/node.md#install-and-pair)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI 和 Kimi CLI 可分别选择历史会话范围。上传文件夹里的文件或已有本机连接中的文字需单独授权。采集进程每轮结束后自动退出。[查看面板动图](docs/images/node-terminal.gif)。
+用 `Scripts/build-node.sh` 构建[轻量节点](docs/node.md#install-and-pair-the-optional-terminal-tools)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI 和 Kimi CLI 可分别选择历史会话范围。上传文件夹里的文件或已有本机连接中的文字需单独授权。采集进程每轮结束后自动退出。[查看面板动图](docs/images/node-terminal.gif)。
 
 ## 项目导航
 

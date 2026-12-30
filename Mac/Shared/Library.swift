@@ -217,7 +217,7 @@ final class Archive {
     private let originals = KristalArchive()
     private(set) var revision: String?
     private let browserOnly: Bool
-    init(browserOnly: Bool = false) throws {
+    init(browserOnly: Bool = false, loadOriginals: Bool = true) throws {
         self.browserOnly = browserOnly
         db = try Self.openRegistry()
         // Reuse existing search and calendar queries without retaining a second archive.
@@ -234,7 +234,7 @@ final class Archive {
         try db.run("CREATE TEMP TRIGGER remove_tags AFTER DELETE ON originals BEGIN DELETE FROM original_tags WHERE item=old.id; END")
         try db.run("CREATE INDEX temp.original_time ON originals(" + Self.eventTime + ",id)")
         try db.run("CREATE INDEX temp.channel_time ON originals(channel, updated DESC)")
-        try refresh()
+        if loadOriginals { try refresh() }
     }
     func allowed(_ key: String) throws -> Bool {
         try db.run("SELECT value FROM policy WHERE key=?", [key]).first?["value"] != "off"
@@ -255,18 +255,24 @@ final class Archive {
         try db.run(
             "INSERT INTO audit VALUES(?,?,?,?)", [String(Date().timeIntervalSince1970), channel, action, id])
     }
-    func refresh() throws {
+    // Only a first screen can use a partial page. All other readers wait for the
+    // complete transaction. Withdraw the preview before a retry or a failed read.
+    func refresh(firstPage: (([Capture]) -> Void)? = nil) throws {
         guard try originals.currentRevision() != revision else { return }
-        do { revision = try rebuildIndex() }
-        catch is IndexRevisionChanged {
-            // Another process wrote between pages. Rollback kept the last complete projection.
-            try Task.checkCancellation()
-            revision = try rebuildIndex()
+        for attempt in 0...1 {
+            do {
+                revision = try rebuildIndex(firstPage)
+                break
+            } catch {
+                firstPage?([])
+                guard error is IndexRevisionChanged, attempt == 0 else { throw error }
+                try Task.checkCancellation()
+            }
         }
         if !browserOnly { clearPhotoCache() }
     }
 
-    private func rebuildIndex() throws -> String {
+    private func rebuildIndex(_ firstPage: (([Capture]) -> Void)?) throws -> String {
         try db.updateProjection {
             var readRevision: String?
             try db.run("DELETE FROM originals")
@@ -277,8 +283,16 @@ final class Archive {
                 readRevision = result.revision
                 for entry in result.rows { try index(entry) }
                 count += result.rows.count
+                if page == 1, result.more == true, let firstPage {
+                    // Reuse the same cleaned, path-checked summaries as the final feed.
+                    let summaries = try db.run("SELECT " + Self.summary + " FROM originals WHERE " +
+                        Self.eventTime + " IS NOT NULL ORDER BY " + Self.eventTime + " DESC,id DESC")
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
+                    firstPage(summaries.map(Self.decode))
+                }
                 if result.more != true {
                     guard result.total == count else { throw LocalFailure(String(localized: "原件索引不完整，请重试。")) }
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
                     return result.revision
                 }
                 guard let next = result.nextPage, next > page else { throw LocalFailure(String(localized: "原件分页异常，请重新安装 PersonOS。")) }
