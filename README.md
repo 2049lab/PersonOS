@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.3">Download for Mac</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">Mac &amp; Chrome downloads</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">Film</a> &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contribute</a> &nbsp;·&nbsp;
@@ -40,19 +40,21 @@ PersonOS puts your records in time order. Find a passage, revisit the day it cam
 
 **Apple silicon · macOS 26 or later · Touch ID enrolled.** FileVault is optional. The interface is currently in Simplified Chinese.
 
-These instructions cover the current source build. The downloadable preview may have different controls.
+Preview 4 is signed with Developer ID and notarized by Apple. Preview and development builds share a library. Back up your data and quit the app before replacing your existing copy.
 
-1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
+1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
 2. Open the app and unlock with Touch ID. Follow a sample weekend trip from a note to a saved itinerary, or skip the walkthrough with **跳过介绍**. Choose **进入时间线** to start without connecting an account.
 3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then press **⌘ F** on the timeline and search for the tag.
 
 If another app owns the shortcut, use **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
 
 ```sh
-shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
+shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 ```
 
-The preview is ad-hoc signed and **not notarized**. Gatekeeper may block it. Review [Apple’s guidance](https://support.apple.com/102445) and verify the download before making an exception. If you already use the development build, back up your library, quit the app and replace it in its current location. Both builds use the same data directories. The preview includes widget shortcuts. iCloud and shared widget data require a separately signed build.
+**Chrome extension 0.5.3** requires Chrome 116 or later. Use the [extension ZIP and setup instructions](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4) with the Mac download above (Build 24). Manual installation requires Developer mode. The signed build includes connector and sync changes beyond the tagged source archives.
+
+The preview includes widget shortcuts. iCloud and shared widget data require a separately signed build.
 
 ## What was I trying to do then?
 

@@ -3,7 +3,8 @@ PersonOS for Mac  ·  Developer ID
 需要 macOS 26 或更高版本。进入资料库需要录入触控 ID。文件保险箱（FileVault）可选。
 如果已在用开发版，请先备份资料。两个版本使用同一资料目录。
 
-1. 在 DMG 和校验文件所在目录运行 shasum -a 256 -c PersonOS-*-signed.dmg.sha256。
+1. 将 DMG 和同名的 .sha256 校验文件放入空文件夹，在该目录运行
+   shasum -a 256 -c PersonOS-*.dmg.sha256
    如果校验不一致，或系统提示无法验证开发者、应用损坏或会损害电脑，请停止安装。
 2. 退出正在运行的 PersonOS。把 PersonOS 拖到「应用程序」，推出磁盘映像。
 3. 从「应用程序」打开 PersonOS，按系统提示确认。用触控 ID 解锁，进入时间线。

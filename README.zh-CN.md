@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="README.md">English</a> &nbsp;·&nbsp;
-  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.3">下载 Mac 版</a> &nbsp;·&nbsp;
+  <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">下载 Mac 应用与 Chrome 扩展</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">短片</a> &nbsp;·&nbsp;
   <a href="#从源码构建">从源码构建</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">参与贡献</a> &nbsp;·&nbsp;
@@ -40,19 +40,21 @@ PersonOS 把不同来源的记录按时间放在一起。你可以搜索原文�
 
 **需要 Apple 芯片、macOS 26 或更高版本，并录入触控 ID。** 文件保险箱（FileVault）可选。当前界面为简体中文。
 
-以下操作以当前源码构建为准，下载的预览版可能有不同的入口。
+预览版 4 已通过 Apple 公证。开发版和预览版共用资料库。升级前请先备份，退出应用后再原位替换。
 
-1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.3/PersonOS-0.2.0-9-macOS-arm64.dmg.sha256)。核对后把 PersonOS 拖到「应用程序」。
+1. 下载 [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256)。核对后把 PersonOS 拖到「应用程序」。
 2. 打开应用，用触控 ID 解锁。跟着周末出游的例子，写手记、找回攻略、了解多台 Mac 如何共用资料库，或点应用图标了解接入方式。可随时「跳过介绍」，也可以直接「进入时间线」，无需先连接账号。
 3. 按 **⌥ 空格** 写一句手记，加上 `#田野/海岸` 这样的标签。按 **⌘ Return** 保存，再回到时间线按 **⌘ F** 搜索这个标签。
 
 如果快捷键被占用，按 **⌘ N** 在主窗口记录，或在「设置 → 快捷键」查看当前组合。在下载目录运行以下命令校验安装包。
 
 ```sh
-shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
+shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 ```
 
-本版使用临时签名，**尚未通过 Apple 公证**。如果系统拦截，请先核对下载来源和校验值，确认可信后再参照 [Apple 的说明](https://support.apple.com/zh-cn/102445) 操作。已有开发版的用户请先备份资料、退出应用，再原位替换。两个版本共用资料目录。此版本提供小组件快捷入口，iCloud 和小组件共享数据需要单独签名的构建。
+**Chrome 扩展 0.5.3** 需要 Chrome 116 及以上版本。请使用[发布页中的扩展 ZIP 和安装说明](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4)，配合上述 Mac 应用（构建号 24）使用。手动安装需开启开发者模式。签名版包含额外的连接器与同步改动，标签源码包仅对应基础提交。
+
+本版提供小组件快捷入口。iCloud 和小组件共享数据需要单独签名的构建。
 
 ## 当时，我想做成什么？
 

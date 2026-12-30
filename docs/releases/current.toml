@@ -1,0 +1,17 @@
+# The public download pair. The development tree can be ahead of this record.
+tag = "v0.2.0-preview.4"
+revision = "1bcbb964fb76fbb999d9019c3b378c8de9e6603e"
+previous = "v0.2.0-preview.3"
+
+[mac]
+build = 24
+arch = "arm64"
+bundled_chrome = "0.5.2"
+requirements = "Apple silicon · macOS 26+ · Touch ID"
+sha256 = "53562313d076b2e120010c5ada032778b56ab7936905c196a76cc6435218dedd"
+
+[chrome]
+version = "0.5.3"
+minimum = 116
+id = "kcfaekcoilogeijnbcdoimegpgaapcip"
+sha256 = "ddf4377010818b2052897cedc86d2f15b13d1c8ea3c483ebce41cda96485f696"
