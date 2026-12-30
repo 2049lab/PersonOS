@@ -448,7 +448,7 @@ class DesktopSearch:
                     continue
                 # A shorter probe must prove the complete query in the same passage.
                 # Reject loose character overlap, but keep genuine semantic hits.
-                if not candidate.strength and (supplement or (query.near and not hit.vector)):
+                if not candidate.strength and (supplement or ((query.near or query.question) and not hit.vector)):
                     continue
                 seen.add(item)
                 groups.setdefault(candidate.identity, []).append(candidate)
@@ -492,8 +492,11 @@ class DesktopSearch:
             # An item can match its heading, summary and multiple turns. Return
             # the strongest actual passage, keeping the same authorized handle.
             best = (span[0] if span else 0, 0, 0, 0, 0)
-            for i, text in enumerate(original.row["chunks"]):
-                found = query.locate(text, title)
+            prior = getattr(hit, "locations", None) if hit.raw else None
+            chunks = original.row["chunks"]
+            for i in prior if prior else range(len(chunks)):
+                text = chunks[i]
+                found = prior[i] if prior else query.locate(text, title)
                 if not found:
                     continue
                 located = bool(original.locators[i])
@@ -537,8 +540,8 @@ class DesktopSearch:
         at = original.row["at"].timestamp() if original else 0
         state = _state(title, info["excerpt"]) if query.question else 0
         forwarded = bool(query.question and (_FORWARD.search(title) or _FORWARD.search(text[:12])))
-        return _Candidate(strength, title_weight + _revision(query, title, text, span), key, detail,
-                          title, channel, at, state, forwarded)
+        revision = _revision(query, title, text, span)
+        return _Candidate(strength, title_weight + revision, key, detail, title, channel, at, state, forwarded)
 
 
 def sync(support, archive):

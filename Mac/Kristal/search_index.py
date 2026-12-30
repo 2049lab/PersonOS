@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 import search_sources
 from local_embeddings import LocalEmbeddings
-from local_passages import LiteralMemory
+from local_passages import LiteralMemory, raw_questions
 from retrieval import CITATION_LIMIT, ReadingIndex, parts
 
 
@@ -184,14 +184,8 @@ class SharedIndex:
         if not self._prepared:
             return []
         revisions = self._prepared[1]
-        allowed = {k: v for k, v in scope.items() if revisions.get(k) == v and k in self._raw}
-        if not allowed:
-            return []
-        versions = {k: self._raw[k].row["version"] for k in allowed}
-        reader = LiteralMemory()
-        reader.prepare(allowed, versions, lambda _: None, originals=allowed,
-                       load_originals=lambda keys: _cached(self._raw, keys))
-        return reader.context(query.term, allowed=allowed, limit=limit, readings=False, query=query)
+        keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
+        return raw_questions(query, _cached(self._raw, keys), limit)
 
     def original(self, hit):
         original = self._raw.get(hit.item)
