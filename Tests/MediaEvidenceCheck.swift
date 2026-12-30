@@ -29,7 +29,7 @@ import Foundation
             }
         }
         try check(try search("灯塔")?.id == "media-photo")
-        try check(try search("路标甲")?.label == "画面文字")
+        try check(try search("路标甲")?.label == MediaCopy.text("画面文字", "Image text"))
         try check(try search("隐藏") == nil && search("photo") == nil)
         try check(try search("集合") == nil && search("集合", "stale") == nil)
         try check(try search("集合", "token")?.end == 3.5)
@@ -65,6 +65,17 @@ import Foundation
                                      source: "测试", duration: duration), channel: "files", file: file)
         }
 
+        try PhotoFixtures.write(picture, text: "NORTHBRIDGE 742")
+        let pixels = PhotoVision.read(picture)
+        try check(pixels.readable && pixels.caption == nil && pixels.text.contains("NORTHBRIDGE"))
+        let encoded = String(decoding: try JSONEncoder().encode(pixels.lines), as: UTF8.self)
+        let boxes = PhotoLine.highlights(encoded, words: ["northbridge"])
+        try check(boxes.count == 1 && boxes[0].minY > 0.6 && boxes[0].maxX < 0.9 && boxes[0].width > 0.5)
+        let blue = root.appendingPathComponent("blue.png")
+        try PhotoFixtures.write(blue, text: nil)
+        let noText = PhotoVision.read(blue)
+        try check(noText.lines.isEmpty && noText.color == "蓝色 blue")
+        print("PASS  Apple Vision OCR on flattened pixels, upright line coordinates and text-free color")
         let photo = try save("folder-photo", picture, "file")
         try check(try kinds(photo) == [])
         let caption = try MediaEdit.read(fixture("caption.txt", "雪桥边的松树"), kind: "description")
@@ -100,6 +111,11 @@ import Foundation
         let blob = Library.url(spoken.blobPath!, under: Library.kristal)!
         let seconds = try await playbackAsset(blob, mime: spoken.mimeType).load(.duration).seconds
         try check(abs(seconds - 4) < 0.01)
+        let player = await MediaPlayback.player(playbackAsset(blob, mime: spoken.mimeType), start: hits[0].seconds)
+        let actual = player.currentTime().seconds
+        try check(abs(actual - 1.25) < 0.01 && player.rate == 0)
+        print("PASS  paused AVPlayer at \(actual)s in archived synthetic WAV")
+        player.replaceCurrentItem(with: nil)
         try rejects { _ = try MediaEdit.read(transcript, kind: "speech", duration: 1) }
         try rejects { _ = try archive.editMedia(ocr, on: spoken) }
         for key in ["files", "restore:" + voice.id, "local-journal:" + voice.id] {

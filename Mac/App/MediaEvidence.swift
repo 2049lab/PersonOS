@@ -12,11 +12,14 @@ struct MediaMatch: Sendable {
     let excerpt: String
     let seconds: Double?
     let end: Double?
+    let highlights: [CGRect]
 
     var heading: String {
         guard let seconds else { return label }
         func time(_ value: Double) -> String {
-            String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)
+            let ms = Int((value * 1000).rounded())
+            let prefix = String(format: "%d:%02d", ms / 60_000, ms / 1000 % 60)
+            return ms % 1000 == 0 ? prefix : prefix + String(format: ".%03d", ms % 1000)
         }
         return label + " · " + time(seconds) + (end.map { "–" + time($0) } ?? "")
     }
@@ -66,6 +69,7 @@ struct MediaMatch: Sendable {
             )
             SELECT *,json_extract(passage,'$.kind') AS match_kind,
                    json_extract(passage,'$.text') AS match_text,
+                   json_extract(passage,'$.lines') AS match_lines,
                    json_extract(passage,'$.seconds') AS seconds,
                    json_extract(passage,'$.end') AS end_seconds,
                    json_extract(passage,'$.publication') AS publication FROM candidate
@@ -73,12 +77,14 @@ struct MediaMatch: Sendable {
     }
 
     init?(_ row: DBRow, words: [String], publication: String? = nil, generation: String? = nil) {
-        guard let label = ["scene": "画面分类", "ocr": "画面文字", "speech": "语音转写",
-                           "subtitle": "字幕", "description": "画面描述"][row["match_kind"]] else { return nil }
+        guard let label = ["scene": MediaCopy.text("画面分类", "Scene"), "ocr": MediaCopy.text("画面文字", "Image text"),
+                           "speech": MediaCopy.text("语音转写", "Transcript"), "color": MediaCopy.text("主色", "Dominant color"),
+                           "subtitle": MediaCopy.text("字幕", "Subtitles"), "description": MediaCopy.text("画面描述", "Description")][row["match_kind"]] else { return nil }
         let text = row["match_text"]
         guard let first = words.first, let hit = text.range(of: first, options: .caseInsensitive) else { return nil }
         let start = text.index(hit.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
         self.label = label
+        highlights = row["match_kind"] == "ocr" ? PhotoLine.highlights(row["match_lines"], words: words) : []
         self.excerpt = String(text[start...].prefix(220))
         self.generation = generation
         if generation == nil {
@@ -97,7 +103,7 @@ struct MediaMatch: Sendable {
             seconds = time
             end = stop
         } else if row["kind"] == "video", let time = Double(row["seconds"]), time.isFinite,
-           let duration = Int(row["duration_ms"]), time >= 0, time < Double(duration) / 1000 {
+           let duration = Int(row["duration_ms"]), time >= 0, time < 1_000_000_000, time < Double(duration) / 1000 {
             seconds = time
             if let stop = Double(row["end_seconds"]), stop > time, stop <= Double(duration) / 1000 + 0.05 {
                 end = stop
@@ -130,6 +136,7 @@ extension Archive {
         )
         SELECT \(summary),json_extract(passage,'$.kind') AS match_kind,
                json_extract(passage,'$.text') AS match_text,
+               json_extract(passage,'$.lines') AS match_lines,
                json_extract(passage,'$.time_ms[0]')/1000.0 AS seconds,
                json_extract(passage,'$.time_ms[1]')/1000.0 AS end_seconds
         FROM originals JOIN matches ON source_id=id

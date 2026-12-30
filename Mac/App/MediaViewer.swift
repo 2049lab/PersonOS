@@ -264,6 +264,7 @@ private actor GalleryDecode {
 @MainActor
 private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
     private let still = CALayer()
+    private var marks: [(CGRect, CALayer)] = []
     private var photoURL: URL?
     private var movieURL: URL?
     private var liveView: PHLivePhotoView?
@@ -288,6 +289,15 @@ private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
         still.contentsGravity = .resizeAspect
         still.minificationFilter = .trilinear
         layer?.addSublayer(still)
+        for rect in event.mediaMatch?.highlights ?? [] {
+            let mark = CALayer()
+            mark.backgroundColor = NSColor.systemYellow.withAlphaComponent(0.24).cgColor
+            mark.borderColor = NSColor.systemOrange.withAlphaComponent(0.9).cgColor
+            mark.borderWidth = 1.5
+            mark.cornerRadius = 3
+            still.addSublayer(mark)
+            marks.append((rect, mark))
+        }
         photoURL = event.url
         if !event.live.isEmpty { movieURL = Library.url(event.live, under: Library.media) }
         guard photoURL != nil else {
@@ -353,6 +363,11 @@ private final class GalleryPhotoView: NSView, PHLivePhotoViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         still.frame = rect
+        for (box, mark) in marks {
+            let y = still.isGeometryFlipped ? 1 - box.maxY : box.minY
+            mark.frame = CGRect(x: box.minX * w, y: y * h, width: box.width * w, height: box.height * h)
+                .insetBy(dx: -3, dy: -2)
+        }
         liveView?.frame = rect
         fallback?.frame = rect
         CATransaction.commit()

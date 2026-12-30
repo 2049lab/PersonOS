@@ -331,12 +331,7 @@ private struct OriginalPlayer: View {
             let canPlay = try? await asset.load(.isPlayable)
             guard !Task.isCancelled else { return }
             guard canPlay == true else { failed = true; return }
-            let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-            if let start, let duration = try? await asset.load(.duration).seconds,
-               start >= 0, start < duration {
-                await p.seek(to: CMTime(seconds: start, preferredTimescale: 1000),
-                             toleranceBefore: .zero, toleranceAfter: .zero)
-            }
+            let p = await MediaPlayback.player(asset, start: start)
             guard !Task.isCancelled else { return }
             player = p
         }
