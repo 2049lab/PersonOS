@@ -24,7 +24,7 @@ mkdir "$target" "$site" "$site/timem" "$site/timem_kristal"
 cp Mac/Kristal/TiMem-LICENSE "$site/"
 cp "$core"/*.py "$extensions"/{production,consolidation}.py "$site/timem/"
 cp Mac/Kristal/timem_kristal/*.py "$site/timem_kristal/"
-cp Mac/Kristal/{memory_*.py,model_config.py,local_passages.py,memory-routing.toml,vertical_context.py,story_media.py,story_sources.py} "$site/"
+cp Mac/Kristal/{memory_*.py,model_config.py,local_reflection.py,timem_reflection.py,timem_pursuits.py,local_passages.py,memory-routing.toml,vertical_context.py,story_media.py,story_sources.py} "$site/"
 for command in run consolidate; do
     entry=memory_production
     if [[ "$command" == consolidate ]]; then entry=memory_pipeline; fi
