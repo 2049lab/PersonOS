@@ -20,30 +20,75 @@ if LIB.parent.name == "Mac":
 
 import search_sources
 from retrieval import CITATION_LIMIT, ReadingIndex as ReadingCatalog
-from search_index import SharedIndex, passages
+from local_passages import LiteralMemory, PassageQuery
+from search_index import SharedIndex, evidence_key
 
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
 
 
-def excerpt_of(excerpt, term):
+def excerpt_of(excerpt, term, span=None):
     if term and len(excerpt) > 240:
+        span = span or PassageQuery(term).locate(excerpt)
         # Keep a literal identifier in view even deep in an older, long quotation.
-        found = re.search(re.escape(term), excerpt, re.IGNORECASE)
-        if found:
-            width = max(240, len(term))
-            start = max(0, min(found.start() - (width - len(term)) // 2, len(excerpt) - width))
+        if span:
+            _, first, last = span
+            size = min(last - first, 256)
+            width = max(240, size)
+            start = max(0, min(first - (width - size) // 2, len(excerpt) - width))
             excerpt = excerpt[start:start + width]
         else:
             excerpt = excerpt[:240]
     return excerpt
 
 
-def cited(row, match, term=None):
+def cited(row, match, term=None, span=None):
     citations = [row["citations"][key] for key in match["refs"][:CITATION_LIMIT]]
     if not citations:
         raise ValueError("Missing reading source")
-    return dict(kind=match["kind"], excerpt=excerpt_of(match["text"], term), citations=citations)
+    return dict(kind=match["kind"], excerpt=excerpt_of(match["text"], term, span), citations=citations)
+
+
+# Explicit status is a tie-breaker among matching passages. A reimport time
+# or an item-local version number alone says nothing about another source.
+_DRAFT = re.compile(r"草稿|初稿|草案|旧版|待确认|未定稿|作废|已废弃|\b(?:draft|obsolete|superseded)\b", re.I)
+_REVISED = re.compile(r"定稿|终稿|修订|更正|最终版|正式版|已确认|\b(?:final|revised|approved)\b", re.I)
+_BOUNDARY = re.compile(r"[。！？；\n]")
+
+
+def _status(text):
+    if _DRAFT.search(text):
+        return -1
+    return int(bool(_REVISED.search(text)))
+
+
+def _revision(query, title, text, span):
+    if not span or _status(query.term):
+        return 0
+    explicit = _status(title)
+    if explicit:
+        return explicit
+    _, start, end = span
+    before = _BOUNDARY.split(text[max(0, start-24):start])[-1]
+    after = _BOUNDARY.split(text[end:end+24], maxsplit=1)[0]
+    return _status(before + text[start:end] + after)
+
+
+def _ranked(candidates):
+    """Within a relevance tier retain the provider's fused (or dated) order."""
+    groups = {}
+    for score, key, detail in sorted(candidates, key=lambda row: row[0], reverse=True):
+        groups.setdefault(key or detail["item"], []).append((score, detail))
+
+    result = []
+    for group in groups.values():
+        # Prefer a verifiable turn among equally relevant copies. Never borrow
+        # the segment, offset or role from a different item.
+        _, winner = max(group, key=lambda pair: (pair[0], bool(pair[1].get("citations"))))
+        if len(group) > 1:
+            winner["copies"] = {d["item"]: d["version"] for _, d in group if d is not winner}
+        result.append(winner)
+    return result
 
 
 class InteractiveRequest(Exception):
@@ -247,28 +292,92 @@ class DesktopSearch:
     def find(self, view, term, allowed, limit, *, readings=True):
         self.shared.prepare(view)
         scope = {item: view.items[item] for item in allowed if item in view.items}
-        hits = self.shared.memory.context(term, allowed=scope, executor=self.pool, limit=limit,
-                                          readings=readings, vectors=not self.warming and self.shared.embedder.installed)
-        details = {}
-        for hit in hits:
-            item, vector = hit.item, hit.vector
-            if item not in scope or hit.version != view.metadata[item]["version"] or not hit.segment:
-                continue
-            row = view.readings.get(item)
+        if not scope:
+            return []
+        query = PassageQuery(term)
+        memory = self.shared.memory
+        literal = isinstance(memory, LiteralMemory)
+        candidates = []
+        seen = set()
+
+        def collect(probe, *, vectors=False, supplement=False):
+            options = {"query": query} if literal else {}
+            hits = memory.context(probe, allowed=scope, executor=self.pool, limit=20,
+                                  readings=readings, vectors=vectors, **options)
+            for hit in hits:
+                item = hit.item
+                if (item not in scope or item in seen or not hit.segment
+                        or hit.version != view.metadata[item]["version"] or not (hit.raw or readings)):
+                    continue
+                candidate = self._candidate(view, query, hit)
+                if not candidate:
+                    continue
+                # A shorter probe must prove the complete query in the same passage.
+                # Reject loose character overlap, but keep genuine semantic hits.
+                if not candidate[0][0] and (supplement or (query.near and not hit.vector)):
+                    continue
+                seen.add(item)
+                candidates.append(candidate)
+
+        collect(term, vectors=not self.warming and self.shared.embedder.installed)
+        if not literal and query.near and len(seen) < limit:
+            # TiMem stops at exact matches. Ask its authorized text ledger for
+            # adjacent words too, without encoding or caching a second query.
+            collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
+        return _ranked(candidates)[:limit]
+
+    def _candidate(self, view, query, hit):
+        item = hit.item
+        original = self.shared.original(hit)
+        title = original.title if original else ""
+        title_match = query.locate(title)
+        match = span = None
+        row = view.readings.get(item)
+        if not hit.raw:
+            if not row:
+                return None
+            match = self.catalog.match(hit)["match"]
+            span = query.locate(match["text"])
+        index = None
+        if hit.part is None:
+            # A vector coordinate belongs to one specific view and window.
             if hit.raw:
-                text, citations = self.shared.raw_match(hit)
-                kind = "原文" if hit.part is not None else "语义相近"
-                info = dict(kind=kind, raw=True, excerpt=excerpt_of(text, term))
-                if citations:
-                    info.update(kind="引文", citations=citations)
-            elif not readings or not row:
-                continue
-            elif hit.part is not None:
-                info = cited(row, self.catalog.match(hit)["match"], term)
-            else:
-                info = cited(row, passages(row)[vector["chunk"]])
-            details[item] = dict(item=item, version=hit.version, segment=hit.segment, **info)
-        return list(details.values())
+                index = hit.vector["chunk"]
+        elif original:
+            # An item can match its heading, summary and multiple turns. Return
+            # the strongest actual passage, keeping the same authorized handle.
+            best = (span[0] if span else 0, 0, 0, 0)
+            for i, text in enumerate(original.row["chunks"]):
+                found = query.locate(text)
+                if not found:
+                    continue
+                body = i >= original.title_count
+                rank = (found[0], int(body), _revision(query, title, text, found),
+                        int(bool(original.locators[i])))
+                if rank > best:
+                    index, span, best = i, found, rank
+            if index is None and hit.raw:
+                index = hit.part
+        if index is not None:
+            text, citations = self.shared.raw_match(hit, index, query=query)
+            if not span:
+                span = query.locate(text)
+            kind = "原文" if hit.part is not None else "语义相近"
+            info = dict(kind=kind, raw=True, excerpt=excerpt_of(text, query.term, span))
+            if citations:
+                info.update(kind="引文", citations=citations)
+            key = original.evidence(index)
+        elif match:
+            text = match["text"]
+            info = cited(row, match, query.term, span)
+            key = evidence_key([text]) if match["kind"] == "引文" else None
+        else:
+            return None
+        detail = dict(item=item, version=hit.version, segment=hit.segment, **info)
+        strength = span[0] if span else 0
+        title_weight = int(bool(title_match)) + int(title.casefold() == query.term.casefold()) if strength else 0
+        rank = (strength, title_weight + _revision(query, title, text, span))
+        return rank, key, detail
 
 
 def sync(support, archive):

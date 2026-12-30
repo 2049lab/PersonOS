@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -23,6 +25,30 @@ IMMEDIATE_WINDOWS = 24
 class _Original(NamedTuple):
     row: dict
     locators: tuple[dict | None, ...]
+    title: str
+    title_count: int
+
+    def evidence(self, index):
+        """Compare complete bounded bodies or turns, never a shared heading or preview."""
+        chunks = self.row["chunks"]
+        locator = self.locators[index]
+        if locator:
+            texts = [text for text, link in zip(chunks, self.locators)
+                     if link and link["id"] == locator["id"]]
+        else:
+            texts = chunks[self.title_count:]
+        return evidence_key(texts)
+
+
+def evidence_key(texts):
+    # Keep punctuation, amounts, case and word boundaries. A copied line can gain
+    # spaces at either side of Han characters when moving between text formats.
+    result = []
+    for text in texts:
+        value = " ".join(unicodedata.normalize("NFC", text).split())
+        value = re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", value)
+        result.append(value)
+    return tuple(result) if sum(map(len, result)) >= 8 else None
 
 
 def _spans(text):
@@ -51,10 +77,12 @@ def _original(doc):
     """Retain the existing vector window order and attach exact offsets for raw hits."""
     chunks = [(doc["note"], None), *((c["text"], c) for c in doc["chunks"])]
     title = doc["title"].strip()
-    if title and not any(text.strip().startswith(title) for text, _ in chunks):
+    title_only = bool(title) and not any(text.strip().startswith(title) for text, _ in chunks)
+    if title_only:
         chunks.insert(0, (title, None))
     positions = {}
-    for text, origin in chunks:
+    title_count = 0
+    for pos, (text, origin) in enumerate(chunks):
         base = len(text) - len(text.lstrip())
         for start, part in _spans(text.strip()):
             citation = None
@@ -63,9 +91,11 @@ def _original(doc):
                                 offset=origin["offset"] + base + start, length=len(part))
             if part not in positions or not positions[part]:
                 positions[part] = citation
+        if pos == 0 and title_only:
+            title_count = len(positions)
     at = datetime.fromtimestamp(doc.get("updated") or doc.get("created") or 0, timezone.utc)
     return _Original(dict(item=doc["item"], version=doc["version"], chunks=list(positions),
-                          at=at, order=doc["item"]), tuple(positions.values()))
+                          at=at, order=doc["item"]), tuple(positions.values()), title, title_count)
 
 
 def _cached(raw, keys):
@@ -146,15 +176,26 @@ class SharedIndex:
         self._raw, self._fingerprints = raw, originals.copy()
         self._prepared = (view.stamp, view.items.copy())
 
-    def raw_match(self, hit):
-        row, locators = self._raw[hit.item]
-        if row["version"] != hit.version:
+    def original(self, hit):
+        original = self._raw.get(hit.item)
+        if original and original.row["version"] != hit.version:
             raise search_sources.RevisionChanged("Original changed after recall")
-        index = hit.part if hit.part is not None else hit.vector["chunk"]
+        return original
+
+    def raw_match(self, hit, index=None, *, query=None):
+        original = self.original(hit)
+        if not original:
+            raise search_sources.RevisionChanged("Missing original after recall")
+        row, locators = original.row, original.locators
+        if index is None:
+            index = hit.part if hit.part is not None else hit.vector["chunk"]
         text = row["chunks"][index]
         links = []
         if locators[index] is not None:
-            for i in (index, *hit.parts):
+            additional = hit.parts if hit.raw else ()
+            for i in (index, *additional):
+                if i != index and query and not query.locate(row["chunks"][i]):
+                    continue
                 locator = locators[i]
                 if locator and not any(c["id"] == locator["id"] for c in links):
                     links.append(locator)
