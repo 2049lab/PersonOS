@@ -6,14 +6,27 @@ Only opaque account, mention and passage keys can be addressed, never display na
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import stat
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 _LIMIT = 1_000_000
+
+
+def person_name(value):
+    if not isinstance(value, str):
+        return ""
+    value = " ".join(value.split())
+    if not 1 < len(value) <= 40 or not value.isprintable() or re.search(
+        r"机器人|通知|助手|服务号|系统消息|bot\b|群公告|^\d+$", value, re.I
+    ):
+        return ""
+    return value
 
 
 def _unique(items):
@@ -33,7 +46,7 @@ def _parse(raw):
         raise ValueError("Oversized attribution file")
     rules = json.loads(raw, object_pairs_hook=_unique)
     if (not isinstance(rules, dict) or type(rules.get("version")) is not int
-            or rules["version"] != 1 or rules.keys() - {"version", "people", "projects"}):
+            or rules["version"] != 1 or rules.keys() - {"version", "people", "projects", "undo"}):
         raise ValueError("Unknown attribution format")
     people, projects = rules.get("people", {}), rules.get("projects", {})
     if not isinstance(people, dict) or not isinstance(projects, dict):
@@ -57,6 +70,11 @@ def _parse(raw):
     for key, value in projects.items():
         if not re.fullmatch("[a-f0-9]{24}", key) or (value is not None and not _label(value)):
             raise ValueError("Invalid passage correction")
+    if "undo" in rules:
+        previous = rules["undo"]
+        if not isinstance(previous, dict) or "undo" in previous:
+            raise ValueError("Invalid undo record")
+        _parse(json.dumps(previous, ensure_ascii=False).encode())
     return rules
 
 
@@ -75,12 +93,25 @@ def load(support):
         return _parse(stream.read(_LIMIT + 1))
 
 
-def replace(support, raw):
-    _parse(raw)
+@contextmanager
+def locked(support):
     directory = support / "Insights"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if directory.is_symlink():
         raise PermissionError("Unexpected attribution directory")
+    fd = os.open(directory / ".attribution.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    with os.fdopen(fd, "r+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield directory
+
+
+def replace(support, raw):
+    with locked(support) as directory:
+        write_locked(directory, raw)
+
+
+def write_locked(directory, raw):
+    _parse(raw)
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
         temp = Path(stream.name)
         try:

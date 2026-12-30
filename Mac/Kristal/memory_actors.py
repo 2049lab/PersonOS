@@ -4,26 +4,15 @@ from __future__ import annotations
 
 import collections
 import json
-import re
 import unicodedata
 from contextlib import closing
 from datetime import datetime
 
+from memory_attribution import person_name
 from memory_scope import folder, readonly, support
 from story_sources import _account_id, _conversation, connected, digest, original_items
 
 _GENERIC = set("对方 同事 用户 他人 自己 朋友 老师 老板 领导 小朋友 主持人 负责人 面试官 候选人 发言人".split())
-
-
-def _name(value):
-    if not isinstance(value, str):
-        return ""
-    value = " ".join(value.split())
-    if not 1 < len(value) <= 40 or not value.isprintable() or re.search(
-        r"机器人|通知|助手|服务号|系统消息|bot\b|群公告|^\d+$", value, re.I
-    ):
-        return ""
-    return value
 
 
 def _normal(value):
@@ -50,7 +39,7 @@ def _chat(data, base):
         if pos + len(header) in authored:
             positions[key] = ("me", authored[pos + len(header)])
         elif direct and turn["role"] == "participant" and turn.get("sender"):
-            name = _name(turn.get("speaker"))
+            name = person_name(turn.get("speaker"))
             try:
                 when = datetime.fromisoformat(turn["at"].replace("Z", "+00:00"))
             except ValueError:
@@ -152,7 +141,7 @@ def identities(rows, events, known):
                 alias = turn["alias"]
                 link["aliases"][alias] = max(turn["at"], link["aliases"].get(alias, turn["at"]))
         for p in e["people"]:
-            sid, name = p["sid"], _name(p["name"])
+            sid, name = p["sid"], person_name(p["name"])
             if (sid not in refs or not name or name in _GENERIC or name not in rows[sid]["text"]
                     or (name.isascii() and len(name) < 3) or len(known.get(_normal(name), ())) > 1):
                 continue

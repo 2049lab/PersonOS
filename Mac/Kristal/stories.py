@@ -306,6 +306,10 @@ def dispatch(support, archive, media, helper, request, *, related=None):
         from story_reflection import prune
         return prune(support, index, current, lambda: current == stamp())
 
+    if request["action"] == "attribution":
+        from attribution_review import review
+        result = review(support, index, current, request, lambda: stamp() == current)
+        return result if stamp() == current else dict(status="changed")
     if request["action"] == "profile":
         label = owner_display_name(support, archive)
         if current != stamp():
@@ -381,7 +385,7 @@ def dispatch(support, archive, media, helper, request, *, related=None):
             atomic(progress, dict(step="vision", total=len(photos)))
             scan(root, photos, helper)
             atomic(progress, dict(step="sources"))
-            rows = list(inputs(support, archive, counts))
+            rows = list(inputs(support, archive, counts, attribution=True))
             rows.extend(evidence(root, photos, counts))
             from owner_terms import annotate
             annotate(rows, helper)
