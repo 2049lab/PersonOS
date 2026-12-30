@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <code>brew install --cask 2049lab/tap/personos</code>
+</p>
+
+<p align="center">
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/stargazing.jpg" alt="A mother and daughter looking up at the night sky" width="49%"></a>
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/classroom.jpg" alt="A student reaching up toward a projected star" width="49%"></a>
 </p>
@@ -55,6 +59,24 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 **Chrome extension 0.5.3** requires Chrome 116 or later. Use the [extension ZIP and setup instructions](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4) with the Mac download above (Build 24). Manual installation requires Developer mode. The signed build includes connector and sync changes beyond the tagged source archives.
 
 The preview includes widget shortcuts. iCloud and shared widget data require a separately signed build.
+
+<details>
+<summary>Install and update with Homebrew</summary>
+
+[2049lab’s Homebrew tap](https://github.com/2049lab/homebrew-tap) installs the same notarized preview DMG. If you installed manually, you can keep that copy. Use one update method to avoid duplicate installations in different Applications folders.
+
+```sh
+brew install --cask 2049lab/tap/personos
+brew upgrade --cask 2049lab/tap/personos
+```
+
+</details>
+
+### Using more than one Mac?
+
+Install the same app on each Mac. In **授权 → AI 与设备 → 个人主机**, choose **使用这台 Mac 托管** on the Mac that holds your library. On the others choose **连接已有主机**. Approve browsing and AI conversation uploads separately. [Pair your Macs](docs/node.md#connect-two-macs-with-the-desktop-app)
+
+Preview 4 saves Chrome clips on the Mac where you clip. The desktop connection does not forward clips. Use [standalone Node](docs/node.md#install-and-pair) for scheduled collection while the app is closed. Enable each source in one place.
 
 ## What was I trying to do then?
 

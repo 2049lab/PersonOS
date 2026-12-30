@@ -66,4 +66,12 @@ Keep signing status, build numbers and internal staging names out of filenames. 
 - After publication, download all listed files and checksums without signing in to an empty directory. Run `python3.11 -IB Scripts/release.py --verify "$DOWNLOADS"`. Check both languages and merge the README and release record together. Use the tag page for review links. Use `/releases` for discovery before the first stable.
 - If publication stops mid-flight, reconcile the draft against the tested digests and resume with the missing files. If a published build is wrong, mark it affected, link the last verified release and ship a new version. Never silently replace published bytes. Reinstalling an older binary cannot undo a data migration. Confirm library compatibility or restore a verified matching backup.
 
+## Homebrew
+
+[2049lab/homebrew-tap](https://github.com/2049lab/homebrew-tap) contains the cask. PersonOS owns the release, binaries, documentation and issues. Keep a single recommended Mac channel. The unversioned cask currently follows the preview line. After the first stable release, keep it on stable, even while testing the next beta.
+
+1. After public verification, set `version` in [personos.rb](https://github.com/2049lab/homebrew-tap/blob/main/Casks/personos.rb) to the recommended release tag without `v`. Copy the Mac SHA-256 from the tested record. Leave the URL versioned and point it directly at the main repository. Skip extension-only releases.
+2. Check a local tap checkout with `brew style`, `brew audit --cask` and `brew livecheck --cask`. Livecheck reads `current.toml`. Keep the record on the recommended release in main. Use a separate candidate branch when preparing an alternate channel or backport.
+3. Publish the cask and test the fully qualified install on a clean Mac. Verify Gatekeeper, upgrade detection and uninstall. Retain the user's library. Link to the upstream tag for downloads of a particular version.
+
 **Historical exception** — [Preview 4](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4) points to the base commit. Its signed build contains extra connector and sync changes. The release notes record this gap. Download verification checks distributed files and cannot establish source reproducibility.

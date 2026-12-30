@@ -4,6 +4,8 @@ Save pages, selections and screenshots from Chrome to your Mac. Clipping works o
 
 {{downloads}}
 
+**Homebrew** · `brew install --cask 2049lab/tap/personos` installs the current Mac release. Use the DMG above for this exact version.
+
 The Mac app is signed and notarized. The extension ZIP requires Developer mode. Chrome Web Store review was pending at release.
 
 ## Highlights
@@ -32,6 +34,8 @@ The Mac app is signed and notarized. The extension ZIP requires Developer mode. 
 <summary><strong>简体中文 · 下载与安装</strong></summary>
 
 [Mac 安装包 · {{version_zh}}]({{mac_url}}) · [Chrome 扩展 · {{chrome_version}}]({{chrome_url}})
+
+Homebrew 用户可用 `brew install --cask 2049lab/tap/personos` 安装当前推荐版。需要本页指定版本时请下载上方 DMG。
 
 适用于 Apple 芯片 Mac、macOS 26 及以上、触控 ID 和 Chrome {{chrome_minimum}} 及以上版本。Mac 应用已签名并通过 Apple 公证。预览版和开发版共用资料库，升级前请先备份。已从本页安装签名版的用户可从第 2 步开始。相同构建号的源码版可能只支持开发用的扩展 ID。
 

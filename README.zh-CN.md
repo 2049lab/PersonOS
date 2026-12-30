@@ -20,6 +20,10 @@
 </p>
 
 <p align="center">
+  <code>brew install --cask 2049lab/tap/personos</code>
+</p>
+
+<p align="center">
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/stargazing.jpg" alt="母女在夜空下看星星" width="49%"></a>
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4"><img src="docs/images/classroom.jpg" alt="举手的孩子和教室里的星光" width="49%"></a>
 </p>
@@ -55,6 +59,24 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 **Chrome 扩展 0.5.3** 需要 Chrome 116 及以上版本。请使用[发布页中的扩展 ZIP 和安装说明](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4)，配合上述 Mac 应用（构建号 24）使用。手动安装需开启开发者模式。签名版包含额外的连接器与同步改动，标签源码包仅对应基础提交。
 
 本版提供小组件快捷入口。iCloud 和小组件共享数据需要单独签名的构建。
+
+<details>
+<summary>通过 Homebrew 安装和更新</summary>
+
+[2049lab 的 Homebrew 仓库](https://github.com/2049lab/homebrew-tap)使用同一份已公证的预览版 DMG。已手动安装的用户可继续使用现有副本。请选择一种方式更新，避免在两个应用程序目录中保留不同版本。
+
+```sh
+brew install --cask 2049lab/tap/personos
+brew upgrade --cask 2049lab/tap/personos
+```
+
+</details>
+
+### 有多台 Mac？
+
+每台都装同一个客户端。在「授权 → AI 与设备 → 个人主机」中，保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。主机分别批准浏览搜索和 AI 会话上传。[查看配对步骤](docs/personal-host.md#使用桌面-app)
+
+预览版 4 的 Chrome 剪藏保存在当前 Mac，桌面配对不会转发剪藏。退出应用后仍需定时采集时，可单独配置 [Node](docs/node.md#install-and-pair)。同一来源只在一处开启。
 
 ## 当时，我想做成什么？
 

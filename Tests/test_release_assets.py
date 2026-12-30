@@ -38,6 +38,16 @@ class ReleaseTests(unittest.TestCase):
                     self.assertIn(prefix + str(self.spec["mac"]["build"]), text)
         self.assertNotIn("*-signed.dmg.sha256", (ROOT / "docs/install-mac-signed.txt").read_text())
 
+    def test_homebrew_and_multi_mac_entry_points(self):
+        command = "brew install --cask 2049lab/tap/personos"
+        for name in ("README.md", "README.zh-CN.md"):
+            text = (ROOT / name).read_text()
+            self.assertIn(command, text)
+            self.assertIn("https://github.com/2049lab/homebrew-tap", text)
+            self.assertIn("使用这台 Mac 托管", text)
+            self.assertIn("连接已有主机", text)
+        self.assertIn(command, self.template)
+
     def test_channel_order(self):
         parse = tool["version_key"]
         for earlier, later in [
