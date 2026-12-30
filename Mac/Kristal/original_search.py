@@ -11,6 +11,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,6 +28,31 @@ from search_index import SharedIndex, evidence_key
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
 PAGE = 20  # Kristal returns at most this many authorized handles per call.
+
+
+@dataclass(frozen=True)
+class RetrievalOptions:
+    """Optional, versioned subset of retrieval controls. Never accepts access or path fields."""
+    version: int = 1
+    mode: str = "auto"
+    revision: str = "auto"
+    topK: int = 0
+    rerank: bool = True
+    deduplicate: bool = True
+    readings: bool = True
+
+    @classmethod
+    def parse(cls, data):
+        if not isinstance(data, dict) or data.keys() - cls.__annotations__.keys():
+            raise ValueError("Unknown retrieval setting")
+        options = cls(**data)
+        if (type(options.version) is not int or options.version != 1
+                or options.mode not in ("auto", "text")
+                or options.revision not in ("auto", "current", "history")
+                or type(options.topK) is not int or not 0 <= options.topK <= PAGE
+                or any(type(v) is not bool for v in (options.rerank, options.deduplicate, options.readings))):
+            raise ValueError("Invalid retrieval setting")
+        return options
 
 
 def excerpt_of(excerpt, term, span=None):
@@ -141,7 +167,7 @@ class _Candidate(NamedTuple):
         return self.evidence or self.detail["item"]
 
 
-def _question_results(query, groups, limit):
+def _question_results(query, groups, limit, options, trace):
     """Filter competing interpretations before giving complementary sources a slot."""
     q = query.question
     candidates = [max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
@@ -149,13 +175,21 @@ def _question_results(query, groups, limit):
     # Use only the visible, query-local pool. Repeated phrases provide context
     # without indexing names, learning identities or retaining query histories.
     terms = {c.identity: q.support(c.title, c.detail["excerpt"]) for c in candidates}
+    def mark(pool, reason):
+        if trace is not None:
+            for c in pool:
+                trace["pool"][c.detail["item"]]["reason"] = reason
+
+    mark(candidates, "draft")
     if q.current:
         candidates = [c for c in candidates if c.state >= 0]
+    mark(candidates, "weak")
     strongest = max((c.strength for c in candidates if 0 < c.strength < 1), default=0)
     pool = [c for c in candidates if not c.strength or c.strength >= strongest * 0.6]
     if not pool:
         return []
     best = max(pool, key=lambda c: (c.strength, c.priority))
+    mark(pool, "scope")
     leading = terms[best.identity]
     if leading and not q.cross_scope:
         context = q.context([terms[c.identity] for c in candidates], leading)
@@ -178,6 +212,7 @@ def _question_results(query, groups, limit):
             pool = [c for c in pool if not terms[c.identity] < leading
                     or c.strength >= 1]
 
+    mark(pool, "revision")
     if not q.history:
         revisions = [c for c in pool if c.state > 0]
         pool = [c for c in pool if not any(
@@ -191,7 +226,7 @@ def _question_results(query, groups, limit):
     # verified repeated statement, and let its original supply all locators.
     originals = [c for c in pool if not c.forward]
     for c in list(pool):
-        if not c.forward:
+        if not options.deduplicate or not c.forward:
             continue
         for base in originals:
             if c.repeats(base):
@@ -201,12 +236,15 @@ def _question_results(query, groups, limit):
         else:
             originals.append(c)
 
+    mark(pool, "limit")
     result = []
     covered, channels, states = set(), set(), set()
     while pool and len(result) < limit:
         def rank(c):
             # Add coverage only among supported candidates. Relevance remains
             # primary on single-fact searches and SDK order breaks ties.
+            if not options.rerank:
+                return (c.strength, c.priority)
             extra = len(terms[c.identity] - covered) if q.multiple and result else 0
             phase = q.history and q.multiple and c.state not in states and c.state != 0
             return (int(phase), c.strength + extra / (1 + len(q.terms)),
@@ -397,7 +435,10 @@ class DesktopSearch:
         self.finish_pending()
         return True
 
-    def call(self, request):
+    def call(self, request, *, trace=None):
+        # Internal, opt-in observer for an isolated synthetic lab only. Neither
+        # the worker JSON API nor an Agent request can ask for discarded rows.
+        started = time.perf_counter()
         archive = Path(request["archive"])
         if self.archive is not None and self.archive != archive:
             raise ValueError("Cannot switch archive within a search session")
@@ -415,7 +456,9 @@ class DesktopSearch:
                 self.stories = StoryReader(self.support, self.shared.embedder)
             return self.stories.call(request["story"], archive, Path(request["media"]))
         term = request["term"].strip()
-        limit = min(PAGE, request["limit"])
+        options = RetrievalOptions.parse(request.get("retrieval", {}))
+        limit = min(options.topK or PAGE, request["limit"])
+        readings = request["readings"] and options.readings
         if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
             return dict(hits=[])
         self._prepared()
@@ -430,21 +473,33 @@ class DesktopSearch:
                 allowed = {k for k, v in request["allowed"].items()
                            if k in view.metadata and view.metadata[k]["version"] == v}
                 allowed.difference_update(request["excluded"])
-                hits = self.find(view, term, allowed, limit, readings=request["readings"])
-                if not hits and allowed and self.finish_initial_write():
-                    hits = self.find(view, term, allowed, limit, readings=request["readings"])
+                hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
+                if not hits and allowed and options.mode != "text" and self.finish_initial_write():
+                    hits = self.find(view, term, allowed, limit, readings=readings, policy=options, trace=trace)
                 if view.stamp == search_sources.stamp(self.support, self.archive):
+                    if trace is not None:
+                        trace["ms"] = round((time.perf_counter() - started) * 1000, 2)
                     return dict(hits=hits)
             except search_sources.RevisionChanged:
                 self.view = None
         return dict(hits=[])
 
-    def find(self, view, term, allowed, limit, *, readings=True):
+    def find(self, view, term, allowed, limit, *, readings=True, policy=RetrievalOptions(), trace=None):
         self.shared.prepare(view)
         scope = {item: view.items[item] for item in allowed if item in view.items}
+        query = PassageQuery(term)
+        q = query.question
+        if q and policy.revision != "auto":
+            q.current = policy.revision == "current"
+            q.history = policy.revision == "history"
+        use_vectors = policy.mode != "text" and not self.warming and self.shared.embedder.installed
+        if trace is not None:
+            trace.clear()
+            trace.update(visible=len(scope), limit=limit, pool={}, probes=[], readings=readings,
+                         vectors=use_vectors, isQuestion=bool(q), terms=list(q.terms) if q else list(query.words),
+                         multiple=bool(q and q.multiple), current=bool(q and q.current), history=bool(q and q.history))
         if not scope:
             return []
-        query = PassageQuery(term)
         memory = self.shared.memory
         literal = isinstance(memory, LiteralMemory)
         groups = {}
@@ -455,11 +510,16 @@ class DesktopSearch:
             remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
             if not remaining:
                 return 0
+            started = time.perf_counter()
             if question:
                 hits = self.shared.question_matches(query, remaining, PAGE)
             else:
                 hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
                                       readings=readings, vectors=vectors, **options)
+            origin = "question" if question else "supplement" if supplement else "hybrid" if vectors else "text"
+            if trace is not None:
+                trace["probes"].append(dict(origin=origin, count=len(hits),
+                                            ms=round((time.perf_counter() - started) * 1000, 2)))
             for hit in hits:
                 item = hit.item
                 if (item not in remaining or item in seen or not hit.segment
@@ -468,6 +528,10 @@ class DesktopSearch:
                 candidate = self._candidate(view, query, hit)
                 if not candidate:
                     continue
+                if trace is not None:
+                    trace["pool"][item] = dict(strength=candidate.strength, priority=candidate.priority,
+                                               state=candidate.state, origin=origin, reason="weak",
+                                               excerpt=candidate.detail["excerpt"])
                 # A shorter probe must prove the complete query in the same passage.
                 # Reject loose character overlap, but keep genuine semantic hits.
                 if not candidate.strength:
@@ -476,10 +540,14 @@ class DesktopSearch:
                     if (query.near or query.question) and not hit.vector:
                         continue
                 seen.add(item)
+                if not policy.deduplicate:
+                    candidate = candidate._replace(evidence=None)
+                if trace is not None:
+                    trace["pool"][item]["reason"] = "copy"
                 groups.setdefault(candidate.identity, []).append(candidate)
             return len(hits)
 
-        count = collect(term, vectors=not self.warming and self.shared.embedder.installed)
+        count = collect(term, vectors=use_vectors)
         # Backfill from the same scoped text ledger when copies consume a page.
         # Bound the work even on archives dominated by syndicated documents.
         for _ in range(2):
@@ -493,8 +561,19 @@ class DesktopSearch:
             # adjacent words too, without encoding a second query.
             collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
         if query.question and groups:
-            return _question_results(query, groups, limit)
-        return _ranked(groups)[:limit]
+            selected = _question_results(query, groups, limit, policy, trace)
+        else:
+            ranked = _ranked(groups)
+            selected = ranked[:limit]
+            if trace is not None:
+                for hit in ranked:
+                    trace["pool"][hit["item"]]["reason"] = "limit"
+        if trace is not None:
+            for rank, hit in enumerate(selected, 1):
+                trace["pool"][hit["item"]].update(rank=rank, reason="returned")
+                for item in hit.get("copies", {}):
+                    trace["pool"][item].update(reason="copy", representative=hit["item"])
+        return selected
 
     def _candidate(self, view, query, hit):
         item = hit.item

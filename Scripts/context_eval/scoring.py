@@ -105,3 +105,19 @@ def summarize(rows):
                        first=sum(h["rank"] == 1 and f in h["flags"] for h in hits))
                for f in FLAGS},
     )
+
+
+GAPS = json.loads((HERE / "gaps.json").read_text())
+
+
+def support_state(row):
+    if row["complete"]:
+        return "sufficient"
+    if row["hit"]:
+        return "partial"
+    if row["need"]:
+        return "missing"
+    gaps = GAPS.get(row["id"], {})
+    if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
+        return "explicit_gap"
+    return "no_basis"

@@ -1,0 +1,79 @@
+"""The same isolated runner serves developer CLI and Settings."""
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from lab import run
+from engine import desktop
+from scoring import suite
+
+
+class LabTests(unittest.TestCase):
+    def test_trace_matches_real_items_capped_without_new_access(self):
+        docs, cases = suite()
+        term = cases[12]["question"]
+        with desktop(docs) as reader:
+            from original_search import RetrievalOptions
+            for bad in [{"version": 2}, {"topK": False}, {"topK": 21}, {"mode": "cloud"},
+                        {"allowed": {}}, {"readings": "false"}, {"rerank": 1}, {"archive": "/"}]:
+                with self.assertRaises(ValueError):
+                    RetrievalOptions.parse(bad)
+            plain = reader.query(term)
+            trace = {}
+            self.assertEqual(plain, reader.query(term, trace=trace))
+            self.assertTrue(trace["history"])
+            self.assertFalse(trace["vectors"])
+            filtered = reader.query(term, trace=trace, keys={"L01", "L03"}, limit=1,
+                                    options=dict(topK=20, mode="text", revision="current", readings=False))
+            self.assertTrue(trace["current"])
+            self.assertEqual(trace["limit"], 1)
+            self.assertLessEqual(len(filtered), 1)
+            self.assertTrue({reader.ids[k] for k in trace["pool"]} <= {"L01", "L03"})
+            with reader.withdraw("item", ["L03"]):
+                reader.query(term, trace=trace, options=dict(deduplicate=False, rerank=False))
+                self.assertNotIn("L03", {reader.ids[k] for k in trace["pool"]})
+
+    def test_inspection_and_compare(self):
+        docs, cases = suite()
+        cmd = dict(action="trace", suite="baseline", question=cases[12]["question"], compare=True,
+                   options=dict(topK=1))
+        result = run(cmd)
+        self.assertNotIn("jobs", result)
+        self.assertNotIn("need", result["trace"])
+        self.assertEqual(result["trace"]["limit"], 1)
+        self.assertEqual(result["defaultTrace"]["limit"], 5)
+        for c in result["trace"]["candidates"]:
+            self.assertIn(c["excerpt"], docs[c["id"]]["text"])
+        with self.assertRaises(ValueError):
+            run(dict(cmd, question="＃title"))
+
+    def test_replay_is_bound_to_items_and_settings_do_not_leak_into_prompts(self):
+        cmd = dict(action="evaluate", suite="blind")
+        report = run(cmd)
+        self.assertEqual(len(report["rows"]), 18)
+        self.assertIsNone(report["facts"])
+        row = next(r for r in report["rows"] if r["hits"])
+        prompt = json.loads(report["jobs"][row["key"]]["prompt"])
+        self.assertEqual(prompt.keys(), {"question", "items"})
+        replay = {row["key"]: '{"status":"insufficient","claims":[]}'}
+        graded = run(dict(cmd, replay=replay))
+        self.assertEqual(graded["facts"]["evaluated"], 1)
+        with self.assertRaises(ValueError):
+            run(dict(cmd, replay=replay, budget=1))
+
+    def test_both_archives_and_budget(self):
+        cmd = dict(action="evaluate", options=dict(topK=1), budget=1, compare=True)
+        result = run(cmd)
+        self.assertEqual(len(result["jobs"]), 58)
+        self.assertEqual(result["summary"]["multi_complete"], 0)
+        self.assertEqual(result["delivered"]["hit"], 0)
+        self.assertGreater(result["baseline"]["complete"], result["summary"]["complete"])
+        self.assertEqual(result["summary"]["insufficient"], 8)
+        self.assertEqual(len(run(dict(action="catalog"))["cases"]), 58)
+
+
+if __name__ == "__main__":
+    unittest.main()

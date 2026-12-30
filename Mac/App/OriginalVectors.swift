@@ -55,6 +55,7 @@ actor OriginalVectors {
     }
 
     private struct Request: Encodable, Sendable {
+        let retrieval = RetrievalOptions.load()
         let term, archive: String
         let allowed: [String: Int]
         let excluded: [String]

@@ -20,23 +20,7 @@ sys.path.insert(0, str(HERE))
 import answers
 import native
 from engine import CHANNELS, ROOT, Session, capture
-from scoring import _unique, score, suite, summarize
-
-
-GAPS = json.loads((HERE / "gaps.json").read_text())
-
-
-def support_state(row):
-    if row["complete"]:
-        return "sufficient"
-    if row["hit"]:
-        return "partial"
-    if row["need"]:
-        return "missing"
-    gaps = GAPS.get(row["id"], {})
-    if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
-        return "explicit_gap"
-    return "no_basis"
+from scoring import GAPS, support_state, _unique, score, suite, summarize
 
 
 def delivery(docs, case, items):

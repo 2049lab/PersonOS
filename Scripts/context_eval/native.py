@@ -37,7 +37,7 @@ def swift_sources():
     # phone, story and write methods. Do not rewrite any included method.
     for path in ("Link/ContextTags", "Mac/Shared/Dialogue", "Mac/Shared/CodexPrompt",
                  "Mac/Shared/StoreUpgrade", "Mac/Shared/LibraryUpgrade", "Mac/Shared/ArchiveHealth", "Mac/Shared/KristalArchive",
-                 "Mac/App/KristalSearchPipe", "Mac/Access/AgentHandoff", "Mac/Access/AgentSocket"):
+                 "Mac/App/RetrievalOptions", "Mac/App/KristalSearchPipe", "Mac/Access/AgentHandoff", "Mac/Access/AgentSocket"):
         yield source(path)
     yield source("Link/LinkedMac", "struct LinkedItem:", "struct LinkedRequest:")
     yield source("Link/LinkedMac", "struct LinkedAudit:", "/// A two-minute request")
