@@ -176,7 +176,10 @@ def _edit(rules, command, accounts, events):
         if len(keys) != 1 or key not in accounts or people.get(key, {}) is None:
             raise ValueError("Unknown account")
         rule = people.get(key, {})
-        if operation == "split" and "sameAs" in rule:
+        orphan = "sameAs" in rule and rule["sameAs"] not in accounts
+        if orphan:
+            rule = {}
+        if (operation == "split" and "sameAs" in rule) or (operation == "reset" and orphan):
             del people[key]
         elif operation == "merge":
             if (not isinstance(value, str) or value not in accounts or value == key
@@ -269,3 +272,80 @@ def grouped_projects(db, events, rules, request):
         assigned.append(dict(id=key, title=label, state="已校正", count=len(evidence), stages=stages,
                              start=evidence[0]["at"], end=evidence[-1]["at"]))
     return sorted(assigned, key=lambda g: -g["end"]), remaining
+
+
+def person_index(path, stamp):
+    """Overlay current account decisions on the immutable formal person directory.
+
+    Bind each step by its original direct conversation, so even a formerly merged
+    card can be split. A name (including a mention) can never join a step.
+    """
+    import sqlite3
+
+    rules = load(path.parents[2]).get("people", {})
+    db = sqlite3.connect(":memory:", uri=True)
+    try:
+        db.execute("attach database ? as snapshot", (path.as_uri() + "?mode=ro",))
+        db.execute("begin")
+        if db.execute("select stamp from snapshot.state").fetchone()[0] != stamp:
+            return db
+        if not db.execute("select 1 from snapshot.sqlite_master where type='table' "
+                          "and name='attribution_contacts'").fetchone():
+            return db
+        accounts = _accounts(db)
+        if not accounts:
+            return db
+        # Do not migrate a legacy identity just because the editor was opened.
+        if not rules and not db.execute("""
+            select 1 from snapshot.stories s join attribution_contacts c
+                on s.id='person:' || substr(c.account,1,44) where s.kind='person' limit 1
+        """).fetchone():
+            return db
+        # Keep temporary copies limited to people. All other tables, including
+        # originals and state, resolve to the attached read-only edition.
+        visible = {p["id"]: p for p in _people(accounts, rules)}
+        db.execute("create table stories as select * from snapshot.stories where kind='person'")
+        db.execute("create unique index directory_people on stories(id)")
+        db.execute("""create table steps as select p.* from main.stories s
+                      cross join snapshot.steps p on s.id=p.story order by p.rowid""")
+        db.execute("create index directory_steps on steps(story,at)")
+        db.execute("create table bindings(source text primary key, target text)")
+        db.executemany("insert into bindings values(?,?)", (
+            (source, "person:" + visible[key]["parent"][:44] if key in visible else None)
+            for key, entries in accounts.items() for source in {e["source"] for e in entries}
+        ))
+        # A legacy card with unbound steps retains those steps. Renaming or
+        # merging that card based on a partial match would grant false evidence.
+        db.execute("""create table rebound as
+            select s.id from main.stories s join main.steps p on p.story=s.id
+            left join bindings b on b.source=p.source
+            where s.names='直接对话' group by s.id having count(b.source)=count(*)""")
+        # Never add a bound step to a pre-existing card we could not fully verify.
+        db.execute("""delete from rebound where id in (
+            select p.story from main.steps p join bindings b on b.source=p.source
+            join main.stories s on s.id=b.target where s.id not in (select id from rebound)
+        )""")
+        db.execute("""update main.steps set story=(select target from bindings where source=steps.source)
+                      where story in (select id from rebound)""")
+        db.execute("delete from main.steps where story is null")
+        db.execute("delete from main.stories where id in (select id from rebound)")
+        # Only names supported by the rebound steps belong in this historical list.
+        targets = {"person:" + p["parent"][:44]: p["parent"] for p in visible.values()}
+        aliases = defaultdict(set)
+        for key, alias in db.execute("""
+            select p.story,c.alias from main.steps p join attribution_contacts c on p.source=c.source
+        """):
+            aliases[key].add(alias)
+        for key, at, count in db.execute("""
+            select p.story,max(p.at),count(distinct p.source) from main.steps p
+            left join main.stories s on p.story=s.id where s.id is null group by p.story
+        """).fetchall():
+            target = targets[key]
+            summary = "Hi · " + target[:8] + " · " + "、".join(sorted(aliases[key]))
+            db.execute("insert into main.stories values(?,?,?,?,?,?,?,?)",
+                       (key, "person", visible[target]["title"], summary, "直接对话", at, count, 0))
+        db.execute("pragma query_only=on")
+        return db
+    except BaseException:
+        db.close()
+        raise

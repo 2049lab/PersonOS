@@ -456,7 +456,7 @@ struct TimeStoriesView: View {
                     .id(scope + "/" + group.id)
             } else if !evolution, let entry = active {
                 StoryTimeline(entry: entry, mode: mode, stamp: model.stamp ?? "", open: open,
-                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")")
+                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")/\(model.attributionRevision)")
             } else if loading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -709,8 +709,8 @@ struct TimeStoriesView: View {
                     } else if evolution && (!issue || !currentGroups.isEmpty) {
                         Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
                     } else if !issue || !rows.isEmpty {
-                        let count = term.isEmpty && lens.interval == nil ? model.stats[section.key, default: 0] : rows.count
-                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil) && more ? "+" : "") 条").font(.posTime)
+                        let count = term.isEmpty && lens.interval == nil && mode != 4 ? model.stats[section.key, default: 0] : rows.count
+                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil || mode == 4) && more ? "+" : "") 条").font(.posTime)
                     }
                     Spacer(minLength: POS.posSpace4)
                     Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")

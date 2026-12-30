@@ -315,6 +315,12 @@ def dispatch(support, archive, media, helper, request, *, related=None):
         if current != stamp():
             return dict(status="changed")
         return dict(status="ready", displayName=label)
+    if (edition and request["action"] == "saved_story"
+            and (request.get("id") or "").startswith("person:")):
+        result = read_atlas(index, current, dict(request, mode=4))
+        if current != stamp():
+            return dict(status="changed")
+        return result if result is not None else dict(status="waiting")
     if request["action"] in ("question", "saved_story"):
         result = question_memories(index, current, request, formal=bool(edition), related=related)
         if current != stamp():

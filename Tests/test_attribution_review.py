@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 import memory_attribution
 import stories
+import story_atlas
 import story_index
 import story_sources
 
@@ -130,6 +131,49 @@ class Review(unittest.TestCase):
         self.assertEqual(groups(), result)
         self.edit(self.page(), "automatic", keys)
         self.assertTrue(all(g["state"] != "已校正" for g in groups()))
+
+    def test_formal_person_reader_overlays_corrections_without_rewriting_originals(self):
+        view = self.page()
+        one, two = view["people"]
+        a, b = one["id"], two["id"]
+        # Model an edition that had already merged the two accounts. Even its
+        # old single card must become two again by evidence, never by title.
+        atlas = self.folder / "atlas.sqlite3"
+        with closing(sqlite3.connect(self.index)) as source, closing(sqlite3.connect(atlas)) as db, db:
+            source.backup(db)
+            db.executescript("""
+                drop table stories;
+                drop table steps;
+                create table stories(id text primary key,kind text,title text,summary text,names text,
+                                     at real,amount int,mixed int);
+                create table steps(story text,at real,phase text,body text,source text,locator text,
+                                   child text,head text);
+                insert into stories values('person:old','person','青川','旧分组','直接对话',1,3,0);
+                insert into stories values('person:mention','person','青川','仅提及','同名提及',1,1,0);
+                insert into steps select 'person:old',at,'',quote,source,'直接对话',null,alias
+                    from attribution_contacts;
+            """)
+            db.execute("update stories set id=? where id='person:old'", ("person:" + a[:44],))
+            db.execute("update steps set story=? where story='person:old'", ("person:" + a[:44],))
+        original = atlas.read_bytes()
+
+        def read(**kw):
+            return story_atlas.read(atlas, "edition", dict(mode=4, **kw))
+
+        self.assertEqual(len(read()["items"]), 3)
+        joined = self.edit(view, "merge", [b], a)
+        renamed = self.edit(joined, "rename", [a], "同行者")
+        self.assertEqual({x["title"] for x in read()["items"]}, {"同行者", "青川"})
+        card, = read(query="同行者")["items"]
+        self.assertEqual(card["amount"], 3)
+        self.assertEqual(read(id=card["id"], action="saved_story")["items"][0]["title"], "同行者")
+        self.assertFalse(read(id=card["id"], action="saved_story", excluded=["Hi"])["items"])
+        self.assertEqual(len(read(id=card["id"])["steps"]), 3)
+        self.assertEqual(len(read(id=card["id"], start=one["evidence"][0]["at"])["steps"]), 1)
+        self.edit(renamed, "split", [b])
+        self.assertEqual(len(read(id=card["id"])["steps"]), 1)
+        self.assertEqual(len(read(id="person:" + b[:44])["steps"]), 2)
+        self.assertEqual(atlas.read_bytes(), original)
 
     def test_edited_body_and_stale_stamp_cannot_receive_a_correction(self):
         page = self.page()
