@@ -161,7 +161,7 @@ def evaluate(rows, folder):
     scores["citation_audit"] = citation_audit(rows, scores)
     write("scores.json", dict(started=started, ended=datetime.now(timezone.utc).isoformat(),
                               options=options, corpora=CORPORA, usage=records, **scores))
-    print(json.dumps(dict(strict=scores["summary"], audit=scores["citation_audit"]),
+    print(json.dumps(dict(strict=scores["summary"], facts=scores["facts"], audit=scores["citation_audit"]),
                      ensure_ascii=False, indent=2))
 
 
