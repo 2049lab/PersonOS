@@ -30,6 +30,7 @@ struct PersonalHostConfiguration: Codable {
     @Published private(set) var unlocked = false
     @Published var findFocus = 0
     let client = PersonalHostClient()
+    let sourceReceiver = PersonalHostSourceReceiver()
     let local: LocalStore
     let name: String
     var changed: () -> Void = {}
@@ -150,6 +151,7 @@ struct PersonalHostConfiguration: Codable {
         maintenance?.cancel()
         maintenance = nil
         for listener in listeners.values { listener.stop() }
+        for id in listeners.keys { Task { await sourceReceiver.discard(id) } }
         listeners.removeAll()
         active.removeAll()
     }
@@ -243,6 +245,15 @@ struct PersonalHostConfiguration: Codable {
         Task { _ = try? await upstream.call(.leave) }
     }
 
+    func acceptSources(_ sources: Set<PersonalHostSource>, from peer: PersonalHostPeer) throws {
+        guard current, serving, let index = config.peers.firstIndex(where: { $0.id == peer.id && $0.key == peer.key }),
+              !peer.rights.isDisjoint(with: PersonalHostRight.allCases) else { throw LinkFailure() }
+        var next = config
+        next.peers[index].acceptedSources = sources
+        try persist(next)
+        Task { await sourceReceiver.discard(peer.id) }
+    }
+
     func revoke(_ id: UUID, graceful: Bool = false) throws {
         var next = config
         next.peers.removeAll { $0.id == id }
@@ -251,6 +262,7 @@ struct PersonalHostConfiguration: Codable {
         if graceful { listener?.retire() } else { listener?.stop() }
         active.remove(id)
         seen[id] = nil
+        Task { await sourceReceiver.discard(id) }
     }
 
     func cancelPairing() {
@@ -288,6 +300,8 @@ struct PersonalHostConfiguration: Codable {
                     peer.acceptsFiles = nil
                     peer.connectionApprovals = nil
                     peer.acceptsConnections = nil
+                    peer.acceptedSources = nil
+                    peer.sourceSelections = nil
                     peer.mcp = false
                     self.joining = nil
                     do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }

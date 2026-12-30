@@ -437,7 +437,7 @@ final class Archive {
         try refresh()
         let next: String? = try db.write {
             guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") {
+            if old["channel"] == "agents" || id.hasPrefix("source-studio-") || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))

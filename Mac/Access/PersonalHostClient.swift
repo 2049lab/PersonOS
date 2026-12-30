@@ -9,6 +9,8 @@ import Foundation
     @Published private(set) var issue = ""
     @Published private(set) var pending = 0
     @Published private(set) var lastContact: Date?
+    @Published private(set) var sourceStatus = [PersonalHostSource: PersonalHostSourceStatus]()
+    private var sourceUpload: Task<Void, Never>?
     private(set) var box: PersonalHostOutbox?
     private var refresh: Task<Void, Never>?
     private var upload: Task<Void, Never>?
@@ -40,6 +42,9 @@ import Foundation
         epoch = UUID()
         refresh?.cancel()
         refresh = nil
+        sourceUpload?.cancel()
+        sourceUpload = nil
+        sourceStatus = [:]
         upload?.cancel()
         peer = nil
         box = nil
@@ -83,8 +88,9 @@ import Foundation
                 let count = try await box?.count() ?? 0
                 guard epoch == token else { return }
                 pending = count
-                _ = try await peer.call(.status)
+                let status = try await peer.call(.status)
                 guard token == epoch else { return }
+                flushSources(peer, accepted: status.acceptedSources)
                 connected = true
                 lastContact = Date()
                 issue = ""
@@ -113,7 +119,44 @@ import Foundation
                 guard token == epoch else { return }
                 connected = false
                 issue = "主机暂不可用，待同步内容保留在本机。"
+                flushSources(peer, accepted: nil)
             }
         }
     }
+
+    private func flushSources(_ peer: PersonalHostPeer, accepted: Set<PersonalHostSource>?) {
+        guard sourceUpload == nil, let gateway, gateway.current, peer.sourceSelections?.isEmpty == false else { return }
+        let token = epoch
+        sourceUpload = Task { [weak self] in
+            guard let self, self.epoch == token, !Task.isCancelled else { return }
+            defer { if token == epoch { sourceUpload = nil } }
+            do {
+                try await PersonalHostSourceSync.run(peer: peer, accepted: accepted, store: gateway.local) {
+                    [weak self] values in
+                    if self?.epoch == token { self?.sourceStatus = values }
+                } send: { [weak self] packet in
+                    guard await self?.canSendSource(token) == true else { throw CancellationError() }
+                    try Task.checkCancellation()
+                    do {
+                        guard let receipt = try await peer.call(.source(packet)).sourceReceipt else { throw LinkFailure() }
+                        return receipt
+                    } catch {
+                        try Task.checkCancellation()
+                        guard let status = try? await peer.call(.status) else { throw PersonalHostSourceSync.Interrupted() }
+                        guard status.acceptedSources?.contains(packet.manifest.source) == true else {
+                            throw PersonalHostSourceSync.Denied()
+                        }
+                        throw error
+                    }
+                }
+            } catch {
+                guard token == epoch, !Task.isCancelled else { return }
+                sourceStatus = peer.sourceSelections?.mapValues {
+                    PersonalHostSourceStatus(scope: $0.scope, issue: "无法核对本机资料，将自动重试。")
+                } ?? [:]
+            }
+        }
+    }
+
+    private func canSendSource(_ token: UUID) -> Bool { token == epoch && gateway?.current == true }
 }

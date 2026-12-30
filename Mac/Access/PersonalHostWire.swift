@@ -34,6 +34,9 @@ struct PersonalHostPeer: Codable, Identifiable, Sendable {
     var newSessionsOnly: Set<LocalAgent>?
     var acceptsConnections: Bool?
     var connectionApprovals: [String: String]?
+    // Receiver grants and local publishing choices are never exchanged at pairing.
+    var acceptedSources: Set<PersonalHostSource>?
+    var sourceSelections: [PersonalHostSource: PersonalHostSourceSelection]?
 
     func call(_ request: PersonalHostCall) async throws -> PersonalHostReply {
         try await PersonalHostWire.call(request, address: address, port: port, key: key)
@@ -48,11 +51,13 @@ enum PersonalHostCall: Codable, Sendable {
     case upload(PersonalHostTranscript)
     case folder(PersonalHostFolderPacket)
     case connection(PersonalHostConnectionPacket)
+    case source(PersonalHostSourcePacket)
     case leave
 
     var timeout: TimeInterval {
         switch self {
         case .library(.search), .library(.item): 90
+        case .source: 90
         case .library(.block), .upload, .folder, .connection: 45
         default: 18
         }
@@ -71,6 +76,8 @@ struct PersonalHostReply: Codable, Sendable {
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
     var fileReceipt: PersonalHostFolderReceipt?
+    var acceptedSources: Set<PersonalHostSource>?
+    var sourceReceipt: PersonalHostSourceReceipt?
     var error: String?
 }
 
@@ -100,7 +107,11 @@ enum PersonalHostWire {
                 try Task.checkCancellation()
                 // Retry exactly once with the original revision, part and offset. A new
                 // authenticated request also rechecks the current grant on the host.
-                guard case .library(.block) = request, LinkWire.isInterruption(error) else { throw error }
+                guard LinkWire.isInterruption(error) else { throw error }
+                switch request {
+                case .library(.block), .source: break
+                default: throw error
+                }
                 try await Task.sleep(for: .milliseconds(150))
                 reply = try await exchange(request, address: address, port: port, key: key)
             }
