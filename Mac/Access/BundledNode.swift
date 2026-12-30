@@ -23,6 +23,11 @@ struct BundledNodePair: Codable, Sendable {
     let sources: [String]
 }
 
+struct BundledInboxRequest: Codable, Sendable {
+    let address: String
+    let code: String?
+}
+
 enum BundledNode {
     enum Action: String, Identifiable {
         case start, adopt, stop
@@ -68,6 +73,10 @@ enum BundledNode {
         _ = try await invoke(["pair"], input: JSONEncoder().encode(selection), request: request)
     }
 
+    static func configureInbox(_ request: BundledInboxRequest, confirmed: BundledNodeStatus) async throws {
+        _ = try await invoke(["inbox", confirmed.revision], input: JSONEncoder().encode(request))
+    }
+
     /// Only an already running, explicitly app-managed inbox needs a version handoff.
     /// Scheduled senders pick up the new image on the next launch without another scan.
     static func refreshInboxAfterUpgrade() async {
@@ -105,7 +114,7 @@ enum BundledNode {
             try Task.checkCancellation()
             try child.run()
             let timeout = DispatchWorkItem { if child.isRunning { child.terminate() } }
-            DispatchQueue.global().asyncAfter(deadline: .now() + (pairing ? 160 : 90), execute: timeout)
+            DispatchQueue.global().asyncAfter(deadline: .now() + (pairing || args.first == "inbox" ? 160 : 90), execute: timeout)
             defer {
                 timeout.cancel()
                 if child.isRunning { child.terminate() }

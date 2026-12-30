@@ -37,9 +37,11 @@ import Foundation
     Agents   \(NodeSettings.agentsInOrder.joined(separator: " · "))
 
       personos pair            Use ~/.config/personos/node.json
-      personos accept          Read a private request from stdin
+      personos interfaces      List local private IPv4 addresses
+      personos accept [--bind <ip>]  Read a private request from stdin
+      personos bind [ip]       Check or change the inbox address
       personos start | stop    Enable at login or pause this service
-      personos serve           Run a Tailscale inbox in the foreground
+      personos serve           Run a private IPv4 inbox in the foreground
       personos new-profile     Start a separate pairing in an empty Node folder
       personos forget          Remove pairing and access to queued data
 

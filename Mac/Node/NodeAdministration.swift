@@ -29,27 +29,6 @@ extension NodeMain {
         }
     }
 
-    /// A running inbox keeps capabilities in memory. Stop it only after the
-    /// current signed-in user has verified access, then restore the prior schedule.
-    @MainActor static func maintainInbox(_ args: [String]) async throws {
-        let existing = try vault.read().map { try JSONDecoder().decode(PersonalHostConfiguration.self, from: $0) }
-        guard existing?.upstream == nil else { throw LinkFailure("Use the inbox Mac for this command.") }
-        let lock = try NodeLogin.lock()
-        defer { try? lock.close() }
-        let job = NodeLogin.isolated ? nil : try NodeLogin.job()
-        let paused = try job?.pauseInbox()
-        do {
-            try await withServiceLock {
-                if args == ["accept"] { try await serve(approve: true) }
-                else { try devices(args) }
-            }
-        } catch {
-            if let paused { try job?.resumeInbox(paused) }
-            throw error
-        }
-        if let paused { try job?.resumeInbox(paused) }
-    }
-
     @MainActor static func withServiceLock(_ body: () async throws -> Void) async throws {
         let fd = open(root.appendingPathComponent("service.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw LinkFailure("Cannot open the service lock.") }
@@ -84,12 +63,14 @@ extension NodeMain {
             }
             let last = NodeReport.read()
             print("  Last scan     \(last.pending) pending · \(last.failures) errors")
-            if last.connected == false { print("  Check Tailscale, the host address and the inbox service.") }
+            if last.connected == false { print("  Check the LAN or private network, host address and inbox service.") }
             if last.failures > 0 { print("  Check local file access, history scope and per-device permissions on the inbox.") }
         case "inbox":
             let runtime = worker.appendingPathComponent("Resources/Kristal/archive.py")
             print("  Archive       \(fm.isReadableFile(atPath: runtime.path) ? "Installed" : "Missing · install the inbox build")")
-            print("  FileVault     \(FileVaultState.read()) · optional")
+            print("  Network       \(PersonalHostNetwork.localAddresses().count) active private IPv4 addresses")
+            print("  Binding       Run personos bind to check the saved address and availability.")
+            print("  FileVault     \(NodeLogin.isolated ? FileVaultState.unknown : FileVaultState.read()) · optional")
             print("  Devices       \(role.devices)")
         default: print("  Run personos to connect this Mac.")
         }

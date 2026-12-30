@@ -90,7 +90,7 @@ enum NodeLogin {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let minutes = host ? 0 : try NodeSettings.read().minutes
         try item.start(host: host, minutes: minutes)
-        print("  PersonOS   /   " + (host ? "Inbox enabled · Tailscale only" : "Capture enabled · every \(minutes) min"))
+        print("  PersonOS   /   " + (host ? "Inbox enabled · Private IPv4" : "Capture enabled · every \(minutes) min"))
     }
 
     static func stop() throws {
