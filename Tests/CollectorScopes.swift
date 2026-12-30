@@ -187,11 +187,18 @@ extension CollectorScopes {
             if hub.entries.first(where: { $0.id == item.id })?.status.contains("已检查") == true { break }
             try await Task.sleep(for: .milliseconds(50))
         }
+        // Match the installer's physical path. The receiver rejects symlink components,
+        // including the macOS /tmp and /var aliases used by temporary checkouts.
+        guard let executable = realpath(receiver.path, nil) else { throw LocalFailure("Missing editor receiver") }
+        defer { free(executable) }
+        let script = String(cString: executable)
+        try LocalSmoke.check(script == receiver.path || script == "/private" + receiver.path,
+                             "Unexpected link in editor receiver path")
         for (event, field, value) in [("beforeSubmitPrompt", "prompt", "Garden plan"),
                                        ("afterAgentResponse", "text", "Plant mint")] {
             let process = Process(), pipe = Pipe()
             process.executableURL = WorkerRuntime.python(for: HubStore.script)
-            process.arguments = ["-ISB", receiver.path]
+            process.arguments = ["-ISB", script]
             process.environment = ["HOME": home.path, "LANG": "en_US.UTF-8"]
             process.standardInput = pipe
             process.standardOutput = FileHandle.nullDevice
