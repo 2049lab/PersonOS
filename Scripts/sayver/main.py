@@ -38,15 +38,16 @@ def update(db, c):
 
 
 def status(db, rows, c, *, cached=None):
+    zone = mcp.source_zone(c.zone)
     expiry = getattr(c, "grant_expires_at", None)
     return dict(
-        grant_expires=project.instant(expiry * 1000) if expiry else None,
-        checked=project.instant(int(time.time() * 1000)),
+        grant_expires=project.instant(expiry * 1000, zone) if expiry else None,
+        checked=project.instant(int(time.time() * 1000), zone),
         history_before=collect.get(db, "history_before")
         if any(channels.can_collect(db, k) for k in ("event", "recording", "activities", "clips"))
         else None,
         tools=len(c.tools),
-        grant_started=project.instant(c.grant["issued"] * 1000),
+        grant_started=project.instant(c.grant["issued"] * 1000, zone),
         requests=c.calls,
         **(cached if cached is not None else inventory(db, rows)),
     )
@@ -83,6 +84,7 @@ def render_state(db):
             stamps.append([info.st_ino, info.st_mtime_ns, info.st_size])
     return dict(
         files=stamps,
+        timezone=collect.archive_zone(db).key,
         capabilities=channels.capabilities(db),
         disabled=sorted(channels.disabled(db)),
         unavailable=collect.get(db, "unavailable", []),
@@ -260,7 +262,7 @@ def main():
 
 def report_error(reason):
     last = json.loads(STATUS.read_text()) if STATUS.exists() else {}
-    last.update(error=reason, attempted_at=datetime.now(collect.ZONE).isoformat(timespec="seconds"))
+    last.update(error=reason, attempted_at=datetime.now().astimezone().isoformat(timespec="seconds"))
     mcp.atomic(STATUS, last)
     (mcp.STATE / "health.js").write_text("window.syncProblem=" + json.dumps(reason) + ";\n")
 

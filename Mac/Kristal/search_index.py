@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 import search_sources
 from local_embeddings import LocalEmbeddings
+from local_passages import LiteralMemory
 from retrieval import CITATION_LIMIT, ReadingIndex, parts
 
 
@@ -162,6 +163,8 @@ class SharedIndex:
         return text, links
 
     def acquire(self, *, scheduled=False, existing_only=False):
+        if isinstance(self.memory, LiteralMemory):
+            return False
         if self.memory.connected:
             return True
         path = self.directory

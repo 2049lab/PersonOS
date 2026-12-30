@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Mac collector, independent of the SIT chat connection, owns the persistent selection.
+/// The Mac collector, independent of the legacy chat connection, owns the persistent selection.
 private struct SayverChannel: Identifiable, Decodable, Sendable {
     let id, title, detail: String
     let extra: Bool?

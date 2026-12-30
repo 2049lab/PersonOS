@@ -58,8 +58,8 @@ import LocalAuthentication
     @Published private(set) var revision = 0
     @Published private(set) var waitingCount = 0
     let phone = MacPhoneLink()
-    lazy var studio: StudioGateway = {
-        let gateway = StudioGateway(local: local)
+    lazy var personalHost: PersonalHostGateway = {
+        let gateway = PersonalHostGateway(local: local)
         gateway.available = { [weak self] in self?.sessionActive() == true }
         gateway.resetGrants = { [weak self] in self?.cancelAll() }
         gateway.changed = { [weak self] in self?.saved() }
@@ -140,14 +140,14 @@ import LocalAuthentication
     }
 
     func lock(forDevice: Bool = false) {
-        studio.lock(forDevice: forDevice)
+        personalHost.lock(forDevice: forDevice)
         phone.restrictToSync()
         Task { await MacHealthStore.shared.lock() }
         cancelAll()
     }
 
     func stop() {
-        studio.lock(stopping: true)
+        personalHost.lock(stopping: true)
         phone.suspend()
         cancelAll()
         socket.stop()
@@ -238,7 +238,7 @@ import LocalAuthentication
     }
 
     private func permitsAutomaticRead(_ ticket: Ticket, by plugin: LocalAgent) -> Bool {
-        studio.config.upstream?.mcp != true && ticket.signedPlugin == plugin &&
+        personalHost.config.upstream?.mcp != true && ticket.signedPlugin == plugin &&
             AutomaticReadRules.permits(ticket.query.scope, within: automaticScopes(for: plugin))
     }
 
@@ -333,10 +333,10 @@ import LocalAuthentication
 
     private func candidates(_ query: AgentQuery, literalOnly: Bool) async throws -> AgentCandidates {
         guard let scope = ContextScope(rawValue: query.scope) else { throw LinkFailure() }
-        if studio.config.upstream?.mcp == true {
-            let reply = try await studio.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
+        if personalHost.config.upstream?.mcp == true {
+            let reply = try await personalHost.request(.page(scope: scope.rawValue, term: query.query, offset: 0,
                                                        limit: min(24, query.limit), literalOnly: literalOnly ? true : nil))
-            return try AgentCandidates.studio(reply, term: query.query, scope: scope)
+            return try AgentCandidates.personalHost(reply, term: query.query, scope: scope)
         }
         if let topic = AgentQuery.hybridTopic(query.query, in: scope) {
             if literalOnly {
@@ -344,7 +344,7 @@ import LocalAuthentication
                 return AgentCandidates(items: direct)
             }
             let result = try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit)
-            guard studio.config.upstream?.mcp != true else { throw LinkFailure() }
+            guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
             return result
         }
         let items = try await local.linkedItems(scope: scope, query: query.query, limit: query.limit)
@@ -539,9 +539,9 @@ import LocalAuthentication
         switch call.action {
         case .linkComputer:
             guard let raw = call.text, let scopes = call.allowed else { throw LinkFailure() }
-            let rights = Set(scopes.compactMap(StudioRight.init(rawValue:)))
-            guard rights.count == scopes.count, rights.isSubset(of: StudioRight.allCases) else { throw LinkFailure() }
-            try await studio.approve(code: raw, rights: rights, viaPhone: true)
+            let rights = Set(scopes.compactMap(PersonalHostRight.init(rawValue:)))
+            guard rights.count == scopes.count, rights.isSubset(of: PersonalHostRight.allCases) else { throw LinkFailure() }
+            try await personalHost.approve(code: raw, rights: rights, viaPhone: true)
         case .health:
             return try await MacHealthStore.shared.receive(call.health, peer: phone.generation,
                                                             progress: call.healthProgress, writeOnly: !sessionActive())

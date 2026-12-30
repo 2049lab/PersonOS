@@ -85,7 +85,7 @@ struct AgentSetupView: View {
     case .agents:
       story.playback.settle()
       m.setupStage = .select
-    case .studio: m.finishSetup(); m.localAccess.studio.presenting = true
+    case .personalHost: m.finishSetup(); m.localAccess.personalHost.presenting = true
     case .originals: m.openOriginals()
     case .configure(let item): settings = item
     }

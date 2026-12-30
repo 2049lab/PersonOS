@@ -9,7 +9,6 @@ struct CloudApp: Hashable, Identifiable, Decodable {
     }
     var preview: String?
     var direct: String?
-    let consentName: String?
     let hosted: Hosted?
     var id: String { slug }
     static let catalog: [CloudApp] = {

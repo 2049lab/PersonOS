@@ -197,12 +197,13 @@ def run(store, args):
             raise mcp.Failure("scope-search")
         if len(kinds) == 1:
             params["kind"] = next(iter(kinds))
+        zone = mcp.source_zone(client.zone)
         result = _page(client, params)
         items = []
         for hit in result["items"]:
             read = _locator(hit, kinds, client)
             public = {key: hit[key] for key in FIELDS[hit["kind"]]}
-            items.append(dict(public, at=project.instant(hit["started_at"]), read=read))
+            items.append(dict(public, at=project.instant(hit["started_at"], zone), read=read))
         _links(db, client, items)
         print(
             json.dumps(

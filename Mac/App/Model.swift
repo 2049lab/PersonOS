@@ -624,9 +624,9 @@ final class PersonModel: ObservableObject {
     lazy var localAccess = LocalAccess()
     let knowledge = KnowledgeShelf()
     let timeStories = TimeStories()
-    let hi = HiConnector()
-    let wechat = HiConnector(.wechat)
-    let redoc = HiConnector(.redoc)
+    let hi = LibraryConnector()
+    let wechat = LibraryConnector(.wechat)
+    let redoc = LibraryConnector(.redoc)
     @Published var page: SectionID = .timeline {
         didSet {
             if page == .timeline, timelineDeferred { refreshVisibleTimeline() }
@@ -994,8 +994,8 @@ final class PersonModel: ObservableObject {
         }
     }
     private func refreshVisibleTimeline() {
-        let studio = localAccess.studio
-        timelineDeferred = page != .timeline || (studio.remoteView && (studio.browsing || studio.config.hosting))
+        let personalHost = localAccess.personalHost
+        timelineDeferred = page != .timeline || (personalHost.remoteView && (personalHost.browsing || personalHost.config.hosting))
         guard !timelineDeferred else { return }
         loadTimeline(refresh: true)
         if showingSearch { lookup() }
@@ -1188,7 +1188,7 @@ final class PersonModel: ObservableObject {
         guard appLock == nil || canPresent else { return }
         actionPanel = .closed
         revealResult?()
-        localAccess.studio.remoteView = false
+        localAccess.personalHost.remoteView = false
         route(.timeline)
         endSearch()
         wechatDetail = hit
@@ -1198,7 +1198,7 @@ final class PersonModel: ObservableObject {
         guard appLock == nil || canPresent else { return }
         actionPanel = .closed
         revealResult?()
-        localAccess.studio.remoteView = false
+        localAccess.personalHost.remoteView = false
         route(.timeline)
         endSearch()
         liveOnly = false

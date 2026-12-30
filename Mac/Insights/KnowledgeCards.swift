@@ -302,15 +302,24 @@ struct CardWebReader: NSViewRepresentable {
             guard action.navigationType == .linkActivated else { return }
             if url.scheme == "https" || url.scheme == "http" {
                 NSWorkspace.shared.open(url)
-            } else if url.scheme == "personos-source", url.host == "qpp" {
-                let root = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("project/quant/quant-platform-pro").resolvingSymlinksInPath()
-                let file = root.appendingPathComponent(url.path).resolvingSymlinksInPath().standardizedFileURL
-                guard file.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: file.path) else {
-                    NSSound.beep()
-                    return
+            } else if let source = KnowledgeSource(url), let window = view.window {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.resolvesAliases = false
+                panel.message = "请选择包含以下相对路径的文件夹。仅在访达中显示该文件。\n\(source.path)"
+                panel.prompt = "在访达中显示"
+                panel.beginSheetModal(for: window) { response in
+                    guard response == .OK, let root = panel.url else { return }
+                    guard let file = source.resolve(in: root) else {
+                        let alert = NSAlert()
+                        alert.messageText = "所选文件夹中找不到可显示的文件"
+                        alert.informativeText = "请核对相对路径。文件和沿途目录都不能是符号链接。"
+                        alert.beginSheetModal(for: window)
+                        return
+                    }
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
-                NSWorkspace.shared.activateFileViewerSelecting([file])
             }
         }
     }

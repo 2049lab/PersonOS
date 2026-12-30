@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-struct StudioReceipt: Codable, Sendable {
+struct PersonalHostReceipt: Codable, Sendable {
     let id: String
     let changed: Bool
     var count = 0
@@ -10,12 +10,12 @@ struct StudioReceipt: Codable, Sendable {
 
 /// Only the selected conversation crosses the network. Captures can contain local paths,
 /// annotations and embedded media, none of which is part of this protocol.
-struct StudioTranscript: Codable, Sendable {
+struct PersonalHostTranscript: Codable, Sendable {
     let id: String
     let agent: LocalAgent
     let title: String
     var turns: [SessionTurn]
-    var base: StudioReceipt?
+    var base: PersonalHostReceipt?
     var started: Double?
 
     static func digest(_ turns: ArraySlice<SessionTurn>) -> String {
@@ -28,7 +28,7 @@ struct StudioTranscript: Codable, Sendable {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    func delta(since receipt: StudioReceipt?) -> Self {
+    func delta(since receipt: PersonalHostReceipt?) -> Self {
         guard let receipt, receipt.count > 0, receipt.count <= turns.count,
               Self.digest(turns.prefix(receipt.count)) == receipt.digest else { return self }
         var result = self
@@ -53,7 +53,7 @@ struct StudioTranscript: Codable, Sendable {
 extension LocalStore {
     /// The original plus the last acknowledged prefix suffice to repair a lost receipt.
     /// Never accept an arbitrary base item supplied by another device.
-    func ingest(_ packet: StudioTranscript, from device: UUID) throws -> StudioReceipt {
+    func ingest(_ packet: PersonalHostTranscript, from device: UUID) throws -> PersonalHostReceipt {
         try packet.validate()
         let a = try archive()
         guard try a.allowed("agents") else { throw LinkFailure("主机已暂停本地 AI 会话。") }
@@ -71,14 +71,14 @@ extension LocalStore {
                 throw LinkFailure("主机已移除此会话或无法核对版本。")
             }
             let history = try a.dialogue(base.id)
-            guard history.count >= base.count, StudioTranscript.digest(history.prefix(base.count)) == base.digest else {
+            guard history.count >= base.count, PersonalHostTranscript.digest(history.prefix(base.count)) == base.digest else {
                 throw LinkFailure("主机的历史已变化，请重新同步。")
             }
             turns = Array(history.prefix(base.count)) + turns
         }
         guard !turns.isEmpty, turns.count <= 50000 else { throw LinkFailure("会话过长。") }
         let structured = turns.allSatisfy { $0.at != nil }
-        let digest = structured ? StudioTranscript.digest(turns[...]) : ""
+        let digest = structured ? PersonalHostTranscript.digest(turns[...]) : ""
         let text = AgentsView.transcript(turns, speaker: packet.agent.name)
         guard text.utf8.count <= 8 * 1024 * 1024 else { throw LinkFailure("单次会话超过 8 MiB。") }
         // A divergent continuation gets its own stable branch. Replaying a shorter
@@ -99,7 +99,7 @@ extension LocalStore {
                     return lhs.role != rhs.role || lhs.text != rhs.text || a != b
                 }
                 if let split {
-                    key = "studio-" + Library.hash(key + "/" + StudioTranscript.digest(turns.prefix(split + 1)))
+                    key = "studio-" + Library.hash(key + "/" + PersonalHostTranscript.digest(turns.prefix(split + 1)))
                     continue
                 }
                 changed = turns.count > history.count
@@ -112,7 +112,7 @@ extension LocalStore {
             }
             try a.db.run("INSERT OR IGNORE INTO studio_origins VALUES(?,?,?)", [device.uuidString, source, key])
             if changed { try a.log("access", "Mac 同步 · " + device.uuidString, key) }
-            return StudioReceipt(id: key, changed: changed, count: structured ? turns.count : 0, digest: digest)
+            return PersonalHostReceipt(id: key, changed: changed, count: structured ? turns.count : 0, digest: digest)
         }
         throw LinkFailure("会话分支过多，请在主机核对原件。")
     }
@@ -120,11 +120,11 @@ extension LocalStore {
 
 /// Pending snapshots and input checkpoints move together. Encryption is independent of
 /// TLS. A new pairing gets a separate namespace and can never drain an old destination.
-actor StudioOutbox {
+actor PersonalHostOutbox {
     private let db: SQL
     private let cipher: SymmetricKey
 
-    init(folder: URL, peer: StudioPeer) throws {
+    init(folder: URL, peer: PersonalHostPeer) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         db = try SQL(folder.appendingPathComponent(peer.id.uuidString + ".sqlite3"))
@@ -188,7 +188,7 @@ actor StudioOutbox {
                 let turns = (entry.turns ?? []).map { turn in
                     SessionTurn(role: turn.role, text: turn.text, at: turn.at, imageCount: turn.imageCount)
                 }
-                let packet = StudioTranscript(id: entry.id, agent: agent, title: entry.title,
+                let packet = PersonalHostTranscript(id: entry.id, agent: agent, title: entry.title,
                                               turns: turns, started: entry.occurred)
                 try packet.validate()
                 let bytes = try encoder.encode(packet)
@@ -215,7 +215,7 @@ actor StudioOutbox {
 
     struct Delivery: Sendable {
         let seq: String
-        let packet: StudioTranscript
+        let packet: PersonalHostTranscript
     }
 
     func next(sources: Set<LocalAgent>, after: Int = 0) throws -> Delivery? {
@@ -225,15 +225,15 @@ actor StudioOutbox {
             """, [String(after)] + sources.map(\.id)).first else { return nil }
         guard let sealed = Data(base64Encoded: row["payload"]) else { throw LocalFailure("待同步的会话无法打开。") }
         let bytes = try AES.GCM.open(.init(combined: sealed), using: cipher, authenticating: Data(row["id"].utf8))
-        let entry = try JSONDecoder().decode(StudioTranscript.self, from: bytes)
+        let entry = try JSONDecoder().decode(PersonalHostTranscript.self, from: bytes)
         guard sources.contains(entry.agent), entry.id == row["id"] else { throw LocalFailure("会话来源不符。") }
         let receipt = try db.run("SELECT * FROM receipts WHERE id=?", [entry.id]).first.map {
-            StudioReceipt(id: $0["object"], changed: false, count: Int($0["turns"]) ?? 0, digest: $0["digest"])
+            PersonalHostReceipt(id: $0["object"], changed: false, count: Int($0["turns"]) ?? 0, digest: $0["digest"])
         }
         return Delivery(seq: row["seq"], packet: entry.delta(since: receipt))
     }
 
-    func confirm(_ delivery: Delivery, receipt: StudioReceipt) throws {
+    func confirm(_ delivery: Delivery, receipt: PersonalHostReceipt) throws {
         try db.write {
             try db.run("INSERT OR REPLACE INTO receipts VALUES(?,?,?,?)",
                        [delivery.packet.id, receipt.id, String(receipt.count), receipt.digest])

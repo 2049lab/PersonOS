@@ -10,8 +10,8 @@ import Foundation
         guard ok else { throw LocalFailure("Agent check failed: " + label) }
     }
 
-    static func peer() -> StudioPeer {
-        StudioPeer(id: UUID(), name: "Test", port: 4040, key: StudioWire.secret(), rights: [.collect], sources: agents)
+    static func peer() -> PersonalHostPeer {
+        PersonalHostPeer(id: UUID(), name: "Test", port: 4040, key: PersonalHostWire.secret(), rights: [.collect], sources: agents)
     }
 
     @discardableResult static func log(_ agent: LocalAgent, _ name: String, _ data: String) throws -> URL {
@@ -85,30 +85,30 @@ import Foundation
         return db
     }
 
-    static func all(_ settings: NodeSettings) async throws -> StudioOutbox {
+    static func all(_ settings: NodeSettings) async throws -> PersonalHostOutbox {
         let counts = try NodeAgents.preview(settings)
         try check(counts.count == agents.count && counts.values.allSatisfy { $0 == 1 }, "metadata preview")
         let target = peer()
-        let outbox = try StudioOutbox(folder: root, peer: target)
+        let outbox = try PersonalHostOutbox(folder: root, peer: target)
         for agent in agents {
             let pass = try await NodeAgents.scan(agent, history: .all, box: outbox)
             try check(pass.staged == 1 && pass.rejected == 0, agent.name + " discovery")
             let again = try await NodeAgents.scan(agent, history: .all, box: outbox)
             try check(again.staged == 0 && again.rejected == 0, agent.name + " unchanged checkpoint")
         }
-        let cold = try StudioOutbox(folder: root, peer: target)
+        let cold = try PersonalHostOutbox(folder: root, peer: target)
         try check(try await cold.count(sources: []) == 0, "paused sources")
         try check(try await cold.count(sources: [.hermes]) == 1, "selective retry")
         for agent in agents {
             guard let item = try await cold.next(sources: [agent]) else { throw LocalFailure("Missing retry") }
-            let body = String(decoding: try JSONEncoder().encode(StudioCall.upload(item.packet)), as: UTF8.self)
+            let body = String(decoding: try JSONEncoder().encode(PersonalHostCall.upload(item.packet)), as: UTF8.self)
             try check(body.contains("visible") && !body.contains("private-"), agent.name + " public text only")
             if agent == .opencode {
                 let turns = item.packet.turns
                 try check(turns.count == 2 && turns[0].at == 1700000000.123 &&
                           turns[1].text == "first\nlast" && turns[1].at == 1700000001.456, "OpenCode visible sequence and time")
             }
-            try await cold.confirm(item, receipt: StudioReceipt(id: "accepted", changed: true))
+            try await cold.confirm(item, receipt: PersonalHostReceipt(id: "accepted", changed: true))
         }
         try check(try await cold.count() == 0, "confirmed")
         let bytes = try Data(contentsOf: root.appendingPathComponent(target.id.uuidString + ".sqlite3"))
@@ -116,12 +116,12 @@ import Foundation
         return cold
     }
 
-    static func newSessions(_ original: NodeSettings, _ db: SQL, _ openCode: SQL, _ all: StudioOutbox) async throws {
+    static func newSessions(_ original: NodeSettings, _ db: SQL, _ openCode: SQL, _ all: PersonalHostOutbox) async throws {
         var settings = original
         settings.history = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, .new) })
         let target = peer()
         try await NodeAgents.prepare(settings, peer: target)
-        let box = try StudioOutbox(folder: root, peer: target)
+        let box = try PersonalHostOutbox(folder: root, peer: target)
         // An archived rollout, a resumed log and existing DB rows remain excluded.
         let codex = Library.agentHome.appendingPathComponent(".codex")
         try FileManager.default.createDirectory(at: codex.appendingPathComponent("archived_sessions"),
@@ -242,7 +242,7 @@ import Foundation
     }
 
     static func transferCost() async throws {
-        let box = try StudioOutbox(folder: root, peer: peer())
+        let box = try PersonalHostOutbox(folder: root, peer: peer())
         let path = try log(.codex, "rollout-size.jsonl", "{}")
         guard let file = AgentFile(path) else { throw LocalFailure("Missing sample log") }
         let caption = String(repeating: "sample ", count: 512)
@@ -255,12 +255,12 @@ import Foundation
                             title: "Sample", text: "private-envelope", source: "Codex", turns: turns)
         try await box.stage([entry], file: file, agent: .codex)
         guard let full = try await box.next(sources: [.codex]) else { throw LocalFailure("Missing initial packet") }
-        let call = StudioCall.upload(full.packet)
+        let call = PersonalHostCall.upload(full.packet)
         let bytes = try JSONEncoder().encode(call)
         try check(!String(decoding: bytes, as: UTF8.self).contains("private-") &&
                   full.packet.turns[0].images == nil && full.packet.turns[0].imageCount == 1, "no pixels or envelope")
-        let receipt = StudioReceipt(id: "accepted", changed: true, count: turns.count,
-                                    digest: StudioTranscript.digest(turns[...]))
+        let receipt = PersonalHostReceipt(id: "accepted", changed: true, count: turns.count,
+                                    digest: PersonalHostTranscript.digest(turns[...]))
         // A delayed acknowledgement must not delete a newer pending revision.
         entry.turns?.append(SessionTurn(role: "user", text: "A short follow-up", at: 1700000100))
         try await box.stage([entry], file: file, agent: .codex)
@@ -285,10 +285,20 @@ import Foundation
     }
 
     static func mirror() throws {
+        let optional = WorkerSource.allCases.filter(\.requiresInstallation)
+        let old = NodeSettings(host: "inbox.example.ts.net", sources: [], connections: optional.map(\.connectionID))
+        try check(NodeSettings.decode(JSONEncoder().encode(old)) == old, "withdraw uninstalled subscriptions")
+        for source in optional {
+            try FileManager.default.createDirectory(at: source.folder, withIntermediateDirectories: true)
+            try Data(Library.hash("former account").utf8).write(to: source.token)
+            try Data(Library.hash("former grant").utf8).write(to: source.grant)
+            try check(source.worker == nil && (try? NodeConnections.preview(source.connectionID)) == nil,
+                      "uninstalled subscription advertised for upload")
+        }
         let directory = SourceDirectory(source: .wechat)
         let pin = Library.hash("fixture-account")
         let database = directory.database(pin)
-        let root = HiSource.wechat.folder
+        let root = WorkerSource.wechat.folder
         try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(pin.utf8).write(to: root.appendingPathComponent("connected"))
         let active = root.appendingPathComponent("enabled")
@@ -343,7 +353,7 @@ import Foundation
         guard let home = ProcessInfo.processInfo.environment["PERSONOS_HOME"],
               !FileManager.default.fileExists(atPath: home) else { throw LinkFailure() }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let settings = NodeSettings(host: "studio.example.ts.net", sources: agents.map(\.id))
+        let settings = NodeSettings(host: "inbox.example.ts.net", sources: agents.map(\.id))
         try check(Set(NodeSettings.agentsInOrder) == Set(agents.map(\.id)), "terminal and worker source list")
         try settings.validate()
         let db = try fixtures()

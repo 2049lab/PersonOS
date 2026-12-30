@@ -14,8 +14,6 @@ enum HubDestination {
         case "app-activity": self = .settings(.appActivity)
         case "apple-planner": self = .settings(.applePlanner)
         case "weflow": self = .settings(.wechat)
-        case "hi": self = .settings(.hi)
-        case "redoc": self = .settings(.redoc)
         default: return nil
         }
     }
@@ -64,7 +62,7 @@ enum HubLabels {
         "openclaw": "OpenClaw", "chatgpt": "ChatGPT", "chrome": "Chrome", "dia": "Dia",
         "mail": "邮件", "sms": "短信", "notes": "备忘录", "bookmarks": "书签", "calendar": "日历",
         "contacts": "通讯录", "transcript": "逐字稿", "health": "健康记录", "table": "表格",
-        "folder": "本地文件夹", "wechat": "微信", "apple-health": "Apple 健康", "hi": "Hi", "redoc": "REDoc",
+        "folder": "本地文件夹", "wechat": "微信", "apple-health": "Apple 健康",
         "opencode": "OpenCode", "googlecalendar": "Google 日历", "outlook": "Outlook", "zoho_calendar": "Zoho 日历",
         "google-contacts": "Google 通讯录", "zoho_mail": "Zoho Mail", "gmail": "Gmail", "notion": "Notion",
         "googledocs": "Google 文档", "evernote": "Evernote", "googlesheets": "Google 表格", "excel": "Excel",
@@ -91,8 +89,23 @@ extension HubEntry {
 
     var folderProfile: Bool { package.runtime?.type == "file-profile-v1" }
 
+    var optionalSource: WorkerSource? {
+        guard let source = WorkerSource(packageID: package.id), source.requiresInstallation else { return nil }
+        return source
+    }
+
+    // An old default catalog may still contain optional workers. Only a chosen market
+    // may advertise them. Existing installations stay visible for removal or repair.
+    var listed: Bool { installed || !source.isDefault || optionalSource == nil }
+
     var destination: HubDestination? {
         guard !folderProfile && !snapshotProfile else { return nil }
+        if let source = optionalSource {
+            guard installed, package.runtime?.type == "python-worker-v1",
+                  let script = HubStore.worker(source.packageID),
+                  script.deletingLastPathComponent().lastPathComponent == installedDigest else { return nil }
+            return .settings(source.isChat ? .hi : .redoc)
+        }
         return HubDestination(packageID: package.id)
     }
 
@@ -117,6 +130,7 @@ extension HubEntry {
     var isUpdate: Bool { updateAvailable || (canInstall && (installed || bundled)) }
 
     func matchesMarket(_ query: String) -> Bool {
+        guard listed else { return false }
         if query.isEmpty { return true }
         if let native, native.matches(query) { return true }
         let mode: String
@@ -179,11 +193,11 @@ enum HubCategory: String, CaseIterable {
 
     private static let sources: [String: Self] = {
         let groups: [Self: [String]] = [
-            .messages: ["v2ex", "mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "hi", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
+            .messages: ["v2ex", "mastodon", "slack-live", "discord-live", "googlechat", "pushbullet", "wechat", "gmail", "mail", "sms", "telegram", "whatsapp", "slack", "discord",
                         "googlecontacts", "contacts", "google-contacts", "outlook", "zoho_mail"],
             .organize: ["apple-planner", "vnote", "dida", "ticktick", "things", "habitica", "habitify", "amazingmarvin", "beeminder", "calcom", "calendly", "googleclassroom", "wrike", "monday", "calendar", "googlecalendar", "googletasks", "todoist", "trello", "asana", "clickup", "zoho_calendar"],
             .reading: ["audiobookshelf", "wanikani", "koreader", "zotero-local", "calibre", "logseq", "memos", "linkding", "simpread", "apple-notes", "obsidian", "joplin", "yuque", "siyuan", "bear", "anki", "zhihu", "flomo", "instapaper", "karakeep", "miniflux", "zotero", "wordpress", "devto", "readwise", "readwisereader", "pinboard", "linkhut", "dropbox-live", "box-live", "googleslides",
-                       "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "redoc", "googledrive",
+                       "googlesheets", "microsoft-365", "zoho-office", "confluence", "browser", "chrome", "safari", "dia", "notion", "raindrop", "googledrive",
                        "notes", "bookmarks", "googledocs", "evernote", "transcript", "table"],
             .assistant: ["cursor", "trae", "copilot", "chatgpt", "claude", "codex", "opencode", "hermes", "openclaw", "dsh", "gemini", "kimi"],
             .work: ["tencent-meeting", "feishu", "dingtalk", "wecom", "rescuetime", "zoom", "webex", "bitbucket", "capsulecrm", "dart", "googlemeet", "wakatime", "huggingface", "fathom", "pagerduty", "sentry", "attio", "pipedrive",
@@ -196,6 +210,7 @@ enum HubCategory: String, CaseIterable {
 
     static func category(for item: HubEntry) -> Self {
         if item.needsExport { return .imports }
+        if let source = item.optionalSource { return source.isChat ? .messages : .reading }
         if let known = sources[item.package.id] { return known }
         if let first = item.package.sources.compactMap({ sources[$0] }).first { return first }
         return item.folderProfile ? .automation : .other
@@ -265,7 +280,7 @@ struct HubBrowser {
         }
 
         let installed = Set(entries.filter(\.installed).map { $0.package.id })
-        for item in entries {
+        for item in entries where item.listed {
             if item.source.isDefault && item.package.id == "agent-sessions" { continue }
             if installedOnly {
                 guard item.installed || (item.bundled && !installed.contains(item.package.id)) else { continue }
@@ -570,9 +585,7 @@ extension HubEntry {
         case "browser": return "剪藏网页，按站点记录新增访问"
         case "weflow": return "同步选定的微信对话"
         case "file-import": return "一次导入文件、照片和录音"
-        case "hi": return "同步选定的聊天记录"
-        case "redoc": return "同步所选空间中的文档"
-        default: return source.name
+        default: return disclosure?.saves ?? source.name
         }
     }
 
@@ -639,7 +652,7 @@ struct HubBadge: View {
         if item.source.isDefault, let icon = Self.artwork[item.package.id] {
             Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
                 .accessibilityHidden(true)
-        } else if item.snapshotProfile || ["hi", "redoc"].contains(item.package.id) {
+        } else if item.snapshotProfile || item.optionalSource != nil {
             item.marketIcon(size: size)
         } else {
             Image(systemName: style.0).font(.system(size: size * 0.54, weight: .medium)).foregroundStyle(tint)

@@ -5,7 +5,7 @@ struct JournalSourceIcon: View {
     let row: JournalRow
     private static let marks: [String: UIImage] = {
         var marks = [String: UIImage]()
-        for key in ["hi", "wechat", "sayver", "chatgpt", "codex", "openclaw", "opencode", "hermes", "dsh"] {
+        for key in ["wechat", "sayver", "chatgpt", "codex", "openclaw", "opencode", "hermes", "dsh"] {
             if let path = Bundle.main.path(forResource: key, ofType: "png", inDirectory: "JournalIcons") {
                 marks[key] = UIImage(contentsOfFile: path)
             }
@@ -23,15 +23,16 @@ struct JournalSourceIcon: View {
 
     private var fallback: (String, Color) {
         switch key {
-        case "hi", "飞书", "feishu", "lark": ("bubble.left.and.bubble.right.fill", .blue)
+        case "飞书", "feishu", "lark": ("bubble.left.and.bubble.right.fill", .blue)
         case "wechat": ("bubble.left.and.bubble.right.fill", .green)
         case "sayver": ("waveform", .purple)
-        case "redoc": ("doc.text.fill", .indigo)
         case "照片": ("photo.on.rectangle.angled", .blue)
         case "知识卡": ("square.stack.3d.up.fill", .indigo)
         case "课程": ("graduationcap.fill", .orange)
         case "icloud": ("icloud.fill", .blue)
         case "note": ("pencil.line", .orange)
+        case _ where row.conversation != nil: ("bubble.left.and.bubble.right.fill", .blue)
+        case _ where row.item.kind == "library": ("doc.text.fill", .indigo)
         default: (row.typeIcon ?? "square.and.pencil", .secondary)
         }
     }
@@ -42,7 +43,7 @@ struct JournalSourceIcon: View {
             if let logo = Self.marks[key] {
                 Color(uiColor: .systemBackground)
                 Image(uiImage: logo).resizable().scaledToFit()
-                    .padding(key == "hi" || key == "wechat" ? -4 : (key == "sayver" ? 0 : 4))
+                    .padding(key == "wechat" ? -4 : (key == "sayver" ? 0 : 4))
             } else {
                 let (symbol, tint) = fallback
                 tint.opacity(0.10)

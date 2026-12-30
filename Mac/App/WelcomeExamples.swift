@@ -85,7 +85,7 @@ private struct ClipHighlight: TextRenderer {
   }
 }
 
-/// The choice changes the illustration only. Pairing always starts in Studio settings.
+/// The choice changes the illustration only. Pairing always starts in the personal host settings.
 struct SampleDevices: View {
   enum Role: String, CaseIterable {
     case client = "连接已有主机"

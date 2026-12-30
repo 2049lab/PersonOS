@@ -8,9 +8,6 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
-
-ZONE = ZoneInfo("Asia/Shanghai")
 
 
 def verify(path):
@@ -164,7 +161,7 @@ def verify(path):
             else:
                 check(
                     {
-                        datetime.fromtimestamp(s["end_ms"] / 1000, ZONE)
+                        datetime.fromtimestamp(s["end_ms"] / 1000)
                         .date()
                         .isoformat()
                         for s in refs.values()

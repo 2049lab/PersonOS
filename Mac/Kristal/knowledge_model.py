@@ -45,11 +45,11 @@ class ImportCard(KnowledgeCard):
     id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,96}$")]
 
 
-def as_card(row: Row) -> Row:
+def as_card(row: Row, *, archived: bool = False) -> Row:
     if row.get("schemaVersion") != 2:
         return row
     card = {k: row[k] for k in ("id", "title", "aliases") if k in row}
-    return {**card, "content": legacy.markdown(row)}
+    return {**card, "content": legacy.markdown(row, archived=archived)}
 
 
 def read_source(content: bytes, *, inferred: set[str] | None = None) -> list[Row]:
@@ -171,7 +171,7 @@ def excerpt(memory: Row, query: str) -> str:
     card = from_memory(memory["data"], memory["content"])
     text = normalize(query)
     concept = normalize(re.sub(r"(?:策略|因子)$", "", card["title"]))
-    wants_code = any(word in text for word in ("源码", "实现", "口径", "qpp", "代码"))
+    wants_code = any(word in text for word in ("源码", "实现", "口径", "代码", "source code", "implementation"))
     parts = []
     for name, body in details(card["content"]):
         if normalize(name) == concept and not wants_code:

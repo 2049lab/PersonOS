@@ -3,18 +3,15 @@
 import hashlib
 import json
 from collections import defaultdict
-from zoneinfo import ZoneInfo
 
 from memory_build import encode, safe
 from memory_segments import batches
 from timem.production import SYNTHESIS
 
-ZONE = ZoneInfo("Asia/Shanghai")
-
 
 def calendar_day(row):
     # A completed memory cannot be placed before its last source event.
-    return row.end_at.astimezone(ZONE).date().isoformat()
+    return row.end_at.astimezone().date().isoformat()
 
 
 def group_sources(build, rows, level):
@@ -45,7 +42,7 @@ def summaries(build, groups, answers, level, workers):
             a = answers[s.segment_id]
             parts.append(
                 {
-                    "time": s.end_at.astimezone(ZONE).strftime("%Y-%m-%d %H:%M"),
+                    "time": s.end_at.astimezone().strftime("%Y-%m-%d %H:%M"),
                     "source": build.prepare(s).primary[0].material,
                     "kind": a["kind"],
                     "title": safe(a["title"]),

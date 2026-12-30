@@ -11,7 +11,7 @@ enum SourcePreference: String, CaseIterable, Sendable {
     }
 }
 
-enum HiScope: String, CaseIterable, Sendable {
+enum ChatScope: String, CaseIterable, Sendable {
     case direct = "1", groups = "2", service
 
     var label: String {
@@ -58,7 +58,7 @@ struct SourceDirectory: Sendable {
         }
 
         var symbol: String {
-            HiScope(rawValue: kind)?.icon ?? "books.vertical"
+            ChatScope(rawValue: kind)?.icon ?? "books.vertical"
         }
     }
 
@@ -81,7 +81,7 @@ struct SourceDirectory: Sendable {
         }
     }
 
-    let source: HiSource
+    let source: WorkerSource
 
     func account() throws -> String {
         let pin = try String(contentsOf: source.folder.appendingPathComponent("connected"), encoding: .utf8)
@@ -95,7 +95,7 @@ struct SourceDirectory: Sendable {
 
     struct ScopeSettings: Sendable {
         let pin: String
-        var enabled: Set<HiScope>
+        var enabled: Set<ChatScope>
     }
 
     func scopes() throws -> ScopeSettings? {
@@ -109,10 +109,10 @@ struct SourceDirectory: Sendable {
         }
         let rows = try db.run("SELECT kind FROM hi_scope WHERE enabled=1")
         guard try account() == pin else { throw LocalFailure("已切换账号，请重新打开。") }
-        return ScopeSettings(pin: pin, enabled: Set(rows.compactMap { HiScope(rawValue: $0["kind"]) }))
+        return ScopeSettings(pin: pin, enabled: Set(rows.compactMap { ChatScope(rawValue: $0["kind"]) }))
     }
 
-    func setScope(_ scope: HiScope, enabled: Bool, settings: ScopeSettings) throws {
+    func setScope(_ scope: ChatScope, enabled: Bool, settings: ScopeSettings) throws {
         guard source.isChat, try account() == settings.pin else { throw LocalFailure("已切换账号，请重新打开。") }
         let db = try SQL(database(settings.pin))
         try db.write {
@@ -193,12 +193,12 @@ struct SourceDirectory: Sendable {
 }
 
 struct SourceDirectoryView: View {
-    @ObservedObject var connector: HiConnector
+    @ObservedObject var connector: LibraryConnector
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [SourceDirectory.Entry] = []
     @State private var reading: SourceDirectory.Entry?
     @State private var filter: SourceDirectory.Filter = .all
-    @State private var enabled: Set<HiScope> = [.direct, .groups]
+    @State private var enabled: Set<ChatScope> = [.direct, .groups]
     @State private var groupFilter = 0
     @State private var query = ""
     @State private var loading = true
@@ -207,7 +207,7 @@ struct SourceDirectoryView: View {
     @State private var issue = ""
     @FocusState private var focused: Bool
 
-    private var source: HiSource { connector.source }
+    private var source: WorkerSource { connector.source }
     private var filters: [SourceDirectory.Filter] {
         var items: [SourceDirectory.Filter] = [.all]
         if enabled.contains(.direct) { items.append(.direct) }
@@ -334,7 +334,7 @@ struct SourceDirectoryView: View {
             }
             Spacer(minLength: POS.posSpace4)
             if source == .wechat, entry.mode != .excluded, entry.listed,
-               let scope = HiScope(rawValue: entry.kind), enabled.contains(scope) {
+               let scope = ChatScope(rawValue: entry.kind), enabled.contains(scope) {
                 Button("查看") { reading = entry }.buttonStyle(POSChoice())
             }
             if source == .redoc {
@@ -397,7 +397,7 @@ struct SourceDirectoryView: View {
 }
 
 private struct AddSpaceView: View {
-    @ObservedObject var connector: HiConnector
+    @ObservedObject var connector: LibraryConnector
     let entries: [SourceDirectory.Entry]
     let saved: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -409,7 +409,7 @@ private struct AddSpaceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             Text("添加空间").font(.posPage)
-            TextField("粘贴 REDoc 空间链接", text: $link)
+            TextField("粘贴空间链接", text: $link)
                 .textFieldStyle(.roundedBorder).disabled(busy)
                 .onChange(of: link) { _, _ in candidate = nil; issue = "" }
             if let space = candidate {

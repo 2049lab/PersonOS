@@ -23,15 +23,50 @@ for path, package, modules in (
 PY
 }
 
+# Keep a compatible local installation when provisioning another reader.
+prepare_retrieval_runtime() {
+    local runtime="$1" python="$1/bin/python" source_dir="$PWD/Mac/Kristal"
+    check_retrieval_wheels
+    if [[ ! -x "$python" ]]; then python3.11 -I -m venv "$runtime"; fi
+    if [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]]; then
+      "$python" -IB -m pip --isolated install --disable-pip-version-check \
+        --no-index --no-deps --force-reinstall --only-binary=:all: \
+        ${KRISTAL_WHEEL:+"$KRISTAL_WHEEL"} ${TIMEM_WHEEL:+"$TIMEM_WHEEL"}
+    fi
+    if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt" || ! "$python" -IB -c \
+        'from importlib.metadata import version; assert (version("kristal"), version("timem-core"), version("xberg")) == ("0.2.3", "0.6.1", "1.5.5")' 2>/dev/null; then
+      "$python" -IB -m pip --isolated install --disable-pip-version-check \
+        --index-url https://pypi.org/simple --only-binary=:all: -r "$source_dir/requirements.txt"
+    fi
+    "$python" -IB -m pip --isolated check
+    if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt"; then
+      cp "$source_dir/requirements.txt" "$runtime/"
+    fi
+}
+
 check_retrieval_runtime() {
-    if ! "$1" -IB - "${2:-}" <<'PY'
+    local mode="${3:-auto}"
+    if [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]]; then mode=hybrid; fi
+    "$1" -IB - "${2:-}" "$mode" <<'PY'
 from importlib.metadata import version
 from inspect import signature
 import sqlite3, ssl, sys, xberg
+from kristal import Kristal
+from timem.retrieval import tokens
 
 if (version("kristal"), version("timem-core")) != ("0.2.3", "0.6.1"):
     raise SystemExit("Unexpected retrieval runtime versions")
-from kristal.starter.passages import PassageMemory, PassageSource
+sys.path.insert(0, sys.argv[1] or "Mac/Kristal")
+from local_passages import HYBRID, PassageMemory, PassageSource
+
+if sys.argv[1]:
+    import original_search
+if not HYBRID:
+    if sys.argv[2] == "hybrid":
+        raise SystemExit("Vector indexing needs a compatible passage API. Local text search is available. See docs/shared-retrieval.md.")
+    print("PersonOS retrieval: local text and citations", file=sys.stderr)
+    raise SystemExit(0)
+
 from timem.passages import PassageIndex
 from timem.vectors import VectorCollection
 
@@ -48,13 +83,6 @@ for method, required in (
 ):
     if not required <= signature(method).parameters.keys():
         raise SystemExit(f"Missing hybrid retrieval support in {method.__qualname__}")
-
-if sys.argv[1]:
-    sys.path.insert(0, sys.argv[1])
-    import original_search
+print("PersonOS retrieval: hybrid passage API", file=sys.stderr)
 PY
-    then
-        echo 'Rebuild with KRISTAL_WHEEL and TIMEM_WHEEL. See docs/shared-retrieval.md.' >&2
-        return 1
-    fi
 }

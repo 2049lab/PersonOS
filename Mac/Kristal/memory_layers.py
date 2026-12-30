@@ -8,14 +8,11 @@ import json
 import os
 import sqlite3
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from memory_build import encode, safe
 from memory_production import open_build
 from memory_scope import folder, readonly
 from timem import consolidation as tc
-
-ZONE = ZoneInfo("Asia/Shanghai")
 
 
 def digest(x):
@@ -23,7 +20,7 @@ def digest(x):
 
 
 def time_at(ms):
-    return datetime.fromtimestamp(ms / 1000, ZONE)
+    return datetime.fromtimestamp(ms / 1000)
 
 
 def clipped(s, n):

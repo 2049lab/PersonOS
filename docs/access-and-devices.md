@@ -6,7 +6,7 @@
 
 | 场景 | 入口 | 可见范围 |
 | --- | --- | --- |
-| [个人主机](studio.md) | Mac「授权 → AI 与设备 → 个人主机」或独立采集节点 | 逐台配置浏览与搜索资料、同步 AI 会话的权限。独立节点默认仅上传，可另行[开启资料库读取](studio.md#在任意-mac-读取资料) |
+| [个人主机](personal-host.md) | Mac「授权 → AI 与设备 → 个人主机」或独立采集节点 | 逐台配置浏览与搜索资料、同步 AI 会话的权限。独立节点默认仅上传，可另行[开启资料库读取](personal-host.md#在任意-mac-读取资料) |
 | 本机 AI | [Codex 和 Claude Code 插件、MCP、A2A、CLI](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) | 默认逐条选择摘录，可按应用和资料类别免确认，也可为专用凭据限时开放同一批摘录。插件不提供写入工具 |
 | iPhone 直连 | Mac「授权 → AI 与设备 → 配对 iPhone」，手机「首页左上角筛选 → 设备与设置 → 连接 Mac」扫码 | 自动双向同步手记文字，Mac 解锁后可浏览其他资料、查询审计和审批 |
 | [跨网络连接](../Relay/README.md) | 手机填入 Mac 专网地址，或在 Mac 设置中继 | 访问同一台已解锁 Mac，可选 Apple 审批通知 |

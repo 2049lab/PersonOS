@@ -1,20 +1,33 @@
 // Only package known local math modules at build time. A course import is data-only.
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { lstatSync, readFileSync, writeFileSync } from "node:fs"
 import * as nodeModule from "node:module"
 import { resolve } from "node:path"
 
-const source = process.env.PERSONOS_QPP_SOURCE
+function modelDirectory() {
+  if (process.env.PERSONOS_DISTRIBUTION === "1") return
+  const directory = process.env.PERSONOS_COURSE_MODELS
+  const project = process.env.PERSONOS_QPP_SOURCE // Older builds supplied the project root.
+  if (!directory && !project) return
+  let base = resolve(directory || project)
+  for (const name of directory ? [""] : ["", "frontend", "src", "features", "knowledge"]) {
+    base = resolve(base, name)
+    if (!lstatSync(base, { throwIfNoEntry: false })?.isDirectory()) return
+  }
+  return base
+}
+
+const source = modelDirectory()
 const modules = {
   optionLab: "e430044b854e116f495f9347ab30183667a3edf11c698293301d59dd520e7bbe",
   compoundingWealth: "b066552d0559f07f94107f3125d26c209c89cc3eca162715ca2528597f7862c4"
 }
 const model = []
 for (const [name, hash] of Object.entries(source ? modules : {})) {
-  const path = resolve(source, "frontend/src/features/knowledge", name + ".ts")
-  const code = existsSync(path) ? readFileSync(path, "utf8") : ""
+  const path = resolve(source, name + ".ts")
+  const code = lstatSync(path, { throwIfNoEntry: false })?.isFile() ? readFileSync(path, "utf8") : ""
   if (!nodeModule.stripTypeScriptTypes || createHash("sha256").update(code).digest("hex") !== hash) {
-    console.warn("Skipping optional QPP model " + name + ". Use Node 22.13+ and the matching QPP sources.")
+    console.warn("Skipping optional course model " + name + ". Use Node 22.13+ and matching course sources.")
     continue
   }
   const script = nodeModule.stripTypeScriptTypes(code)

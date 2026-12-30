@@ -11,6 +11,9 @@ node Tests/OrbitCheck.mjs
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/cards-test.XXXXXXXX")
 trap '/usr/bin/find "$run" -depth -delete' EXIT
+xcrun swiftc -parse-as-library -swift-version 5 -module-cache-path .build/modules \
+    Mac/Insights/KnowledgeSource.swift Tests/KnowledgeSourceCheck.swift -o "$run/source-check"
+"$run/source-check"
 Scripts/prepare-kristal.sh "$run/Contents"
 dir="$run/Contents/Resources/Kristal"
 python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"

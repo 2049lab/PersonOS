@@ -23,7 +23,7 @@ struct WelcomeScene: View {
       case .memory:
         SampleMemory(layer: layer, agent: story.agent, record: $story.original).offset(y: -44)
       case .devices:
-        SampleDevices(layer: layer, role: $story.device) { perform(.studio) }.offset(y: -44)
+        SampleDevices(layer: layer, role: $story.device) { perform(.personalHost) }.offset(y: -44)
       case .ready:
         let appear = (1 - layer.toward(.devices)).cue(0.1, 0.95)
         let settle = layer.time

@@ -19,7 +19,8 @@ struct NodeSettings: Codable, Equatable, Sendable {
     var folders: [Folder]?
     var displayName: String?
     var connections: [String]?
-    static let connectionIDs = ["hi", "redoc", "wechat"]
+    // Decode historical selections even after uninstall so they can still be revoked.
+    static let connectionIDs = Set(WorkerSource.labels.keys)
 
     static let agentsInOrder = ["codex", "claude", "dsh", "hermes", "openclaw", "opencode", "gemini", "kimi"]
     static let maxBytes = 65536

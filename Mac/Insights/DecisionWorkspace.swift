@@ -75,7 +75,7 @@ struct DecisionCitation: Identifiable {
     let original: String?
     let anchor: String
     var excerpt: String {
-        guard source == "REDoc" else { return anchor }
+        guard WorkerSource(rawValue: source)?.isChat == false else { return anchor }
         return anchor.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: #"\[[^\]]*\]\([^)]*\)"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: "|", with: " ").replacingOccurrences(of: " +", with: " ", options: .regularExpression)

@@ -58,13 +58,13 @@ struct POShell: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var hoverBrand = false
   private let pa: PASettings
-  @ObservedObject private var studio: StudioGateway
-  private var remote: Bool { studio.remoteView && (studio.browsing || studio.config.hosting) && (m.page == .timeline || m.page == .memory) }
+  @ObservedObject private var personalHost: PersonalHostGateway
+  private var remote: Bool { personalHost.remoteView && (personalHost.browsing || personalHost.config.hosting) && (m.page == .timeline || m.page == .memory) }
 
   init(m: PersonModel) {
     self.m = m
     self.pa = m.analysisSettings
-    self.studio = m.localAccess.studio
+    self.personalHost = m.localAccess.personalHost
   }
 
   var body: some View {
@@ -85,12 +85,12 @@ struct POShell: View {
         guard readingScope != nil else { m.timelineContext.clear(); return }
         await m.timelineContext.observe(m)
       }
-      .onChange(of: studio.remoteView) { _, remote in
-        if remote && studio.browsing { m.timeStories.conceal() }
+      .onChange(of: personalHost.remoteView) { _, remote in
+        if remote && personalHost.browsing { m.timeStories.conceal() }
         else if !remote && m.canPresent { m.reload() }
       }
-      .sheet(isPresented: $studio.presenting) {
-        StudioSettings(studio: studio, sync: m.agents) {
+      .sheet(isPresented: $personalHost.presenting) {
+        PersonalHostSettings(personalHost: personalHost, sync: m.agents) {
           m.route(.timeline)
         }
       }
@@ -117,7 +117,7 @@ struct POShell: View {
           POSPageHeader(m.page.rawValue, actions: {}).padding(.bottom, POS.posSpace12)
         }
         if remote {
-          StudioReader(studio: studio, memory: m.page == .memory).id(m.page)
+          PersonalHostReader(personalHost: personalHost, memory: m.page == .memory).id(m.page)
         } else if m.page == .timeline || m.page == .memory {
           page
         } else {
@@ -219,10 +219,10 @@ struct POShell: View {
           .onHover { hoverBrand = $0 }
         nav(.timeline, help: "时间线  ⌘ 1")
         nav(.memory, help: "记忆  ⌘ 2")
-        if studio.browsing || studio.config.hosting {
+        if personalHost.browsing || personalHost.config.hosting {
           SidebarItem(title: "个人主机", icon: "desktopcomputer", compact: compact, selected: remote) {
-            if remote { studio.presenting = true }
-            else { studio.remoteView = true; m.route(.timeline) }
+            if remote { personalHost.presenting = true }
+            else { personalHost.remoteView = true; m.route(.timeline) }
           }.help(remote ? "管理个人主机" : "查看主机资料")
         }
         ConnectorSidebarItem(compact: compact, selected: m.page == .sources) { m.route(.sources) }

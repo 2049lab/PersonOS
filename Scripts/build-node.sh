@@ -17,11 +17,11 @@ if [[ "${1:-}" == --inbox ]]; then
   Scripts/prepare-runtime.sh "$stage"
   mkdir -p "$dest/Resources/Runtime" "$dest/Resources/Kristal"
   rsync -a --delete "$stage/Resources/Runtime/Archive/" "$dest/Resources/Runtime/Archive/"
-  /bin/bash Scripts/prepare-library.sh "$dest/Resources/Kristal"
+  /bin/bash Scripts/prepare-library.sh "$dest/Resources/Kristal" "$dest/Resources/Runtime/Archive/bin/python3.11"
 else
   python3 Hub/connectors/agent-sessions/build.py "$dest"
   mkdir -p "$dest/Resources/Kristal"
-  cp Mac/Kristal/{node_connections,story_sources}.py "$dest/Resources/Kristal/"
+  cp Mac/Kristal/sync_defaults.json Mac/Kristal/{node_connections,story_sources}.py "$dest/Resources/Kristal/"
 fi
 # Stage only the offline reader and its notices for the terminal.
 browser=$(mktemp -d "$PWD/.build/node-reader.XXXXXXXX")

@@ -1,9 +1,9 @@
 import Foundation
 
 extension NodeMain {
-    static func paired() throws -> StudioConfiguration {
+    static func paired() throws -> PersonalHostConfiguration {
         guard let bytes = try vault.read() else { throw LinkFailure("Pair this Mac first.") }
-        return try JSONDecoder().decode(StudioConfiguration.self, from: bytes)
+        return try JSONDecoder().decode(PersonalHostConfiguration.self, from: bytes)
     }
 
     /// A publisher must never claim incoming approval. Only the receiver can
@@ -32,7 +32,7 @@ extension NodeMain {
     /// A running inbox keeps capabilities in memory. Stop it only after the
     /// current signed-in user has verified access, then restore the prior schedule.
     @MainActor static func maintainInbox(_ args: [String]) async throws {
-        let existing = try vault.read().map { try JSONDecoder().decode(StudioConfiguration.self, from: $0) }
+        let existing = try vault.read().map { try JSONDecoder().decode(PersonalHostConfiguration.self, from: $0) }
         guard existing?.upstream == nil else { throw LinkFailure("Use the inbox Mac for this command.") }
         let restart = NodeLogin.enabled
         if restart { try NodeLogin.stop() }

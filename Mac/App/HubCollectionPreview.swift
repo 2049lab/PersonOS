@@ -27,12 +27,13 @@ extension HubEntry {
             if checkInterval == 86400 { return "每天一次" }
             return checkInterval == 60 ? "每分钟一次" : "每 15 分钟一次"
         }
+        if let source = optionalSource, package.runtime?.type == "python-worker-v1" {
+            return SyncCadence.standard.label(source)
+        }
         switch package.id {
         case "agent-sessions": return "默认每 5 分钟，支持对话结束时同步"
         case "browser": return "剪藏时保存，按站点开启自动采集"
         case "file-import": return "选择文件时导入"
-        case "hi": return "每 5 分钟，星标会话每分钟"
-        case "redoc": return "每 15 分钟一次"
         case "app-activity": return "使用应用时持续统计"
         case "apple-health": return "由 iPhone 在健康数据变化时同步"
         case "local-folder": return "文件发生变化时同步"

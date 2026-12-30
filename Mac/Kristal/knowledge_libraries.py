@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from knowledge import collection_times, locked, open_store, read_edition
-from knowledge_model import Row, normalize
+from knowledge_model import Row, as_card, normalize
 
 
 def _valid_ids(ids: object) -> bool:
@@ -77,11 +77,23 @@ def save_topics(root: Path, cards: list[Row], topics: dict[str, tuple[str, list[
         _write(path, index)
 
 
-def _annotate(path: Path, cards: list[Row], selected: list[Row]) -> None:
+def _annotate(path: Path, cards: list[Row], selected: list[Row], originals: dict[str, tuple[Row, str]]) -> None:
     if not path.exists():
         return
     index = json.loads(path.read_bytes())
-    valid = {c["id"] for c in cards if c["id"] in index and index[c["id"]]["digest"] == _fingerprint(c)}
+    valid = set()
+    for card in cards:
+        key = card["id"]
+        if key not in index:
+            continue
+        digest = index[key]["digest"]
+        if digest == _fingerprint(card):
+            valid.add(key)
+        elif key in originals:
+            # A merge may have regenerated the same source with updated labels and local links.
+            source, _ = originals[key]
+            if source.get("schemaVersion") == 2 and digest == _fingerprint(as_card(source, archived=True)):
+                valid.add(key)
     for card in cards:
         if card["id"] in valid:
             item = index[card["id"]]
@@ -91,7 +103,7 @@ def _annotate(path: Path, cards: list[Row], selected: list[Row]) -> None:
     # Never resolve paths in incoming Markdown or send the artwork to chat.
     for card in selected:
         if card["id"] in valid and index[card["id"]].get("figures"):
-            file = path.parent / "card-figures" / (_fingerprint(card) + ".json")
+            file = path.parent / "card-figures" / (index[card["id"]]["digest"] + ".json")
             if file.is_file() and not file.is_symlink():
                 card["view"]["figures"] = json.loads(file.read_bytes())
 
@@ -128,10 +140,12 @@ def request(root: Path, data: Row) -> Row:
         if action == "library_choices":
             return dict(choices=[dict(id=b["id"], name=b["name"]) for b in books])
         raw: dict[str, tuple[Row, str]] = {}
+        topics = root / "card-topics.json"
         cards = []
         if saved:
             with open_store(root / saved["folder"], saved["count"]) as k:
-                cards = read_edition(k, saved["count"], view=True, raw=raw if action == "export_library" else None)
+                need_originals = action == "export_library" or topics.exists()
+                cards = read_edition(k, saved["count"], view=True, raw=raw if need_originals else None)
         visible = {c["id"]: c for c in cards}
         target = data.get("libraryID")
         book = next((b for b in books if b["id"] == target), None)
@@ -158,7 +172,7 @@ def request(root: Path, data: Row) -> Row:
             ids = [i for i in b["cardIDs"] if i in visible]
             summaries.append(dict(id=b["id"], name=b["name"], cardIDs=ids, missing=len(b["cardIDs"])-len(ids)))
         selected = [visible[i] for i in book["cardIDs"] if i in visible] if book else cards
-        _annotate(root / "card-topics.json", cards, selected)
+        _annotate(topics, cards, selected, raw)
         if book:
             members = set(book["cardIDs"])
             for card in selected:

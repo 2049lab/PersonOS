@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib import error, parse, request
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 RESOURCE = "/mcp"
 TOOLS = frozenset(
@@ -33,6 +34,16 @@ class Failure(Exception):
 
 class Reauthorize(Failure):
     pass
+
+
+def source_zone(value) -> ZoneInfo:
+    """Only the upstream calendar defines the dates accepted by the MCP tools."""
+    if not isinstance(value, str) or not value or len(value) > 255:
+        raise Failure("invalid-timezone")
+    try:
+        return ZoneInfo(value)
+    except (ValueError, OSError, ZoneInfoNotFoundError):
+        raise Failure("invalid-timezone") from None
 
 
 def atomic(path: Path, data: object) -> None:
@@ -419,11 +430,11 @@ class Client:
         context = listed.get("_meta", {}).get("ai.sayver/connection", {})
         self.scopes = set(context.get("scopes", []))
         self.subject = context.get("subject")
-        self.zone = context.get("timezone")
         expiry = context.get("grant_expires_at")
         self.grant_expires_at = expiry if type(expiry) is int and 0 < expiry < 253370764800 else None
-        if self.scopes != set(self.grant["scopes"]) or self.zone != "Asia/Shanghai":
+        if self.scopes != set(self.grant["scopes"]):
             raise Reauthorize("scope-mismatch")
+        self.zone = source_zone(context.get("timezone")).key
         tools = listed["tools"]
         self.tools = {
             t["name"]
@@ -480,6 +491,8 @@ class Client:
         data = result.get("structuredContent")
         if not isinstance(data, dict):
             raise Failure("malformed-" + name)
+        if data.get("timezone", self.zone) != self.zone:
+            raise Failure("wrong-timezone")
         if result.get("isError"):
             if name == "search" and data.get("status") in {"invalid_cursor", "rate_limited"}:
                 return {"status": data["status"]}

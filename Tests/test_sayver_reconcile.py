@@ -25,10 +25,11 @@ import view
 from test_sayver_sync import Fake
 
 TODAY = date(2026, 3, 1)
+ZONE = mcp.source_zone("Asia/Shanghai")
 
 
 def event(key, days=0, **updates):
-    start = reconcile.midnight(TODAY - timedelta(days=days))
+    start = reconcile.midnight(TODAY - timedelta(days=days), ZONE)
     return dict(
         dict(
             event_id=key,
@@ -63,12 +64,13 @@ class Source(Fake):
     def call(self, name, **args):
         self.called.append((name, args))
         self.calls += 1
+        zone = mcp.source_zone(self.zone)
         if name == "list_days":
             days = sorted(
                 {
-                    str(collect.day(r["started_at"]))
+                    str(collect.day(r["started_at"], zone))
                     for r in self.events.values()
-                    if args["start"] <= str(collect.day(r["started_at"])) <= args["end"]
+                    if args["start"] <= str(collect.day(r["started_at"], zone)) <= args["end"]
                 },
                 reverse=True,
             )
@@ -85,7 +87,7 @@ class Source(Fake):
                     assert args["versions_only"]
                 return page(found, unavailable_ids=sorted(set(keys) - self.events.keys()))
             assert args["versions_only"] and "full_text" not in args and "include_scenes" not in args
-            items = [r for r in self.events.values() if str(collect.day(r["started_at"])) == args["start"]]
+            items = [r for r in self.events.values() if str(collect.day(r["started_at"], zone)) == args["start"]]
         else:
             raise AssertionError((name, args))
         start = int(args.get("cursor", "v0")[1:])
@@ -234,7 +236,7 @@ class Reconcile(unittest.TestCase):
     def test_changed_visibility_cannot_reuse_unreadable_transcript(self):
         self.select("recording", "transcript")
         r = dict(
-            started_at=reconcile.midnight(TODAY),
+            started_at=reconcile.midnight(TODAY, ZONE),
             duration_ms=1,
             recording_id="r",
             transcript_status="ready",
@@ -278,7 +280,7 @@ class Reconcile(unittest.TestCase):
     def test_review_change_and_recording_disappearance(self):
         self.select("recording", "transcript")
         r = dict(
-            started_at=reconcile.midnight(TODAY),
+            started_at=reconcile.midnight(TODAY, ZONE),
             duration_ms=50,
             recording_id="r",
             transcript_status="ready",
@@ -324,7 +326,7 @@ class Reconcile(unittest.TestCase):
     def test_pending_old_recording_gets_an_id_recheck(self):
         self.select("recording", "transcript")
         r = dict(
-            started_at=reconcile.midnight(TODAY - 40 * collect.DAY),
+            started_at=reconcile.midnight(TODAY - 40 * collect.DAY, ZONE),
             duration_ms=50,
             recording_id="r",
             transcript_status="pending",
@@ -332,7 +334,7 @@ class Reconcile(unittest.TestCase):
             revision=1,
         )
         c = Fake(
-            list_days=[dates(dict(day=str(collect.day(r["started_at"])), recordings=1)), dates()],
+            list_days=[dates(dict(day=str(collect.day(r["started_at"], ZONE)), recordings=1)), dates()],
             read_records=[page([r], "recordings"), page([r], "recordings", unavailable_ids=[])],
         )
         collect.library(self.db, c)
@@ -371,6 +373,40 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(c.called[-1][1]["todo_ids"], ["a"])
         self.assertEqual(collect.existing(self.db, "todo"), {"b"})
 
+    def test_connection_calendar_survives_restart_and_daylight_saving(self):
+        zone = mcp.source_zone("America/New_York")
+        sunday = date(2025, 3, 9)
+        start = reconcile.midnight(sunday, zone)
+        end = reconcile.midnight(sunday + collect.DAY, zone)
+        self.assertEqual(end - start, 23 * 3_600_000)
+        c = Source([event("e", started_at=end - 1, ended_at=end)])
+        c.zone = zone.key
+        main.update(self.db, c)
+        self.db.close()
+        self.db = self.enterContext(contextlib.closing(collect.open_store(self.path)))
+        self.assertEqual(collect.archive_zone(self.db), zone)
+        self.assertEqual(project.all_rows(self.db)[0]["at"], "2025-03-09T23:59:59.999-04:00")
+        self.assertEqual(reconcile.local_dates(self.db, "event", sunday, sunday, zone), {sunday})
+        chapter = project.row(zone, "chapter", "d", str(sunday), end, "day", "title", "")
+        self.assertEqual(project.document(chapter, zone)["occurred_at"], "2025-03-09T00:00:00-05:00")
+        c.zone = "UTC"
+        with self.assertRaisesRegex(mcp.Failure, "timezone-changed"):
+            main.update(self.db, c)
+        self.assertEqual(collect.archive_zone(self.db), zone)
+
+    def test_old_cache_and_inconsistent_page_keep_the_original_calendar(self):
+        c = Source([])
+        with self.db:
+            collect.mark(self.db, "grant", collect.binding(c))
+        self.assertEqual(collect.archive_zone(self.db), ZONE)
+        c.zone = "UTC"
+        with self.assertRaisesRegex(mcp.Failure, "timezone-changed"):
+            main.update(self.db, c)
+        c = Fake(list_days=[dict(dates(), timezone="UTC")])
+        with self.assertRaisesRegex(mcp.Failure, "wrong-timezone"):
+            collect.pages(c, "list_days", "days")
+        self.assertEqual(collect.archive_zone(self.db), ZONE)
+
     def test_connection_scope_and_local_selection_are_independent(self):
         c = Source([event("old", 12)])
         main.update(self.db, c)
@@ -387,7 +423,7 @@ class Reconcile(unittest.TestCase):
             main.update(self.db, c)
         c.subject = "fixture"
         c.zone = "UTC"
-        with self.assertRaises(mcp.Failure):
+        with self.assertRaisesRegex(mcp.Failure, "timezone-changed"):
             main.update(self.db, c)
 
 

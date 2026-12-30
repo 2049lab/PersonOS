@@ -141,7 +141,7 @@ struct AgentCandidates: Sendable {
         remoteOneTime.union(references.keys).intersection(items.map(\.id))
     }
 
-    static func studio(_ reply: StudioReply, term: String, scope: ContextScope) throws -> AgentCandidates {
+    static func personalHost(_ reply: PersonalHostReply, term: String, scope: ContextScope) throws -> AgentCandidates {
         guard let rows = reply.items else { throw LinkFailure() }
         let ids = Set(rows.map(\.id))
         let fallback = AgentQuery.hybridTopic(term, in: scope) == nil ? Set<String>() : ids

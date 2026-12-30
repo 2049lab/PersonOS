@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,7 +17,7 @@ import worker
 def msg(num, text, role="user", day=2):
     return dict(
         id=f"m{num}",
-        at=f"2026-02-{day:02}T08:00:00+08:00",
+        at=datetime(2026, 2, day, 12).astimezone().isoformat(),
         role=role,
         content=[dict(type="text", text=text)],
     )
@@ -70,6 +71,7 @@ class Cases(unittest.TestCase):
 
     def test_pinned_endpoint_and_external_pause(self):
         import sqlite3
+        from contextlib import closing
         from hashlib import sha256
 
         import maas
@@ -84,7 +86,7 @@ class Cases(unittest.TestCase):
         cfg.write_text(json.dumps(dict(chat_url=url + "changed", api_key="fictional")))
         with self.assertRaises(PermissionError):
             maas.credentials(cfg, binding)
-        with sqlite3.connect(root / "PersonOS.sqlite3") as db:
+        with closing(sqlite3.connect(root / "PersonOS.sqlite3")) as db:
             db.executescript(
                 "create table policy(key text,value text); create table audit(stamp,channel,action,item); insert into policy values('chat','off');"
             )

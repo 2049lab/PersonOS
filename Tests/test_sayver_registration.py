@@ -36,6 +36,7 @@ class Consent(unittest.TestCase):
         self.approved = None
         self.pkce = ["S256"]
         self.subject = "original"
+        self.zone = "America/New_York"
         self.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
         self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch.object(mcp, "vault", self.vault))
@@ -100,7 +101,7 @@ class Consent(unittest.TestCase):
             )
         self.assertEqual(url, RESOURCE)
         meta = dict(
-            subject=self.subject, scopes=(self.approved or self.scope).split(), timezone="Asia/Shanghai"
+            subject=self.subject, scopes=(self.approved or self.scope).split(), timezone=self.zone
         )
         return dict(
             id=body.get("id"),
@@ -133,6 +134,19 @@ class Consent(unittest.TestCase):
             previous=deepcopy(self.store),
             expected=[RESOURCE, "public-test", "original", 1],
         )
+
+    def test_timezone_is_not_a_grant_scope(self):
+        self.start()
+        self.assertEqual(mcp.Client().zone, self.zone)
+        for zone in (None, "", 3, [], "/invalid", "Unknown/Zone"):
+            self.zone = zone
+            with self.subTest(zone=zone), self.assertRaisesRegex(mcp.Failure, "invalid-timezone") as error:
+                mcp.Client()
+            self.assertNotIsInstance(error.exception, mcp.Reauthorize)
+        self.zone = "UTC"
+        self.approved = "letters:read"
+        with self.assertRaisesRegex(mcp.Reauthorize, "scope-mismatch"):
+            mcp.Client()
 
     def test_full_request_allows_phone_subset_without_elevating_on_renew(self):
         from contextlib import closing

@@ -18,7 +18,7 @@ class LocalReader(unittest.TestCase):
         self.source = Path(tmp.name)
         self.root = self.source / "store"
         (self.source / "course.json").write_text(json.dumps({
-            "id": "quant-curriculum", "stages": [{"id": "unit", "title": "练习"}],
+            "id": "geometry", "stages": [{"id": "unit", "title": "练习"}],
         }))
         self.volume = self.source / "volume-1.json"
 
@@ -60,8 +60,32 @@ class LocalReader(unittest.TestCase):
     def test_question_has_no_editorial_status_in_kristal(self):
         self.write_course(2)
         records = bridge.course_items(self.source)
+        self.assertEqual(records[0]["external_id"], "course-geometry-lesson-1")
         self.assertTrue(all("planned" not in r["metadata"] for r in records))
         self.assertEqual(records[-1]["payload"]["content"], [{"type": "text", "text": "问题是什么？"}])
+
+    def test_legacy_course_ids_survive_project_import_and_refresh(self):
+        self.write_course(2)
+        folder = self.source / bridge.LEGACY_COURSE
+        folder.mkdir(parents=True)
+        catalog = self.source / "course.json"
+        (folder / catalog.name).write_text(catalog.read_text().replace("geometry", folder.name))
+        catalog.unlink()
+        self.volume.rename(folder / self.volume.name)
+        for rows in [self.call("import", path=str(self.source)), self.call("refresh")]:
+            self.assertEqual({row["id"] for row in rows}, {"qpp-lesson-1", "qpp-pending"})
+
+    def test_course_does_not_follow_directory_or_file_links(self):
+        self.write_course(2)
+        linked = self.source / "linked"
+        linked.symlink_to(self.source, target_is_directory=True)
+        with self.assertRaises(bridge.ReadError):
+            self.call("import", path=str(linked))
+        target = self.volume.rename(self.source / "elsewhere.json")
+        self.volume.symlink_to(target)
+        with self.assertRaises(bridge.ReadError):
+            self.call("import", path=str(self.source))
+        self.assertEqual(self.call("list"), [])
 
     def test_cannot_publish_a_secondary_archive(self):
         with self.assertRaises(bridge.ReadError):

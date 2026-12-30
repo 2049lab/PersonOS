@@ -3,7 +3,7 @@ import Foundation
 import LocalAuthentication
 import SystemConfiguration
 
-struct StudioConfiguration: Codable {
+struct PersonalHostConfiguration: Codable {
     var owner = UUID()
     var hosting = false
     var bindAddress: String?
@@ -11,15 +11,15 @@ struct StudioConfiguration: Codable {
     var localLibrary: LinkedMac?
     var background = false
     var phoneAdmin = false
-    var peers = [StudioPeer]()
-    var upstream: StudioPeer?
+    var peers = [PersonalHostPeer]()
+    var upstream: PersonalHostPeer?
     var consumed = [UUID: Date]()
 }
 
 /// The UI owns one coordinator. Device rights are always resolved on this Mac from
 /// the authenticated listener, never from a name or role in a client request.
-@MainActor final class StudioGateway: ObservableObject {
-    @Published private(set) var config = StudioConfiguration()
+@MainActor final class PersonalHostGateway: ObservableObject {
+    @Published private(set) var config = PersonalHostConfiguration()
     @Published private(set) var joining: ComputerRequest?
     @Published private(set) var pairingName: String?
     @Published private(set) var active = Set<UUID>()
@@ -29,7 +29,7 @@ struct StudioConfiguration: Codable {
     @Published var remoteView = false
     @Published private(set) var unlocked = false
     @Published var findFocus = 0
-    let client = StudioClient()
+    let client = PersonalHostClient()
     let local: LocalStore
     let name: String
     var changed: () -> Void = {}
@@ -72,7 +72,7 @@ struct StudioConfiguration: Codable {
         unlocked = true
         if !loaded {
             do {
-                if let data = try vault.read() { config = try JSONDecoder().decode(StudioConfiguration.self, from: data) }
+                if let data = try vault.read() { config = try JSONDecoder().decode(PersonalHostConfiguration.self, from: data) }
                 loaded = true
                 remoteView = browsing
             } catch { issue = "无法打开主机配置，请检查钥匙串后重试。"; return }
@@ -162,18 +162,18 @@ struct StudioConfiguration: Codable {
         let session = generation
         do {
             let link = try await listener.serve(host: "127.0.0.1", name: "PersonOS", limit: 32_768, lifetime: 105) {
-                [weak self] (call: StudioCall) -> StudioReply in
+                [weak self] (call: PersonalHostCall) -> PersonalHostReply in
                 guard let self, self.generation == session, self.current, self.serving else { throw LinkFailure() }
                 switch call {
-                case .status: return StudioReply(name: self.name)
+                case .status: return PersonalHostReply(name: self.name)
                 case let .library(request):
                     do {
                         let result = try await self.local.readLibrary(request, reader: "local")
                         guard self.generation == session, self.current, self.serving else { throw LinkFailure() }
-                        return StudioReply(library: result)
-                    } catch let error as LinkFailure { return StudioReply(error: error.reason) }
-                    catch { return StudioReply(error: "本机未能完成读取，请检查资料库状态。") }
-                default: return StudioReply(error: "此连接只用于读取本机资料库。")
+                        return PersonalHostReply(library: result)
+                    } catch let error as LinkFailure { return PersonalHostReply(error: error.reason) }
+                    catch { return PersonalHostReply(error: "本机未能完成读取，请检查资料库状态。") }
+                default: return PersonalHostReply(error: "此连接只用于读取本机资料库。")
                 }
             }
             guard generation == session, current, serving, localReader == nil else { throw LinkFailure() }
@@ -197,7 +197,7 @@ struct StudioConfiguration: Codable {
               current, !Task.isCancelled else { throw LinkFailure("未通过验证。") }
     }
 
-    private func persist(_ next: StudioConfiguration) throws {
+    private func persist(_ next: PersonalHostConfiguration) throws {
         guard loaded else { throw LinkFailure("请先恢复钥匙串访问。") }
         try vault.replace(JSONEncoder().encode(next))
         config = next
@@ -206,7 +206,7 @@ struct StudioConfiguration: Codable {
     func host(enabled: Bool, background: Bool, phone: Bool, bindAddress: String? = nil) throws {
         guard current, config.upstream == nil, joining == nil else { throw LinkFailure() }
         var next = config
-        if let bindAddress, !StudioNetwork.isTailIP(bindAddress) { throw LinkFailure("请重新选择 Tailscale 地址。") }
+        if let bindAddress, !PersonalHostNetwork.isTailIP(bindAddress) { throw LinkFailure("请重新选择 Tailscale 地址。") }
         next.bindAddress = enabled ? bindAddress : nil
         next.hosting = enabled
         next.background = enabled && background
@@ -218,15 +218,15 @@ struct StudioConfiguration: Codable {
         startServices()
     }
 
-    func configure(_ peer: StudioPeer) throws {
+    func configure(_ peer: PersonalHostPeer) throws {
         guard current, peer.id == config.upstream?.id, peer.key == config.upstream?.key,
-              StudioWire.accepts(peer.address), peer.rights == config.upstream?.rights,
+              PersonalHostWire.accepts(peer.address), peer.rights == config.upstream?.rights,
               peer.sources.isEmpty || peer.rights.contains(.collect),
               !peer.mcp || peer.rights.contains(.browse) else { throw LinkFailure() }
         try setUpstream(peer)
     }
 
-    private func setUpstream(_ peer: StudioPeer?) throws {
+    private func setUpstream(_ peer: PersonalHostPeer?) throws {
         var next = config
         next.upstream = peer
         try persist(next)
@@ -266,16 +266,16 @@ struct StudioConfiguration: Codable {
     /// one-time request. The trusted phone never receives a standing Mac credential.
     func join(address: String) throws {
         guard current, !config.hosting, config.peers.isEmpty, config.upstream == nil,
-              StudioWire.accepts(address) else { throw LinkFailure("请输入主机的 .local 名称、专网 IPv4 或完整的 .ts.net 名称。") }
+              PersonalHostWire.accepts(address) else { throw LinkFailure("请输入主机的 .local 名称、专网 IPv4 或完整的 .ts.net 名称。") }
         cancelPairing()
         let request = ComputerRequest(id: UUID(), name: name, expires: Date().addingTimeInterval(120),
-                                      secret: StudioWire.secret(), port: UInt16.random(in: 49152...65535))
+                                      secret: PersonalHostWire.secret(), port: UInt16.random(in: 49152...65535))
         joining = request
         issue = ""
         joinTask = Task { [weak self] in
             while !Task.isCancelled && Date() < request.expires {
                 do {
-                    let response = try await StudioWire.call(.join(request.id), address: address,
+                    let response = try await PersonalHostWire.call(.join(request.id), address: address,
                                                              port: request.port, key: request.secret)
                     guard let self, self.current, self.joining?.id == request.id, Date() < request.expires,
                           var peer = response.joined, peer.id == request.id, peer.key.count == 32,
@@ -303,9 +303,9 @@ struct StudioConfiguration: Codable {
         }
     }
 
-    func approve(code: String, rights: Set<StudioRight>, viaPhone: Bool = false) async throws {
+    func approve(code: String, rights: Set<PersonalHostRight>, viaPhone: Bool = false) async throws {
         let request = try ComputerRequest.parse(code)
-        guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty, rights.isSubset(of: StudioRight.allCases),
+        guard current, serving, !viaPhone || config.phoneAdmin, !rights.isEmpty, rights.isSubset(of: PersonalHostRight.allCases),
               config.peers.count < 12, config.consumed[request.id] == nil,
               !config.peers.contains(where: { $0.id == request.id }), pairing == nil
         else { throw LinkFailure("请在已解锁的主机上检查接入权限或等待上次配对结束。") }
@@ -314,7 +314,7 @@ struct StudioConfiguration: Codable {
         pairing = temporary
         pairingName = request.name
         do {
-            let bound = try await temporary.startStudio { [weak self, weak temporary] call in
+            let bound = try await temporary.startPersonalHost { [weak self, weak temporary] call in
                 guard let self, let temporary, self.pairing === temporary, self.current, self.serving,
                       case .join(request.id) = call, request.expires > Date(), self.config.consumed[request.id] == nil
                 else { throw LinkFailure("配对已结束。") }
@@ -322,13 +322,13 @@ struct StudioConfiguration: Codable {
                 next.consumed = next.consumed.filter { $0.value > Date() }
                 next.consumed[request.id] = request.expires
                 try self.persist(next)
-                var peer = StudioPeer(id: request.id, name: request.name, port: 0,
-                                      key: StudioWire.secret(), rights: rights)
+                var peer = PersonalHostPeer(id: request.id, name: request.name, port: 0,
+                                      key: PersonalHostWire.secret(), rights: rights)
                 do {
                     let port = try await self.open(peer)
                     guard self.pairing === temporary, self.current, self.serving, request.expires > Date(),
                           self.listeners[request.id] != nil else { throw LinkFailure() }
-                    peer = StudioPeer(id: request.id, name: request.name, port: port, key: peer.key, rights: rights)
+                    peer = PersonalHostPeer(id: request.id, name: request.name, port: port, key: peer.key, rights: rights)
                     var state = self.config
                     state.peers.append(peer)
                     try self.persist(state)
@@ -336,8 +336,8 @@ struct StudioConfiguration: Codable {
                     self.pairing = nil
                     self.pairingName = nil
                     temporary.retire()
-                    let client = StudioPeer(id: peer.id, name: self.name, port: port, key: peer.key, rights: rights)
-                    return StudioReply(joined: client)
+                    let client = PersonalHostPeer(id: peer.id, name: self.name, port: port, key: peer.key, rights: rights)
+                    return PersonalHostReply(joined: client)
                 } catch {
                     self.listeners.removeValue(forKey: request.id)?.stop()
                     self.active.remove(request.id)
@@ -356,12 +356,12 @@ struct StudioConfiguration: Codable {
         }
     }
 
-    private func listen(_ peer: StudioPeer) async throws {
+    private func listen(_ peer: PersonalHostPeer) async throws {
         let port = try await open(peer)
         guard port == peer.port else { listeners.removeValue(forKey: peer.id)?.stop(); throw LinkFailure() }
     }
 
-    private func open(_ peer: StudioPeer) async throws -> UInt16 {
+    private func open(_ peer: PersonalHostPeer) async throws -> UInt16 {
         let id = peer.id
         let token = generation
         let listener = try LinkListener(link: LinkedMac(name: name, host: "127.0.0.1", port: peer.port, key: peer.key),
@@ -373,11 +373,11 @@ struct StudioConfiguration: Codable {
             self.listeners[id] = nil
         }
         do {
-            let port = try await listener.startStudio { [weak self, weak listener] call in
+            let port = try await listener.startPersonalHost { [weak self, weak listener] call in
                 guard let self, self.serving, self.generation == token, self.listeners[id] === listener,
                       let device = self.config.peers.first(where: { $0.id == id }) else { throw LinkFailure() }
                 if self.seen[id].map({ $0.timeIntervalSinceNow < -25 }) ?? true { self.seen[id] = Date() }
-                if case .leave = call { try self.revoke(id, graceful: true); return StudioReply() }
+                if case .leave = call { try self.revoke(id, graceful: true); return PersonalHostReply() }
                 let reply = try await self.handle(call, peer: device)
                 guard self.serving, self.generation == token, self.listeners[id] === listener else { throw LinkFailure() }
                 return reply

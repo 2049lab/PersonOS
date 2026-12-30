@@ -16,6 +16,12 @@ enum LocalSmoke {
                     && Library.support.path == root.appendingPathComponent("library").path
                     && Library.media.path == root.appendingPathComponent("media").path,
                 "Refusing to run outside the isolated test library")
+            // macOS can shorten a physical temporary path only after it exists.
+            // Resolve each synthetic home consistently before comparing source paths.
+            for name in ["origin-fixture", "return-fixture", "fixture"] {
+                try FileManager.default.createDirectory(at: Library.support.appendingPathComponent(name),
+                                                        withIntermediateDirectories: true)
+            }
             try migration()
             try await concurrentRefresh()
             try await cancelLongRead()
@@ -645,7 +651,7 @@ enum LocalSmoke {
         print("PASS  legacy hosted accounts, site picker, shared login and logout")
     }
 
-    @MainActor private static func installWorker(_ source: HiSource) async throws -> HubEntry {
+    @MainActor private static func installWorker(_ source: WorkerSource) async throws -> HubEntry {
         let hub = HubStore.shared
         await hub.start()?.value
         let folder = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("fixtures")
@@ -665,10 +671,10 @@ enum LocalSmoke {
     @MainActor private static func internalWorkers() async throws {
         // Keep the intentionally modified preferences from hiConnection() separate.
         // Its synthetic CLI remains installed for this fresh-library test.
-        for source in [HiSource.hi, .redoc] {
+        for source in [WorkerSource.hi, .redoc] {
             let archive = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.moveItem(at: source.folder, to: archive)
-            let link = HiConnector(source)
+            let link = LibraryConnector(source)
             link.start()
             let installed = try await installWorker(source)
             link.refreshDirectory()
@@ -710,7 +716,7 @@ enum LocalSmoke {
             throw LocalFailure("Missing test server")
         }
         let vault = LocalVault(), source = SourceDirectory(source: .wechat)
-        let link = HiConnector(.wechat, vault: vault)
+        let link = LibraryConnector(.wechat, vault: vault)
         let badPort = await link.checkWeFlow(port: 80)
         try check(badPort.issue != nil && badPort.available != true, "Invalid WeFlow port accepted")
         let probe = await link.checkWeFlow(port: port)
@@ -737,9 +743,9 @@ enum LocalSmoke {
         try check(try WeChatMessage.page("", chat: group, before: nil).isEmpty, "Excluded WeChat group")
         link.pauseWeChat(true)
         // A pre-market bundled connection has no package binding.
-        let root = HiSource.wechat.folder
+        let root = WorkerSource.wechat.folder
         try FileManager.default.removeItem(at: root.appendingPathComponent("worker-grant"))
-        let restarted = HiConnector(.wechat, vault: vault)
+        let restarted = LibraryConnector(.wechat, vault: vault)
         restarted.start()
         try check(restarted.paused && !restarted.needsReconnect && !restarted.running && restarted.report.port == port,
                   "WeChat resumed after pause or rejected an older bundled authorization")
@@ -756,9 +762,9 @@ enum LocalSmoke {
         // An old token must not grant access to an externally installed worker on startup or wake.
         let reads = vault.reads
         vault.saved = try JSONEncoder().encode(config)
-        try Data(oldPin.utf8).write(to: HiSource.wechat.token)
+        try Data(oldPin.utf8).write(to: WorkerSource.wechat.token)
         try Data(oldPin.utf8).write(to: root.appendingPathComponent("enabled"))
-        let stale = HiConnector(.wechat, vault: vault)
+        let stale = LibraryConnector(.wechat, vault: vault)
         stale.start()
         stale.pauseWeChat(false)
         stale.refreshDirectory()
@@ -768,7 +774,7 @@ enum LocalSmoke {
         stale.disconnect()
         await restarted.linkWeChat(config)
         try check(restarted.connected && restarted.paused, "Installed worker failed to connect: " + restarted.issue)
-        let installed = HiConnector(.wechat, vault: vault)
+        let installed = LibraryConnector(.wechat, vault: vault)
         installed.start()
         try check(installed.connected && !installed.needsReconnect && installed.paused,
                   "A valid installed-worker grant did not survive restart")
@@ -776,18 +782,44 @@ enum LocalSmoke {
         try check(installed.running, "Could not enable installed worker")
         await HubStore.shared.remove(entry)
         try check(!installed.connected && !installed.running && !installed.refreshRequested && vault.saved == nil &&
-                  !FileManager.default.fileExists(atPath: HiSource.wechat.token.path) &&
+                  !FileManager.default.fileExists(atPath: WorkerSource.wechat.token.path) &&
                   !FileManager.default.fileExists(atPath: root.appendingPathComponent("enabled").path) &&
-                  HiSource.wechat.worker == HiSource.wechat.bundledWorker &&
+                  WorkerSource.wechat.worker == WorkerSource.wechat.bundledWorker &&
                   FileManager.default.fileExists(atPath: source.database(oldPin).path),
                   "Removing WeFlow did not revoke the running account or preserve local records")
         print("PASS  WeFlow ZIP overrides bundled worker, explicit authorization, restart, withdrawal and fallback")
     }
 
+    @MainActor private static func optionalCatalog(_ source: WorkerSource, _ item: Connector) throws {
+        let id = source.packageID
+        let digest = Library.hash("fixture " + id)
+        let runtime = HubRuntime(type: "python-worker-v1", extensions: nil, files: nil)
+        let package = HubPackage(id: id, name: source.rawValue, version: "1.0.0", platforms: ["macos"],
+                                 permissions: [], sources: [id], collection: [], capabilities: [], runtime: runtime)
+        func entry(_ isDefault: Bool, installed: Bool = false) -> HubEntry {
+            let market = HubSource(id: "fixture", name: "Example", address: "", isDefault: isDefault, issue: "")
+            return HubEntry(id: "fixture/" + id, package: package, source: market, installed: installed,
+                            bundled: isDefault, canInstall: !installed, updateAvailable: false, reason: "",
+                            digest: digest, isLocal: false, installedDigest: installed ? digest : nil,
+                            installedVersion: nil, installedExtensions: nil, active: false, status: "")
+        }
+        let stale = entry(true)
+        try check(stale.destination == nil && !stale.matchesMarket(item.name) &&
+                  HubBrowser().listing([stale], query: item.name).groups.isEmpty,
+                  "A stale default catalog advertised a private connector")
+        let offered = entry(false)
+        let market = HubBrowser(sourceID: offered.source.id).listing([offered], query: item.name)
+        try check(market.groups.values.joined().contains(offered) && offered.destination == nil,
+                  "A selected market must allow installation without opening native settings")
+        try check(entry(false, installed: true).destination == nil,
+                  "An installed flag without a verified worker opened settings")
+    }
+
     @MainActor private static func unavailableConnections() throws {
-        for (source, item) in [(HiSource.hi, Connector.hi), (.redoc, .redoc)] {
-            let link = HiConnector(source)
+        for (source, item) in [(WorkerSource.hi, Connector.hi), (.redoc, .redoc)] {
+            let link = LibraryConnector(source)
             try check(source.worker == nil && !Connector.all.contains(item), "Unexpected optional worker")
+            try optionalCatalog(source, item)
             link.schedule(refresh: true)
             try check(!link.running && !link.connected, "Started an unavailable worker")
 
@@ -886,7 +918,7 @@ enum LocalSmoke {
         try check(Connector.Filter.hardware.devices(matching: "") == [.looki, .rokid, .livis, .rayneo] &&
                   Connector.Filter.all.devices(matching: "Rokit 眼镜") == [.rokid] &&
                   apps.devices(matching: "雷鸟").isEmpty, "Hardware directory or search")
-        for term in ["iPhone", "手记", "QPP", "导入历史对话", "本机会话索引"] {
+        for term in ["iPhone", "手记", "旧版课程", "导入历史对话", "本机会话索引"] {
             try check(Connector.Filter.all.items(matching: term).isEmpty, "Unexpected connector " + term)
         }
         try check(Connector.Filter.all.items(matching: "chrome") == [.browser], "Browser alias")

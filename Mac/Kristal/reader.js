@@ -182,7 +182,7 @@ function showPage(title, markup, text, json, size) {
       if (!id) continue
       const figure = figures.get(id)
       if (!figure) {
-        node.textContent = "请从 QPP 刷新课程，补齐这张图的数据。"
+        node.textContent = "请从课程来源更新数据，再查看这张图。"
         continue
       }
       try {

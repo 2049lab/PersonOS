@@ -40,10 +40,16 @@ PersonOS 的原件、连接器、知识卡、主线和离线发布共用 `krista
 
 开发版所有应用入口使用 `Runtime/kristal-0.2.3`。发行版只内置一份 `Runtime/Archive`，Node 的收件箱使用同一路径。主线适配器随应用发布，原件库与派生库保持独立。
 
-[离线发布环境](../Scripts/prepare-memory-production.sh)单独准备，运行时使用同一个开发版解释器。`TIMEM_SRC` 指向包含已审核的 `timem/production.py` 和 `timem/consolidation.py` 的源码目录。准备脚本只构建新目录并验证模块导入。发布任务仍受原有快照、审批和生产锁约束。
+[离线发布环境](../Scripts/prepare-memory-production.sh)单独准备，运行时使用同一个开发版解释器。基础搜索和日常构建不需要此步骤。使用 [TiMem 公开源码](https://github.com/2049lab/timem/tree/a8f74b93bd9bced44ac9edcaf67097f64c19a634/src/timem) 的扩展时，将 `TIMEM_SRC` 指向含有 `timem/production.py` 和 `timem/consolidation.py` 的 `src` 目录。准备脚本只构建新目录并验证模块导入。发布任务仍受原有快照、审批和生产锁约束。
+
+```sh
+git clone https://github.com/2049lab/timem.git .build/timem
+git -C .build/timem checkout --detach a8f74b93bd9bced44ac9edcaf67097f64c19a634
+export TIMEM_SRC="$PWD/.build/timem/src"
+```
 
 ## 验证
 
 在开发环境运行 `bash Tests/run.sh --timem`。安装 ffmpeg 后会生成临时媒体样本并验证全部八种输入。测试使用虚构数据、真实 Kristal 和 TiMem、本地模拟模型，检查消息归属、跨应用隔离、替换、撤回以及分散关键词查询。媒体测试不评估自动转写或图像识别质量。
 
-设置 `TIMEM_SRC` 后，同一套测试还会验证离线切段、引文和来源覆盖。单独运行可用 `TIMEM_SRC="$PWD/../timem/src" bash Tests/run.sh --timem`。
+设置 `TIMEM_SRC` 后，同一套测试还会验证离线切段、引文和来源覆盖。

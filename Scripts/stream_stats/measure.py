@@ -30,7 +30,7 @@ on or that the this to want was what will with you 一下 一个 一个是 一�
 这边 那个 那么 那些 那种 里面 需要 非常
 """.split())
 
-VERSION = "4.4"
+VERSION = "4.5"
 RULES = dict(salience=salience.RULES, explore=explore.RULES, min_occurrences=6, min_units=3, min_dates=3, min_pmi=4, min_boundary=2,
              max_automatic=450, min_pair=3, min_equal=6, max_terms_per_event=60)
 HAN = re.compile("[一-鿿]+")
@@ -189,8 +189,8 @@ def equal_counts(words):
     return sorted(out, key=lambda x: (-x["gap"], -x["n"], x["a"]))
 
 
-def describe(events: list[Event], terms: list[str], contrast: Callable, document=False, zone="Asia/Shanghai", *, meeting=False, use_jieba=False, inherited=()) -> dict:
-    tz = ZoneInfo(zone)
+def describe(events: list[Event], terms: list[str], contrast: Callable, document=False, zone=None, *, meeting=False, use_jieba=False, inherited=()) -> dict:
+    tz = ZoneInfo(zone) if zone is not None else None
     heat = [[0]*24 for _ in range(7)]
     units, dates, own, peers = {}, Counter(), [], []
     group_events = defaultdict(list)

@@ -8,15 +8,15 @@ private final class TestVault: PAConfigurationStore {
     func remove() { data = nil }
 }
 
-@main enum StudioCheck {
+@main enum PersonalHostCheck {
     @MainActor static func main() async throws {
         setbuf(stdout, nil)
-        if ProcessInfo.processInfo.environment["PERSONOS_STUDIO_BENCH"] == "1" {
+        if ProcessInfo.processInfo.environment["PERSONOS_HOST_BENCH"] == "1" {
             try await benchmark()
         }
         try await discovery()
         let key = "session-" + Library.hash("sample")
-        let agent = StudioTranscript(id: key, agent: .codex, title: "Clouds",
+        let agent = PersonalHostTranscript(id: key, agent: .codex, title: "Clouds",
             turns: [.init(role: "user", text: "hello", at: 1780201100)])
         let peer = UUID()
         let first = try await LocalStore.shared.ingest(agent, from: peer)
@@ -46,8 +46,8 @@ private final class TestVault: PAConfigurationStore {
 
     @MainActor static func benchmark() async throws {
         let start = usage()
-        let host = StudioGateway(vault: TestVault(), name: "Benchmark")
-        let client = StudioGateway(vault: TestVault(), name: "Client")
+        let host = PersonalHostGateway(vault: TestVault(), name: "Benchmark")
+        let client = PersonalHostGateway(vault: TestVault(), name: "Client")
         host.resume()
         client.resume()
         defer { host.lock(stopping: true); client.lock(stopping: true) }
@@ -57,7 +57,7 @@ private final class TestVault: PAConfigurationStore {
         let before = usage()
         try await Task.sleep(for: .seconds(3))
         let idle = usage()
-        let box = try StudioOutbox(folder: Library.support.appendingPathComponent("Bench"), peer: peer)
+        let box = try PersonalHostOutbox(folder: Library.support.appendingPathComponent("Bench"), peer: peer)
         let file = Library.support.appendingPathComponent("sample.jsonl")
         try Data("demo".utf8).write(to: file)
         let turns = (0..<128).map { index in
@@ -69,7 +69,7 @@ private final class TestVault: PAConfigurationStore {
         func upload() async throws -> Int {
             try await box.stage([entry], file: AgentFile(file)!, agent: .codex)
             let delivery = try await box.next(sources: [.codex])!
-            let call = StudioCall.upload(delivery.packet)
+            let call = PersonalHostCall.upload(delivery.packet)
             let receipt = try await peer.call(call).receipt!
             try await box.confirm(delivery, receipt: receipt)
             return try JSONEncoder().encode(call).count
@@ -86,26 +86,26 @@ private final class TestVault: PAConfigurationStore {
     @MainActor static func discovery() async throws {
         let json = """
         {"BackendState":"Running","Self":{"TailscaleIPs":["100.81.0.1"]},"Peer":{
-          "a":{"DNSName":"studio.network.ts.net.","TailscaleIPs":["fd7a::1","100.81.0.2"],"Online":true},
+          "a":{"DNSName":"inbox.example.ts.net.","TailscaleIPs":["fd7a::1","100.81.0.2"],"Online":true},
           "b":{"HostName":"other","TailscaleIPs":["192.168.0.1"]}}}
         """
-        let discovery = try StudioNetwork(status: Data(json.utf8))
-        precondition(discovery.peers.count == 1 && discovery.peers.first?.name == "studio")
-        precondition(StudioWire.accepts("studio.network.ts.net") && StudioWire.accepts("studio.local"))
+        let discovery = try PersonalHostNetwork(status: Data(json.utf8))
+        precondition(discovery.peers.count == 1 && discovery.peers.first?.name == "inbox")
+        precondition(PersonalHostWire.accepts("inbox.example.ts.net") && PersonalHostWire.accepts("inbox.local"))
         for bad in ["192.168.00.1", "100.128.0.1", "1.2.3.4", "a..ts.net", "a.b.ts.net:123", "https://a.b.ts.net"] {
-            precondition(!StudioWire.accepts(bad))
+            precondition(!PersonalHostWire.accepts(bad))
         }
         guard ProcessInfo.processInfo.environment["PERSONOS_TEST_TAILNET"] == "1" else { return }
-        let network = try await StudioNetwork.discover()
-        let host = StudioGateway(vault: TestVault(), name: "Test")
+        let network = try await PersonalHostNetwork.discover()
+        let host = PersonalHostGateway(vault: TestVault(), name: "Test")
         host.resume()
         defer { host.lock(stopping: true) }
         try host.host(enabled: true, background: false, phone: false, bindAddress: network.address)
         let setup = ComputerRequest(id: UUID(), name: "Guest", expires: Date().addingTimeInterval(90),
-                                    secret: StudioWire.secret(), port: UInt16.random(in: 49152...65535))
+                                    secret: PersonalHostWire.secret(), port: UInt16.random(in: 49152...65535))
         try await host.approve(code: setup.code, rights: [.browse])
         try await expectFailure {
-            _ = try await StudioWire.call(.join(setup.id), address: "127.0.0.1", port: setup.port, key: setup.secret)
+            _ = try await PersonalHostWire.call(.join(setup.id), address: "127.0.0.1", port: setup.port, key: setup.secret)
         }
         print("PASS · Tailscale discovery, private interface bind and loopback denial")
         // macOS can reject connections to its own utun address. A test runner may
@@ -116,13 +116,13 @@ private final class TestVault: PAConfigurationStore {
             guard let line = readLine(), let port = UInt16(line) else { throw LinkFailure("missing route") }
             return port
         }
-        let reply = try await StudioWire.call(.join(setup.id), address: "127.0.0.1",
+        let reply = try await PersonalHostWire.call(.join(setup.id), address: "127.0.0.1",
                                               port: returnedPort(setup.port), key: setup.secret)
         guard let peer = reply.joined else { throw LinkFailure("missing peer") }
         try await expectFailure {
-            _ = try await StudioWire.call(.status, address: "127.0.0.1", port: peer.port, key: peer.key)
+            _ = try await PersonalHostWire.call(.status, address: "127.0.0.1", port: peer.port, key: peer.key)
         }
-        let state = try await StudioWire.call(.status, address: "127.0.0.1", port: returnedPort(peer.port), key: peer.key)
+        let state = try await PersonalHostWire.call(.status, address: "127.0.0.1", port: returnedPort(peer.port), key: peer.key)
         precondition(state.name == "Test")
         print("PASS · Tailscale pairing and encrypted RPC via external return path")
     }
@@ -132,7 +132,7 @@ private final class TestVault: PAConfigurationStore {
         throw LinkFailure("unexpected success")
     }
 
-    @MainActor static func waitForOutbox(_ client: StudioClient) async throws {
+    @MainActor static func waitForOutbox(_ client: PersonalHostClient) async throws {
         for _ in 0..<100 {
             if client.box != nil || !client.issue.isEmpty { return }
             try await Task.sleep(for: .milliseconds(50))
@@ -140,7 +140,7 @@ private final class TestVault: PAConfigurationStore {
         throw LinkFailure("outbox did not finish opening")
     }
 
-    @MainActor static func contendedUnlock(_ node: StudioGateway, peer: StudioPeer) async throws {
+    @MainActor static func contendedUnlock(_ node: PersonalHostGateway, peer: PersonalHostPeer) async throws {
         guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { throw LinkFailure("missing test home") }
         node.lock()
         let folder = Library.support.appendingPathComponent("Studio")
@@ -167,9 +167,9 @@ private final class TestVault: PAConfigurationStore {
         print("PASS · unlock stays responsive under outbox contention and stale opens cannot reroute sources")
     }
 
-    @MainActor static func pair(_ node: StudioGateway, with host: StudioGateway,
-                               rights: Set<StudioRight>, phone: Bool = false,
-                               beforeApproval: (UUID) throws -> Void = { _ in }) async throws -> StudioPeer {
+    @MainActor static func pair(_ node: PersonalHostGateway, with host: PersonalHostGateway,
+                               rights: Set<PersonalHostRight>, phone: Bool = false,
+                               beforeApproval: (UUID) throws -> Void = { _ in }) async throws -> PersonalHostPeer {
         try node.join(address: "127.0.0.1")
         guard let request = node.joining else { throw LinkFailure("missing setup code") }
         try beforeApproval(request.id)
@@ -185,7 +185,7 @@ private final class TestVault: PAConfigurationStore {
         throw LinkFailure("pair failed: " + host.issue + node.issue)
     }
 
-    @MainActor static func outboxRecovery(_ node: StudioGateway, with host: StudioGateway) async throws -> StudioPeer {
+    @MainActor static func outboxRecovery(_ node: PersonalHostGateway, with host: PersonalHostGateway) async throws -> PersonalHostPeer {
         guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { throw LinkFailure("missing test home") }
         let folder = Library.support.appendingPathComponent("Studio")
         // A directory at this new pairing's database path forces a deterministic open failure.
@@ -218,11 +218,11 @@ private final class TestVault: PAConfigurationStore {
         return peer
     }
 
-    @MainActor static func network(_ sample: StudioTranscript) async throws {
+    @MainActor static func network(_ sample: PersonalHostTranscript) async throws {
         let store = TestVault(), computer = TestVault()
-        let host = StudioGateway(vault: store, name: "Home")
-        let mac = StudioGateway(vault: computer, name: "Notebook")
-        let worker = StudioGateway(vault: TestVault(), name: "Work")
+        let host = PersonalHostGateway(vault: store, name: "Home")
+        let mac = PersonalHostGateway(vault: computer, name: "Notebook")
+        let worker = PersonalHostGateway(vault: TestVault(), name: "Work")
         host.resume()
         mac.resume()
         worker.resume()
@@ -242,7 +242,7 @@ private final class TestVault: PAConfigurationStore {
         let file = folder.appendingPathComponent("demo.jsonl")
         try Data("marker".utf8).write(to: file)
         let source = AgentFile(file)!
-        let outbox = try StudioOutbox(folder: folder, peer: peer)
+        let outbox = try PersonalHostOutbox(folder: folder, peer: peer)
         let id = "session-" + Library.hash("distinct")
         let entry = Capture(id: id, kind: "conversation", url: "", title: "Sky", text: "",
                             source: "Codex", turns: sample.turns)
@@ -250,7 +250,7 @@ private final class TestVault: PAConfigurationStore {
         imageEntry.turns?[0].imageCount = 1
         imageEntry.turns?[0].images = ["local-preview-only"]
         try await outbox.stage([imageEntry], file: source, agent: .codex)
-        let cold = try StudioOutbox(folder: folder, peer: peer)
+        let cold = try PersonalHostOutbox(folder: folder, peer: peer)
         let waiting = try await cold.next(sources: [.codex])!
         precondition(waiting.packet.turns[0].images == nil && waiting.packet.turns[0].imageCount == 1)
         let replay = try await peer.call(.upload(waiting.packet)).receipt!
@@ -266,7 +266,7 @@ private final class TestVault: PAConfigurationStore {
         try await cold.confirm(delta, receipt: saved)
         let empty = try await cold.count()
         precondition(empty == 0 && saved.id == replay.id)
-        let query = StudioCall.page(scope: "session", term: "Evergreen", offset: 0, limit: 24)
+        let query = PersonalHostCall.page(scope: "session", term: "Evergreen", offset: 0, limit: 24)
         let items = try await mac.request(query).items!
         precondition(items.count == 1)
         print("PASS · offline queue, lost acknowledgement, delta and remote search")
@@ -276,10 +276,10 @@ private final class TestVault: PAConfigurationStore {
         let decoder = JSONDecoder()
         for call in [#"{"ask":{"model":"x","question":"?","scope":"all","term":"","offset":0,"references":[]}}"#,
                      #"{"offer":{"route":"x","name":"demo"}}"#] {
-            precondition((try? decoder.decode(StudioCall.self, from: Data(call.utf8))) == nil)
+            precondition((try? decoder.decode(PersonalHostCall.self, from: Data(call.utf8))) == nil)
         }
-        let oldRights = try decoder.decode(Set<StudioRight>.self, from: Data(#"["browse","provider"]"#.utf8))
-        precondition(oldRights.intersection(StudioRight.allCases) == [.browse])
+        let oldRights = try decoder.decode(Set<PersonalHostRight>.self, from: Data(#"["browse","provider"]"#.utf8))
+        precondition(oldRights.intersection(PersonalHostRight.allCases) == [.browse])
         print("PASS · retired calls rejected, legacy browsing preserved")
         var times = [Double]()
         for _ in 0..<30 {
@@ -291,7 +291,7 @@ private final class TestVault: PAConfigurationStore {
         print("Loopback TLS + search, ms · median \(times[15]) / p95 \(times[28])")
         host.lock()
         try await expectFailure { _ = try await peer.call(query) }
-        let restored = StudioGateway(vault: store, name: "Home")
+        let restored = PersonalHostGateway(vault: store, name: "Home")
         restored.resume()
         defer { restored.lock(stopping: true) }
         for _ in 0..<50 where restored.active.count < 2 { try await Task.sleep(for: .milliseconds(80)) }

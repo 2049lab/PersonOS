@@ -3,7 +3,7 @@ import Foundation
 /// Revisit the source at each scan. Only opaque cursors, item hashes and
 /// acknowledgements persist here. Removing access prevents queued reads.
 extension NodeReport {
-    mutating func mirror(_ source: String, peer: StudioPeer) async throws {
+    mutating func mirror(_ source: String, peer: PersonalHostPeer) async throws {
         var totals = Source()
         defer {
             sources[source] = totals
@@ -28,13 +28,13 @@ extension NodeReport {
                 let page = try NodeConnections.page(source, fingerprint: grant, after: after)
                 totals.eligible += page.documents.count
                 for doc in page.documents {
-                    let packet = StudioConnectionPacket(source: source, id: Library.hash(doc.id),
+                    let packet = PersonalHostConnectionPacket(source: source, id: Library.hash(doc.id),
                                                         title: doc.title, text: doc.text, modified: doc.modified)
                     try packet.validate()
                     let digest = packet.digest
                     let old = try db.run("SELECT digest FROM confirms WHERE source=? AND item=?", [source, packet.id])
                     if old.first?["digest"] == digest { totals.skipped += 1; continue }
-                    let request = StudioCall.connection(packet)
+                    let request = PersonalHostCall.connection(packet)
                     let bytes = try JSONEncoder().encode(request).count
                     guard bytes <= remaining else { pending += 1; return }
                     remaining -= bytes

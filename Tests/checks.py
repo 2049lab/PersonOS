@@ -17,6 +17,24 @@ def git_files(*options: str) -> list[Path]:
     return [Path(os.fsdecode(name)) for name in paths.split(b"\0") if name]
 
 
+# Inspect every tracked file, including ones added before ignore rules existed.
+PRIVATE_PATH = re.compile(rb"(?:/Users/(?!Shared/)|(?<![\w$])/home/)[\w.-]+/|(?:~|\$HOME|\$\{HOME\})/project/|[\x22\x27]project/[\w-]+/[\w-]+[\x22\x27]")
+INTERNAL_URL = re.compile(rb"https?://[A-Za-z0-9.-]+\.internal\b", re.I)
+DEVICE_NAME = re.compile(rb"\bstudio\.(?:local|example\.ts\.net)\b|\bStudio inbox\b|\bStudio +\xe4\xb8\x8a", re.I)
+TAILNET = re.compile(rb"\b[\w-]+\.(?!example\.)[\w-]+\.ts\.net\b", re.I)
+
+
+def check_public_source(name: Path, content: bytes) -> None:
+    if name.name == ".coverage" or name.name.startswith(".coverage.") or content.startswith(b"SQLite format 3\x00"):
+        raise SystemExit(f"Local database or coverage output in {name}")
+    if b"\x00" in content[:4096]:
+        return
+    if PRIVATE_PATH.search(content) or INTERNAL_URL.search(content) or DEVICE_NAME.search(content):
+        raise SystemExit(f"Use a portable path, role name or public service in {name}")
+    if "Tests" not in name.parts and TAILNET.search(content):
+        raise SystemExit(f"Use an example network address in {name}")
+
+
 def check_sources() -> None:
     ignored = git_files("--cached", "--ignored", "--exclude-per-directory=.gitignore")
     if ignored:
@@ -28,6 +46,7 @@ def check_sources() -> None:
         if path.is_symlink() or name == Path("Hub"):
             continue
         content = path.read_bytes()
+        check_public_source(name, content)
         if private_key.search(content):
             raise SystemExit(f"Private key header in {name}")
         if path.suffix == ".py":
@@ -57,6 +76,8 @@ def main() -> None:
         ("Scripts/knowledge_probe", "test_scenes.py"),
         ("Tests", "test_developer_id.py"),
         ("Tests", "test_private_hub.py"),
+        ("Tests", "test_model_config.py"),
+        ("Tests", "test_public_sources.py"),
         ("Tests", "test_hub.py"),
     ]:
         subprocess.run([*python, "-m", "unittest", "discover", "-s", folder, "-p", pattern],

@@ -22,7 +22,7 @@ struct WeChatSettings: Codable, Sendable {
 
 struct WeChatDetail: View {
     let m: PersonModel
-    @ObservedObject var link: HiConnector
+    @ObservedObject var link: LibraryConnector
     @State private var managing = false
     @State private var reading = false
     @State private var confirm = false
@@ -79,7 +79,7 @@ struct WeChatDetail: View {
                 WeChatMessages(link: link).preferredColorScheme(.light)
             }
             if !link.needsReconnect {
-                HiScopeControls(connector: link, managing: $managing)
+                ChatScopeControls(connector: link, managing: $managing)
                     .sheet(isPresented: $managing) {
                         SourceDirectoryView(connector: link).preferredColorScheme(.light)
                     }
@@ -99,13 +99,13 @@ struct WeChatDetail: View {
 }
 
 private struct WeFlowSetup: View {
-    @ObservedObject var link: HiConnector
+    @ObservedObject var link: LibraryConnector
     @State private var port = String(WeChatSettings.defaultPort)
     @State private var token = ""
     @State private var application: URL?
     @State private var request: UUID?
     @State private var checking = false
-    @State private var result: HiConnector.Report?
+    @State private var result: LibraryConnector.Report?
 
     private var endpoint: Int? {
         guard let value = Int(port), WeChatSettings.ports.contains(value) else { return nil }
@@ -288,7 +288,7 @@ struct WeChatMessage: Identifiable, Sendable {
 }
 
 struct WeChatMessages: View {
-    @ObservedObject var link: HiConnector
+    @ObservedObject var link: LibraryConnector
     var chat: SourceDirectory.Entry?
     var imported = false
     @Environment(\.dismiss) private var dismiss
@@ -380,7 +380,7 @@ struct WeChatMessages: View {
 private struct WeChatImportPanel: View {
     let m: PersonModel
     @State private var importing = false
-    @ObservedObject var link: HiConnector
+    @ObservedObject var link: LibraryConnector
     @State private var summary: WeChatImport.Summary?
     @State private var reading = false
     @State private var issue = ""

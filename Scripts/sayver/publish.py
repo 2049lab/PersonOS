@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 from channels import OWNER, disabled
-from collect import encode, get, mark
+from collect import archive_zone, encode, get, mark
 from mcp import ROOT, STATE, Failure
 from project import all_rows, cached, digest, document, transcript_chunks
 
@@ -55,6 +55,7 @@ def revision(db, dest, rows):
 
     path = dest / "kristal.db"
     old, external, stale = {}, {}, set()
+    zone = archive_zone(db)
     off = disabled(db)
     if path.exists():
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as src:
@@ -81,12 +82,12 @@ def revision(db, dest, rows):
             if OWNER[kind] in off:
                 continue
             native = entry["meta"].get(kind + "_id")
-            yield document(entry, external.get((kind, native)) or restored_links.get(entry["id"]))
+            yield document(entry, zone, external.get((kind, native)) or restored_links.get(entry["id"]))
         if "transcript" in off:
             return
         for rid, t, seen in cached(db, "transcript"):
             rec = records[rid]
-            yield from transcript_chunks(rid, rec["started_at"], rec.get("title"), t, seen)
+            yield from transcript_chunks(rid, rec["started_at"], rec.get("title"), t, seen, zone)
 
     expected, additions = set(), []
     for item in incoming():

@@ -1,59 +1,25 @@
 # Shared local retrieval
 
-The Mac search field and approved local Agent requests both use Kristal’s `PassageMemory`. The original archive remains the source of truth. Its pipeline stays off. A separate, rebuildable Kristal SQLite directory under the private PersonOS support folder holds their shared vectors. See [native indexing](native-index.md) and [authorized inputs](search-sources.md).
+Mac search, approved [Agent requests](../Hub/connectors/agent-access/README.md) and the session CLI search local evidence. The [original archive](native-index.md) remains authoritative and its pipeline stays off. Search has no network listener and sends no material to a remote model. Generating new readings has separate [model and permission settings](session-memory.md).
 
-After installing the Mac app in `~/Applications`, run `bash Scripts/install-retrieval.sh` on Apple silicon. This provisions the local encoder and a per-user background job, `com.personos.kristal-retrieval`. The job checks the current grant and input fingerprints at login and every two minutes. The interactive worker handles updates while it owns the database. Use `bash Scripts/install-embeddings.sh` for on-demand operation without the scheduled job. Only installation needs a network connection. The script pins the Qwen3 Embedding 0.6B Q8_0 weights and llama.cpp runtime and verifies both downloads. The encoder runs on demand on a private Unix socket. It uses last-token pooling, truncates to 512 dimensions and normalizes. The query instruction applies only to queries. A different model, dimension or representation requires reindexing. Search never sends material to a remote model.
+## Default build
 
-The background task compares versions and authorization against the last successful snapshot. Each block of a versioned passage has its own vector. The durable store keeps reference metadata for mapping the vector back to its original.
+The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build reports which retrieval mode it detected.
 
-For completed readings the index uses the title and summary together, each grounded statement, each follow-up question and each validated quotation separately. Long passages are split into windows of up to 480 characters with 48 characters of overlap. Windows stay within a single passage and carry its references. A quotation hit points to that message, even when the summary cites a different message. The complete quotation is also available to TiMem for literal matches. Uncited turns remain available in the desktop literal search. Originals without a reading use their title and bounded source chunks. L1 counts are not searchable claims. Changed inputs replace affected vectors. A reading snapshot that changes during enumeration must be retried. It cannot invalidate the index as if the complete set of readings were empty. Before each write only that batch loses its published fingerprints. Queries exclude any previous fingerprint that differs from the current input. Withdrawn items leave the active index. Only records whose current permissions, identifiers and revisions still match are eligible, including while updates are running. The on-disk synchronization manifest contains only fingerprints and identifiers.
+The public Kristal 0.2.3 and TiMem 0.6.1 packages support the archive and its authorization checks. PersonOS searches the [authorized snapshot](search-sources.md) in memory. It matches literal, case-insensitive terms in one passage, in any order. A code such as `Z17` does not match `Z178`. Matches are ordered by recency with a stable tie-breaker. This mode does not perform semantic matching, create a search database or open a previous vector store.
 
-The desktop shows literal archive matches first. When more results are needed, it requests the same Kristal context as an approved Agent topic query. TiMem fuses scoped text and vector candidates by reciprocal rank. Tags and direct archive lookups retain their existing filters. The client supplies a scoped set of visible item IDs and versions. It reads originals again before displaying or sharing an excerpt. An incomplete index, unavailable encoder or unsupported system leaves exact lookups and eligible TiMem text matches usable. A fresh installation can serve these while the background job runs. Model inference and index construction run outside the UI thread. Once an index exists, the worker refreshes changed sessions in the background and immediately searches records with matching versions. Small newly captured notes can join the current lookup.
+The desktop keeps its direct archive, tag and media lookups. The shared reader checks bounded original windows, including uncited turns. For an eligible completed reading, it searches the title and summary together, then each grounded statement, follow-up question and validated quotation separately. A quotation match links to its own message. The session CLI searches only the completed readings supplied by the session worker. A story search sees only the visible summaries supplied by that panel.
 
-[Agent requests](../Hub/connectors/agent-access/README.md) keep their separate approval and visibility rules. The local search process has no network listener. The Agent never receives the index, vectors or an unapproved summary.
+Both retrieval modes restrict results to the requested item IDs, versions and current fingerprints. The caller rechecks the snapshot before delivery. A change during enumeration requires a retry. An Agent still needs approval and receives only authorized excerpts, never the index or vectors.
 
-## Prepared evidence and store ownership
+## Optional hybrid retrieval
 
-Each search worker owns one `kristal.starter.passages.PassageMemory`. The owner
-supplies the authorized item fingerprints and versions to `prepare`. Its loader
-dates each changed L2 `PassageSource` by its latest citation and uses the
-reading ID to break ties.
-Items with no completed reading remain eligible for semantic retrieval. The session
-CLI prepares just the supplied readings and uses the same `context` method.
+A compatible runtime that already provides `kristal.starter.passages.PassageMemory` and `PassageSource`, `timem.passages.PassageIndex` and `timem.vectors.VectorCollection` is detected automatically. The build verifies the APIs for exact recall, version checks, updates and withdrawal. Developers testing compatible local builds may supply absolute paths to trusted wheels of the pinned versions through `KRISTAL_WHEEL` and `TIMEM_WHEEL`. Explicit overrides require a complete hybrid API. Leave both variables unset for a standard build.
 
-The host holds an exclusive file lock on the owner’s `KristalRetrieval` directory
-while connected. If another worker holds the lock or the encoder is unavailable,
-prepared text is still searchable. Once connected, `sync_vectors` requests only
-changed documents. It can run in the background while `context` searches ready
-items. A background writer checks its original authorization and revisions before
-publishing each batch. Only the foreground caller changes the prepared snapshot.
+Only with this API on Apple silicon, use `bash Scripts/install-embeddings.sh` for on-demand encoding or `bash Scripts/install-retrieval.sh` after installing the Mac app in `~/Applications` for scheduled updates. The latter checks compatibility before downloading anything or scheduling the per-user job `com.personos.kristal-retrieval`. It checks the current grant and fingerprints at login and every two minutes. The foreground worker takes over while it owns the database.
 
-Kristal routes the query through its external memory model to TiMem. A disposable
-in-memory ledger associates opaque handles with authorized item versions. Both
-text and vector matches receive their returned segment ID from this ledger.
-The vector store’s historical embedding segment stays internal. PersonOS checks
-the returned item and version before resolving the passage or window to a
-citation, then checks the snapshot again before delivery. Explicit codes require
-whole identifiers. Multiple cues must occur in one passage. The ledger and its
-handles expire with the worker. Search does not create a plaintext journal.
+The installer verifies the pinned Qwen3 Embedding 0.6B Q8_0 weights and llama.cpp runtime. The encoder runs on demand on a private Unix socket, with last-token pooling, truncation to 512 dimensions and normalization. Only queries receive a retrieval instruction. A change of model, dimension or representation requires reindexing. Prepared text remains searchable while the encoder or store is unavailable.
 
-### Local builds
+Kristal routes scoped text and vector retrieval through TiMem, which fuses candidates by reciprocal rank. The reader keeps an in-memory ledger of opaque handles tied to authorized item versions. Its vector windows contain up to 480 characters, with 48 characters of overlap within a passage. Each window keeps its own references. Text retrieval can use full quotations. The client's segment handle expires with the worker.
 
-Use the prepared retrieval wheels for the two versions pinned in
-[`requirements.txt`](../Mac/Kristal/requirements.txt). The original releases
-lack the required retrieval interfaces. Set the paths before running the Mac,
-distribution or standalone inbox build. These commands assume both artifacts
-are in `.build/retrieval-wheel`.
-
-```sh
-export KRISTAL_WHEEL="$PWD/.build/retrieval-wheel/kristal-0.2.3-4warm-py3-none-any.whl"
-export TIMEM_WHEEL="$PWD/.build/retrieval-wheel/timem_core-0.6.1-4warm-py3-none-any.whl"
-```
-
-The Mac development build and `Scripts/session_memory/install.sh` share
-`Runtime/kristal-0.2.3/bin/python`. Once provisioned, this interpreter can be
-reused without the wheel variables. The distribution and inbox builds assemble
-a clean `Runtime/Archive` each time and need both inputs. The build checks
-`PassageMemory` and `PassageSource` from `kristal.starter.passages`, plus
-`PassageIndex` and `VectorCollection` from TiMem. Run the session-memory
-installer after provisioning the development runtime.
+An exclusive file lock protects the rebuildable `KristalRetrieval` directory inside the private support folder. Only changed documents are synchronized. Before each batch, the writer invalidates its published fingerprints and rechecks authorization and revisions before publishing. Withdrawals leave the active index, including when the encoder is removed. The synchronization manifest contains fingerprints and identifiers only.

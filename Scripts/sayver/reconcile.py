@@ -7,8 +7,8 @@ from datetime import date, datetime
 
 import collect
 from channels import can_collect
-from collect import DAY, START, ZONE, day, discard, get, mark, pages
-from mcp import Failure
+from collect import DAY, START, day, discard, get, mark, pages
+from mcp import Failure, source_zone
 
 BATCH = 100
 HISTORY_DAYS = 3
@@ -18,8 +18,8 @@ DATED = ("event", "recording", "activities", "clips")
 EVENT_FIELDS = ("recording_id", "started_at", "ended_at", "revision", "edit_revision")
 
 
-def midnight(stamp):
-    return round(datetime.combine(stamp, datetime.min.time(), ZONE).timestamp() * 1000)
+def midnight(stamp, zone):
+    return round(datetime.combine(stamp, datetime.min.time(), zone).timestamp() * 1000)
 
 
 def batches(keys):
@@ -70,7 +70,8 @@ def event_version(item):
 def events(db, c, stamp):
     rows = pages(c, "read_records", kind="events", versions_only=True, start=str(stamp), limit=BATCH)
     versions = indexed(rows, "event")
-    if any(day(r["started_at"]) != stamp for r in rows):
+    zone = source_zone(c.zone)
+    if any(day(r["started_at"], zone) != stamp for r in rows):
         raise Failure("invalid-record-window")
     local = {
         key: tuple(fields)
@@ -81,7 +82,7 @@ def events(db, c, stamp):
               FROM cache WHERE kind IN ('event','recording') AND kind='event'
                AND json_extract(body,'$.started_at')>=? AND json_extract(body,'$.started_at')<?
             """,
-            (midnight(stamp), midnight(stamp + DAY)),
+            (midnight(stamp, zone), midnight(stamp + DAY, zone)),
         )
     }
     versions.update(check_ids(db, c, "event", local.keys() - versions.keys()))
@@ -99,6 +100,7 @@ def events(db, c, stamp):
 
 
 def recordings(db, c, stamp):
+    zone = source_zone(c.zone)
     local = {
         key
         for (key,) in db.execute(
@@ -106,7 +108,7 @@ def recordings(db, c, stamp):
         SELECT key FROM cache WHERE kind IN ('event','recording') AND kind='recording'
           AND json_extract(body,'$.started_at')>=? AND json_extract(body,'$.started_at')<?
         """,
-            (midnight(stamp), midnight(stamp + DAY)),
+            (midnight(stamp, zone), midnight(stamp + DAY, zone)),
         )
     }
     items = indexed(collect.records_on(db, c, "recordings", str(stamp)), "recording")
@@ -131,16 +133,16 @@ def pending(db, c):
         collect.save_recording(db, c, row)
 
 
-def local_dates(db, kind, first, last, limit=None):
+def local_dates(db, kind, first, last, zone, limit=None):
     if kind in ("event", "recording"):
         rows = db.execute(
             """
             SELECT json_extract(body,'$.started_at') AS ms FROM cache
               WHERE kind IN ('event','recording') AND kind=? AND ms>=? AND ms<? ORDER BY ms DESC
             """,
-            (kind, midnight(first), midnight(last + DAY)),
+            (kind, midnight(first, zone), midnight(last + DAY, zone)),
         )
-        dates = (day(ms) for (ms,) in rows)
+        dates = (day(ms, zone) for (ms,) in rows)
     else:
         rows = db.execute(
             "SELECT key FROM cache WHERE kind=? AND key BETWEEN ? AND ? ORDER BY key DESC",
@@ -180,8 +182,9 @@ def windows(db, c, kinds, first, last, *, history=False):
             "clips": item.get("clips"),
         }
         work[stamp] = {k for k in kinds if counts[k]}
+    zone = source_zone(c.zone)
     for kind in kinds:
-        for stamp in local_dates(db, kind, first, last, HISTORY_DAYS + 1 if history else None):
+        for stamp in local_dates(db, kind, first, last, zone, HISTORY_DAYS + 1 if history else None):
             work.setdefault(stamp, set()).add(kind)
     ordered = sorted(work, reverse=True)
     if history:
@@ -203,7 +206,7 @@ def windows(db, c, kinds, first, last, *, history=False):
 
 
 def dated(db, c, kinds):
-    today = collect.today()
+    today = collect.today(source_zone(c.zone))
     now = int(time.time())
     previous = {k: get(db, "dated:" + k) for k in kinds}
     new = {k for k in kinds if not previous[k]}

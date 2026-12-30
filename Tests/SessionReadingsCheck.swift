@@ -40,6 +40,11 @@ import Foundation
         precondition(result.changes.count == 1 && change.reviewed && change.date == item.end)
         precondition(change.refs.map(\.label) == ["U5", "U7"])
         precondition(change.refs.allSatisfy { $0.originalID == item.originalID && $0.sessionID == sid })
+        var refreshed = reading
+        refreshed["turns"] = [["2025-04-01 11:59:00-04:00", "U5", firstRef[3]],
+                              ["2025-04-01 16:01:00+00:00", "U7", lastRef[3]]]
+        let migrated = try project([refreshed], [lastRef, firstRef])
+        precondition(migrated.changes == result.changes && migrated.sessions == result.sessions)
         let source = [SessionTurn(role: "user", text: firstRef[3], at: 1743523140),
                       SessionTurn(role: "user", text: lastRef[3], at: 1743523260)]
         precondition(item.refs[0].citedTurn(in: source) == 1)

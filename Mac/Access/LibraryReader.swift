@@ -58,16 +58,16 @@ struct LibraryReader: Sendable {
     /// transfer or denied read never retries against a different endpoint.
     static func inbox(_ link: LinkedMac?, store: LocalStore) async -> Self {
         guard let link, link.valid, link.host == "127.0.0.1", link.privateHost == nil, link.relay == nil,
-              (try? await StudioWire.call(.status, address: link.host, port: link.port, key: link.key)) != nil
+              (try? await PersonalHostWire.call(.status, address: link.host, port: link.port, key: link.key)) != nil
         else { return .local(store) }
         return Self { call in
-            let reply = try await StudioWire.call(.library(call), address: link.host, port: link.port, key: link.key)
+            let reply = try await PersonalHostWire.call(.library(call), address: link.host, port: link.port, key: link.key)
             guard let result = reply.library else { throw invalid }
             return result
         }
     }
 
-    static func remote(_ peer: StudioPeer) -> Self {
+    static func remote(_ peer: PersonalHostPeer) -> Self {
         Self { call in
             let reply = try await peer.call(.library(call))
             guard let result = reply.library else { throw invalid }

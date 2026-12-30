@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
 import knowledge
+import knowledge_legacy as legacy
 
 
 def fixture(name="distance", title="Distance"):
@@ -66,6 +67,32 @@ class Cards(unittest.TestCase):
         self.assertEqual(set(card), {"id","title","aliases","content"})
         for value in ("A useful role.", "The original explanation.", "Handle the edge case."):
             self.assertIn(value, card["content"])
+
+    def test_local_references_and_merge_from_an_older_edition(self):
+        from unittest.mock import patch
+        import knowledge_libraries as books
+        row = dict(fixture(), sources=[dict(file="notes/one two.md")],
+                   implementations=[dict(name="Rounding", method="Nearest unit.", revision="v1")])
+        previous = legacy.markdown(row, archived=True)
+        self.assertIn("personos-source://qpp/notes/one%20two.md", previous)
+        self.assertIn("QPP · v1", previous)
+        with patch.object(legacy, "markdown", return_value=previous):
+            self.write([row])
+        books.save_topics(self.home, knowledge.list_cards(self.home), {"distance": ("Geometry", [])},
+                          figures={"distance": {"example.png": "data:image/png;base64,QQ=="}})
+        self.path.write_text(json.dumps(dict(id="arc", title="Arc", content="Curve.")))
+        plan = knowledge.plan_import(self.home, self.path)
+        self.assertEqual((plan["added"], plan["updates"]), (1, []))
+        knowledge.merge_import(self.home, self.path, plan["token"])
+        card, other = knowledge.list_cards(self.home)
+        self.assertIn("personos-source://local/notes/one%20two.md", card["content"])
+        self.assertIn("版本 · v1", card["content"])
+        self.assertEqual((card["id"], other["id"]), ("distance", "arc"))
+        view = books.request(self.home, {"action": "library_view"})
+        self.assertEqual(view["catalog"][0]["topic"], "Geometry")
+        self.assertIn("example.png", json.loads(view["cardJSON"])[0]["view"]["figures"])
+        self.write([dict(row, title="New title")])
+        self.assertNotEqual(books.request(self.home, {"action": "library_view"})["catalog"][0]["topic"], "Geometry")
 
     def test_upgrade_original_and_rollback(self):
         source = fixture()

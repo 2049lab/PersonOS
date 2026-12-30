@@ -8,12 +8,10 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import local_inputs
 import story_sources
 
-ZONE = ZoneInfo("Asia/Shanghai")
 BUDGET = 20500
 LIMIT = 260
 SENSITIVE = re.compile(
@@ -89,7 +87,7 @@ def messages(item):
         clock = datetime.fromisoformat(row["at"])
         if clock.tzinfo is None:
             raise ValueError("Unknown time zone")
-        result.append((clock.timestamp(), key, row, text, clock.astimezone(ZONE)))
+        result.append((clock.timestamp(), key, row, text, clock.astimezone()))
     return sorted(result, key=lambda r: r[:2])
 
 

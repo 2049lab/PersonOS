@@ -7,7 +7,7 @@ private final class TestVault: PAConfigurationStore {
     func remove() { data = nil }
 }
 
-@main enum StudioLibraryCheck {
+@main enum PersonalHostLibraryCheck {
     @MainActor private static func expectFailure(_ operation: () async throws -> Void) async throws {
         do { try await operation() } catch { return }
         throw LinkFailure("unexpected success")
@@ -19,20 +19,20 @@ private final class TestVault: PAConfigurationStore {
         let ref = LibraryReference(id: "fixture", stamp: "revision")
         let offset = LibraryReader.blockSize
         let bytes = Data(repeating: 0x35, count: offset)
-        let block = StudioCall.library(.block(ref, .attachment, offset))
-        var calls = [StudioCall]()
-        var pending: Task<StudioReply, Error>?
-        var replies: [StudioReply?] = [nil, StudioReply(library: .block(ref, .attachment, offset, bytes))]
+        let block = PersonalHostCall.library(.block(ref, .attachment, offset))
+        var calls = [PersonalHostCall]()
+        var pending: Task<PersonalHostReply, Error>?
+        var replies: [PersonalHostReply?] = [nil, PersonalHostReply(library: .block(ref, .attachment, offset, bytes))]
         let link = try await listener.serve(host: "127.0.0.1", name: "Fixture", limit: LinkWire.maxRequest,
-                                            lifetime: 5) { (request: StudioCall) -> StudioReply in
+                                            lifetime: 5) { (request: PersonalHostCall) -> PersonalHostReply in
             calls.append(request)
             pending?.cancel()
             // Throwing here drops the authenticated connection before it can send a reply.
             guard !replies.isEmpty, let reply = replies.removeFirst() else { throw LinkFailure() }
             return reply
         }
-        func send(_ request: StudioCall) async throws -> StudioReply {
-            try await StudioWire.call(request, address: link.host, port: link.port, key: link.key)
+        func send(_ request: PersonalHostCall) async throws -> PersonalHostReply {
+            try await PersonalHostWire.call(request, address: link.host, port: link.port, key: link.key)
         }
         let result = try await send(block)
         guard case let .block(_, _, _, data) = result.library else { throw LinkFailure("missing block") }
@@ -44,7 +44,7 @@ private final class TestVault: PAConfigurationStore {
         calls.removeAll()
         try await expectFailure { _ = try await send(block) }
         precondition(calls.count == 2)
-        for reply in [StudioReply(error: "revoked"), StudioReply(wire: 2)] {
+        for reply in [PersonalHostReply(error: "revoked"), PersonalHostReply(wire: 2)] {
             calls.removeAll()
             replies = [reply]
             try await expectFailure { _ = try await send(block) }
@@ -58,8 +58,8 @@ private final class TestVault: PAConfigurationStore {
         do { _ = try await pending!.value; throw LinkFailure("unexpected success") }
         catch is CancellationError {}
         precondition(calls.count == 1)
-        precondition(StudioCall.library(.item(ref.id)).timeout == 90 && block.timeout == 45)
-        precondition(StudioCall.library(.search(scope: "web", term: "", limit: 1, offset: 0)).timeout == 90)
+        precondition(PersonalHostCall.library(.item(ref.id)).timeout == 90 && block.timeout == 45)
+        precondition(PersonalHostCall.library(.search(scope: "web", term: "", limit: 1, offset: 0)).timeout == 90)
     }
 
     @MainActor static func main() async throws {
@@ -83,8 +83,8 @@ private final class TestVault: PAConfigurationStore {
         }
 
         let vault = TestVault()
-        let host = StudioGateway(vault: vault, local: store, name: "Archive")
-        let node = StudioGateway(vault: TestVault(), name: "Device")
+        let host = PersonalHostGateway(vault: vault, local: store, name: "Archive")
+        let node = PersonalHostGateway(vault: TestVault(), name: "Device")
         host.resume()
         node.resume()
         defer { node.lock(stopping: true) }
@@ -101,7 +101,7 @@ private final class TestVault: PAConfigurationStore {
         host.lock(stopping: true)
         config.peers[0].readsLibrary = true
         vault.replace(try JSONEncoder().encode(config))
-        let service = StudioGateway(vault: vault, local: store, name: "Archive")
+        let service = PersonalHostGateway(vault: vault, local: store, name: "Archive")
         service.resume()
         defer { service.lock(stopping: true) }
         for _ in 0..<60 where !service.active.contains(peer.id) { try await Task.sleep(for: .milliseconds(100)) }
@@ -112,7 +112,7 @@ private final class TestVault: PAConfigurationStore {
         let resident = await LibraryReader.inbox(loop, store: store)
         let ownerHit = try await resident.item(sample.id)
         try await expectFailure {
-            _ = try await StudioWire.call(.leave, address: loop.host, port: loop.port, key: loop.key)
+            _ = try await PersonalHostWire.call(.leave, address: loop.host, port: loop.port, key: loop.key)
         }
         try await expectFailure { _ = try await resident.item(note.id) }
         let hits = try await client.search(term: "Lanterns")

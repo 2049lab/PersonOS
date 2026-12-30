@@ -12,7 +12,7 @@ enum NodeCommands {
         var newOnly: Set<LocalAgent>
     }
 
-    static func remember(_ peer: StudioPeer) throws {
+    static func remember(_ peer: PersonalHostPeer) throws {
         let grants = Grants(agents: peer.sources, newOnly: peer.newSessionsOnly ?? [])
         if let data = try? Data(contentsOf: cache), (try? JSONDecoder().decode(Grants.self, from: data)) == grants { return }
         try JSONEncoder().encode(grants).write(to: cache, options: .atomic)
@@ -21,7 +21,7 @@ enum NodeCommands {
     @MainActor static func run(_ args: [String]) async throws {
         guard try NodeReport.Role.load().mode == "node" else { throw LinkFailure("Pair a node first.") }
         var config = try NodeSettings.read()
-        var update: StudioConfiguration?
+        var update: PersonalHostConfiguration?
         switch args[0] {
         case "host", "name":
             guard args.count == 2 else { throw usage }
@@ -58,7 +58,7 @@ enum NodeCommands {
         print("  PersonOS   /   Saved · applies on the next scan")
     }
 
-    @MainActor private static func source(_ args: [String], _ config: inout NodeSettings) async throws -> StudioConfiguration? {
+    @MainActor private static func source(_ args: [String], _ config: inout NodeSettings) async throws -> PersonalHostConfiguration? {
         let changeScope = args.first == "history"
         guard args.count == 3, let agent = LocalAgent(rawValue: args[changeScope ? 1 : 2]) else { throw usage }
         let id = agent.id
@@ -90,10 +90,13 @@ enum NodeCommands {
         return state
     }
 
-    @MainActor private static func connection(_ args: [String], _ config: inout NodeSettings) throws -> StudioConfiguration {
-        guard args.count == 3, NodeSettings.connectionIDs.contains(args[2]),
+    @MainActor private static func connection(_ args: [String], _ config: inout NodeSettings) throws -> PersonalHostConfiguration {
+        guard args.count == 3, let label = WorkerSource.labels[args[2]], let connector = WorkerSource(rawValue: label),
               ["enable", "disable"].contains(args[1]) else { throw usage }
-        let source = args[2]
+        let source = connector.connectionID
+        if args[1] == "enable", connector.requiresInstallation && connector.worker == nil {
+            throw LinkFailure("Install the connector and authorize it on this Mac first.")
+        }
         var state = try NodeMain.paired()
         guard var peer = state.upstream, peer.rights == [.collect] else { throw LinkFailure("Pair a node first.") }
         var active = (config.connections ?? []).filter { $0 != source }
@@ -126,7 +129,7 @@ enum NodeCommands {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    @MainActor private static func folder(_ args: [String], _ config: inout NodeSettings) throws -> StudioConfiguration? {
+    @MainActor private static func folder(_ args: [String], _ config: inout NodeSettings) throws -> PersonalHostConfiguration? {
         var roots = config.folders ?? []
         guard args.count >= 2 else { throw usage }
         if args[1] == "list", args.count == 2 {

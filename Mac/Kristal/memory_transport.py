@@ -8,23 +8,19 @@ import threading
 import time
 
 import httpx
+from model_config import credentials, legacy_path
 from timem import Model
 
 
 class Transport:
     def __init__(self, config, endpoint_hash, model, limiter):
-        cfg = json.loads(config.read_text())
-        self.url = cfg["chat_url"]
-        if (
-            not self.url.startswith("https://")
-            or hashlib.sha256(self.url.encode()).hexdigest() != endpoint_hash
-        ):
-            raise PermissionError("Endpoint changed")
+        self.url, key = credentials(config, {"endpoint": endpoint_hash})
+        self.legacy = config == legacy_path()
         self.client = httpx.Client(
             trust_env=False,
             follow_redirects=False,
             timeout=httpx.Timeout(210, connect=12),
-            headers={"api-key": cfg["api_key"]},
+            headers={"api-key": key} if self.legacy else {"Authorization": "Bearer " + key},
         )
         self.model = Model(version=model, generate=self.generate)
         self.counts = collections.Counter()
@@ -69,7 +65,6 @@ class Transport:
             "stream": True,
             "temperature": 0,
             "max_tokens": 8192,
-            "thinking": {"type": "disabled"},
             "messages": [
                 {
                     "role": "system",
@@ -78,6 +73,8 @@ class Transport:
                 {"role": "user", "content": prompt},
             ],
         }
+        if self.legacy:
+            payload["thinking"] = {"type": "disabled"}
         for attempt in range(5):
             with self.lock:
                 self.pace()

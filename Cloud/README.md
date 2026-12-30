@@ -30,17 +30,19 @@ PersonOS 云使用独立的托管资料库。Mac 和 iPhone 可以登录同一�
 
 设备的本机设置按规范化服务地址与用户 ID 隔离，记录随机设备 ID 和对应登录标识，不保存 APNs 令牌。旧登录若缺少用户 ID，需重新登录。锁定后不发起新登记。关闭失败后，解锁并保持登录时将重试撤销。退出时会在云端注销登录前尝试撤销通知。若设备离线或原登录已被撤销，服务端可能仍发出提醒。请在同一台 iPhone 上重新登录同一服务和账号，待系统完成撤销。更换账号不会继承开关或代替原账号撤销。
 
-服务器按 `personos-context-backend/docs/context-ios-push.md` 配置 APNs，应用标识使用 `com.galapand.personos.context`。通知类型为 `CONTEXT_APPROVAL`，携带不透明的 `requestId` 与通用提示。测试服务默认返回 `not_configured`，即使设备登记成功也不会向 Apple 请求投递。生产环境仍要用正确签名和环境的真机验收。
+服务器需要配置 APNs。推送主题应与客户端签名的应用标识一致，仓库默认标识为 `com.galapand.personos.context`。通知类型为 `CONTEXT_APPROVAL`，携带不透明的 `requestId` 与通用提示。测试服务默认返回 `not_configured`，即使设备登记成功也不会向 Apple 请求投递。生产环境仍要用正确签名和环境的真机验收。
 
 ## 服务与边界
 
-- 直接复用 `personos-context-backend` 的账号、资料、Agent、会话和设备签名接口。服务使用 `/api/auth`、`/api/state`、`/api/records`、`/api/requests`、`/api/grants` 和 `/api/device-confirmation`。服务可另启托管 MCP / OAuth，按后端的 `docs/hosted-mcp.md` 配置。此客户端不向第三方 AI 发放 owner 凭据。
+- 客户端需要兼容的账号、资料、Agent、会话和设备签名接口。服务使用 `/api/auth`、`/api/state`、`/api/records`、`/api/requests`、`/api/grants` 和 `/api/device-confirmation`。服务可另启托管 MCP / OAuth，由服务提供方配置。此客户端不向第三方 AI 发放 owner 凭据。
 - 默认不联网。登录凭据与设备密钥的封装存放于本机钥匙串。密码仅供登录或设备登记，不持久化。解锁期间首次请求完整资料，再每两秒检查 `/api/state/updates`，版本变化时按 `afterRevision` 拉取 `/api/state/sync`，服务可要求重取完整状态。锁定会清空工作区资料并停止轮询。iPhone 可独立开启上面的推送提醒。
 - 这里的托管服务可读取提交的明文。已有长期会话范围和订阅可能覆盖新内容，请核对云端授权。当前客户端只创建单次授权。需要可信设备接入的加密资料库仍需原有资料库客户端，此处不降级、不绕过服务的设备要求。
 - [iCloud 同步](../AppleSync/README.md)使用另一份独立空间。两者的资料、审批和标签索引互不迁移。
 
 ## 验证
 
-从 PersonOS 仓库运行 `Cloud/Tests/run.sh`。默认使用相邻的 `personos-context-backend/.venv/bin/python`，也可用 `PERSONOS_BACKEND` 指向对应仓库。脚本复制不含 `.env` 的后端源码到临时目录，仅监听回环，使用虚构账号。设置 `PERSONOS_HOME` 时客户端不读取正式钥匙串、不持久化登录且只允许回环服务。
+在安装了 Xcode 的 Mac 上，从仓库根目录运行 `Cloud/Tests/run.sh`。默认只运行客户端离线测试，检查地址与标识校验、加密草稿读写、账号隔离、推送绑定更新和审批范围。无需服务端、网络或真实账号。测试设置临时 `PERSONOS_HOME`，客户端不读取正式钥匙串、不持久化登录且只允许回环服务。
 
-测试覆盖加密草稿恢复、删除、只在明确提交后上传、两个 owner 登录、独立 Agent 凭据和会话、资料幂等写入、另一登录修改或删除后重试时的草稿保护、增量同步、部分批准和拒绝、首次领取与重复领取、授权与凭据撤销、会话结束、密级签名挑战及退出。通知测试覆盖默认关闭、作用域校验、令牌轮换、服务未配置、并发登记及撤销、退出清理、过期登录重登后撤销、其他设备保留和 Agent 无权访问。测试密钥为一次性软件密钥。真机指纹与 Face ID、安全隔区、钥匙串跨版本恢复、生产服务和 Apple 实际推送投递不在此次验证范围。
+如需追加集成测试，另行准备可信且兼容的服务端源码和 Python 环境。仓库不包含服务端。运行 `PERSONOS_BACKEND=/path/to/service Cloud/Tests/run.sh`，指定目录须包含 `backend/app/server.py` 和 `.venv/bin/python`。脚本复制不含 `.env` 的后端源码到临时目录，仅监听回环，使用虚构账号。
+
+集成测试覆盖加密草稿恢复、删除、只在明确提交后上传、两个 owner 登录、独立 Agent 凭据和会话、资料幂等写入、另一登录修改或删除后重试时的草稿保护、增量同步、部分批准和拒绝、首次领取与重复领取、授权与凭据撤销、会话结束、密级签名挑战及退出。通知测试覆盖默认关闭、作用域校验、令牌轮换、服务未配置、并发登记及撤销、退出清理、过期登录重登后撤销、其他设备保留和 Agent 无权访问。测试密钥为一次性软件密钥。真机指纹与 Face ID、安全隔区、钥匙串跨版本恢复、生产服务和 Apple 实际推送投递不在此次验证范围。

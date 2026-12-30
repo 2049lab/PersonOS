@@ -1,6 +1,6 @@
 # 特征工程的处理方法与样本范围
 
-用 [stream_stats](../Scripts/stream_stats/run.py) 对已授权的本机资料做一次只读统计。程序直接输出可交互的 HTML 和可导出的 JSON。输入、规则版本与依赖相同，结果应可复算。统计程序全程离线。第一阶段可以另外运行[词级复核](stream-mining.md)，给自动候选词附加展示标签。两个步骤都不预测，不写入记忆。
+用 [stream_stats](../Scripts/stream_stats/run.py) 对已授权的本机资料做一次只读统计。程序直接输出可交互的 HTML 和可导出的 JSON。输入、时区、规则版本与依赖相同，结果应可复算。统计程序全程离线。第一阶段可以另外运行[词级复核](stream-mining.md)，给自动候选词附加展示标签。两个步骤都不预测，不写入记忆。
 
 ## 什么时候分流
 
@@ -10,7 +10,9 @@
 
 IM 默认同时纳入微信和其他已授权聊天来源的单聊、群聊。联合匿名键包含应用、会话类型与原会话标识，避免不同来源的收发被连成一段。每次都从符合条件的原生记录计算词表、活跃日、不同文本数和词簇，不把明细的已算结果相加。AI 对话合计只统计共同的用户输入特征，具体编程助手仍提供路径和命令等专属统计。文档标题和手记正文、照片和视频帧分别保留计数单位。
 
-v4.4 导出的 samples 按来源组织。im_all、ai_all 保存同类输入的汇总，IM 内的 filters 按会话类型提供可选对照。筛选不会重复计入汇总。
+从 v4.5 起，文本和影像按生成报告时的本机时区统计，使用各个时刻对应的 UTC 偏移。没有偏移信息的拍摄时间沿用原始钟表时间。
+
+导出的 samples 按来源组织。im_all、ai_all 保存同类输入的汇总，IM 内的 filters 按会话类型提供可选对照。筛选不会重复计入汇总。
 
 | 输入 | 原始单位和范围 | 独有统计 |
 |---|---|---|
@@ -50,9 +52,11 @@ v4.4 导出的 samples 按来源组织。im_all、ai_all 保存同类输入的�
 
 在 PersonOS 仓库根目录使用包含 Kristal 的 Python 3.11 环境，并指定含 feature_stats.py 的 TiMem 源码目录。当前使用本地源码的 Scripts/context_stats.py 和 TiMem 的独立统计模块。
 
+先按[运行环境说明](kristal-timem.md#运行环境)设置 `TIMEM_SRC`。
+
 ~~~sh
 runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
-"$runtime" -IB Scripts/stream_stats/run.py --timem-src ../timem/src \
+"$runtime" -IB Scripts/stream_stats/run.py --timem-src "$TIMEM_SRC" \
   --documents --wechat --media --out "$HOME/Downloads/stream-report.html"
 "$runtime" -IB -m unittest discover -s Scripts/stream_stats
 ~~~

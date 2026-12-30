@@ -78,7 +78,7 @@ The app lock protects the interface. Files are accessible to processes with the 
 
 ## Build from source
 
-Use macOS 26 with full Xcode, Python 3.11, Go 1.27.3 or newer, Node.js 24 and npm. Put `python3.11`, `go`, `node` and `npm` on your `PATH`. The first build downloads dependencies from GitHub, npm, PyPI and Go module sources. It fetches AgentsView automatically. No additional checkout or API key is required.
+Use macOS 26 with full Xcode, Python 3.11, Go 1.27.3 or newer, Node.js 24 and npm. Put `python3.11`, `go`, `node` and `npm` on your `PATH`. The first build downloads dependencies from GitHub, npm, PyPI and Go module sources. It fetches AgentsView automatically. The public Python packages support local text search. [Vector retrieval](docs/shared-retrieval.md) requires compatible extensions.
 
 ```sh
 git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
@@ -103,7 +103,7 @@ Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.bui
 - [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
 - [Session memory](docs/session-memory.md) · [Sayver sync](docs/sayver-sync.md) · [Cloud accounts](docs/cloud-connectors.md)
-- [Personal host](docs/studio.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
+- [Personal host](docs/personal-host.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Cloud](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)
 
 PersonOS code is released under the [MIT License](LICENSE). Third-party software, fonts and brand assets retain their own terms. See the [upstream notices](docs/credits.md).

@@ -70,12 +70,12 @@ extension Presentation {
             title = "Host address"
             stage = field == .address ? "Pair  ·  1 / 4" : "Destination"
             description = "Type a private IP address or full MagicDNS name."
-            hint = "studio.example.ts.net"
+            hint = "inbox.example.ts.net"
         case .name:
             title = "Node name"
             stage = "Settings"
             description = "Give this Mac a short, recognizable label."
-            hint = "Home Mac"
+            hint = "Capture node"
         case .path:
             title = "Add folder"
             stage = "Folder  ·  1 / 3"

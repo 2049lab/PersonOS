@@ -108,6 +108,13 @@ class Search(unittest.TestCase):
         self.assertEqual(speech["at"], "1970-01-01T08:00:01.200+08:00")
         self.assertEqual(before, list(self.db.iterdump()))
 
+    def test_instant_uses_the_connection_zone(self):
+        self.client.zone = "America/New_York"
+        collect.mark(self.db, "timezone", self.client.zone)
+        self.db.commit()
+        self.client.answers["search"] = [dict(page(EVENT), timezone=self.client.zone)]
+        self.assertEqual(self.cli("meet")["items"][0]["at"], "1969-12-31T19:00:01.000-05:00")
+
     def test_single_scope_and_local_switch_are_both_enforced(self):
         collect.mark(self.db, "disabled", ["transcript", "activities", "todo"])
         self.db.commit()

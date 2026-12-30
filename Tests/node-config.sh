@@ -16,13 +16,13 @@ printf '%s\n' '{"mode":"inbox","devices":0}' > "$tmp/Node/role.json"
 echo 'PASS · FileVault is informational for inboxes'
 printf '%s\n' '{"mode":"node","devices":0}' > "$tmp/Node/role.json"
 file="$tmp/Node/node.json"
-printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude"],"interval":"5m"}' > "$file"
+printf '%s\n' '{"host":"inbox.example.ts.net","sources":["codex","claude"],"interval":"5m"}' > "$file"
 "$bin" status --json | grep -q '"intervalMinutes":5'
 "$bin" every 30m >/dev/null
 "$bin" status --json | grep -q '"intervalMinutes":30'
 "$bin" every 2h >/dev/null
 "$bin" status --json | grep -q '"intervalMinutes":120'
-printf '%s\n' '{"host":"studio.example.ts.net","sources":["codex","claude","dsh","hermes","openclaw","opencode","gemini","kimi"],"interval":"2h"}' > "$file"
+printf '%s\n' '{"host":"inbox.example.ts.net","sources":["codex","claude","dsh","hermes","openclaw","opencode","gemini","kimi"],"interval":"2h"}' > "$file"
 "$bin" name "Writing Mac" >/dev/null
 "$bin" host example.local >/dev/null
 "$bin" source disable hermes >/dev/null
@@ -56,8 +56,8 @@ for duration in 90s 0m 2m 25h 90000000000000h; do
     if "$bin" every "$duration" 2>/dev/null; then exit 1; fi
 done
 "$bin" status --json | grep -q '"intervalMinutes":120'
-for input in '{"host":"studio.local","sources":["codex"],"interval":"5m","key":"not-allowed"}' \
-  '{"host":"studio.local","sources":["other"],"interval":"5m"}' \
+for input in '{"host":"inbox.local","sources":["codex"],"interval":"5m","key":"not-allowed"}' \
+  '{"host":"inbox.local","sources":["other"],"interval":"5m"}' \
   '{"host":"https://example.org","sources":["codex"],"interval":"5m"}'; do
     printf '%s\n' "$input" > "$file"
     if "$bin" status --json 2>/dev/null; then exit 1; fi

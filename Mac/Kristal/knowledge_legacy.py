@@ -76,9 +76,10 @@ def source_text(card: Row) -> str:
     return "\n\n".join(p for p in parts if isinstance(p, str) and p.strip())
 
 
-def reference(source: Row) -> str:
+def reference(source: Row, *, archived: bool = False) -> str:
     file = source.get("file")
-    url = "personos-source://qpp/" + quote(file) if file else source.get("url")
+    host = "qpp" if archived else "local"
+    url = f"personos-source://{host}/" + quote(file) if file else source.get("url")
     name = (source.get("title") or source.get("label") or source.get("description") or file or url or "")
     if file and (not source.get("title") or name == file):
         name = file.split("/")[-1]
@@ -118,7 +119,10 @@ def chapter(lesson: Row) -> list[str]:
     return [*parts, reference({"title": lesson["name"] + " ↗", "url": lesson["url"]})]
 
 
-def supplements(c: Row) -> list[str]:
+def supplements(c: Row, *, archived: bool) -> list[str]:
+    def cite(source: Row) -> str:
+        return reference(source, archived=archived)
+
     blocks = []
     insight = c.get("insight")
     if insight:
@@ -137,21 +141,21 @@ def supplements(c: Row) -> list[str]:
     for f in c.get("implementations", []):
         blocks += ["### " + f["name"], f["method"]]
         if f.get("example"):
-            blocks.append(example("规则算例" if f.get("warning") else "合成行情", f["example"]))
+            blocks.append(example("规则算例" if f.get("warning") else ("合成行情" if archived else "示例"), f["example"]))
         blocks += [f.get("limitations"), f.get("warning")]
-        blocks.extend(reference(s) for s in f.get("sources", []))
+        blocks.extend(cite(s) for s in f.get("sources", []))
         if f.get("revision"):
-            blocks.append("QPP · " + f["revision"])
+            blocks.append(("QPP · " if archived else "版本 · ") + f["revision"])
     if c.get("versions"):
-        blocks += ["## 配置版本", *(reference(s) for s in c["versions"])]
-    blocks += ["## 参考资料", *(reference(s) for s in c["sources"])]
+        blocks += ["## 配置版本", *(cite(s) for s in c["versions"])]
+    blocks += ["## 参考资料", *(cite(s) for s in c["sources"])]
     if c.get("chapters"):
-        blocks += ["### 原章节", *(reference(s) for s in c["chapters"])]
+        blocks += ["### 原章节", *(cite(s) for s in c["chapters"])]
     return blocks
 
 
-def markdown(c: Row) -> str:
-    """Transcribe the published lesson in reading order. Keep source evidence on the Item."""
+def markdown(c: Row, *, archived: bool = False) -> str:
+    """Use archived formatting only to verify an older edition against its unchanged original."""
     out = [c["definition"], "**" + c["takeaway"] + "**"]
     for key in ("chart", "grid"):
         if c.get(key):
@@ -162,7 +166,7 @@ def markdown(c: Row) -> str:
         out += [f"### {chr(65+i)}　{label}", text]
     extra = []
     for lesson in c.get("chartLessons", []):
-        if not c.get("fresh") and lesson["type"] == "主讲" and c["id"] not in ("macd", "q-149"):
+        if not c.get("fresh") and lesson["type"] == "主讲" and not (archived and c["id"] in ("macd", "q-149")):
             out += chapter(lesson)
         else:
             extra.extend(chapter(lesson))
@@ -203,7 +207,7 @@ def markdown(c: Row) -> str:
         out.append("**复算所需数据**　" + c["inputs"])
     if extra:
         out += ["## 官方条目与读图细节", *extra]
-    out.extend(supplements(c))
+    out.extend(supplements(c, archived=archived))
     return "\n\n".join(s for s in out if isinstance(s, str) and s.strip())
 
 

@@ -132,7 +132,7 @@ private struct CloudDetail: View {
             } else if cloud.sharesLogin(app) {
                 Text("其他应用仍在使用此 Atlassian 登录，本机将保留登录信息。")
             } else if app.slug == "sayver" {
-                Text("将删除本机登录信息。要撤销授权，请在 Sayver 的「设置 → 账号 → 外部助手授权」中核对本次「\(app.consentName ?? app.name)」记录后撤销。")
+                Text("将删除本机登录信息。要撤销授权，请在 Sayver 的「设置 → 账号 → 外部助手授权」中核对本次授权的时间与权限，再撤销对应记录。")
             } else {
                 Text("将删除本机登录信息。可在来源应用中撤销授权。")
             }

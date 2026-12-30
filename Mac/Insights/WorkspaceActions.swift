@@ -58,7 +58,7 @@ struct QuickSearch: View {
 
     @ObservedObject var m: PersonModel
     let placement: Placement
-    @ObservedObject private var wechat: HiConnector
+    @ObservedObject private var wechat: LibraryConnector
 
     init(m: PersonModel, placement: Placement) {
         self.m = m

@@ -11,6 +11,7 @@ For a new permission, expanded read access, record identity migration or new run
 ## Before sharing
 
 - Use fictional notes and accounts. Keep recordings, conversations, photos, credentials, signing files and local paths out of commits, issues and screenshots.
+- Describe computers by role, such as collector or inbox. Use replaceable example addresses, portable paths and public dependencies. Keep development services and private connectors out of default builds. Run the source checks on the full checkout before publishing.
 - For a possible privacy or security flaw, follow [SECURITY.md](SECURITY.md).
 - For changes to storage, permissions or sync, describe what crosses a device or service boundary and how existing records are affected.
 

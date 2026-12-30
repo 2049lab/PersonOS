@@ -10,23 +10,9 @@ if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
   python="$1/Resources/Runtime/Archive/bin/python3.11"
 else
   source Scripts/retrieval-runtime.sh
-  check_retrieval_wheels
   runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3"
+  prepare_retrieval_runtime "$runtime"
   python="$runtime/bin/python"
-  if [[ ! -x "$python" ]]; then python3.11 -m venv "$runtime"; fi
-  # The prepared builds share their package versions with the original releases.
-  if [[ -n "${KRISTAL_WHEEL:-}${TIMEM_WHEEL:-}" ]]; then
-    "$python" -IB -m pip --isolated install --disable-pip-version-check \
-      --no-index --no-deps --force-reinstall --only-binary=:all: \
-      ${KRISTAL_WHEEL:+"$KRISTAL_WHEEL"} ${TIMEM_WHEEL:+"$TIMEM_WHEEL"}
-  fi
-  if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt" || ! "$python" -IB -c 'import kristal, timem, xberg; assert kristal.__version__ == "0.2.3"' 2>/dev/null; then
-    "$python" -IB -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple -r "$source_dir/requirements.txt"
-  fi
-  "$python" -IB -m pip --isolated check
-  if ! cmp -s "$source_dir/requirements.txt" "$runtime/requirements.txt"; then
-    cp "$source_dir/requirements.txt" "$runtime/"
-  fi
 fi
 mkdir -p "$dest/fonts"
 /bin/bash Scripts/prepare-library.sh "$dest" "$python"

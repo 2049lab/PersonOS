@@ -124,7 +124,7 @@ struct JournalConversation {
         let role = payload[..<end]
         guard role == "user" || role == "participant", let sent = CloudTimestamp.parse(String(stamp)) else { return nil }
         var speaker: String?
-        if role == "participant", item.source == "Hi", let names = item.speakerNames {
+        if role == "participant", let names = item.speakerNames {
             let offset = item.text.unicodeScalars.distance(from: item.text.startIndex, to: line.startIndex)
             speaker = names[String(offset)]
         }

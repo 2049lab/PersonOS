@@ -1,5 +1,6 @@
 """Synthetic acceptance checks for scope, sensitivity and date windows."""
 import unittest
+from datetime import datetime
 
 if __package__:
     from . import run
@@ -39,7 +40,7 @@ class ExploreTests(unittest.TestCase):
         # First week has more hits but lower share. Only observed records form the denominator.
         rows = []
         for i in range(28):
-            day = 1704067200 + 86400*i
+            day = datetime(2024, 1, i + 1, 12).timestamp()
             n = 100 if i < 7 else 10
             for j in range(n):
                 here = j < (13 if i < 7 else 9 if i < 14 else 1)

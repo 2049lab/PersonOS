@@ -95,10 +95,10 @@ enum HubDirectory {
         let tmp = fm.temporaryDirectory.resolvingSymlinksInPath().path
         // A vault, .copilot and editor session folders are legitimate sources even though
         // the general-purpose folder importer excludes hidden folders and Library.
-        let studio = home + "/Library/Application Support/"
-        let editor = path.hasPrefix(studio) && path.hasSuffix("/chatSessions") &&
+        let applicationSupport = home + "/Library/Application Support/"
+        let editor = path.hasPrefix(applicationSupport) && path.hasSuffix("/chatSessions") &&
             path.contains("/User/workspaceStorage/")
-        let events = ["cursor", "trae"].contains { path == studio + "PersonOS Agent Events/" + $0 }
+        let events = ["cursor", "trae"].contains { path == applicationSupport + "PersonOS Agent Events/" + $0 }
         let vault = fm.fileExists(atPath: path + "/.obsidian")
         let specific = editor || events || path == home + "/.copilot/session-state" ||
             (vault && (path.hasPrefix(home + "/") || path.hasPrefix("/Volumes/")))

@@ -78,7 +78,7 @@ shasum -a 256 -c PersonOS-0.2.0-9-macOS-arm64.dmg.sha256
 
 ## 从源码构建
 
-在 macOS 26 上安装完整版 Xcode、Python 3.11、Go 1.27.3 或更高版本、Node.js 24 和 npm。首次构建需要联网访问 GitHub、npm、PyPI 和 Go 模块源。请确认终端能找到 `python3.11`、`go`、`node` 和 `npm`。脚本会自动获取 AgentsView，无需额外检出仓库或配置 API 密钥。
+在 macOS 26 上安装完整版 Xcode、Python 3.11、Go 1.27.3 或更高版本、Node.js 24 和 npm。首次构建需要联网访问 GitHub、npm、PyPI 和 Go 模块源。请确认终端能找到 `python3.11`、`go`、`node` 和 `npm`。脚本会自动获取 AgentsView。默认使用公开的 Python 包，支持本机文本检索。[向量检索](docs/shared-retrieval.md)需要兼容的扩展。
 
 ```sh
 git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
@@ -95,7 +95,7 @@ open .build/PersonOS.app
 
 ### 从另一台 Mac 采集会话
 
-用 `Scripts/build-node.sh` 构建[轻量节点](docs/studio.md)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI 和 Kimi CLI 可分别选择历史范围。文件夹和已有本地连接的文字需单独授权。每轮采集后进程退出。[查看面板动图](docs/images/node-terminal.gif)。
+用 `Scripts/build-node.sh` 构建[轻量节点](docs/personal-host.md)，运行 `.build/Node/personos` 打开终端面板，也可通过 SSH 使用。Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI 和 Kimi CLI 可分别选择历史范围。文件夹和已有本地连接的文字需单独授权。每轮采集后进程退出。[查看面板动图](docs/images/node-terminal.gif)。
 
 ## 项目导航
 
@@ -103,7 +103,7 @@ open .build/PersonOS.app
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [连接器规范](docs/connector-protocol.md) · [当前构建的连接器源码](Hub)
 - [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)
-- [个人主机与轻量节点](docs/studio.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
+- [个人主机与轻量节点](docs/personal-host.md) · [设备授权](docs/access-and-devices.md) · [中继服务](Relay/README.md) · [云端](Cloud/README.md) · [Apple 同步](AppleSync/README.md)
 - [设计](design.md) · [性能测试](docs/performance.md) · [参与贡献](CONTRIBUTING.md)
 
 PersonOS 代码采用 [MIT 许可证](LICENSE)。第三方软件、字体和品牌素材各自保留原有条款，详见[来源和许可说明](docs/credits.md)。

@@ -49,9 +49,9 @@ enum Connector: Hashable, Identifiable {
 
     static var all: [Connector] {
         var local = LocalAgent.allCases.map(Connector.agent)
-        if HiSource.hi.canManage { local.append(.hi) }
+        if WorkerSource.hi.canManage { local.append(.hi) }
         local.append(.wechat)
-        if HiSource.redoc.canManage { local.append(.redoc) }
+        if WorkerSource.redoc.canManage { local.append(.redoc) }
         local += [.browser, .folder, .health, .appActivity, .applePlanner]
         return local
     }
@@ -70,8 +70,8 @@ enum Connector: Hashable, Identifiable {
         switch self {
         case .agent(let agent): agent.name
         case .wechat: "WeFlow"
-        case .hi: "Hi"
-        case .redoc: "REDoc"
+        case .hi: WorkerSource.hi.rawValue
+        case .redoc: WorkerSource.redoc.rawValue
         case .browser: "浏览器剪藏"
         case .folder: "本地文件夹"
         case .health: "Apple 健康"
@@ -104,9 +104,8 @@ enum Connector: Hashable, Identifiable {
     var logo: NSImage? {
         let path: String
         switch self {
-        case .hi, .wechat:
-            let bundle = self == .wechat ? "com.weflow.lite" : "com.electron.redcity"
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
+        case .wechat:
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.weflow.lite") else { return nil }
             return NSWorkspace.shared.icon(forFile: url.path)
         case .agent(let agent):
             if agent.id == "gemini" || agent.id == "kimi" {
@@ -115,7 +114,7 @@ enum Connector: Hashable, Identifiable {
                     .withSymbolConfiguration(.init(paletteColors: [gemini ? .systemBlue : .black]))
             }
             path = "AgentIcons/\(agent.id)." + (agent == .claude ? "svg" : "png")
-        case .redoc, .browser, .folder, .health, .appActivity, .applePlanner: return nil
+        case .hi, .redoc, .browser, .folder, .health, .appActivity, .applePlanner: return nil
         }
         return AppIcon.image(at: path)
     }
@@ -145,7 +144,7 @@ enum Connector: Hashable, Identifiable {
         case .agent(let agent): agent.id + " AI 对话 会话 同步"
         case .wechat: "WeChat 微信 WeFlow 本机 私聊 群聊 公众号 聊天 消息 会话 自动同步"
         case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步"
-        case .redoc: "本机 Hi 文档 笔记 空间 同步 REDoc"
+        case .redoc: "本机 文档 笔记 空间 同步"
         case .health: "HealthKit Apple Health 睡眠 心率 活动 步数 运动 手机 自动同步"
         case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日程 任务 待办 清单 同步"
         case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 活跃时长 本机"

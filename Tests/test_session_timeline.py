@@ -1,6 +1,7 @@
 """Exercise the private, incremental timeline projection with fictional sessions."""
 
 import json
+from datetime import datetime
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,6 +44,16 @@ class Timeline(unittest.TestCase):
         self.assertNotIn("devices", x)
         self.assertEqual(x["evidence"]["U1"], "蓝色候选")
         self.assertEqual(x["turns"][1][1], "U1")
+
+    def test_turn_and_summary_keep_the_instant_across_timezones(self):
+        message = dict(msg(1, "蓝色候选"), at="2025-11-02T01:30:00-04:00")
+        later = dict(msg(2, "绿色候选"), at="2025-11-02T01:30:00-05:00")
+        self.render([item([message, later])])
+        row, = self.data()["sessions"]
+        early, late = [datetime.fromisoformat(turn[0]) for turn in row["turns"]]
+        self.assertIsNotNone(early.tzinfo)
+        self.assertEqual(late.timestamp() - early.timestamp(), 3600)
+        self.assertEqual(early, datetime.fromisoformat(row["times"]["U1"]))
 
     def test_pending_late_edit_and_removal(self):
         rows = [item([msg(1, "蓝色候选")])]

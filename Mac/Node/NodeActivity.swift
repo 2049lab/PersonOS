@@ -20,7 +20,7 @@ enum NodeActivity {
         catch { FileHandle.standardError.write(Data("Cannot update local activity history.\n".utf8)) }
     }
 
-    static func devices(_ peers: [StudioPeer]) throws {
+    static func devices(_ peers: [PersonalHostPeer]) throws {
         let rows = peers.map {
             NodePeerInfo(id: $0.id.uuidString,
                          name: NodeSettings.printable($0.name, limit: 256) ? $0.name : "Mac",

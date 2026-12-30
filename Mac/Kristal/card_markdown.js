@@ -10,7 +10,7 @@ function knowledgeMarkdown() {
     return local ? '#' + local[1] : normalize(url);
   };
   const imagePath = /^(?:\.\.\/)?[^:?#\\]+\.(?:png|jpg|webp|svg)$/i;
-  md.validateLink = url => /^(https?:\/\/|personos-source:\/\/qpp\/|#|attachment:(?:grid|chart)$)/i.test(url) || imagePath.test(url);
+  md.validateLink = url => /^(https?:\/\/|personos-source:\/\/(?:local|qpp)\/|#|attachment:(?:grid|chart)$)/i.test(url) || imagePath.test(url);
   const open = md.renderer.rules.link_open;
   md.renderer.rules.link_open = (tokens, i, opts, env, self) => {
     const href = tokens[i].attrGet('href') || '';

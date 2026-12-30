@@ -15,10 +15,10 @@ python -B -m unittest test_probe
 python -B probe.py --management "$COURSE_ROOT"
 python -B probe.py --course "$TUTORIAL" --cards "$REFERENCE_JSONL" --forum "$THREAD_EXPORT"
 python -B probe.py --ai "$NOTES" --research "$RESEARCH_ROOT"
-python -B probe.py --redoc "$PERSONOS_DATA/REDoc"
+python -B probe.py --team "$TEAM_LIBRARY"
 ```
 
-选项可组合。输出包含课程标题、案例标题、研究方向与汇总指标。团队分支只输出统计，走连接账号已选团队空间，只看当前版本匹配的本机原件。已同步和可分析分开计数。读取期间原有范围和版本有变就终止，未开始时不在清单内的新增文档留到下一次。结果只反映本机缓存。脚本不校验远端权限变化。
+选项可组合。可选的 `--team` 需要已有的团队文档库，目录内应包含当前连接标记和对应账号的同步记录。输出包含课程标题、案例标题、研究方向与汇总指标。团队分支只输出统计，走连接账号已选团队空间，只看当前版本匹配的本机原件。已同步和可分析分开计数。读取期间原有范围和版本有变就终止，未开始时不在清单内的新增文档留到下一次。结果只反映本机缓存。脚本不校验远端权限变化。
 
 ## 怎么读结果
 

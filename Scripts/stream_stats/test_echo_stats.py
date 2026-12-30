@@ -1,6 +1,7 @@
 """Only synthetic messages. No stores, adapters or LLMs are used."""
 import json
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 if __package__:
@@ -11,11 +12,11 @@ else:
 
 class EchoTests(unittest.TestCase):
     def test_distinct_text_reuse_is_not_the_number_of_extra_occurrences(self):
-        # Shanghai calendar midnight corresponds to 16:00 UTC the day before.
-        rows = [(57599, "private-a", "Ｈｅｌｌｏ", True), (57600, "private-a", "hello ", True),
-                (57601, "private-a", "HELLO", True), (57602, "private-a", "some   words", True),
-                (57603, "private-b", "some\nwords", True), (57604, "private-c", "new", True),
-                (57605, "private-b", "hello", False), (57606, "private-c", "  ", True)]
+        midnight = datetime(2025, 1, 2).timestamp()
+        rows = [(midnight - 1, "private-a", "Ｈｅｌｌｏ", True), (midnight, "private-a", "hello ", True),
+                (midnight + 1, "private-a", "HELLO", True), (midnight + 2, "private-a", "some   words", True),
+                (midnight + 3, "private-b", "some\nwords", True), (midnight + 4, "private-c", "new", True),
+                (midnight + 5, "private-b", "hello", False), (midnight + 6, "private-c", "  ", True)]
         result = echo.mine(rows)
         self.assertEqual(result, echo.mine(reversed(rows)))
         self.assertEqual((result["n"], result["unique"], result["repeats"], result["rate"]), (6, 3, 3, .5))
@@ -23,7 +24,7 @@ class EchoTests(unittest.TestCase):
         self.assertEqual([b["n"] for b in result["bins"]], [4, 2, 0, 0])
         self.assertEqual([b["unique"] for b in result["bins"]], [2, 1, 0, 0])
         encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
-        for private in ("private-a", "hello", "some", "57599", "1970-01"):
+        for private in ("private-a", "hello", "some", str(int(midnight)), "2025-01"):
             self.assertNotIn(private, encoded)
 
     def test_lengths_and_empty_sample(self):

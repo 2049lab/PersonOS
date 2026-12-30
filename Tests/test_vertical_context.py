@@ -13,7 +13,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_archive import archive, capture
 from story_index import question_memories
-from stories import related_questions
 import vertical_context as vertical
 
 
@@ -75,9 +74,12 @@ class LocalRecall(unittest.TestCase):
             """)
             db.close()
 
+            reader = vertical.SummaryReader()
+            self.addCleanup(reader.close)
+
             def search(query, stamp="v1", **opts):
                 request = dict(action="question", query=query, excluded=["聊天"], **opts)
-                return question_memories(path, stamp, request, formal=True, related=related_questions)
+                return question_memories(path, stamp, request, formal=True, related=reader.related)
 
             self.assertEqual([x["id"] for x in search("Cedar Z17")["items"]], ["a"])
             self.assertEqual([x["id"] for x in search("日出 灯塔")["items"]], ["a"])

@@ -10,23 +10,27 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
 from channels import DEFAULT_DISABLED, connection
 from channels import can_collect as enabled
-from mcp import RESOURCE, ROOT, Failure
+from mcp import RESOURCE, ROOT, Failure, source_zone
 
-ZONE = ZoneInfo("Asia/Shanghai")
+# Untagged caches predate zone-aware sync and could only have been collected in this zone.
+LEGACY_ZONE = "Asia/Shanghai"
 DAY = timedelta(days=1)
 START = date(1970, 1, 1)
 
 
-def today():
-    return datetime.now(ZONE).date()
+def archive_zone(db):
+    return source_zone(get(db, "timezone", LEGACY_ZONE))
 
 
-def day(ms):
-    return datetime.fromtimestamp(ms / 1000, ZONE).date()
+def today(zone):
+    return datetime.now(zone).date()
+
+
+def day(ms, zone):
+    return datetime.fromtimestamp(ms / 1000, zone).date()
 
 
 def encode(value):
@@ -193,8 +197,12 @@ def bind(db, c):
     prior_grant = pinned(db)
     if prior_grant and prior_grant[:3] != identity[:3]:
         raise Failure("account-mismatch")
-    if not c.subject or c.zone != ZONE.key:
+    if not c.subject:
         raise Failure("unverified-connection")
+    zone = source_zone(c.zone)
+    if (prior_grant or get(db, "account")) and archive_zone(db).key != zone.key:
+        raise Failure("timezone-changed")
+    mark(db, "timezone", zone.key)
     from channels import FEATURES, capabilities, invalidate, supported
 
     previous = capabilities(db)
@@ -223,7 +231,7 @@ def bind(db, c):
     db.execute("DELETE FROM cache WHERE kind IN ('coverage','segments')")
     mark(db, "account", account or prior)
     mark(db, "grant", identity)
-    mark(db, "first", get(db, "first", str(today())))
+    mark(db, "first", get(db, "first", str(today(zone))))
 
 
 def discard(db, kind, key):
@@ -417,7 +425,8 @@ def save_recording(db, c, row):
 
 def records_on(db, c, kind, stamp):
     rows = pages(c, "read_records", kind=kind, start=stamp, limit=100)
-    if rows is None or any(str(day(row["started_at"])) != stamp for row in rows):
+    zone = source_zone(c.zone)
+    if rows is None or any(str(day(row["started_at"], zone)) != stamp for row in rows):
         raise Failure("invalid-record-window")
     if kind == "recordings":
         for row in rows:

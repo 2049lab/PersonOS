@@ -173,7 +173,7 @@ struct AccessSettings: View {
                 }
             }
             AgentTrustSettings(access: access)
-            StudioRow(studio: access.studio)
+            PersonalHostRow(personalHost: access.personalHost)
             PhoneSettings(phone: access.phone)
             RemoteSettings(phone: access.phone, relay: access.phone.relay)
             POSFormGroup {

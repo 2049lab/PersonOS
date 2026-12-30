@@ -1,7 +1,7 @@
 import Foundation
 
 /// Read-only discovery. Network membership never issues PersonOS credentials.
-struct StudioNetwork: Sendable {
+struct PersonalHostNetwork: Sendable {
     struct Device: Identifiable, Sendable {
         let name: String
         let address: String
@@ -21,7 +21,7 @@ struct StudioNetwork: Sendable {
             var DNSName: String?
             var TailscaleIPs: [String]?
             var Online: Bool?
-            var address: String? { TailscaleIPs?.first(where: StudioNetwork.isTailIP) }
+            var address: String? { TailscaleIPs?.first(where: PersonalHostNetwork.isTailIP) }
         }
         let BackendState: String
         let `Self`: Machine?
@@ -43,7 +43,7 @@ struct StudioNetwork: Sendable {
         }
     }
 
-    static func discover() async throws -> StudioNetwork {
+    static func discover() async throws -> PersonalHostNetwork {
         try await Task.detached(priority: .userInitiated) {
             let paths = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale",
                          "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
@@ -69,7 +69,7 @@ struct StudioNetwork: Sendable {
                 bytes.append(chunk)
             }
             process.waitUntilExit()
-            return try StudioNetwork(status: bytes)
+            return try PersonalHostNetwork(status: bytes)
         }.value
     }
 }

@@ -7,7 +7,6 @@ import zlib
 from collections import defaultdict
 from datetime import datetime
 from functools import lru_cache
-from zoneinfo import ZoneInfo
 
 BINS = ("1–5", "6–19", "20–79", "80+")
 LIMIT, CHARS, WIDTH = 5000, 512, 4
@@ -85,7 +84,6 @@ def mine(events):
     else:
         from measure import normalize
 
-    zone = ZoneInfo("Asia/Shanghai")
     first, repeated, days, rooms = {}, set(), set(), set()
     total, distinct = [0] * 4, [0] * 4
     for at, room, raw, mine in events:
@@ -98,7 +96,7 @@ def mine(events):
             continue
         if not room:
             raise ValueError("Expected a conversation key")
-        day = datetime.fromtimestamp(at, zone).date()
+        day = datetime.fromtimestamp(at).date()
         length = len(text)
         band = 0 if length < 6 else 1 if length < 20 else 2 if length < 80 else 3
         total[band] += 1

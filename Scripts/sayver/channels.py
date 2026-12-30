@@ -265,7 +265,7 @@ def invalidate(db, features):
 
 def apply(db, updates):
     """Called under the sync lock and a transaction. Recovery files are never queried as context."""
-    from collect import day, encode, get, mark
+    from collect import archive_zone, day, encode, get, mark
 
     before = disabled(db)
     after = selection(db, updates)
@@ -279,12 +279,13 @@ def apply(db, updates):
     if folder.resolve() != folder:
         raise Failure("unsafe-recovery-path")
     if "recording" in after - before:
+        zone = archive_zone(db)
         anchors = []
         for rid, body in db.execute(
             "SELECT key,body FROM cache WHERE kind='recording' ORDER BY observed LIMIT 3"
         ):
             anchors.append(
-                [str(day(json.loads(body)["started_at"])), hashlib.sha256(rid.encode()).hexdigest()]
+                [str(day(json.loads(body)["started_at"], zone)), hashlib.sha256(rid.encode()).hexdigest()]
             )
         mark(db, "anchors", anchors)
     if "todo" in after:

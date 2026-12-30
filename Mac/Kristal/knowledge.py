@@ -74,7 +74,7 @@ def read_edition(k: Kristal, count: int, *, view: bool = False, originals: list[
                 raise ValueError("卡片和原件不匹配。")
             if raw is not None:
                 source = info.get("card", card)
-                if as_card(source) != card:
+                if as_card(source) != card and as_card(source, archived=True) != card:
                     raise ValueError("知识原件与卡片不一致，请先核对来源。")
                 raw[card["id"]] = (source, item["occurred_at"])
             if originals is not None:

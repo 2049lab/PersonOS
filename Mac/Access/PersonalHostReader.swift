@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Read-only window on the shared archive. No remote rows enter the local timeline,
 /// clipboard, widgets or local semantic index.
-struct StudioReader: View {
-    @ObservedObject var studio: StudioGateway
+struct PersonalHostReader: View {
+    @ObservedObject var personalHost: PersonalHostGateway
     let memory: Bool
     @State private var scope = "all"
     @State private var query = ""
@@ -18,13 +18,13 @@ struct StudioReader: View {
     @State private var revision = UUID()
     private var updating: Bool { loading != nil }
     private var source: UUID? {
-        studio.unlocked ? (studio.config.upstream?.id ?? studio.config.owner) : nil
+        personalHost.unlocked ? (personalHost.config.upstream?.id ?? personalHost.config.owner) : nil
     }
     private var scopes: [(String, String)] {
         memory ? [("thread","主线"),("day","每日"),("matter","事项"),("person","人物"),("goal","目标"),("memory","手动记忆")]
             : [("all","全部原件"),("session","AI 会话"),("note","手记"),("web","剪藏"),("library","连接器"),("knowledge","知识卡")]
     }
-    private var title: String { studio.config.upstream?.name ?? studio.name }
+    private var title: String { personalHost.config.upstream?.name ?? personalHost.name }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -39,10 +39,10 @@ struct StudioReader: View {
                 if updating { ProgressView().controlSize(.small) }
                 POSIconButton(symbol: "arrow.clockwise", label: "刷新资料") { reload(reset: false) }
                 Rule().frame(width: 1, height: 18)
-                Button { studio.presenting = true } label: {
+                Button { personalHost.presenting = true } label: {
                     Label(title, systemImage: "desktopcomputer").font(.posControl).lineLimit(1)
                 }.buttonStyle(POSChoice())
-                Button("本机资料") { studio.remoteView = false }.buttonStyle(POSChoice())
+                Button("本机资料") { personalHost.remoteView = false }.buttonStyle(POSChoice())
             }.padding(.horizontal, 14).frame(height: 54).posPaper()
             HStack(spacing: 14) {
                 list.frame(minWidth: 258, idealWidth: 310, maxWidth: 332)
@@ -60,7 +60,7 @@ struct StudioReader: View {
             if memory && scope == "all" { scope = "thread" }
             reload()
         }
-        .onChange(of: studio.findFocus) { focused = true }
+        .onChange(of: personalHost.findFocus) { focused = true }
         .onDisappear { clear() }
     }
 
@@ -138,7 +138,7 @@ struct StudioReader: View {
             defer { if revision == id { loading = nil; operation = nil } }
             guard self.source == request.source else { return }
             do {
-                let reply = try await studio.request(.page(scope: request.scope, term: request.term,
+                let reply = try await personalHost.request(.page(scope: request.scope, term: request.term,
                                                            offset: request.page * 24, limit: 24))
                 guard revision == id else { return }
                 items = reply.items ?? []

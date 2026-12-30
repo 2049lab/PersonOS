@@ -157,10 +157,7 @@ struct Dashboard {
         case "opencode": "OpenCode"
         case "gemini": "Gemini CLI"
         case "kimi": "Kimi CLI"
-        case "hi": "Hi"
-        case "redoc": "REDoc"
-        case "wechat": "WeChat"
-        default: "Unknown"
+        default: WorkerSource.labels[id] ?? "Unknown"
         }
     }
 

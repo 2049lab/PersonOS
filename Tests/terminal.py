@@ -155,7 +155,7 @@ class TerminalTests(unittest.TestCase):
         self.node = self.home / "Node"
         self.node.mkdir()
         self.write("role", {"mode": "node", "devices": 0})
-        self.write("node", {"host": "studio.example.ts.net", "sources": ["codex", "claude"], "interval": "5m"})
+        self.write("node", {"host": "inbox.example.ts.net", "sources": ["codex", "claude"], "interval": "5m"})
         self.write("status", {
             "lastPass": time.time() - 978307200,  # Swift's default Date encoding starts in 2001.
             "sources": {
@@ -381,14 +381,14 @@ class TerminalTests(unittest.TestCase):
         (self.node / "role.json").unlink()
         screen = self.screen()
         screen.press(b"\r", "Host address")
-        screen.press(b"studio.local\r", "Choose agents")
+        screen.press(b"inbox.local\r", "Choose agents")
         screen.press(b" t", "New only")
         screen.press(b"\r", "Scan interval")
         screen.press(b"\r", "Pair this Mac")
         self.assertEqual(self.calls(), [])
         screen.press(b"\r", "Paired")
         screen.finish()
-        self.assertEqual(self.calls(), [["setup", "studio.local", "5m", "codex=new"]])
+        self.assertEqual(self.calls(), [["setup", "inbox.local", "5m", "codex=new"]])
 
     def test_cli_session_sources_need_explicit_selection(self):
         (self.node / "role.json").unlink()
@@ -396,7 +396,7 @@ class TerminalTests(unittest.TestCase):
             (self.home / "fixture" / directory).mkdir(parents=True)
         screen = self.screen()
         screen.press(b"\r", "Host address")
-        screen.press(b"studio.local\r", "Choose agents")
+        screen.press(b"inbox.local\r", "Choose agents")
         screen.expect("Gemini CLI")
         screen.expect("Kimi CLI")
         screen.press(b"jjjjjj t", "New only")
@@ -406,7 +406,7 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         screen.press(b"\r", "Paired")
         screen.finish()
-        self.assertEqual(self.calls(), [["setup", "studio.local", "5m", "gemini=new", "kimi"]])
+        self.assertEqual(self.calls(), [["setup", "inbox.local", "5m", "gemini=new", "kimi"]])
 
     def test_separate_receiver_grants(self):
         peer = "11111111-1111-1111-1111-111111111111"
@@ -518,11 +518,11 @@ class TerminalTests(unittest.TestCase):
         screen = self.screen()
         screen.expect("personos pair")
         screen.finish()
-        self.assertFalse(b"studio.example.ts.net" in screen.output)
+        self.assertFalse(b"inbox.example.ts.net" in screen.output)
         self.assertEqual(self.calls(), [])
 
     def test_host_control_characters(self):
-        self.write("node", {"host": "studio\x1b]52;c;AAAA\x07.local", "sources": ["codex"], "interval": "5m"})
+        self.write("node", {"host": "inbox\x1b]52;c;AAAA\x07.local", "sources": ["codex"], "interval": "5m"})
         screen = self.screen()
         screen.expect("node.json")
         screen.press(b"s", "Sync now")

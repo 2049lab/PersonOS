@@ -23,12 +23,12 @@ extension NodeSettings {
     var agents: Set<LocalAgent> { Set(sources.compactMap(LocalAgent.init(rawValue:))) }
 
     func validate() throws {
-        guard StudioWire.accepts(host) else { throw LinkFailure("Choose a private host or MagicDNS name.") }
+        guard PersonalHostWire.accepts(host) else { throw LinkFailure("Choose a private host or MagicDNS name.") }
         guard (5...1440).contains(minutes) else { throw LinkFailure("Choose an interval from 5m to 24h.") }
         guard valid, agents.count == sources.count else { throw LinkFailure("Invalid sources, history, folders or device name.") }
     }
 
-    func applying(to peer: StudioPeer) throws -> StudioPeer {
+    func applying(to peer: PersonalHostPeer) throws -> PersonalHostPeer {
         try validate()
         guard agents.isSubset(of: peer.sources) else { throw LinkFailure("Authorize new sources with personos source enable.") }
         for agent in agents where peer.newSessionsOnly?.contains(agent) == true && history?[agent.id] != .new {

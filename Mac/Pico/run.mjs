@@ -43,7 +43,7 @@ async function main() {
   const lines = createInterface({ input: process.stdin, signal })[Symbol.asyncIterator]()
   const input = JSON.parse((await lines.next()).value)
   // Only the analysis jobs below may define tools. The caller cannot supply a
-  // tool catalog, join an existing session, or dispatch a Studio request.
+  // tool catalog, join an existing session, or dispatch a remote host request.
   if (['readTools', 'seed', 'resume', 'studio'].some(key => key in input)) throw Error('Unsupported request')
   if (input.engine === 'folderReplay') {
     return { type: 'done', session: 'stateless', text: JSON.stringify(replayPlan(input.folder)) }

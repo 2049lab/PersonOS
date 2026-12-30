@@ -53,6 +53,7 @@ enum ReaderCheck {
             """
         var failures = 0
         var figures = 0
+        var snapshots = 0
         let pages = rows
         let size = Int(ProcessInfo.processInfo.environment["READER_QA_SIZE"] ?? "") ?? 16
         for row in pages {
@@ -64,8 +65,9 @@ enum ReaderCheck {
                         }
                 }
                 figures += value as? Int ?? 0
-                if let folder = ProcessInfo.processInfo.environment["READER_QA_DIR"],
-                   ["strategy-profit-ledger-boundaries", "option-strategy-payoff-lab", "bias-factor-computation-chain", "mom160-fwd7-course-map", "compounding-wealth-toy"].contains(where: row.figures.contains) {
+                if let folder = ProcessInfo.processInfo.environment["READER_QA_DIR"], (value as? Int ?? 0) > 0,
+                   snapshots < 5 {
+                    snapshots += 1
                     _ = try await view.evaluateJavaScript("document.querySelector('figure').scrollIntoView()")
                     let image = try await view.takeSnapshot(configuration: nil)
                     if let bytes = image.tiffRepresentation {

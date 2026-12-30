@@ -42,4 +42,7 @@ __pycache__/
 *.py[cod]
 .ruff_cache/
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
 xcuserdata/

@@ -131,9 +131,9 @@ class Sync(unittest.TestCase):
         a, b = project.insights(self.db)
         self.assertEqual((a["basis"], a["at"]), ("打算", "2026-01-01"))
         self.assertEqual((b["precision"], b["at"]), ("observed", b["seen"]))
-        self.assertEqual(project.document(b)["occurred_at"], b["seen"])
+        self.assertEqual(project.document(b, collect.archive_zone(self.db))["occurred_at"], b["seen"])
         for period, unit in [("2025", "year"), ("2025-03", "month"), ("2025-03-09", "day")]:
-            self.assertEqual(project.clock(period, 0), (period, unit))
+            self.assertEqual(project.clock(period, 0, collect.archive_zone(self.db)), (period, unit))
 
     def test_normal_page_and_loop(self):
         c = Fake(read_memory=[dict(items=[], next_cursor="two"), dict(items=[1], next_cursor=None)])
@@ -287,7 +287,7 @@ class Sync(unittest.TestCase):
                 )
             ],
         )
-        (chunk,) = project.transcript_chunks("a", 0, "T", data, 0)
+        (chunk,) = project.transcript_chunks("a", 0, "T", data, 0, collect.archive_zone(self.db))
         turn = chunk["payload"]["messages"][0]
         self.assertEqual(turn["role"], "participant")
         self.assertEqual(turn["at"], "1970-01-01T08:00:02.500+08:00")

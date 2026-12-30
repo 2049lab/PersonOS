@@ -79,7 +79,7 @@ mkdir -p "$HOME" "$TMPDIR" "$run/modules" "$PERSONOS_HOME" "$PERSONOS_MEDIA"
 # Compile the real app with only its executable entry point replaced.
 if [[ "${1:-}" == --timem ]]; then
     python="$runtime/kristal-0.2.3/bin/python"
-    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_memory_publication StoryMedia test_story_authorship \
+    for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context test_local_retrieval test_memory_publication StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
         "$python" -IB "Tests/$check.py"
@@ -95,8 +95,8 @@ if [[ "${1:-}" == --session-readings ]]; then entry=Tests/SessionReadingsCheck.s
 if [[ "${1:-}" == --opencode-backfill ]]; then entry=Tests/OpenCodeBackfillCheck.swift; fi
 if [[ "${1:-}" == --collector-extensions ]]; then entry=Tests/CollectorExtensions.swift; fi
 if [[ "${1:-}" == --web-article ]]; then entry=Tests/WebArticleCheck.swift; fi
-if [[ "${1:-}" == --studio ]]; then entry=Tests/StudioCheck.swift; fi
-if [[ "${1:-}" == --library-read ]]; then entry=Tests/StudioLibraryCheck.swift; fi
+if [[ "${1:-}" == --personal-host ]]; then entry=Tests/PersonalHostCheck.swift; fi
+if [[ "${1:-}" == --library-read ]]; then entry=Tests/PersonalHostLibraryCheck.swift; fi
 if [[ "${1:-}" == --node-folders ]]; then entry=Tests/NodeFolderCheck.swift; fi
 if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi

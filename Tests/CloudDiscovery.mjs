@@ -26,7 +26,7 @@ async function check(app) {
       const body = await req.json()
       assert.equal(body.token_endpoint_auth_method, 'none')
       registered = true
-      return Response.json({ ...body, client_name: app.consentName ?? body.client_name, client_id: 'fixture-public-client' })
+      return Response.json({ ...body, client_id: 'fixture-public-client' })
     }
     assert.equal(req.method, 'GET')
     assert.equal(req.headers.has('authorization'), false)

@@ -1,5 +1,5 @@
 "use strict";
-// Use the same deterministic teaching models as the QPP course. No market or account inputs.
+// Use deterministic teaching models. No market or account inputs.
 function setupLab(kind,area,render) {
   const inputs = document.createElement("div")
   const result = document.createElement("div")

@@ -107,7 +107,7 @@ final class AgentSync: ObservableObject {
   private var work = [LocalAgent: Task<Void, Never>]()
   @Published private(set) var again = SyncBacklog<LocalAgent>()
   private var lastScan: ContinuousClock.Instant?
-  private enum Route: Equatable { case local, waiting, studio(ObjectIdentifier) }
+  private enum Route: Equatable { case local, waiting, personalHost(ObjectIdentifier) }
   private var routes = [LocalAgent: Route]()
   private var lastRefresh = Date.distantPast
 
@@ -271,11 +271,11 @@ final class AgentSync: ObservableObject {
     }
   }
 
-  private func destination(_ agent: LocalAgent) -> (Route, StudioOutbox?) {
-    guard let studio = model?.localAccess.studio, studio.config.upstream?.sources.contains(agent) == true
+  private func destination(_ agent: LocalAgent) -> (Route, PersonalHostOutbox?) {
+    guard let personalHost = model?.localAccess.personalHost, personalHost.config.upstream?.sources.contains(agent) == true
     else { return (.local, nil) }
-    guard let queue = studio.client.box else { return (.waiting, nil) }
-    return (.studio(ObjectIdentifier(queue)), queue)
+    guard let queue = personalHost.client.box else { return (.waiting, nil) }
+    return (.personalHost(ObjectIdentifier(queue)), queue)
   }
 
   func reroute() {
@@ -321,7 +321,7 @@ final class AgentSync: ObservableObject {
       scan(agent, store: store, queue: queue)
     }
   }
-  private func scan(_ agent: LocalAgent, store: LocalStore, queue: StudioOutbox?) {
+  private func scan(_ agent: LocalAgent, store: LocalStore, queue: PersonalHostOutbox?) {
     progress[agent] = AgentProgress(scanning: true)
     work[agent] = Task.detached(priority: .utility) { [weak self, home] in
       let found = agent.discover(home: home)
@@ -334,7 +334,7 @@ final class AgentSync: ObservableObject {
           candidates = try await queue.pending(found.files, agent: agent)
         } else { candidates = found.files }
         let files = try await store.pendingFiles(candidates, for: agent, remote: queue != nil)
-        // Studio keeps its own per-session outbox and atomic file receipts.
+        // The host connection keeps its own per-session outbox and atomic file receipts.
         if agent == .opencode, queue == nil, let file = files.first {
           state = try await store.syncOpenCode(file) { [weak self] partial in
             await self?.report(agent, partial, done: false)
@@ -383,8 +383,8 @@ final class AgentSync: ObservableObject {
       }
       progress[agent] = state
       if state.saved > 0 && (done || Date().timeIntervalSince(lastRefresh) > 4) {
-        if let studio = model?.localAccess.studio, studio.config.upstream?.sources.contains(agent) == true {
-          studio.client.flush()
+        if let personalHost = model?.localAccess.personalHost, personalHost.config.upstream?.sources.contains(agent) == true {
+          personalHost.client.flush()
         } else { model?.reload() }
         lastRefresh = Date()
       }

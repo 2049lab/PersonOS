@@ -170,7 +170,7 @@ function rhythmLab(){
  const byDay=a.weekdays.map((x,i)=>bar('周'+'一二三四五六日'[i],x.median||0,m,'#5d78bd',fmt(x.median)+' · '+fmt(x.days)+' 天')).join('')
  const rule=a.method==='mad'?'中位数 ± 3.5 × 1.4826 × MAD':a.method==='iqr'?'四分位距围栏（1.5 倍）':'不足 8 个日期或缺少离散度'
  return stats([['有记录的日期',a.n],['日量中位数',a.median],['绝对偏差中位数',a.mad],['超出范围的日期',a.extreme_count]])+
- section('日量分布',note('只使用有记录的日期。缺失日期不补零。日期均按北京时间归属。')+
+ section('日量分布',note('只使用有记录的日期。缺失日期不补零。日期按生成报告时的本机时区归属。')+
  duo('<h3>各星期的日量中位数 · 观察天数</h3>'+byDay,
  '<h3>偏离日量中位数最多的日期</h3>'+note(rule+(a.high==null?'。':`，范围 ${fmt(a.low)} 至 ${fmt(a.high)}。`))+
  (a.extremes.length?a.extremes.map(x=>bar(x.day,x.n,Math.max(...a.extremes.map(x=>x.n)),x.n>a.high?'#b87940':'#6685c7')).join(''):note('没有可列出的日期。'))))+

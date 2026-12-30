@@ -5,6 +5,10 @@ import os
 /// A time index for active, account-bound libraries. No private text is cached here.
 /// The owner discards displayed results when locked, disconnected or refreshed.
 enum TimelineConnectors {
+    // Historical libraries keep their directory names. Display only sources with authorized rows.
+    static let labels = WorkerSource.allCases.filter(\.isChat).map(\.timelineLabel)
+        + ["Sayver"] + WorkerSource.allCases.filter { !$0.isChat }.map(\.timelineLabel)
+
     struct Point: Decodable, Sendable {
         let source: String
         let at: Double
@@ -25,7 +29,7 @@ enum TimelineConnectors {
 
     static func entries(on day: Date, source: String) async throws -> [Entry] {
         guard let range = MemoryLens.calendar.dateInterval(of: .day, for: day),
-              ["微信", "Hi", "REDoc", "Sayver"].contains(source) else { return [] }
+              labels.contains(source) else { return [] }
         return try await read([source, String(range.start.timeIntervalSince1970), String(range.end.timeIntervalSince1970)])
     }
 
@@ -46,7 +50,7 @@ enum TimelineConnectors {
             note(path + "-journal")
         }
         let support = Library.support.resolvingSymlinksInPath()
-        for source in ["WeChat", "Hi", "REDoc", "Sayver"] {
+        for source in WorkerSource.allCases.map(\.rawValue) + ["Sayver"] {
             let root = support.appendingPathComponent(source)
             for name in ["connected", "enabled", "summary.json"] { note(root.appendingPathComponent(name).path) }
             guard root.resolvingSymlinksInPath().path == root.path,

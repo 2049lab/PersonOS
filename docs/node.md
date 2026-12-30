@@ -1,6 +1,6 @@
 # PersonOS Node
 
-[中文说明与桌面设置](studio.md) · Preview for macOS 26
+[中文说明与桌面设置](personal-host.md) · Preview for macOS 26
 
 Send selected conversations and files from a Mac to your own PersonOS archive. The collector runs on a schedule, exits after each pass and needs no model. The receiving Mac runs an inbox with reads disabled by default. Both tools use the same readers and archive formats as the desktop app.
 
@@ -10,7 +10,7 @@ Send selected conversations and files from a Mac to your own PersonOS archive. T
 
 ## Install and pair
 
-Use the [Mac build prerequisites](../README.md) with full Xcode. The inbox also needs `uv` for the archive runtime. Build the appropriate role on each Mac.
+Use the [Mac build prerequisites](../README.md) with full Xcode. The inbox also needs `uv` for the [archive runtime](shared-retrieval.md). Build the appropriate role on each Mac.
 
 ```sh
 Scripts/build-node.sh            # Collector in .build/Node
@@ -27,11 +27,11 @@ Private network access alone cannot authorize a device. Pairing and changes to a
 
 ### Prefer a config file?
 
-Save this as `~/.config/personos/node.json` on the collector.
+Save this as `~/.config/personos/node.json` on the collector. Replace the sample host with the receiver’s full MagicDNS name or private IPv4 address.
 
 ```json
 {
-  "host": "studio.example.ts.net",
+  "host": "inbox.example.ts.net",
   "sources": ["codex", "claude"],
   "interval": "5m"
 }
@@ -39,7 +39,7 @@ Save this as `~/.config/personos/node.json` on the collector.
 
 Run `personos pair` on the collector and `personos accept` on the inbox. For this CLI flow run `personos start` on each Mac after the first pairing. An already enabled inbox temporarily stops and restores its listener when accepting additional devices or changing permissions.
 
-`personos pair studio.example.ts.net codex claude hermes=new` creates the file and pairs in one step. The optional JSON equivalent for the Hermes history choice is `"history": {"hermes": "new"}` with `hermes` included in `sources`. Settings contain no credentials. Editing JSON can narrow access. Use the dashboard or explicit commands to grant new sources, history, folders or connections.
+`personos pair inbox.example.ts.net codex claude hermes=new` creates the file and pairs in one step. The optional JSON equivalent for the Hermes history choice is `"history": {"hermes": "new"}` with `hermes` included in `sources`. Settings contain no credentials. Editing JSON can narrow access. Use the dashboard or explicit commands to grant new sources, history, folders or connections.
 
 ## Use the dashboard
 
@@ -109,7 +109,7 @@ personos connection enable wechat
 | `personos memory status` · `personos memory search` | On a primary Mac with [session memory](session-memory.md), inspect L1 and L2 progress or search cited readings locally. |
 | `personos doctor` | Check local configuration, installation and access. |
 | `personos preview` | Count candidate sessions or files locally. This is an inventory, not an estimate of transfer size. |
-| `personos name "Work Mac"` · `personos host studio.example.ts.net` | Change the local label or the address for the same paired host. |
+| `personos name "Capture node"` · `personos host inbox.example.ts.net` | Change the local label or the address for the same paired host. |
 | `personos every 30m` | Set an interval of 5 minutes to 24 hours in whole minutes or hours. Reloading an enabled schedule can start a scan. |
 | `personos sync` | Ask the loaded login item to scan, including over SSH. Check the last scan time for completion. For a direct pass use `personos-node sync` in the signed-in terminal. |
 | `personos start` · `personos stop` | Apply a manually edited schedule or pause while preserving work. |
@@ -129,10 +129,10 @@ python3 Tests/terminal.py .build/Node/personos
 bash Tests/node-agents.sh
 PERSONOS_FOLDER_BULK_CHECK=1 bash Tests/run.sh --node-folders
 .build/Inbox/Resources/Runtime/Archive/bin/python3.11 -IB Tests/node_connections.py
-bash Tests/run.sh --studio
+bash Tests/run.sh --personal-host
 ```
 
-The optional `PERSONOS_TEST_TAILNET=1 PERSONOS_STUDIO_BENCH=1 bash Tests/run.sh --studio` checks private binding and reports resource usage, request sizes and loopback latency. It excludes the desktop UI and child processes.
+The optional `PERSONOS_TEST_TAILNET=1 PERSONOS_HOST_BENCH=1 bash Tests/run.sh --personal-host` checks private binding and reports resource usage, request sizes and loopback latency. It excludes the desktop UI and child processes.
 
 
 ## Read from any paired Mac

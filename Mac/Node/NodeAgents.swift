@@ -13,7 +13,7 @@ enum NodeAgents {
         static let limit = 32 * 1024 * 1024
         private(set) var bytes = 0
 
-        mutating func admit(_ request: StudioCall) throws -> Bool {
+        mutating func admit(_ request: PersonalHostCall) throws -> Bool {
             let size = try JSONEncoder().encode(request).count
             guard size <= Self.limit - bytes else { return false }
             bytes += size
@@ -35,12 +35,12 @@ enum NodeAgents {
         return counts
     }
 
-    static func prepare(_ settings: NodeSettings, peer: StudioPeer) async throws {
+    static func prepare(_ settings: NodeSettings, peer: PersonalHostPeer) async throws {
         let agents = settings.agents.filter { settings.history?[$0.id] == .new }
         guard !agents.isEmpty else { return }
         guard peer.rights == [.collect], agents.isSubset(of: peer.sources)
         else { throw LinkFailure("This pairing does not allow these sources.") }
-        let box = try StudioOutbox(folder: NodeMain.root, peer: peer)
+        let box = try PersonalHostOutbox(folder: NodeMain.root, peer: peer)
         for agent in agents where try await box.baseline(for: agent) == nil {
             let found = agent.discover(home: Library.agentHome, includingArchived: true)
             try await initialize(agent, found, box)
@@ -69,7 +69,7 @@ enum NodeAgents {
     }
 
     private static func initialize(_ agent: LocalAgent, _ found: LocalAgent.Discovery,
-                                   _ box: StudioOutbox) async throws {
+                                   _ box: PersonalHostOutbox) async throws {
         try Task.checkCancellation()
         guard !found.unreadable else { throw LinkFailure("Cannot identify existing \(agent.name) sessions.") }
         let excluded: Set<String>
@@ -81,7 +81,7 @@ enum NodeAgents {
         try await box.initializeBaseline(excluded, for: agent)
     }
 
-    static func scan(_ agent: LocalAgent, history: NodeHistory, box: StudioOutbox) async throws -> Source {
+    static func scan(_ agent: LocalAgent, history: NodeHistory, box: PersonalHostOutbox) async throws -> Source {
         let found = agent.discover(home: Library.agentHome, includingArchived: true)
         var excluded: Set<String> = []
         if history == .new {

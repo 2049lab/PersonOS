@@ -1,49 +1,49 @@
 import CoreImage
 import SwiftUI
 
-struct StudioRow: View {
-    @ObservedObject var studio: StudioGateway
+struct PersonalHostRow: View {
+    @ObservedObject var personalHost: PersonalHostGateway
     var body: some View {
         POSFormGroup {
             POSNavigationRow(title: "个人主机", icon: "desktopcomputer",
-                             value: studio.config.upstream?.name ?? (studio.config.hosting ? "这台 Mac" : "未连接")) {
-                studio.presenting = true
+                             value: personalHost.config.upstream?.name ?? (personalHost.config.hosting ? "这台 Mac" : "未连接")) {
+                personalHost.presenting = true
             }
         }
     }
 }
 
-struct StudioSettings: View {
-    @ObservedObject var studio: StudioGateway
+struct PersonalHostSettings: View {
+    @ObservedObject var personalHost: PersonalHostGateway
     @ObservedObject var sync: AgentSync
     let open: () -> Void
     @State private var mode = 0
     @State private var address = ""
-    @State private var discovery: StudioNetwork?
+    @State private var discovery: PersonalHostNetwork?
     @State private var bindAddress: String?
     @State private var background = false
     @State private var phone = false
-    @State private var permissions = Set<StudioRight>([.browse])
+    @State private var permissions = Set<PersonalHostRight>([.browse])
     @State private var code = ""
     @State private var copied = false
     @State private var mcp = false
     @State private var sources = Set<LocalAgent>()
     @State private var busy = false
     @State private var message = ""
-    @State private var removing: StudioPeer?
+    @State private var removing: PersonalHostPeer?
     @State private var disconnect = false
     @State private var changed = false
-    private var host: Bool { studio.config.hosting }
-    private var upstream: StudioPeer? { studio.config.upstream }
+    private var host: Bool { personalHost.config.hosting }
+    private var upstream: PersonalHostPeer? { personalHost.config.upstream }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("个人主机").font(.posPage)
                 Spacer()
-                Button("完成") { studio.presenting = false }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button("完成") { personalHost.presenting = false }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
             }
-            if !host && upstream == nil && studio.config.peers.isEmpty && studio.joining == nil {
+            if !host && upstream == nil && personalHost.config.peers.isEmpty && personalHost.joining == nil {
                 POSSegments(labels: ["连接已有主机", "使用这台 Mac 托管"], selected: mode, width: 170) {
                     mode = $0
                     message = ""
@@ -53,9 +53,9 @@ struct StudioSettings: View {
                 VStack(alignment: .leading, spacing: 15) {
                     if let peer = upstream {
                         clientSettings(peer)
-                    } else if host || mode == 1 || !studio.config.peers.isEmpty {
+                    } else if host || mode == 1 || !personalHost.config.peers.isEmpty {
                         hostSettings
-                    } else if let request = studio.joining {
+                    } else if let request = personalHost.joining {
                         joining(request)
                     } else {
                         connect
@@ -63,8 +63,8 @@ struct StudioSettings: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 3)
             }
             if busy { ProgressView().controlSize(.small) }
-            if !message.isEmpty || !studio.issue.isEmpty {
-                Text(message.isEmpty ? studio.issue : message).font(.posControl).foregroundStyle(POS.posTextWarning)
+            if !message.isEmpty || !personalHost.issue.isEmpty {
+                Text(message.isEmpty ? personalHost.issue : message).font(.posControl).foregroundStyle(POS.posTextWarning)
             }
         }
         .padding(26).frame(width: 570, height: 596)
@@ -74,28 +74,28 @@ struct StudioSettings: View {
         .onChange(of: upstream?.id) { _, _ in load() }
         .onChange(of: background) { _, _ in changed = false }
         .onChange(of: phone) { _, _ in changed = false }
-        .onDisappear { if studio.joining != nil { studio.cancelPairing() }; if copied { AgentClipboard.clear() } }
+        .onDisappear { if personalHost.joining != nil { personalHost.cancelPairing() }; if copied { AgentClipboard.clear() } }
         .alert("停止连接这台主机？", isPresented: $disconnect) {
-            Button("停止连接", role: .destructive) { perform { try studio.disconnect() } }
+            Button("停止连接", role: .destructive) { perform { try personalHost.disconnect() } }
             Button("取消", role: .cancel) {}
         } message: {
             Text("本机将停止传输并丢弃这次配对的待发队列密钥。主机已保存的资料保留。若主机离线，请在主机另行移除设备。")
         }
         .alert("移除这台设备？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { peer in
-            Button("移除", role: .destructive) { perform { try studio.revoke(peer.id) } }
+            Button("移除", role: .destructive) { perform { try personalHost.revoke(peer.id) } }
             Button("取消", role: .cancel) {}
         } message: { peer in Text("停止 \(peer.name) 的连接，保留已同步的资料。") }
     }
 
     private func load() {
-        bindAddress = studio.config.bindAddress
-        background = studio.config.background
-        phone = studio.config.phoneAdmin
+        bindAddress = personalHost.config.bindAddress
+        background = personalHost.config.background
+        phone = personalHost.config.phoneAdmin
         mcp = upstream?.mcp ?? false
         sources = upstream?.sources ?? []
         address = upstream?.address ?? ""
-        mode = host || !studio.config.peers.isEmpty ? 1 : 0
+        mode = host || !personalHost.config.peers.isEmpty ? 1 : 0
         message = ""
         changed = false
     }
@@ -103,7 +103,7 @@ struct StudioSettings: View {
     private func perform(_ body: @escaping @MainActor () async throws -> Void) {
         busy = true
         message = ""
-        studio.issue = ""
+        personalHost.issue = ""
         Task {
             defer { busy = false }
             do { try await body() }
@@ -123,7 +123,7 @@ struct StudioSettings: View {
 
     @ViewBuilder private var addressField: some View {
         POSFormRow(title: "主机地址", icon: "network") {
-            TextField("Studio.local、专网 IP 或 .ts.net", text: $address)
+            TextField("主机的 .local 名称、专网 IP 或 .ts.net 名称", text: $address)
                 .textFieldStyle(.plain).multilineTextAlignment(.trailing).frame(width: 265)
         }
         POSFormRow(title: "Tailscale", icon: "point.3.connected.trianglepath.dotted") {
@@ -149,7 +149,7 @@ struct StudioSettings: View {
 
     private func findNetwork() {
         perform {
-            let network = try await StudioNetwork.discover()
+            let network = try await PersonalHostNetwork.discover()
             discovery = network
             if network.peers.isEmpty { message = "未找到其他设备，请检查它们是否已加入同一专网。" }
         }
@@ -163,7 +163,7 @@ struct StudioSettings: View {
             note("让两台 Mac 接入同一局域网或专网。在存放资料的 Mac 上开启托管，再输入它的地址。")
             POSFormGroup { addressField }
             Button("生成配对请求") {
-                perform { try studio.join(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                perform { try personalHost.join(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
             }.buttonStyle(POSChoice(primary: true)).disabled(address.isEmpty)
             note("已有本机资料保持原样。连接后再选择要同步的会话来源。")
         }
@@ -183,7 +183,7 @@ struct StudioSettings: View {
                 .monospacedDigit().font(.posMeta).frame(width: 56)
             note("也可在主机粘贴配对请求。两分钟内有效，仅交给自己的设备。")
             HStack {
-                Button("取消") { studio.cancelPairing() }.buttonStyle(POSChoice())
+                Button("取消") { personalHost.cancelPairing() }.buttonStyle(POSChoice())
                 Button(copied ? "已复制" : "复制配对请求") { copied = AgentClipboard.copy(request.code) }
                     .buttonStyle(POSChoice(primary: true))
             }
@@ -192,15 +192,15 @@ struct StudioSettings: View {
 
     @ViewBuilder private var hostSettings: some View {
         POSFormGroup {
-            POSFormRow(title: studio.name, icon: "desktopcomputer") {
-                Text(bindAddress ?? StudioGateway.hostname).textSelection(.enabled).foregroundStyle(Color.hint)
+            POSFormRow(title: personalHost.name, icon: "desktopcomputer") {
+                Text(bindAddress ?? PersonalHostGateway.hostname).textSelection(.enabled).foregroundStyle(Color.hint)
             }
             POSFormRow(title: "Mac 接入范围", icon: "network") {
                 Menu {
                     Button("所有接口") { bindAddress = nil; changed = false }
                     Button("仅 Tailscale") {
                         perform {
-                            bindAddress = try await StudioNetwork.discover().address
+                            bindAddress = try await PersonalHostNetwork.discover().address
                             changed = false
                         }
                     }
@@ -220,34 +220,34 @@ struct StudioSettings: View {
         HStack {
             if host {
                 Button("停止托管") { perform {
-                    try studio.host(enabled: false, background: false, phone: false)
+                    try personalHost.host(enabled: false, background: false, phone: false)
                     load()
                 } }.buttonStyle(POSChoice())
             }
             Spacer()
             Button(host ? "保存设置" : "开启托管") {
                 perform {
-                    try await studio.authenticate("允许已配对的 Mac 使用这台个人主机")
-                    try studio.host(enabled: true, background: background, phone: phone, bindAddress: bindAddress)
+                    try await personalHost.authenticate("允许已配对的 Mac 使用这台个人主机")
+                    try personalHost.host(enabled: true, background: background, phone: phone, bindAddress: bindAddress)
                     changed = true
                 }
             }.buttonStyle(POSChoice(primary: true))
         }
         if changed { note("设置已保存。") }
-        if !studio.config.peers.isEmpty {
+        if !personalHost.config.peers.isEmpty {
             Text("已配对的设备").font(.posSection)
             POSFormGroup {
-                ForEach(studio.config.peers) { device in
+                ForEach(personalHost.config.peers) { device in
                     HStack(spacing: 12) {
                         Image(systemName: "laptopcomputer").foregroundStyle(Color.hint)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(device.name).font(.posControl)
-                            Text(StudioRight.allCases.filter(device.rights.contains).map(\.title).joined(separator: " · "))
+                            Text(PersonalHostRight.allCases.filter(device.rights.contains).map(\.title).joined(separator: " · "))
                                 .font(.posMeta).foregroundStyle(Color.muted)
                         }
                         Spacer()
-                        if let date = studio.seen[device.id] { Text(date, style: .relative).font(.posMeta) }
-                        else { Text(studio.active.contains(device.id) ? "等待连接" : "已暂停").font(.posMeta) }
+                        if let date = personalHost.seen[device.id] { Text(date, style: .relative).font(.posMeta) }
+                        else { Text(personalHost.active.contains(device.id) ? "等待连接" : "已暂停").font(.posMeta) }
                         Button("移除") { removing = device }.buttonStyle(POSChoice())
                     }.padding(.vertical, 10)
                 }
@@ -255,19 +255,19 @@ struct StudioSettings: View {
         }
         if host {
             Text("添加 Mac").font(.posSection)
-            if let pending = studio.pairingName {
+            if let pending = personalHost.pairingName {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text("等待 \(pending) 连接").font(.posControl)
                     Spacer()
-                    Button("取消") { studio.cancelPairing() }.buttonStyle(POSChoice())
+                    Button("取消") { personalHost.cancelPairing() }.buttonStyle(POSChoice())
                 }
             } else {
                 POSFormGroup {
                     SecureField("粘贴新 Mac 上的配对请求", text: $code).textFieldStyle(.plain).frame(height: 46)
                     if let request = try? ComputerRequest.parse(code) {
                         POSFormRow(title: request.name, icon: "laptopcomputer") { Text("待批准") }
-                        ForEach(StudioRight.allCases, id: \.self) { right in
+                        ForEach(PersonalHostRight.allCases, id: \.self) { right in
                             option(right.title, icon: right == .browse ? "book" : "arrow.up.doc",
                                    flag: Binding(get: { permissions.contains(right) }, set: { on in
                                 if on { permissions.insert(right) } else { permissions.remove(right) }
@@ -280,8 +280,8 @@ struct StudioSettings: View {
                     else {
                         Button("允许接入") {
                             perform {
-                                try await studio.authenticate("批准这台 Mac 按勾选的范围接入")
-                                try await studio.approve(code: code, rights: permissions)
+                                try await personalHost.authenticate("批准这台 Mac 按勾选的范围接入")
+                                try await personalHost.approve(code: code, rights: permissions)
                                 code = ""
                                 permissions = [.browse]
                             }
@@ -292,8 +292,8 @@ struct StudioSettings: View {
         }
     }
 
-    @ViewBuilder private func clientSettings(_ peer: StudioPeer) -> some View {
-        StudioConnection(client: studio.client, name: peer.name)
+    @ViewBuilder private func clientSettings(_ peer: PersonalHostPeer) -> some View {
+        PersonalHostConnection(client: personalHost.client, name: peer.name)
         POSFormGroup {
             addressField
             if peer.rights.contains(.browse) {
@@ -322,11 +322,11 @@ struct StudioSettings: View {
                     updated.sources = sources
                     updated.mcp = mcp
                     if updated.mcp != peer.mcp || updated.sources != peer.sources {
-                        try await studio.authenticate("更新本机向个人主机开放的权限")
+                        try await personalHost.authenticate("更新本机向个人主机开放的权限")
                     }
-                    try studio.configure(updated)
+                    try personalHost.configure(updated)
                     await sync.connect(sources, installPlugins: false)
-                    studio.presenting = false
+                    personalHost.presenting = false
                     open()
                 }
             }.buttonStyle(POSChoice(primary: true))
@@ -334,8 +334,8 @@ struct StudioSettings: View {
     }
 }
 
-private struct StudioConnection: View {
-    @ObservedObject var client: StudioClient
+private struct PersonalHostConnection: View {
+    @ObservedObject var client: PersonalHostClient
     let name: String
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

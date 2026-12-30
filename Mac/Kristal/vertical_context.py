@@ -77,7 +77,7 @@ class SummaryReader:
     """One serial reader for the current list projection. No archive or production database."""
 
     def __init__(self, embedder=None):
-        from kristal.starter.passages import PassageMemory
+        from local_passages import PassageMemory
 
         self._directory = None
         self._memory = PassageMemory()
@@ -138,7 +138,7 @@ class SummaryReader:
 
     def related(self, query, rows, *, excluding=(), limit=20):
         """Give Kristal the current authorized projection and resolve only hits from its ledger."""
-        from kristal.starter.passages import PassageSource
+        from local_passages import HYBRID, PassageSource
 
         sources, texts, revisions = {}, {}, {}
         for row in rows:
@@ -156,7 +156,7 @@ class SummaryReader:
             self._memory.prepare(revisions, dict.fromkeys(revisions, 1), lambda k: PassageSource(
                 at=datetime.fromtimestamp(sources[k]["at"], timezone.utc), parts=(texts[k],), order=k))
             self._snapshot = revisions
-        vectors = bool(self._embedder and self._embedder.installed)
+        vectors = bool(HYBRID and self._embedder and self._embedder.installed)
         self._refresh(self._snapshot, texts, vectors=vectors)
         visible = {k: r for k, r in revisions.items() if sources[k]["id"] not in excluding}
         hits = self._memory.context(query, allowed=visible, limit=min(limit, 20), vectors=vectors)

@@ -1,18 +1,18 @@
 import Foundation
 
-extension StudioGateway {
-    private func check(_ device: StudioPeer, _ right: StudioRight) throws {
+extension PersonalHostGateway {
+    private func check(_ device: PersonalHostPeer, _ right: PersonalHostRight) throws {
         guard serving, device.rights.contains(right),
               device.id == config.owner || config.peers.contains(where: { $0.id == device.id && $0.rights.contains(right) })
         else { throw LinkFailure("这台设备未获授权或主机已锁定。") }
     }
 
-    private func allowsUpload(_ peer: StudioPeer, _ grant: KeyPath<StudioPeer, Bool?>) -> Bool {
+    private func allowsUpload(_ peer: PersonalHostPeer, _ grant: KeyPath<PersonalHostPeer, Bool?>) -> Bool {
         serving && peer.rights.contains(.collect) && peer[keyPath: grant] == true &&
             config.peers.contains { $0.id == peer.id && $0.rights.contains(.collect) && $0[keyPath: grant] == true }
     }
 
-    func handle(_ call: StudioCall, peer: StudioPeer) async throws -> StudioReply {
+    func handle(_ call: PersonalHostCall, peer: PersonalHostPeer) async throws -> PersonalHostReply {
         let device = peer.id
         let source = String(device.uuidString.prefix(8))
         switch call {
@@ -26,13 +26,13 @@ extension StudioGateway {
             try authorize()
             let result = try await local.readLibrary(request, reader: source)
             try authorize()
-            return StudioReply(library: result)
+            return PersonalHostReply(library: result)
         case .status:
             var acceptsFiles = false
             if allowsUpload(peer, \.acceptsFiles) {
                 acceptsFiles = (try? await local.folderImportAllowed()) == true
             }
-            return StudioReply(name: name,
+            return PersonalHostReply(name: name,
                                acceptsFiles: acceptsFiles,
                                acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil)
         case let .connection(packet):
@@ -40,21 +40,21 @@ extension StudioGateway {
             let receipt = try await local.acceptConnection(packet, from: device)
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure() }
             if receipt.changed { changed() }
-            return StudioReply(fileReceipt: receipt)
+            return PersonalHostReply(fileReceipt: receipt)
         case let .folder(packet):
             let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
                 guard self?.allowsUpload(peer, \.acceptsFiles) == true
                 else { throw LinkFailure("主机未授权此设备上传文件。") }
             }
             try authorize()
-            let receipt = try await StudioFolderReceiver.shared.receive(packet, from: device, into: local, authorize: authorize)
+            let receipt = try await PersonalHostFolderReceiver.shared.receive(packet, from: device, into: local, authorize: authorize)
             if receipt.changed { changed() }
-            return StudioReply(fileReceipt: receipt)
+            return PersonalHostReply(fileReceipt: receipt)
         case let .upload(packet):
             try check(peer, .collect)
             let receipt = try await local.ingest(packet, from: device)
             if receipt.changed { changed() }
-            return StudioReply(receipt: receipt)
+            return PersonalHostReply(receipt: receipt)
         case let .page(scope, term, offset, limit, literalOnly):
             try check(peer, .browse)
             guard (1...24).contains(limit) else { throw LinkFailure("请减少条数。") }
@@ -62,20 +62,20 @@ extension StudioGateway {
                                                  literalOnly: literalOnly == true)
             try await local.logDeviceAccess("Mac \(source) · \(page.title) · \(page.items.count) 条")
             try check(peer, .browse)
-            return StudioReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
+            return PersonalHostReply(items: page.items, oneTimeIDs: page.oneTimeIDs)
         case .join, .leave: throw LinkFailure()
         }
     }
 
-    func request(_ call: StudioCall) async throws -> StudioReply {
+    func request(_ call: PersonalHostCall) async throws -> PersonalHostReply {
         guard current else { throw LinkFailure() }
         let origin = config.upstream?.id
-        let reply: StudioReply
+        let reply: PersonalHostReply
         if let upstream = config.upstream {
             reply = try await upstream.call(call)
         } else {
             guard serving else { throw LinkFailure("请先连接个人主机。") }
-            let owner = StudioPeer(id: config.owner, name: name, port: 0, key: Data(), rights: [.browse])
+            let owner = PersonalHostPeer(id: config.owner, name: name, port: 0, key: Data(), rights: [.browse])
             reply = try await handle(call, peer: owner)
         }
         try Task.checkCancellation()

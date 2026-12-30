@@ -6,7 +6,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
-from kristal.starter.passages import PassageMemory, PassageSource
+from local_passages import PassageMemory, PassageSource
 
 RESULT_LIMIT = 10
 CITATION_LIMIT = 8

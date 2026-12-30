@@ -65,14 +65,14 @@ private extension LocalStore {
 
         let vault = FolderVault()
         let port = UInt16.random(in: 49152...65533)
-        var receiver = StudioPeer(id: UUID(), name: "Fixture", port: port, key: StudioWire.secret(), rights: [.collect])
+        var receiver = PersonalHostPeer(id: UUID(), name: "Fixture", port: port, key: PersonalHostWire.secret(), rights: [.collect])
         receiver.acceptsFiles = true
-        var sessions = StudioPeer(id: UUID(), name: "Sessions", port: port + 1, key: StudioWire.secret(), rights: [.collect])
-        var connector = StudioPeer(id: UUID(), name: "Connector", port: port + 2, key: StudioWire.secret(), rights: [.collect])
+        var sessions = PersonalHostPeer(id: UUID(), name: "Sessions", port: port + 1, key: PersonalHostWire.secret(), rights: [.collect])
+        var connector = PersonalHostPeer(id: UUID(), name: "Connector", port: port + 2, key: PersonalHostWire.secret(), rights: [.collect])
         connector.acceptsConnections = true
-        let configuration = StudioConfiguration(hosting: true, bindAddress: "127.0.0.1", peers: [receiver, sessions, connector])
+        let configuration = PersonalHostConfiguration(hosting: true, bindAddress: "127.0.0.1", peers: [receiver, sessions, connector])
         vault.replace(try JSONEncoder().encode(configuration))
-        let host = StudioGateway(vault: vault, name: "Test inbox")
+        let host = PersonalHostGateway(vault: vault, name: "Test inbox")
         host.resume()
         defer { host.lock(stopping: true) }
         for _ in 0..<100 where host.active.count < 3 { try await Task.sleep(for: .milliseconds(50)) }
@@ -144,10 +144,10 @@ private extension LocalStore {
         print("PASS · replacement folder does not inherit consent")
     }
 
-    static func checkConnector(_ peer: StudioPeer, sessionOnly: StudioPeer, fileOnly: StudioPeer,
-                               host: StudioGateway) async throws {
+    static func checkConnector(_ peer: PersonalHostPeer, sessionOnly: PersonalHostPeer, fileOnly: PersonalHostPeer,
+                               host: PersonalHostGateway) async throws {
         let id = Library.hash("fixture-id")
-        let document = StudioConnectionPacket(source: "hi", id: id, title: "Example", text: "Test", modified: 12345678)
+        let document = PersonalHostConnectionPacket(source: "hi", id: id, title: "Example", text: "Test", modified: 12345678)
         for denied in [sessionOnly, fileOnly] {
             let status = try await denied.call(.status)
             precondition(status.acceptsConnections == nil)
@@ -159,14 +159,14 @@ private extension LocalStore {
         let status = try await peer.call(.status)
         precondition(status.acceptsConnections == true && status.acceptsFiles != true)
         for (badID, body) in [("../file", "text"), (id, ""), (id, "bad\u{0}body"), (id, String(repeating: "x", count: 524289))] {
-            let invalid = StudioConnectionPacket(source: "hi", id: badID, title: "Example", text: body, modified: 12345678)
+            let invalid = PersonalHostConnectionPacket(source: "hi", id: badID, title: "Example", text: body, modified: 12345678)
             await expectFailure { _ = try await peer.call(.connection(invalid)) }
         }
         let accepted = try await peer.call(.connection(document)).fileReceipt!
         let replay = try await peer.call(.connection(document)).fileReceipt!
         precondition(accepted.committed && accepted.changed && accepted.id == id && accepted.digest == document.digest)
         precondition(replay.committed && !replay.changed && replay.next == document.text.utf8.count)
-        let edited = StudioConnectionPacket(source: "hi", id: id, title: "Example", text: "Revised", modified: 12345679)
+        let edited = PersonalHostConnectionPacket(source: "hi", id: id, title: "Example", text: "Revised", modified: 12345679)
         let update = try await peer.call(.connection(edited)).fileReceipt!
         let duplicate = try await peer.call(.connection(edited)).fileReceipt!
         precondition(update.changed && update.committed && update.id == id && update.digest == edited.digest)
@@ -176,12 +176,12 @@ private extension LocalStore {
         print("PASS · independent connector grant, invalid packets, idempotent receipts and in-place update")
     }
 
-    static func checkPackets(peer: StudioPeer, denied: StudioPeer, host: StudioGateway) async throws {
-        let bytes = String(repeating: "a", count: StudioFolderPacket.chunk) + "tail"
-        let file = StudioFolderPacket.File(id: "folder-" + Library.hash("synthetic"), name: "long.md",
+    static func checkPackets(peer: PersonalHostPeer, denied: PersonalHostPeer, host: PersonalHostGateway) async throws {
+        let bytes = String(repeating: "a", count: PersonalHostFolderPacket.chunk) + "tail"
+        let file = PersonalHostFolderPacket.File(id: "folder-" + Library.hash("synthetic"), name: "long.md",
                                            digest: FolderFiles.hash(bytes), size: bytes.utf8.count, modified: 1740000000)
-        let first = StudioFolderPacket(file: file, offset: 0, data: Data(bytes.utf8.prefix(StudioFolderPacket.chunk)))
-        let last = StudioFolderPacket(file: file, offset: StudioFolderPacket.chunk, data: Data("tail".utf8))
+        let first = PersonalHostFolderPacket(file: file, offset: 0, data: Data(bytes.utf8.prefix(PersonalHostFolderPacket.chunk)))
+        let last = PersonalHostFolderPacket(file: file, offset: PersonalHostFolderPacket.chunk, data: Data("tail".utf8))
         await expectFailure { _ = try await denied.call(.folder(first)) }
         var spoof = denied
         spoof.acceptsFiles = true
@@ -195,10 +195,10 @@ private extension LocalStore {
         precondition(!misplaced.committed && misplaced.next == 0)
         let partial = try await peer.call(.folder(first)).fileReceipt!
         let duplicate = try await peer.call(.folder(first)).fileReceipt!
-        precondition(!partial.committed && partial.next == StudioFolderPacket.chunk && duplicate.next == partial.next)
+        precondition(!partial.committed && partial.next == PersonalHostFolderPacket.chunk && duplicate.next == partial.next)
         let partialEntries = try await host.local.importedFolderFiles()
         precondition(partialEntries.count == 1)
-        let corrupt = StudioFolderPacket(file: file, offset: last.offset, data: Data("oops".utf8))
+        let corrupt = PersonalHostFolderPacket(file: file, offset: last.offset, data: Data("oops".utf8))
         await expectFailure { _ = try await peer.call(.folder(corrupt)) }
         _ = try await peer.call(.folder(first))
         let complete = try await peer.call(.folder(last)).fileReceipt!
@@ -207,8 +207,8 @@ private extension LocalStore {
         let rows = try await host.local.importedFolderFiles()
         precondition(rows.count == 2 && rows.contains { $0["digest"] == file.digest })
         for name in ["../escape.md", "dir/file.md", "private-key.md", ".hidden.md", "app.exe", "a\\b.md", "log\u{1b}.md"] {
-            let unsafe = StudioFolderPacket.File(id: file.id, name: name, digest: file.digest, size: 1, modified: 1)
-            await expectFailure { try StudioFolderPacket(file: unsafe, offset: 0, data: Data([1])).validate() }
+            let unsafe = PersonalHostFolderPacket.File(id: file.id, name: name, digest: file.digest, size: 1, modified: 1)
+            await expectFailure { try PersonalHostFolderPacket(file: unsafe, offset: 0, data: Data([1])).validate() }
         }
         print("PASS · paired TLS, session-only denial, file policy, chunks, digest mismatch and lost final receipt")
     }

@@ -4,7 +4,7 @@ import SwiftUI
 /// may cross over to real setup or open the workspace.
 struct WelcomeStory {
   enum Action {
-    case skip, timeline, compose, sources, agents, studio, originals, configure(Connector)
+    case skip, timeline, compose, sources, agents, personalHost, originals, configure(Connector)
   }
 
   enum Chapter: Int, CaseIterable {
@@ -264,7 +264,7 @@ struct WelcomeScreen: View {
       }.padding(.top, 32)
       HStack(spacing: 24) {
         Button("写第一条手记") { perform(.compose) }
-        Button("连接个人主机") { perform(.studio) }
+        Button("连接个人主机") { perform(.personalHost) }
         Button("在访达中查看原件库") { perform(.originals) }
       }.font(.posBody).foregroundStyle(Color.hint).padding(.top, 36)
     }.frame(maxWidth: .infinity).padding(.bottom, 22)

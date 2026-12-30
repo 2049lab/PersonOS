@@ -7,12 +7,12 @@ import re
 import sqlite3
 import time
 from concurrent import futures
-from pathlib import Path
 
 import httpx
 from kristal.domain.memory.model import UserKey
 from kristal.domain.memory.registry import MemoryModelRegistry
 from memory_transport import Transport
+from model_config import snapshot_path
 from timem_kristal.semantic import SemanticModel
 
 SECRET = re.compile(
@@ -49,7 +49,7 @@ class Build:
         self.store = connect(folder)
         policy = json.loads((folder / "approval.json").read_text())
         self.transport = Transport(
-            Path.home() / ".config/maas/config.json",
+            snapshot_path(),
             policy["endpoint"],
             policy["model"],
             folder / "pace",

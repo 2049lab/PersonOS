@@ -8,7 +8,7 @@ final class JournalFeedTests: XCTestCase {
         2026-04-05T08:21:02+08:00 participant [图片]
         2026-04-05T08:23:00.001Z participant 到门口等你
         """
-    private func row(_ text: String, source: String = "Hi", kind: String = "library",
+    private func row(_ text: String, source: String = "飞书", kind: String = "library",
                      title: String = "Sayver", query: String = "") throws -> JournalRow {
         let item = LinkedItem(id: "x", kind: kind, title: title, text: text, source: source, created: 100)
         return try XCTUnwrap(JournalRow.rows(notes: [], results: [item], filter: .all, query: query).first)
@@ -52,7 +52,7 @@ final class JournalFeedTests: XCTestCase {
             let title = (n == 1 || n == 2) ? "同名群聊" : "Sayver · 未命名人物"
             let created: Double = 180_000 - (n == 6 ? 86_400 : Double(n))
             let item = LinkedItem(id: id, kind: "library", title: title, text: n == 4 ? "家人" : "朋友",
-                                  source: n == 5 ? "Hi" : "Sayver", created: created)
+                                  source: n == 5 ? "飞书" : "Sayver", created: created)
             return JournalRow(id: .mac(id), item: item)
         }
         let groups = JournalGroup.timeline(rows, fold: true)
@@ -72,7 +72,7 @@ final class JournalFeedTests: XCTestCase {
             names[String(body.unicodeScalars.count)] = ["本人", "甲", "乙", "甲"][i]
             body += "2026-04-05T08:21:02Z " + turn
         }
-        let item = LinkedItem(id: "chat", kind: "library", title: "出行", text: body, source: "Hi",
+        let item = LinkedItem(id: "chat", kind: "library", title: "出行", text: body, source: "飞书",
                               created: 99, speakerNames: names)
         let chat = try XCTUnwrap(JournalConversation(item, query: "收到"))
         XCTAssertEqual(chat.messages.map(\.speaker), [nil, "甲", "乙", "甲"])

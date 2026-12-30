@@ -32,8 +32,8 @@ const index=new Map(cards.map(c=>[c,{
 
 function rank(c,q,word){
  const v=index.get(c),s=v.exact[0];
- if(c.lookupNote&&v.aliases.includes(q)&&['vwapbias','vwapclosebias','vidyabias','kstroc','ppoline','minusdi','slopefit','clenowhourly'].includes(q))return .1;
  if(v.exact.includes(q)||v.base===q)return 0;
+ if(c.lookupNote&&c.aliases.some(alias=>norm(alias)===q))return .1;
  if(v.lessons.includes(q))return .25;
  if(v.impl.includes(q))return 1;
  if(v.aliases.includes(q))return 2;
@@ -297,7 +297,7 @@ function reference(c){
  const x=c.chartLessons[0];
  let tag=c.needsExternal?'<span>含数据要求</span>':'';
  if(!x&&!byId.has(c.bridge))return tag;if(!x){const t=byId.get(c.bridge);return '<a href="#'+esc(t.id)+'">对照 '+esc(t.title)+' →</a>'+tag;}
- return '<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+(x.type==='主讲'?'TradingView 原文':'TradingView 参考')+' ↗</a>'+tag;
+ return '<a href="'+esc(x.url)+'" target="_blank" rel="noopener noreferrer">'+(x.type==='主讲'?'原文':'参考资料')+' ↗</a>'+tag;
 }
 
 function lesson(c,query,narrow){

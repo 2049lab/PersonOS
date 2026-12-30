@@ -7,7 +7,7 @@ import time
 
 import collect
 from channels import MEMORY, can_collect
-from mcp import Failure
+from mcp import Failure, source_zone
 
 RECHECK = 6 * 60 * 60
 CURRENT = {"portrait", "letter", "graph"}
@@ -128,7 +128,7 @@ def refresh(db, c):
         elif full:
             rows = collect.pages(c, "read_memory", kind=kind)
         elif kind == "day":
-            end = collect.today()
+            end = collect.today(source_zone(c.zone))
             start = end - 2 * collect.DAY
             rows = collect.pages(c, "read_memory", kind=kind, start=str(start), end=str(end))
             if any(not str(start) <= row["period"] <= str(end) for row in rows or []):

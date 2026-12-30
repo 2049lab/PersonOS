@@ -24,7 +24,7 @@ mkdir "$target" "$site" "$site/timem" "$site/timem_kristal"
 cp Mac/Kristal/TiMem-LICENSE "$site/"
 cp "$core"/*.py "$extensions"/{production,consolidation}.py "$site/timem/"
 cp Mac/Kristal/timem_kristal/*.py "$site/timem_kristal/"
-cp Mac/Kristal/{memory_*.py,memory-routing.toml,vertical_context.py,story_media.py,story_sources.py} "$site/"
+cp Mac/Kristal/{memory_*.py,model_config.py,local_passages.py,memory-routing.toml,vertical_context.py,story_media.py,story_sources.py} "$site/"
 for command in run consolidate; do
     entry=memory_production
     if [[ "$command" == consolidate ]]; then entry=memory_pipeline; fi
@@ -33,7 +33,7 @@ for command in run consolidate; do
 set -eu
 umask 077
 cd "\$(dirname "\$0")"
-exec env -i HOME="\$HOME" LANG=en_US.UTF-8 PATH="/usr/bin:/bin" ../kristal-0.2.3/bin/python -IBu site/$entry.py "\$@"
+exec env -i HOME="\$HOME" LANG=en_US.UTF-8 PATH="/usr/bin:/bin" \${PERSONOS_MODEL_CONFIG+"PERSONOS_MODEL_CONFIG=\$PERSONOS_MODEL_CONFIG"} ../kristal-0.2.3/bin/python -IBu site/$entry.py "\$@"
 EOF
     chmod 700 "$target/$command"
 done

@@ -1,4 +1,4 @@
-"""Use the v4.4 stream report's AI profiles on the same visible sessions as L2."""
+"""Use the stream report's AI profiles on the same visible sessions as L2."""
 
 from __future__ import annotations
 

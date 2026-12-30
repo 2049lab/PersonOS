@@ -23,7 +23,7 @@ enum NodeConnections {
         var next: String?
     }
     private struct Scope {
-        let source: HiSource
+        let source: WorkerSource
         let pin: String
         let preview: Preview
         let revision: String
@@ -93,13 +93,17 @@ enum NodeConnections {
     }
 
     private static func scope(_ id: String) throws -> Scope {
-        guard let name = StudioConnectionPacket.labels[id], let source = HiSource(rawValue: name) else { throw denied }
+        guard let name = PersonalHostConnectionPacket.labels[id], let source = WorkerSource(rawValue: name) else { throw denied }
         let directory = SourceDirectory(source: source)
         try regular(source.folder, directory: true)
         let marker = source.folder.appendingPathComponent("connected")
         try regular(marker)
         let pin = try directory.account()
         guard pin.wholeMatch(of: #/[0-9a-f]{64}/#) != nil else { throw denied }
+        if source.requiresInstallation {
+            try regular(source.grant)
+            guard let script = source.worker, source.authorized(script, pin: pin) else { throw denied }
+        }
         let file = directory.database(pin)
         let account = file.deletingLastPathComponent()
         try regular(account, directory: true)
@@ -116,7 +120,7 @@ enum NodeConnections {
         }
         let summary = source.folder.appendingPathComponent("summary.json")
         if try !regular(summary, optional: true).isEmpty {
-            let state = try JSONDecoder().decode(HiConnector.Report.self, from: Data(contentsOf: summary))
+            let state = try JSONDecoder().decode(LibraryConnector.Report.self, from: Data(contentsOf: summary))
             guard state.pin == nil || state.pin == pin, state.issue?.isEmpty != false else { throw denied }
         }
 
@@ -125,15 +129,14 @@ enum NodeConnections {
         if source.isChat {
             guard let scopes = try directory.scopes(), scopes.pin == pin else { throw denied }
             for entry in entries {
-                guard let kind = HiScope(rawValue: entry.kind), scopes.enabled.contains(kind) else { continue }
+                guard let kind = ChatScope(rawValue: entry.kind), scopes.enabled.contains(kind) else { continue }
                 grants.append(kind.rawValue + "/" + Library.hash(entry.id))
                 chats.insert(entry.id)
             }
         } else {
             grants = entries.filter { ["personal", "team"].contains($0.kind) }.map { "space/" + Library.hash($0.id) }
             grants += try directory.followedPeople().map { "owner/" + Library.hash($0.id) }
-            // REDoc's eligible view can also expire a temporary network grace
-            // period without touching the database file.
+            // A temporary network grace period can expire without touching the database file.
             let db = try SQL(file, readOnly: true)
             let count = try db.run("SELECT count(*) AS n FROM eligible").first?["n"] ?? ""
             revision += "/" + count

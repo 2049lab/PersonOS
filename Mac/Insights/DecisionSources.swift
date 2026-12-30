@@ -142,7 +142,7 @@ struct DecisionOriginal: View {
                         }
                     }
                     bodyText = text
-                    messages = citation.source == "REDoc" ? [] : ReviewUtterance.read(text)
+                    messages = WorkerSource(rawValue: citation.source)?.isChat == false ? [] : ReviewUtterance.read(text)
                     more = hasNext
                     loading = false
                 } catch { if !Task.isCancelled { unavailable = true } }

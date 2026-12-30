@@ -9,12 +9,11 @@ private struct Result: Decodable { let accessStatus: String; let records: [Cloud
 struct CloudCheck {
     @MainActor static func main() async throws {
         precondition(ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil)
-        let url = CommandLine.arguments[1], username = "fictional-owner", password = UUID().uuidString
-        for address in ["http://example.org", "https://user@127.0.0.1", url + "/bad", url + "?a=1",
-                        url + "#test", "https://example.org", "http://127.0.0.1.example.org"] {
-            precondition((try? CloudAPI(address)) == nil)
+        if CommandLine.arguments.count == 1 {
+            try offline()
+            return
         }
-        precondition((try? CloudAPI.identifier("../bad")) == nil)
+        let url = CommandLine.arguments[1], username = "fictional-owner", password = UUID().uuidString
         let local = PersonCloud()
         var seen: [String?] = []
         local.pendingChanged = { seen.append($0?.id) }

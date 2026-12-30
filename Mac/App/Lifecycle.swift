@@ -240,7 +240,7 @@ private final class QuickPanel: NSPanel {
         let m = PersonModel()
         model = m
         m.localAccess = access
-        access.studio.refreshSources = { [weak m] in m?.agents.reroute() }
+        access.personalHost.refreshSources = { [weak m] in m?.agents.reroute() }
         m.hosted.pendingChanged = { [weak self] request in
             guard let self else { return }
             if request != nil && self.access.sessionActive() { self.showWindow() }
@@ -300,7 +300,7 @@ private final class QuickPanel: NSPanel {
         if !isTest { m.appActivity.resume() }
         if !isTest { m.planner.resume() }
         m.local.vectors.resume()
-        access.studio.resume()
+        access.personalHost.resume()
         if window.contentView !== workspace { window.contentView = workspace }
         status?.button?.image = Mark.menuImage
         m.reload()
@@ -434,7 +434,7 @@ private final class QuickPanel: NSPanel {
         secureSession(notification)
         lock.resumeWithDevice()
         model?.agents.refreshAfterWake()
-        model?.localAccess.studio.client.flush()
+        model?.localAccess.personalHost.client.flush()
         model?.folders.refresh()
         checkConnectedSources()
     }
@@ -646,10 +646,10 @@ private final class QuickPanel: NSPanel {
             return
         }
         enter { m in
-            let studio = m.localAccess.studio
-            if studio.remoteView && (studio.browsing || studio.config.hosting)
+            let personalHost = m.localAccess.personalHost
+            if personalHost.remoteView && (personalHost.browsing || personalHost.config.hosting)
                 && (m.page == .timeline || m.page == .memory) {
-                studio.findFocus += 1
+                personalHost.findFocus += 1
                 return
             }
             switch m.page {

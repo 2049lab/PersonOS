@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-enum StudioRight: String, Codable, CaseIterable, Sendable {
+enum PersonalHostRight: String, Codable, CaseIterable, Sendable {
     case browse, collect
     // Decode stored pairings without treating the retired right as a browsing grant.
     case retired = "provider"
@@ -16,12 +16,12 @@ enum StudioRight: String, Codable, CaseIterable, Sendable {
     }
 }
 
-struct StudioPeer: Codable, Identifiable, Sendable {
+struct PersonalHostPeer: Codable, Identifiable, Sendable {
     let id: UUID
     let name: String
     let port: UInt16
     let key: Data
-    let rights: Set<StudioRight>
+    let rights: Set<PersonalHostRight>
     var address = ""
     var sources = Set<LocalAgent>()
     var mcp = false
@@ -35,19 +35,19 @@ struct StudioPeer: Codable, Identifiable, Sendable {
     var acceptsConnections: Bool?
     var connectionApprovals: [String: String]?
 
-    func call(_ request: StudioCall) async throws -> StudioReply {
-        try await StudioWire.call(request, address: address, port: port, key: key)
+    func call(_ request: PersonalHostCall) async throws -> PersonalHostReply {
+        try await PersonalHostWire.call(request, address: address, port: port, key: key)
     }
 }
 
-enum StudioCall: Codable, Sendable {
+enum PersonalHostCall: Codable, Sendable {
     case join(UUID)
     case status
     case library(LibraryRequest)
     case page(scope: String, term: String, offset: Int, limit: Int, literalOnly: Bool? = nil)
-    case upload(StudioTranscript)
-    case folder(StudioFolderPacket)
-    case connection(StudioConnectionPacket)
+    case upload(PersonalHostTranscript)
+    case folder(PersonalHostFolderPacket)
+    case connection(PersonalHostConnectionPacket)
     case leave
 
     var timeout: TimeInterval {
@@ -59,22 +59,22 @@ enum StudioCall: Codable, Sendable {
     }
 }
 
-struct StudioReply: Codable, Sendable {
+struct PersonalHostReply: Codable, Sendable {
     var wire = 1
-    var joined: StudioPeer?
+    var joined: PersonalHostPeer?
     var name: String?
     var items: [LinkedItem]?
     // Nil means a legacy host that cannot attest which excerpts allow a repeat read.
     var oneTimeIDs: Set<String>?
     var library: LibraryResult?
-    var receipt: StudioReceipt?
+    var receipt: PersonalHostReceipt?
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
-    var fileReceipt: StudioFolderReceipt?
+    var fileReceipt: PersonalHostFolderReceipt?
     var error: String?
 }
 
-enum StudioWire {
+enum PersonalHostWire {
     static func secret() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
 
     static func accepts(_ address: String) -> Bool {
@@ -89,10 +89,10 @@ enum StudioWire {
             || address.wholeMatch(of: #/[A-Za-z0-9][A-Za-z0-9-]{0,62}\.local/#) != nil
     }
 
-    static func call(_ request: StudioCall, address: String, port: UInt16, key: Data) async throws -> StudioReply {
+    static func call(_ request: PersonalHostCall, address: String, port: UInt16, key: Data) async throws -> PersonalHostReply {
         guard accepts(address), key.count == 32, port > 1023, let port = NWEndpoint.Port(rawValue: port)
         else { throw LinkFailure("请使用主机的局域网名称或专网 IPv4 地址。") }
-        let reply: StudioReply
+        let reply: PersonalHostReply
         do {
             do {
                 reply = try await exchange(request, address: address, port: port, key: key)
@@ -114,7 +114,7 @@ enum StudioWire {
         return reply
     }
 
-    private static func exchange(_ request: StudioCall, address: String, port: NWEndpoint.Port, key: Data) async throws -> StudioReply {
+    private static func exchange(_ request: PersonalHostCall, address: String, port: NWEndpoint.Port, key: Data) async throws -> PersonalHostReply {
         let parameters = LinkWire.parameters(key)
         // Direct private-network RPC. A system HTTP proxy cannot negotiate the device PSK.
         parameters.preferNoProxies = true
@@ -130,12 +130,12 @@ enum StudioWire {
 }
 
 extension LinkListener {
-    @MainActor func startStudio(_ body: @escaping @MainActor (StudioCall) async throws -> StudioReply) async throws -> UInt16 {
+    @MainActor func startPersonalHost(_ body: @escaping @MainActor (PersonalHostCall) async throws -> PersonalHostReply) async throws -> UInt16 {
         let endpoint = try await serve(host: "127.0.0.1", name: "PersonOS", limit: LinkWire.maxReply,
-                                       lifetime: 105) { (request: StudioCall) -> StudioReply in
+                                       lifetime: 105) { (request: PersonalHostCall) -> PersonalHostReply in
             do { return try await body(request) }
-            catch let error as LinkFailure { return StudioReply(error: error.reason) }
-            catch { return StudioReply(error: "主机未能完成本次操作，请在主机查看同步状态。") }
+            catch let error as LinkFailure { return PersonalHostReply(error: error.reason) }
+            catch { return PersonalHostReply(error: "主机未能完成本次操作，请在主机查看同步状态。") }
         }
         return endpoint.port
     }

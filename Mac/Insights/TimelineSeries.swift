@@ -11,7 +11,7 @@ struct TimelineSeries: Sendable {
             case .summary: "text.alignleft"
             case .original(.session): "terminal"
             case .connector("微信"): "bubble.left.and.bubble.right"
-            case .connector("Hi"): "message"
+            case .connector(let label) where WorkerSource(rawValue: label)?.isChat == true: "message"
             case .connector("Sayver"), .original(.audio): "waveform"
             case .original(.photo): "photo"
             case .connector: "doc.text"
@@ -40,7 +40,7 @@ struct TimelineSeries: Sendable {
             case .original(.journal): Color(po: 0x8474BC)
             case .original(.web): Color(po: 0xB77165)
             case .connector("微信"): Color(po: 0x75B895)
-            case .connector("Hi"): Color(po: 0x668EBC)
+            case .connector(let label) where WorkerSource(rawValue: label)?.isChat == true: Color(po: 0x668EBC)
             case .connector("Sayver"), .original(.audio): Color(po: 0xBA7842)
             case .original(.photo): Color(po: 0xCC9370)
             case .connector: Color(po: 0x9976B5)

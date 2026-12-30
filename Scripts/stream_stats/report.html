@@ -39,7 +39,7 @@ main{padding:26px 0}h1,h2,h3,p{margin:0}h1{font-size:29px;letter-spacing:-.8px}h
 
 __LAB_CSS__
 </style>
-<header><strong><svg width="27" height="27" viewBox="0 0 36 36" fill="none"><path d="M24 4A15.2 15.2 0 1 0 32.1 12.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="18" cy="18" r="5" fill="currentColor"/><circle cx="30" cy="6.5" r="4.6" fill="currentColor"/></svg>PersonOS</strong><span>特征工程</span><small class="sp small">本机快照　 /　 第一阶段 · v4.4</small><button class="export" id="save">导出统计 JSON ↓</button></header>
+<header><strong><svg width="27" height="27" viewBox="0 0 36 36" fill="none"><path d="M24 4A15.2 15.2 0 1 0 32.1 12.5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="18" cy="18" r="5" fill="currentColor"/><circle cx="30" cy="6.5" r="4.6" fill="currentColor"/></svg>PersonOS</strong><span>特征工程</span><small class="sp small">本机快照　 /　 第一阶段 · v4.5</small><button class="export" id="save">导出统计 JSON ↓</button></header>
 <main><div class="flex"><h1>数据探索</h1>
 <div class="toplinks sp"><button data-channel="inventory">样本清单</button><button data-channel="activity" id="extra">附加统计</button></div></div>
 <div id="jumps" role="group" aria-label="输入类型"></div>
@@ -147,7 +147,7 @@ function refresh(){
  $('nav').innerHTML=pages.map(([label],i)=>`<button class="${i===active?'on':''}" data-page="${i}">${label}</button>`).join('')
  $('#body').innerHTML=pages[active][1]()
  bindLab()
- $('footer').innerHTML=`统计规则 v${esc(D.version)}　·　文本按北京时间，媒体按本机时间　·　仅本机查看，来源撤回后需重建或删除快照。`+(D.empty?.length?`<br>当前无合格输入的来源　${D.empty.map(esc).join('、')}`:'')
+ $('footer').innerHTML=`统计规则 v${esc(D.version)}　·　文本和影像均按生成报告时的本机时区统计　·　仅本机查看，来源撤回后需重建或删除快照。`+(D.empty?.length?`<br>当前无合格输入的来源　${D.empty.map(esc).join('、')}`:'')
 }
 function inventoryRows(){
  const rows=methodGroups.map(([label,items])=>h(esc(label))+'<div class="ledger">'+items.map(row=>{

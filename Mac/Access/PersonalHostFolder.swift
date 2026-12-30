@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 
 /// One verified, single-component name is sent with an opaque file identity.
-/// Independent chunks fit inside the existing authenticated Studio RPC limit.
-struct StudioFolderPacket: Codable, Sendable {
+/// Independent chunks fit inside the existing authenticated host RPC limit.
+struct PersonalHostFolderPacket: Codable, Sendable {
     struct File: Codable, Sendable, Equatable {
         let id: String
         let name: String
@@ -33,7 +33,7 @@ struct StudioFolderPacket: Codable, Sendable {
     }
 }
 
-struct StudioFolderReceipt: Codable, Sendable {
+struct PersonalHostFolderReceipt: Codable, Sendable {
     let id: String
     let digest: String
     let next: Int
@@ -43,20 +43,20 @@ struct StudioFolderReceipt: Codable, Sendable {
 
 /// At most one private, time-limited partial file per authenticated device.
 /// A checkpoint on the sender is advanced only after the archive transaction.
-actor StudioFolderReceiver {
-    static let shared = StudioFolderReceiver()
+actor PersonalHostFolderReceiver {
+    static let shared = PersonalHostFolderReceiver()
     private var transfers = [UUID: Transfer]()
     private var busy = Set<UUID>()
 
     private final class Transfer {
-        let file: StudioFolderPacket.File
+        let file: PersonalHostFolderPacket.File
         let folder: URL
         let url: URL
         let output: FileHandle
         var length = 0
         var expiry: Task<Void, Never>?
 
-        init(_ file: StudioFolderPacket.File) throws {
+        init(_ file: PersonalHostFolderPacket.File) throws {
             self.file = file
             folder = FolderFiles.diskURL(FileManager.default.temporaryDirectory.resolvingSymlinksInPath())
                 .appendingPathComponent("PersonOS-Inbox-" + UUID().uuidString, isDirectory: true)
@@ -81,15 +81,15 @@ actor StudioFolderReceiver {
         if transfers[device] === transfer { transfers[device] = nil }
     }
 
-    func receive(_ packet: StudioFolderPacket, from device: UUID, into store: LocalStore,
-                 authorize: @MainActor @Sendable () throws -> Void) async throws -> StudioFolderReceipt {
+    func receive(_ packet: PersonalHostFolderPacket, from device: UUID, into store: LocalStore,
+                 authorize: @MainActor @Sendable () throws -> Void) async throws -> PersonalHostFolderReceipt {
         try packet.validate()
         guard busy.insert(device).inserted else { throw LinkFailure("上次文件上传尚未结束。") }
         defer { busy.remove(device) }
         let file = packet.file
         let id = file.target(for: device)
-        func reply(_ next: Int, changed: Bool = false) -> StudioFolderReceipt {
-            StudioFolderReceipt(id: file.id, digest: file.digest, next: next, committed: next == file.size, changed: changed)
+        func reply(_ next: Int, changed: Bool = false) -> PersonalHostFolderReceipt {
+            PersonalHostFolderReceipt(id: file.id, digest: file.digest, next: next, committed: next == file.size, changed: changed)
         }
         if transfers[device]?.file != file {
             // Lost final responses are safe to retry, including after a restart.
@@ -132,7 +132,7 @@ actor StudioFolderReceiver {
 private extension LocalStore {
     /// An import mark and the indexed original are written together by Archive.save.
     /// A retry can only check the exact digest under this device's own namespace.
-    func hasReceived(_ file: StudioFolderPacket.File, id: String) throws -> Bool {
+    func hasReceived(_ file: PersonalHostFolderPacket.File, id: String) throws -> Bool {
         let a = try archive()
         guard try a.allowed("files"), try a.allowed("restore:" + id) else { throw LinkFailure("文件接收已暂停。") }
         return try !a.db.run("""

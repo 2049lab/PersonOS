@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from channels import OWNER, disabled, group_choices
+from collect import archive_zone
 from mcp import STATE
 from playback import recording_key
 from project import TITLES, cached, digest
@@ -32,6 +33,7 @@ def health(result):
 def refresh(db, rows, result):
     # Use local references identical to those used by earlier reviewed reading exports.
     entries = []
+    zone = archive_zone(db)
     off = disabled(db)
     recordings = {}
     for entry in rows:
@@ -75,10 +77,10 @@ def refresh(db, rows, result):
             continue
         key = recording_key(rid)
         # One pointer per local day, including speech after midnight. Keep all text in its sidecar.
-        start = datetime.fromisoformat(recording["at"])
+        start = datetime.fromisoformat(recording["at"]).astimezone(UTC)
         days = recording["meta"]["days"] = {}
         for index, turn in enumerate(data["rows"]):
-            stamp = start + timedelta(milliseconds=turn["start_ms"])
+            stamp = (start + timedelta(milliseconds=turn["start_ms"])).astimezone(zone)
             days.setdefault(stamp.date().isoformat(), index)
         file = detail / (key + "-" + str(observed) + ".js")
         active.add(file)
@@ -90,6 +92,7 @@ def refresh(db, rows, result):
             script(file, "window.showTranscript(" + js(key) + "," + js(items) + ");\n")
     versions = {f.stem.split("-")[0]: f.name for f in active}
     value = dict(
+        timezone=zone.key,
         options=group_choices(db),
         rows=entries,
         types=TITLES,

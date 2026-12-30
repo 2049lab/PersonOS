@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct REDocPerson: Codable, Identifiable, Sendable {
+struct DirectoryPerson: Codable, Identifiable, Sendable {
     let id: String
     let title: String
     let department: String
@@ -9,7 +9,7 @@ struct REDocPerson: Codable, Identifiable, Sendable {
 }
 
 extension SourceDirectory {
-    func followedPeople() throws -> [REDocPerson] {
+    func followedPeople() throws -> [DirectoryPerson] {
         let pin = try account()
         guard source == .redoc else { return [] }
         let db = try SQL(database(pin), readOnly: true)
@@ -18,11 +18,11 @@ extension SourceDirectory {
             JOIN preferences p USING(id) WHERE p.listed AND p.mode!='excluded' ORDER BY o.title
             """)
         guard try account() == pin else { throw LocalFailure("账号已切换，请重新打开。") }
-        return rows.map { REDocPerson(id: $0["id"], title: $0["title"],
+        return rows.map { DirectoryPerson(id: $0["id"], title: $0["title"],
                                       department: $0["department"], contact: $0["contact"]) }
     }
 
-    func follow(_ people: [REDocPerson], enabled: Bool, pin: String) throws {
+    func follow(_ people: [DirectoryPerson], enabled: Bool, pin: String) throws {
         guard source == .redoc, people.allSatisfy({ $0.id.hasPrefix("owner:") }), try account() == pin else {
             throw LocalFailure("账号已切换，请重新打开。")
         }
@@ -49,13 +49,13 @@ extension SourceDirectory {
 }
 
 struct FollowPeopleView: View {
-    @ObservedObject var connector: HiConnector
+    @ObservedObject var connector: LibraryConnector
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var pin = ""
-    @State private var followed = [REDocPerson]()
-    @State private var results = HiConnector.Report()
-    @State private var peers: HiConnector.Report?
+    @State private var followed = [DirectoryPerson]()
+    @State private var results = LibraryConnector.Report()
+    @State private var peers: LibraryConnector.Report?
     @State private var includeChildren = false
     @State private var confirmBatch = false
     @State private var showFollowing = false
@@ -67,7 +67,7 @@ struct FollowPeopleView: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var following: Set<String> { Set(followed.map(\.id)) }
-    private var candidates: [REDocPerson] {
+    private var candidates: [DirectoryPerson] {
         let ids = following
         return (results.people ?? []).filter {
             !submitted.isEmpty || (!ids.contains($0.id) && (includeChildren || $0.descendant != true))
@@ -159,7 +159,7 @@ struct FollowPeopleView: View {
             }
     }
 
-    private func row(_ person: REDocPerson, on: Bool) -> some View {
+    private func row(_ person: DirectoryPerson, on: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: POS.posSpace12) {
                 Text(person.title).lineLimit(1)
@@ -178,7 +178,7 @@ struct FollowPeopleView: View {
         submitted = term
         issue = ""
         if submitted.isEmpty, let peers { results = peers; return }
-        results = HiConnector.Report()
+        results = LibraryConnector.Report()
         loading = true
         Task {
             defer { loading = false }
@@ -189,7 +189,7 @@ struct FollowPeopleView: View {
         }
     }
 
-    private func change(_ people: [REDocPerson], enabled: Bool) {
+    private func change(_ people: [DirectoryPerson], enabled: Bool) {
         guard !saving else { return }
         saving = true
         issue = ""

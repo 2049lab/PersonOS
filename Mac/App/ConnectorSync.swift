@@ -14,9 +14,9 @@ struct SyncCadence: Decodable {
         return Self(hi: 300, starred: 60, redoc: 900, agent: 300, backfill: 12, redocBackfill: 30)
     }()
 
-    func interval(_ source: HiSource) -> Int { source.isChat ? hi : redoc }
+    func interval(_ source: WorkerSource) -> Int { source.isChat ? hi : redoc }
 
-    func label(_ source: HiSource) -> String {
+    func label(_ source: WorkerSource) -> String {
         let base = "每 \(interval(source) / 60) 分钟"
         return source.isChat ? base + " · 星标每 \(starred / 60) 分钟" : base
     }
@@ -26,7 +26,7 @@ struct SyncCadence: Decodable {
         return plugin ? "每轮对话结束时 · " + label + "复查" : label
     }
 
-    func delay(for source: HiSource, report: HiConnector.Report, now: TimeInterval) -> Int {
+    func delay(for source: WorkerSource, report: LibraryConnector.Report, now: TimeInterval) -> Int {
         if report.busy == true && source == .wechat { return 3 }
         if report.busy == true { return source == .redoc ? redocBackfill : backfill }
         let limit = interval(source)

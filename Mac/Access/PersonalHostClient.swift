@@ -3,25 +3,25 @@ import Foundation
 
 /// One bounded writer per destination. A new file commit only wakes this loop,
 /// never starts another upload of the same item.
-@MainActor final class StudioClient: ObservableObject {
-    weak var gateway: StudioGateway?
+@MainActor final class PersonalHostClient: ObservableObject {
+    weak var gateway: PersonalHostGateway?
     @Published private(set) var connected = false
     @Published private(set) var issue = ""
     @Published private(set) var pending = 0
     @Published private(set) var lastContact: Date?
-    private(set) var box: StudioOutbox?
+    private(set) var box: PersonalHostOutbox?
     private var refresh: Task<Void, Never>?
     private var upload: Task<Void, Never>?
     private var epoch = UUID()
     private var dirty = false
-    private var peer: StudioPeer?
+    private var peer: PersonalHostPeer?
     private static let outboxIssue = "待同步队列无法打开，将自动重试。"
 
-    private nonisolated static func openOutbox(_ peer: StudioPeer) throws -> StudioOutbox {
-        try StudioOutbox(folder: Library.support.appendingPathComponent("Studio"), peer: peer)
+    private nonisolated static func openOutbox(_ peer: PersonalHostPeer) throws -> PersonalHostOutbox {
+        try PersonalHostOutbox(folder: Library.support.appendingPathComponent("Studio"), peer: peer)
     }
 
-    func start(_ destination: StudioPeer?) {
+    func start(_ destination: PersonalHostPeer?) {
         guard let destination, peer == nil else { return }
         peer = destination
         // Keep the route in effect immediately. Collection waits for flush() to

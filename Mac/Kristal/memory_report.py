@@ -5,9 +5,6 @@ import os
 import sqlite3
 from contextlib import closing
 from datetime import datetime
-from zoneinfo import ZoneInfo
-
-ZONE = ZoneInfo("Asia/Shanghai")
 
 TEMPLATE = """<!doctype html><html lang="zh-Hans"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -31,12 +28,12 @@ section{margin:12px 0 0 3px;padding:4px 0 4px 14px;border-left:1px solid #d6dfde
 .prominent{font-weight:550;color:#14494e;background:#f3f8f7;border-radius:6px;padding:8px 12px;margin-top:10px}
 .meta{font-family:ui-monospace,monospace}aside{margin-top:18px}
 </style></head><body><main>
-<header><strong><i>Ti</i> TiMem</strong>本机私有 · DeepSeek · 不联网</header>
+<header><strong><i>Ti</i> TiMem</strong>本机私有 · 离线核对</header>
 <h1 id="heading">记忆核对</h1><div id="stats"></div>
 <nav><select id="level" aria-label="层级"></select><select id="stream" aria-label="来源"></select><input type="date" id="day" aria-label="本地日期"><input type="search" id="q" placeholder="查找事项、进度或原句"></nav>
 <small id="counter"></small><div id="list"></div>
 <footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer>
-<aside>时间采用上海时区，跨日段按最后一条证据的时间归入当日。日回顾仅汇总互动和手记。资料不代表亲历，图片和视频只处理已有文字。引文可用于核对，不能保证模型的每个判断都准确。请勿外发此文件。</aside>
+<aside>时间采用生成报告时的本机时区，跨日段按最后一条证据的时间归入当日。日回顾仅汇总互动和手记。资料不代表亲历，图片和视频只处理已有文字。引文可用于核对，不能保证模型的每个判断都准确。请勿外发此文件。</aside>
 <script type="application/json" id="data">__DATA__</script>
 <script>
 const $=id=>document.getElementById(id), all=JSON.parse($("data").textContent), rows=all.rows;
@@ -78,7 +75,7 @@ def report(path):
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         stats = json.loads(db.execute("select metadata from timem_build").fetchone()[0])
         sources = dict(
-            db.execute("""select l.segment_id, case when s.subtype='agent.session' then 'ChatGPT'
+            db.execute("""select l.segment_id, case when s.subtype='agent.session' then 'AI 会话'
         else json_extract(i.metadata,'$.library') end from kristal_segment_sources l
         join kristal_items i using(item_id) join kristal_segments s using(segment_id)""")
         )
@@ -95,7 +92,7 @@ def report(path):
             record = json.loads(data)
             a = record["interpretation"]
             ids = record["hits"][0]["segments"]
-            t = datetime.fromtimestamp(stamp / 1000, ZONE)
+            t = datetime.fromtimestamp(stamp / 1000)
             r = {
                 "l": level,
                 "at": t.strftime("%Y-%m-%d" if level == "day" else "%Y-%m-%d %H:%M"),
@@ -115,7 +112,7 @@ def report(path):
                     for e in evidence
                 ]
             else:
-                r.update(s="ChatGPT" if level == "session" else "当日互动", refs=ids)
+                r.update(s="AI 会话" if level == "session" else "当日互动", refs=ids)
             rows.append(r)
     counts = "  ·  ".join(
         f"{n:,} {unit}"

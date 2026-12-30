@@ -48,7 +48,7 @@ struct InsightTopic: Identifiable, Sendable {
         let records = rows.compactMap { row -> StoryReply.Step? in
             guard !Task.isCancelled else { return nil }
             var row = row
-            if row.body.contains("T"), ["AI 会话", "Hi", "飞书", "Sayver"].contains(row.name) {
+            if row.body.contains("T"), (["AI 会话", "飞书", "Sayver"].contains(row.name) || WorkerSource(rawValue: row.name)?.isChat == true) {
                 let turns = ReviewUtterance.read(row.body)
                 if !turns.isEmpty {
                     row.body = turns.map { $0.who.isEmpty ? $0.words : $0.who + "：" + $0.words }.joined(separator: "\n")

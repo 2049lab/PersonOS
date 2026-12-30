@@ -2,17 +2,12 @@ import Combine
 import Darwin
 import SwiftUI
 
-/// The subscriptions share scheduling and preferences. Each worker owns its source and storage.
-enum HiSource: String, Sendable {
-    case hi = "Hi"
-    case redoc = "REDoc"
-    case wechat = "WeChat"
-    var isChat: Bool { self != .redoc }
+extension WorkerSource {
     var manager: String { isChat ? "会话管理" : "空间管理" }
     var folder: URL { Library.support.appendingPathComponent(rawValue) }
     var token: URL { folder.appendingPathComponent("connected") }
 
-    var packageID: String { self == .wechat ? "weflow" : rawValue.lowercased() }
+    var grant: URL { folder.appendingPathComponent("worker-grant") }
 
     var worker: URL? {
         // A broken installation must not silently fall back to another implementation.
@@ -21,17 +16,36 @@ enum HiSource: String, Sendable {
     }
 
     var bundledWorker: URL? {
-        if self != .wechat && Bundle.main.url(forResource: "Kristal/sync_catalog", withExtension: "py") == nil {
+        #if PERSONOS_INTERNAL_HUB
+        if requiresInstallation && Bundle.main.url(forResource: "Kristal/sync_catalog", withExtension: "py") == nil {
             return nil
         }
+        #else
+        guard !requiresInstallation else { return nil }
+        #endif
         return Bundle.main.url(forResource: "Kristal/" + rawValue.lowercased() + "_sync", withExtension: "py")
+    }
+
+    // The Hub stages each approved package in its own content-addressed directory.
+    // Older builds only saved an account pin, which can authorize the bundled worker alone.
+    func binding(_ script: URL, pin: String) -> String {
+        let revision = script == bundledWorker ? "bundled" : script.deletingLastPathComponent().lastPathComponent
+        return Library.hash([packageID, revision, pin].joined(separator: "\n"))
+    }
+
+    func authorized(_ script: URL, pin: String) -> Bool {
+        do {
+            return try String(contentsOf: grant, encoding: .utf8) == binding(script, pin: pin)
+        } catch CocoaError.fileReadNoSuchFile {
+            return script == bundledWorker
+        } catch { return false }
     }
 
     // An existing connection can always be revoked, even after removing its worker.
     var canManage: Bool { worker != nil || FileManager.default.fileExists(atPath: token.path) }
 }
 
-@MainActor final class HiConnector: ObservableObject {
+@MainActor final class LibraryConnector: ObservableObject {
     struct Space: Codable, Sendable {
         let id: String
         let title: String
@@ -39,7 +53,7 @@ enum HiSource: String, Sendable {
 
     struct Report: Codable, Sendable {
         var spaces: [Space]?
-        var people: [REDocPerson]?
+        var people: [DirectoryPerson]?
         var organization: String?
         var partialList: Bool?
         var pin: String?
@@ -71,9 +85,9 @@ enum HiSource: String, Sendable {
     private var packageChanges: AnyCancellable?
     @Published private(set) var refreshRequested = false
     @Published private(set) var manual = false
-    let source: HiSource
+    let source: WorkerSource
     private let vault: any WeChatVault
-    init(_ source: HiSource = .hi, vault: (any WeChatVault)? = nil) {
+    init(_ source: WorkerSource = .hi, vault: (any WeChatVault)? = nil) {
         self.source = source
         self.vault = vault ?? PAKeychain(account: Library.hash(source.folder.path),
             service: "com.personos.local.wechat", label: "PersonOS · WeFlow")
@@ -103,27 +117,14 @@ enum HiSource: String, Sendable {
     private var summary: URL { root.appendingPathComponent("summary.json") }
 
     private var enabled: URL { root.appendingPathComponent("enabled") }
-    private var grant: URL { root.appendingPathComponent("worker-grant") }
-
-    // The Hub stages each approved package in its own content-addressed directory.
-    // Older builds only saved an account pin, which can authorize the bundled worker alone.
-    private func binding(_ script: URL, pin: String) -> String {
-        let revision = script == source.bundledWorker ? "bundled" : script.deletingLastPathComponent().lastPathComponent
-        return Library.hash([source.packageID, revision, pin].joined(separator: "\n"))
-    }
-
     private func authorized(_ script: URL) -> Bool {
         guard let pin = try? SourceDirectory(source: source).account() else { return false }
-        do {
-            return try String(contentsOf: grant, encoding: .utf8) == binding(script, pin: pin)
-        } catch CocoaError.fileReadNoSuchFile {
-            return script == source.bundledWorker
-        } catch { return false }
+        return source.authorized(script, pin: pin)
     }
 
     private func saveConnection(_ pin: String) throws {
         guard let script = source.worker else { throw LocalFailure("请先在插件市场安装采集器。") }
-        try Data(binding(script, pin: pin).utf8).write(to: grant, options: .atomic)
+        try Data(source.binding(script, pin: pin).utf8).write(to: source.grant, options: .atomic)
         try Data(pin.utf8).write(to: token, options: .atomic)
         needsReconnect = false
     }
@@ -154,7 +155,7 @@ enum HiSource: String, Sendable {
         task = nil
         for process in processes.values where process.isRunning {
             let pid = process.processIdentifier
-            // The Hi CLI may still be running under the worker.
+            // The provider CLI may still be running under the worker.
             if pid > 1 && getpgid(pid) == pid { killpg(pid, SIGTERM) }
             else { process.terminate() }
         }
@@ -182,7 +183,7 @@ enum HiSource: String, Sendable {
         issue = ""
         report = Report()
         try? FileManager.default.removeItem(at: summary)
-        try? FileManager.default.removeItem(at: grant)
+        try? FileManager.default.removeItem(at: source.grant)
     }
 
     func schedule(refresh: Bool = false) {
@@ -321,7 +322,7 @@ enum HiSource: String, Sendable {
         let identity = try await invoke("identify")
         try Task.checkCancellation()
         guard let pin = identity.pin, pin.count == 64, pin.allSatisfy(\.isHexDigit) else {
-            throw LocalFailure(identity.issue ?? "请先登录本机 Hi CLI。")
+            throw LocalFailure(identity.issue ?? "请先登录采集器使用的本机账号。")
         }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -340,7 +341,7 @@ enum HiSource: String, Sendable {
 
     func lookupSpace(_ link: String) async throws -> SourceDirectory.Entry {
         guard source == .redoc, connected, !link.isEmpty, link.utf8.count <= 4096 else {
-            throw LocalFailure("请粘贴 REDoc 空间链接。")
+            throw LocalFailure("请粘贴空间链接。")
         }
         let result = try await invoke("lookup", input: Data(link.utf8))
         guard let pin = result.pin, let space = result.spaces?.first else {
@@ -379,7 +380,7 @@ enum HiSource: String, Sendable {
             guard payload != nil else { throw LocalFailure("应用凭据不可用，请断开后重新连接。") }
             p.arguments = ["-IB", script.path, root.path, action]
         } else {
-            guard let cli = Self.executable() else { throw LocalFailure("未找到本机 Hi CLI，请先安装并登录。") }
+            guard let cli = Self.executable() else { throw LocalFailure("请先安装采集器所需的命令行工具并登录。") }
             // A migrated worker can still import the exact host modules from its former bundle.
             let run = "import sys,runpy;sys.path.append(sys.argv.pop(1));sys.argv.pop(0);runpy.run_path(sys.argv[0],run_name='__main__')"
             p.arguments = ["-IB", "-c", run, host.deletingLastPathComponent().path, script.path,
@@ -434,8 +435,8 @@ enum HiSource: String, Sendable {
     }
 }
 
-struct HiConnectionDetail: View {
-    @ObservedObject var hi: HiConnector
+struct WorkerConnectionDetail: View {
+    @ObservedObject var hi: LibraryConnector
     @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
     @State private var managing = false
@@ -445,7 +446,7 @@ struct HiConnectionDetail: View {
         POSFormGroup {
             let available = hi.source.worker != nil
             let title = !available ? "采集器不可用 · 同步已暂停"
-                : hi.needsReconnect ? "需要重新连接" : hi.connected ? "已连接" : "使用本机 Hi 账号"
+                : hi.needsReconnect ? "需要重新连接" : hi.connected ? "已连接" : "使用本机账号"
             POSFormRow(title: title, icon: "link") {
                 if hi.connected {
                     Button("断开连接") { confirm = true }.buttonStyle(POSChoice())
@@ -485,7 +486,7 @@ struct HiConnectionDetail: View {
                 .font(.posControl).foregroundStyle(Color.hint)
         }
         if hi.source == .hi && hi.connected && !hi.needsReconnect && hi.source.worker != nil {
-            HiScopeControls(connector: hi, managing: $managing)
+            ChatScopeControls(connector: hi, managing: $managing)
         }
         if !hi.issue.isEmpty {
             Text(hi.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
@@ -493,8 +494,8 @@ struct HiConnectionDetail: View {
     }
 }
 
-struct HiScopeControls: View {
-    @ObservedObject var connector: HiConnector
+struct ChatScopeControls: View {
+    @ObservedObject var connector: LibraryConnector
     @Binding var managing: Bool
     @State private var settings: SourceDirectory.ScopeSettings?
     @State private var issue = ""
@@ -502,7 +503,7 @@ struct HiScopeControls: View {
 
     var body: some View {
         POSFormGroup {
-            ForEach(HiScope.allCases, id: \.rawValue) { scope in
+            ForEach(ChatScope.allCases, id: \.rawValue) { scope in
                 let label = connector.source == .wechat && scope == .service ? "公众号与系统" : scope.label
                 POSFormRow(title: label, icon: scope.icon) {
                     Toggle(label, isOn: Binding(
@@ -529,7 +530,7 @@ struct HiScopeControls: View {
         }
     }
 
-    private func change(_ scope: HiScope, enabled: Bool) {
+    private func change(_ scope: ChatScope, enabled: Bool) {
         guard let current = settings, !saving else { return }
         saving = true
         Task {

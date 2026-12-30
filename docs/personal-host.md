@@ -2,15 +2,15 @@
 
 [Headless node quickstart](node.md) · macOS 26 预览版
 
-一台 Mac 保管资料库。其他 Mac 可以只采集，也可以在 PersonOS 里搜索主机资料、申请摘录。采集端不需要 LLM、公司网络或整库副本。
+一台 Mac 保管资料库。其他 Mac 可以只采集，也可以在 PersonOS 里搜索主机资料、申请摘录。采集端无需运行模型或保存整库副本。
 
 | 场景 | 安装 | 工作方式 |
 | --- | --- | --- |
 | 采集会话、选定目录和已有连接的文字 | `personos-node` 和随附的解析器 | 登录后按间隔检查文件，有变化才发送。每轮结束即退出 |
-| 接收节点上传 | Studio 上的 `personos-node serve` 和归档运行时 | 只绑定本机 Tailscale IPv4，写入该用户的 PersonOS / Kristal 原件库。无需触控 ID，FileVault 可选 |
+| 接收节点上传 | 接收端运行的 `personos-node serve` 和归档运行时 | 只绑定本机 Tailscale IPv4，写入该用户的 PersonOS / Kristal 原件库。无需触控 ID，FileVault 可选 |
 | 浏览和搜索资料、管理设备 | PersonOS 桌面 App | 在「授权 → AI 与设备 → 个人主机」设置。允许同一台设备既采集又浏览 |
 
-独立接收进程和桌面 App 使用同一个用户的默认原件库、不同的配对凭据。独立接收进程默认只接收入库。主机可以为每台设备单独开启只读资料库。手机管理、后台推演和桌面授权独立管理。可以先安装接收进程，随后在 Studio 上通过桌面 App 打开同一份资料。每个采集来源只需在一处启用。
+独立接收进程和桌面 App 使用同一个用户的默认原件库、不同的配对凭据。独立接收进程默认只接收入库。主机可以为每台设备单独开启只读资料库。手机管理、后台推演和桌面授权独立管理。可以先安装接收进程，随后在同一台 Mac 上通过桌面 App 打开同一份资料。每个采集来源只需在一处启用。
 
 主机还可以单独安装 [AI 会话的增量加工](session-memory.md)。它在原件入库后自动更新分日统计和带原文引用的摘要。采集节点无需配置模型。
 
@@ -28,7 +28,7 @@
 
 ## 轻量节点
 
-采集端运行 `Scripts/build-node.sh`，接收端运行 `Scripts/build-node.sh --inbox`。把对应的 `.build/Node` 或 `.build/Inbox` 整个目录放在固定位置，进入目录运行 `./personos`。也可以把目录加入 PATH。升级时一起更新面板、采集器和配套资源。
+采集端运行 `Scripts/build-node.sh`，接收端安装 `uv` 后运行 `Scripts/build-node.sh --inbox`。把对应的 `.build/Node` 或 `.build/Inbox` 整个目录放在固定位置，进入目录运行 `./personos`。也可以把目录加入 PATH。升级时一起更新面板、采集器和配套资源。
 
 [![轻量节点终端面板，使用示例数据](images/node-terminal.png)](images/node-terminal.gif)
 
@@ -40,11 +40,11 @@
 2. 采集端运行 `personos`，回车输入接收端的专网 IPv4 或完整 MagicDNS 名称。空格选择来源，按 **t** 分别选择全部历史或仅新会话。设定间隔，确认后生成两分钟有效的请求。
 3. 接收端运行 `personos`，按 **a** 粘贴请求。面板在首次配对后启动双方的登录项。批准其他设备时会临时暂停接收服务并恢复原先启用的登录项。
 
-也可以在采集端的 `~/.config/personos/node.json` 只写三项。
+也可以在采集端的 `~/.config/personos/node.json` 只写三项。请将示例地址换成接收端的完整 MagicDNS 名称或专网 IPv4 地址。
 
 ```json
 {
-  "host": "studio.example.ts.net",
+  "host": "inbox.example.ts.net",
   "sources": ["codex", "claude"],
   "interval": "5m"
 }
@@ -94,7 +94,7 @@ personos preview
 personos source disable hermes
 ```
 
-先设范围再启用。用 `personos history hermes all` 可补历史。也可在首次配对时执行 `personos pair studio.example.ts.net codex claude hermes=new`。直接改 JSON 不能越过已保存的授权范围。
+先设范围再启用。用 `personos history hermes all` 可补历史。也可在首次配对时执行 `personos pair inbox.example.ts.net codex claude hermes=new`。直接改 JSON 不能越过已保存的授权范围。
 
 **文件和连接器。** 这两类接收权限按设备分别授权，默认关闭。在接收端用 `personos devices` 查设备 ID，再按需执行 `personos devices files <id> on` 或 `personos devices connections <id> on`。改成 `off` 可撤销。然后在采集端选择目录或连接。
 

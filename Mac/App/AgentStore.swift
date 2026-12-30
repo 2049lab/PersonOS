@@ -18,7 +18,7 @@ extension LocalStore {
     guard !candidates.isEmpty else { return [] }
     let changed: [AgentFile]
     if remote {
-      // The Studio outbox already compared its own checkpoints.
+      // The host outbox already compared its own checkpoints.
       changed = candidates
     } else {
       let rows = try SQL(Library.database, readOnly: true).run(

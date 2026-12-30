@@ -74,6 +74,8 @@ enum SessionReadings {
         static let empty = Self(sessions: [], changes: [])
     }
 
+    // Schema 1 stored wall-clock seconds without an offset. Reviewed references can outlive that export.
+    private static let legacyZone = "Asia/Shanghai"
     private static let queue = DispatchQueue(label: "com.personos.local.session-readings", qos: .userInitiated)
 
     /// The owner clears displayed rows when it locks. Never publish a result that crossed a lock.
@@ -109,7 +111,7 @@ enum SessionReadings {
         else { return .empty }
         let output = Pipe()
         job.executableURL = WorkerRuntime.python(for: script)
-        job.arguments = ["-ISB", "-c", projection, folder.path, Library.support.path, Library.kristal.path]
+        job.arguments = ["-ISB", "-c", projection, folder.path, Library.support.path, Library.kristal.path, legacyZone]
         job.environment = ["HOME": Library.support.path, "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
         job.currentDirectoryURL = folder
         job.standardInput = FileHandle.nullDevice
@@ -159,10 +161,20 @@ enum SessionReadings {
     /// original turn labels, session and local second, without a fuzzy fallback.
     static func decode(_ data: Data) throws -> Snapshot {
         let input = try JSONDecoder().decode(Projection.self, from: data)
-        let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        clock.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let legacy = DateFormatter()
+        legacy.locale = Locale(identifier: "en_US_POSIX")
+        legacy.timeZone = TimeZone(identifier: legacyZone)
+        legacy.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let offset = ISO8601DateFormatter()
+        offset.formatOptions = [.withInternetDateTime, .withSpaceBetweenDateAndTime]
+        func instant(_ value: String) -> Date? {
+            if value.utf8.count == 19 {
+                guard let date = legacy.date(from: value), legacy.string(from: date) == value else { return nil }
+                return date
+            }
+            guard value.utf8.count == 25 else { return nil }
+            return offset.date(from: value)
+        }
         var sessions = [Session]()
         var byID = [String: Projection.Row]()
         for row in input.sessions {
@@ -178,7 +190,7 @@ enum SessionReadings {
             }
             byID[row.id] = row
             let times = row.turns.compactMap { turn -> Date? in
-                guard turn.count == 3, turn[1].first == "U", let date = clock.date(from: turn[0]),
+                guard turn.count == 3, turn[1].first == "U", let date = instant(turn[0]),
                       date.timeIntervalSince1970 >= floor(row.first), date.timeIntervalSince1970 <= row.end
                 else { return nil }
                 return date
@@ -193,8 +205,8 @@ enum SessionReadings {
             let at = tuple[1], label = tuple[2], quote = tuple[3]
             guard label.first == "U", let number = Int(label.dropFirst()), number > 0,
                   !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let date = clock.date(from: at), clock.string(from: date) == at else { return nil }
-            let matches = row.turns.filter { $0.count == 3 && $0[0] == at && $0[1] == label }
+                  let date = instant(at) else { return nil }
+            let matches = row.turns.filter { $0.count == 3 && $0[1] == label && instant($0[0]) == date }
             guard matches.count == 1 else { return nil }
             if extended, let citation = (row.additional ?? []).first(where: {
                 $0.label == label && $0.role == "user" && floor($0.at) == date.timeIntervalSince1970 &&
@@ -262,9 +274,9 @@ enum SessionReadings {
     from zoneinfo import ZoneInfo
     sys.path.insert(0, sys.argv[1])
     import session_readings as scope
-    support, archive = map(Path, sys.argv[2:])
+    support, archive = map(Path, sys.argv[2:4])
     folder = support / "TiMem/sessions"
-    zone = ZoneInfo("Asia/Shanghai")
+    legacy_zone = ZoneInfo(sys.argv[4])
 
     def private(info):
         return (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
@@ -325,31 +337,41 @@ enum SessionReadings {
                 yield event
 
     def project(row, card, source):
-        version, last, turns, _ = source
+        version, last, turns, _, schema = source
         if version != row["item_version"] or row["mode"] not in ("maas", "reviewed_snapshot"):
             return
         fields = ("id","agent","stream","title","summary","date","summary_refs","count","version")
         if any(card.get(k) != row.get(k) for k in fields) or card.get("turns") != json.loads(turns):
             return
-        first = min((datetime.fromisoformat(t[0]).replace(tzinfo=zone).timestamp()
-                     for t in card["turns"]), default=last)
+        def instant(text):
+            stamp = datetime.fromisoformat(text)
+            if schema == 1 and stamp.tzinfo is None:
+                return stamp.replace(tzinfo=legacy_zone)
+            if schema == 2 and stamp.tzinfo is not None:
+                return stamp
+            raise ValueError("Unexpected timeline offset")
+
+        first = min((instant(t[0]) for t in card["turns"]), key=datetime.timestamp, default=None)
         refs = []
         for label in row["summary_refs"]:
             citation = row["citations"][label]
             at = datetime.fromisoformat(citation["at"])
-            if not at.tzinfo or card["times"][label] != at.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S"):
+            if not at.tzinfo or instant(card["times"][label]) != at.replace(microsecond=0):
                 return
             quote = card["evidence"][label]
             text = " ".join(row["evidence"][label].split())
             if quote not in ("此处仅保留引用位置。", text if len(text) <= 420 else text[:419] + "…"):
                 return
             refs.append(dict(label=label, at=at.timestamp(), quote=quote, pointer=citation["id"], role=citation["role"]))
-            first = min(first, at.timestamp())
-        if row["date"] and row["date"] < datetime.fromtimestamp(first, zone).date().isoformat():
-            first = datetime.fromisoformat(row["date"]).replace(tzinfo=zone).timestamp()
+            if first is None or at.timestamp() < first.timestamp():
+                first = at.astimezone(instant(card["times"][label]).tzinfo)
+        if first is None:
+            return
+        if row["date"] and row["date"] < first.date().isoformat():
+            first = datetime.fromisoformat(row["date"]).replace(tzinfo=first.tzinfo)
         return dict(id=row["id"], key=row["key"], agent=row["agent"], title=row["title"],
                     item=row["item"], version=row["item_version"],
-                    summary=row["summary"], count=row["count"], first=first, end=last,
+                    summary=row["summary"], count=row["count"], first=first.timestamp(), end=last,
                     refs=refs, turns=card["turns"])
 
     def snapshot(inventory, model, l3):
@@ -365,10 +387,10 @@ enum SessionReadings {
             rows = list(scope.readings(db, inventory, model, current))
             allowed = json.dumps([[r["key"], r["item"], r["item_version"]] for r in rows])
             sources = {key: data for key, *data in db.execute("""
-                select s.id, s.version, s.at, t.data, c.events
+                select s.id, s.version, s.at, t.data, c.events, t.schema_version
                 from json_each(?) a join sessions s on s.id=json_extract(a.value,'$[0]')
                     and s.item=json_extract(a.value,'$[1]') and s.version=json_extract(a.value,'$[2]')
-                join timeline_inputs t on s.id=t.id and s.version=t.version and t.schema_version=1
+                join timeline_inputs t on s.id=t.id and s.version=t.version and t.schema_version in (1,2)
                 left join session_changes c on c.id=s.id and c.version=s.version and c.state='done'
             """, (allowed,))}
             # Older workers have no path table. Keep their summaries and reviewed history readable.

@@ -36,7 +36,7 @@ import Foundation
       History   personos-node history <agent> all|new
       Folders   personos-node folder add <path> [--exclude <pattern>] [--yes]
                 personos-node folder list | enable|disable|remove <id>
-      Mirror    personos-node connection enable|disable hi|redoc|wechat
+      Mirror    personos-node connection enable|disable <source>
       Devices   personos-node devices [read|files|connections <id> on|off]
       Read      personos-node library [search|get|open|save|verify]
       Settings  personos-node host <host> | name <display-name>
@@ -148,7 +148,7 @@ import Foundation
     }
 
     @MainActor private static func pair(_ settings: NodeSettings) async throws {
-        let gateway = try StudioGateway(vault: vault, name: settings.displayName)
+        let gateway = try PersonalHostGateway(vault: vault, name: settings.displayName)
         gateway.resume()
         defer { gateway.lock(stopping: true) }
         try gateway.join(address: settings.host)
@@ -188,12 +188,12 @@ import Foundation
     @MainActor static func serve(approve: Bool) async throws {
         // Validate a persisted listener before resume can start accepting connections.
         if let bytes = try vault.read() {
-            let saved = try JSONDecoder().decode(StudioConfiguration.self, from: bytes)
+            let saved = try JSONDecoder().decode(PersonalHostConfiguration.self, from: bytes)
             guard saved.upstream == nil, !saved.phoneAdmin, saved.peers.allSatisfy({ $0.rights == [.collect] }),
-                  !saved.hosting || saved.bindAddress.map(StudioNetwork.isTailIP) == true
+                  !saved.hosting || saved.bindAddress.map(PersonalHostNetwork.isTailIP) == true
             else { throw LinkFailure("Invalid receiver configuration.") }
         }
-        let gateway = try StudioGateway(vault: vault)
+        let gateway = try PersonalHostGateway(vault: vault)
         gateway.resume()
         defer { gateway.lock(stopping: true) }
         guard gateway.issue.isEmpty, gateway.config.upstream == nil,
@@ -202,7 +202,7 @@ import Foundation
         else { throw LinkFailure("Invalid receiver configuration.") }
         if !approve { try NodeActivity.devices(gateway.config.peers) }
         if approve {
-            let address = try await StudioNetwork.discover().address
+            let address = try await PersonalHostNetwork.discover().address
             let input = try readRequest()
             let request = try ComputerRequest.parse(input)
             try gateway.host(enabled: true, background: false, phone: false, bindAddress: address)
@@ -219,7 +219,7 @@ import Foundation
             }
             throw LinkFailure("No confirmation from node.")
         }
-        guard let address = gateway.config.bindAddress, StudioNetwork.isTailIP(address) else {
+        guard let address = gateway.config.bindAddress, PersonalHostNetwork.isTailIP(address) else {
             throw LinkFailure("This receiver requires a Tailscale address.")
         }
         do { try await gateway.startLocalLibrary() }

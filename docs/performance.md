@@ -21,7 +21,7 @@ The table shows the median and range in milliseconds over four fresh processes f
 
 Some runs overlapped other local tests. In one back-to-back comparison the median repeat unlock rose from 41.94 to 54.95 ms. Repeat unlock varies with scheduling. The clearest gains are first load and unchanged refresh.
 
-The worker reuses item ordering within a single revision while fetching content through the SDK. A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the Studio upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
+The worker reuses item ordering within a single revision while fetching content through the SDK. A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
 
 ## Hub and title bar search
 

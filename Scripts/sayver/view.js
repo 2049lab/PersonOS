@@ -28,7 +28,9 @@ if(off.has('transcript'))$('query').placeholder='搜索全部标题和正文'
 let active='全部', selected, visible=[], page=0
 let query='', generation=0, timer, scanning=false, missed=0
 const pageSize=60
-const localTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+// Only pre-migration exports omit the connection zone.
+const timeZone=window.sayver.timezone??'Asia/Shanghai'
+const localTime=new Intl.DateTimeFormat('sv-SE',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
 const fileFor=r=>!off.has('transcript')&&r.kind==='recording'&&texts[r.meta.recording]
 const loading=new Map()
 // file: pages cannot fetch JSON. Each local script delivers only to its own pending reader.
@@ -335,7 +337,7 @@ $('status').onclick=()=>{
     stats.grant_started?'授权开始　'+stats.grant_started.slice(0,19).replace('T',' '):'',
     (stats.grant_expires?'授权到期　'+stats.grant_expires.slice(0,19).replace('T',' '):'授权到期时间暂未提供。')+
       '\n需要续期或更改授权范围时，请在终端执行 ~/.local/bin/personos-sayver renew。',
-    '时间均按上海时区呈现。首次看到只说明本机何时取得该版本。事件与画像是来源解读，不能充当录音之外的独立证据。'
+    '时间均按 Sayver 时区（'+timeZone+'）呈现。首次看到只说明本机何时取得该版本。事件与画像是来源解读，不能充当录音之外的独立证据。'
   ]
   $('coverage').innerHTML=notes.filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')
   document.querySelector('dialog').showModal()

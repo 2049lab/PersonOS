@@ -30,7 +30,7 @@ import Foundation
       personos history <agent> all|new
       personos folder add <path> [--exclude <glob>] [--yes]
       personos folder list | enable|disable|remove <id>
-      personos connection enable|disable hi|redoc|wechat
+      personos connection enable|disable <source>
       personos devices [read|files|connections <id> on|off]
       personos host <host> | name <display-name>
 

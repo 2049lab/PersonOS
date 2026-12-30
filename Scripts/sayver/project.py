@@ -7,9 +7,10 @@ import json
 import re
 from collections import Counter
 from datetime import date, datetime
+from functools import partial
 
 from channels import OWNER, disabled, enabled
-from collect import ZONE, encode
+from collect import archive_zone, encode
 
 FIELDS = dict(
     core="底色",
@@ -59,10 +60,10 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def instant(ms):
+def instant(ms, zone):
     if type(ms) is not int or ms < 0:
         raise ValueError("invalid-clock")
-    return datetime.fromtimestamp(ms / 1000, ZONE).isoformat(timespec="milliseconds")
+    return datetime.fromtimestamp(ms / 1000, zone).isoformat(timespec="milliseconds")
 
 
 def date_label(label):
@@ -75,11 +76,11 @@ def date_label(label):
     return None, None
 
 
-def clock(value, observed):
+def clock(value, observed, zone):
     if not value:
-        return instant(observed), "observed"
+        return instant(observed, zone), "observed"
     if isinstance(value, int):
-        return instant(value), "instant"
+        return instant(value, zone), "instant"
     if re.fullmatch(r"\d{4}(-\d\d){0,2}", value):
         precision = {4: "year", 7: "month", 10: "day"}[len(value)]
         date.fromisoformat(value + "-01" * (2 - value.count("-")))
@@ -87,7 +88,7 @@ def clock(value, observed):
     t = datetime.fromisoformat(value)
     if not t.tzinfo:
         raise ValueError("missing-zone")
-    return t.astimezone(ZONE).isoformat(timespec="milliseconds"), "instant"
+    return t.astimezone(zone).isoformat(timespec="milliseconds"), "instant"
 
 
 def lines(*parts):
@@ -100,13 +101,13 @@ def display(value):
     return str(value)
 
 
-def row(kind, key, when, seen, basis, title, body, **meta):
-    at, precision = clock(when, seen)
+def row(zone, kind, key, when, seen, basis, title, body, **meta):
+    at, precision = clock(when, seen, zone)
     return dict(
         kind=kind,
         id=digest(kind + "/" + key),
         at=at,
-        seen=instant(seen),
+        seen=instant(seen, zone),
         basis=basis if when is not None else "首次看到",
         precision=precision,
         title=title or TITLES[kind],
@@ -130,10 +131,12 @@ def cached(db, kind):
 
 
 def profiles(db):
+    zone = archive_zone(db)
+    emit = partial(row, zone)
     previous, known = {}, {}
     for kind in ("profile", "current"):
         for key, snap, seen in sorted(
-            versions(db, kind), key=lambda item: (item[1].get("as_of") or instant(item[2]), item[2])
+            versions(db, kind), key=lambda item: (item[1].get("as_of") or instant(item[2], zone), item[2])
         ):
             values = snap["portrait"]
             signature = encode(values)
@@ -145,7 +148,7 @@ def profiles(db):
             label = "、".join(changed[:3]) + ("等有更新" if len(changed) > 3 else "有更新")
             if not previous or not changed:
                 label = "画像快照" if not previous else "与上版相同"
-            yield row(
+            yield emit(
                 kind,
                 key + "/" + str(seen),
                 when,
@@ -167,7 +170,7 @@ def profiles(db):
         letters.add(identity)
         # Historical snapshots read together may share their first observation millisecond.
         uid = str(seen) if key == "current" else key + "/" + str(seen)
-        yield row("letter", uid, snap.get("as_of"), seen, "来信日期", "人生来信", snap["letter"])
+        yield emit("letter", uid, snap.get("as_of"), seen, "来信日期", "人生来信", snap["letter"])
     for key, snap, seen in versions(db, "graph"):
         names = {
             p["person_id"]: p.get("name") or ("本人" if p["is_user"] else "未命名") for p in snap["nodes"]
@@ -201,7 +204,7 @@ def profiles(db):
             )
             for e in snap["edges"]
         ]
-        yield row(
+        yield emit(
             "graph",
             str(seen),
             None,
@@ -217,7 +220,7 @@ def profiles(db):
 MODES = dict(happened="发生", mentioned="谈到", planned="打算", recalled="回忆", reported="转述")
 
 
-def structured_story(kind, key, record, seen, emitted):
+def structured_story(kind, key, record, seen, emitted, emit):
     person = kind == "person"
     title = record.get("name" if person else "title") or TITLES[kind]
     facts = record.get("shared_experiences" if person else "entries", [])
@@ -229,7 +232,7 @@ def structured_story(kind, key, record, seen, emitted):
         if uid in emitted:
             continue
         emitted.add(uid)
-        yield row(
+        yield emit(
             "shared" if person else "fact",
             uid,
             stamp,
@@ -261,7 +264,7 @@ def structured_story(kind, key, record, seen, emitted):
             story.get("narrative"),
             " · ".join(record.get("themes") or []),
         )
-    yield row(
+    yield emit(
         kind,
         key + "/" + str(seen),
         record.get("as_of"),
@@ -276,10 +279,11 @@ def structured_story(kind, key, record, seen, emitted):
 
 
 def stories(db, kind):
+    emit = partial(row, archive_zone(db))
     emitted = set()
     for key, group, seen in versions(db, kind):
         if isinstance(group, dict):
-            yield from structured_story(kind, key, group, seen, emitted)
+            yield from structured_story(kind, key, group, seen, emitted, emit)
             continue
         # Preserve previously archived documents as-is without reinterpreting their labels.
         title = group[0]["title"]
@@ -295,7 +299,7 @@ def stories(db, kind):
                     emitted.add(uid)
                     stamp, mode = date_label(label)
                     basis = "共同经历" if category == "shared" else mode or "记录日期"
-                    yield row(
+                    yield emit(
                         "shared" if category == "shared" else "fact",
                         uid,
                         stamp,
@@ -314,7 +318,7 @@ def stories(db, kind):
                     summary.append("　".join(filter(None, [b.get("label"), b["text"]])))
         if any(summary):
             # A narrative may concern the past, but its contents were learned later.
-            yield row(
+            yield emit(
                 kind,
                 key + "/" + str(seen),
                 None,
@@ -328,11 +332,12 @@ def stories(db, kind):
 
 
 def insights(db):
+    emit = partial(row, archive_zone(db))
     yield from profiles(db)
     yield from stories(db, "person")
     yield from stories(db, "life")
     for key, chapter, seen in versions(db, "chapter"):
-        yield row(
+        yield emit(
             "chapter",
             key + "/" + str(seen),
             chapter.get("period"),
@@ -344,7 +349,7 @@ def insights(db):
             memory_id=key,
         )
     for key, todo, seen in versions(db, "todo"):
-        yield row(
+        yield emit(
             "todo",
             key + "/" + str(seen),
             todo.get("updated_at"),
@@ -361,11 +366,12 @@ def insights(db):
 
 
 def recording_rows(db):
+    emit = partial(row, archive_zone(db))
     include_text = enabled(db, "transcript")
     status = dict(db.execute("SELECT key,state FROM queue WHERE kind='transcript'"))
     for rid, r, seen in cached(db, "recording"):
         state = status.get(rid, "pending") if include_text else "逐字稿未同步"
-        yield row(
+        yield emit(
             "recording",
             rid,
             r["started_at"],
@@ -380,7 +386,7 @@ def recording_rows(db):
             status=state,
         )
     for key, ev, seen in cached(db, "event"):
-        yield row(
+        yield emit(
             "event",
             key,
             ev["started_at"],
@@ -409,7 +415,7 @@ def recording_rows(db):
                     title, body = item["title"], item["category_id"]
                 identity = encode([stamp, start, end])
                 numbers[identity] += 1
-                yield row(
+                yield emit(
                     kind,
                     identity + "/" + str(numbers[identity]),
                     start,
@@ -427,10 +433,11 @@ def all_rows(db):
     return [r for r in (*insights(db), *recording_rows(db)) if OWNER[r["kind"]] not in off]
 
 
-def document(entry, external_id=None):
+def document(entry, zone, external_id=None):
     at = entry["at"]
     if entry["precision"] in ("year", "month", "day"):
-        at = at + "-01" * (2 - at.count("-")) + "T00:00:00+08:00"
+        start = date.fromisoformat(at + "-01" * (2 - at.count("-")))
+        at = datetime.combine(start, datetime.min.time(), zone).isoformat()
     metadata = {k: v for k, v in entry["meta"].items() if k != "fields" and v is not None}
     metadata.update(
         record_type=entry["kind"],
@@ -456,7 +463,7 @@ def document(entry, external_id=None):
     )
 
 
-def transcript_chunks(rid, start, title, data, seen):
+def transcript_chunks(rid, start, title, data, seen, zone):
     chunks, messages, size = [], [], 0
     for offset, turn in enumerate(data["rows"]):
         text = turn["text"]
@@ -469,7 +476,7 @@ def transcript_chunks(rid, start, title, data, seen):
         info["utterance_id"] = uid
         message = dict(
             id=uid,
-            at=instant(start + turn["start_ms"]),
+            at=instant(start + turn["start_ms"], zone),
             role="user" if turn.get("is_self") is True else "participant",
             content=[dict(type="text", text=text), dict(type="json", data=info)],
         )
@@ -488,7 +495,7 @@ def transcript_chunks(rid, start, title, data, seen):
             output_version=data["version"],
             is_final=data["status"] == "ready",
             chunk=i,
-            observed_at=instant(seen),
+            observed_at=instant(seen, zone),
             sync_id=digest(encode([rid, data["version"], i, group])),
         )
         yield dict(

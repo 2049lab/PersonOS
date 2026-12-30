@@ -19,7 +19,8 @@ from typing import Any
 from kristal import Kristal, KristalError
 
 USER = "local"
-COURSE = Path("backend/domains/knowledge_hub/content/courses/quant-curriculum")
+# Preserve the project layout and external IDs understood by the original importer.
+LEGACY_COURSE = Path("backend/domains/knowledge_hub/content/courses/quant-curriculum")
 QUESTION_PREFIX = "本节正文尚未撰写。小节问题："
 Record = dict[str, Any]
 
@@ -83,20 +84,34 @@ def validate_figures(markup: str, figures: list[Record]) -> None:
         json.dumps(figure, allow_nan=False)
 
 
+def course_directory(directory: Path) -> Path:
+    if directory.is_symlink() or not directory.is_dir():
+        raise ReadError("请选择课程目录。")
+    if not (directory / "course.json").exists():
+        for name in LEGACY_COURSE.parts:
+            directory /= name
+            if directory.is_symlink() or not directory.is_dir():
+                raise ReadError("请选择包含 course.json 的课程目录。")
+    return directory.resolve()
+
+
 def course_items(directory: Path) -> list[Record]:
     def load(path: Path) -> Record:
         if path.is_symlink() or not path.is_file():
-            raise ReadError("请选取 QPP 项目或完整的 quant-curriculum 课程目录。")
+            raise ReadError("请检查课程目录中的清单和分卷文件。")
         return json.loads(path.read_bytes())
 
     course = load(directory / "course.json")
-    if course["id"] != "quant-curriculum" or not course["stages"]:
+    course_id = course["id"]
+    if (not isinstance(course_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", course_id)
+            or not course["stages"]):
         raise ReadError("无法识别这套课程。")
+    prefix = "qpp-" if course_id == LEGACY_COURSE.name else f"course-{course_id}-"
     items = []
     for n, stage in enumerate(course["stages"], 1):
         path = directory / f"volume-{n}.json"
-        stamp = path.stat().st_mtime if path.exists() else 0
         volume = load(path)
+        stamp = path.stat().st_mtime
         if stage["id"] != volume["stage"] or not volume["chapters"]:
             raise ReadError("分卷与目录不一致，请检查课程文件。")
         for chapter in volume["chapters"]:
@@ -117,7 +132,7 @@ def course_items(directory: Path) -> list[Record]:
                     "chapter_id": chapter["id"], "anchor": point["anchor"],
                     "related": point.get("prerequisite_refs", []) + point.get("continues_at", []),
                 }
-                items.append(document("qpp-" + point["anchor"], "doc", stamp, point["title"],
+                items.append(document(prefix + point["anchor"], "doc", stamp, point["title"],
                                       text, metadata, markup=raw, figures=figures))
     if not items:
         raise ReadError("课程没有可读取的知识点。")
@@ -242,10 +257,8 @@ def request(root: Path, data: Record) -> Record:
             source = data["path"] if action == "import" else source
             if not source or not Path(source).is_absolute():
                 raise ReadError("请选择课程目录。")
-            folder = Path(source)
-            if (folder / COURSE).is_dir():
-                folder /= COURSE
-            source = str(folder.resolve())
+            folder = course_directory(Path(source))
+            source = str(folder)
             rows = publish(root, scope, old, source, course_items(folder))
         else:
             raise ReadError("不支持此操作。")

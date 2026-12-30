@@ -1,23 +1,10 @@
 import Combine
-import CryptoKit
 import Foundation
 
 struct HubSource: Codable, Hashable, Sendable, Identifiable {
     let id, name, address: String
     let isDefault: Bool
     let issue: String
-}
-
-struct HubRuntime: Codable, Hashable, Sendable {
-    let type: String
-    let extensions: [String]?
-    let files: [String: String]?
-}
-
-struct HubPackage: Codable, Hashable, Sendable, Identifiable {
-    let id, name, version: String
-    let platforms, permissions, sources, collection, capabilities: [String]
-    let runtime: HubRuntime?
 }
 
 struct HubEntry: Decodable, Hashable, Sendable, Identifiable {
@@ -39,11 +26,6 @@ struct HubEntry: Decodable, Hashable, Sendable, Identifiable {
     var publicationIssue: String?
     var installedPermissions: [String]?
     var installedDisclosure: HubDisclosure?
-}
-
-private struct HubReceipt: Decodable {
-    let digest: String
-    let package: HubPackage
 }
 
 private struct HubReply: Decodable, Sendable {
@@ -120,7 +102,7 @@ private struct HubReply: Decodable, Sendable {
         worker.waitUntilExit()
         guard worker.terminationStatus == 0 else { throw LocalFailure("无法运行插件管理组件。") }
         var reply = try JSONDecoder().decode(HubReply.self, from: data)
-        reply.entries = reply.entries?.map { item in
+        reply.entries = reply.entries?.filter(\.listed).map { item in
             var item = item
             if HubSnapshot.grant(item) != nil {
                 item.active = true
@@ -248,50 +230,12 @@ private struct HubReply: Decodable, Sendable {
         }
     }
 
-    private nonisolated static func receiptURL(_ id: String) -> URL {
-        root.appendingPathComponent("installed/\(id).json")
-    }
-
     nonisolated static func hasWorker(_ id: String) -> Bool {
-        FileManager.default.fileExists(atPath: receiptURL(id).path)
+        WorkerSource(packageID: id)?.hasReceipt(in: root) == true
     }
 
-    /// Only launch known protocol entry points. Recheck every sibling before Python can import it.
     nonisolated static func worker(_ id: String) -> URL? {
-        let main: String
-        let names: Set<String>
-        switch id {
-        case "hi", "redoc":
-            main = id + "_sync.py"
-            names = [main, "sync_catalog.py", "sync_defaults.json"]
-        case "weflow":
-            main = "wechat_sync.py"
-            names = [main, "wechat_reader.py"]
-        default: return nil
-        }
-        guard let data = try? Data(contentsOf: receiptURL(id)),
-              let receipt = try? JSONDecoder().decode(HubReceipt.self, from: data),
-              receipt.package.id == id, receipt.package.runtime?.type == "python-worker-v1",
-              let files = receipt.package.runtime?.files, files.count == 2,
-              receipt.digest.count == 64, receipt.digest.allSatisfy(\.isHexDigit) else { return nil }
-        let folder = root.appendingPathComponent("packages/\(id)/\(receipt.digest)")
-        guard let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path),
-              Set(contents) == names else { return nil }
-        for name in names {
-            let path = folder.appendingPathComponent(name)
-            guard let info = try? path.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? .max) <= 1_048_576,
-                  let bytes = try? Data(contentsOf: path) else { return nil }
-            if name == "sync_defaults.json" {
-                guard bytes == (try? Data(contentsOf: script.deletingLastPathComponent().appendingPathComponent(name))) else {
-                    return nil
-                }
-            } else {
-                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-                guard files.contains(where: { $0.key.hasSuffix("/" + name) && $0.value == digest }) else { return nil }
-            }
-        }
-        return folder.appendingPathComponent(main)
+        WorkerSource(packageID: id)?.installedWorker(in: root, resources: script.deletingLastPathComponent())
     }
 
     func startProfiles(_ model: PersonModel) {

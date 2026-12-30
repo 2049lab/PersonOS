@@ -245,7 +245,7 @@ final class TimeStories: ObservableObject {
     }
 
     func schedule(_ owner: PersonModel, after seconds: Int = 2) {
-        if owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing { return }
+        if owner.localAccess.personalHost.remoteView && owner.localAccess.personalHost.browsing { return }
         model = owner
         if refreshing != nil { pending = true; return }
         scheduled?.cancel()
@@ -276,7 +276,7 @@ final class TimeStories: ObservableObject {
         stats = [:]
     }
     func refresh() {
-        guard let model, model.canPresent, !(model.localAccess.studio.remoteView && model.localAccess.studio.browsing) else { return }
+        guard let model, model.canPresent, !(model.localAccess.personalHost.remoteView && model.localAccess.personalHost.browsing) else { return }
         if refreshing != nil { pending = true; return }
         scheduled?.cancel()
         scheduled = nil

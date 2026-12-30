@@ -145,7 +145,7 @@ class Playback(unittest.TestCase):
         collect.put(self.db, "transcript", self.rid, dict(rows=lines))
         collect.put(self.db, "transcript", "orphan", dict(rows=lines[:1]))
         rows = project.all_rows(self.db)
-        rows.append(project.row("letter", "l", "2024-01-03", start, "date", "title", "private-letter"))
+        rows.append(project.row(collect.archive_zone(self.db), "letter", "l", "2024-01-03", start, "date", "title", "private-letter"))
 
         def render(disabled):
             collect.mark(self.db, "disabled", disabled)
@@ -162,6 +162,20 @@ class Playback(unittest.TestCase):
         self.assertNotIn("days", render(["letter", "transcript"])["rows"][0]["meta"])
         self.assertEqual(render(["letter", "recording"])["rows"], [])
         self.assertFalse(list((self.root / "texts").glob("*.js")))
+
+    def test_recording_day_uses_the_offset_at_each_turn(self):
+        self.enterContext(patch.object(view, "STATE", self.root))
+        collect.mark(self.db, "timezone", "America/New_York")
+        # 01:30 EST and then 00:00 EDT the next day, 21.5 elapsed hours apart.
+        collect.put(self.db, "recording", self.rid, dict(started_at=1741501800000, duration_ms=77400000))
+        collect.put(self.db, "transcript", self.rid, dict(rows=[
+            dict(start_ms=0, text="first"), dict(start_ms=77400000, text="second")
+        ]))
+        view.refresh(self.db, project.all_rows(self.db), {})
+        script = (self.root / "data.js").read_text()
+        data = json.loads(script.removeprefix("window.sayver=").removesuffix(";\n"))
+        self.assertEqual(data["timezone"], "America/New_York")
+        self.assertEqual(data["rows"][0]["meta"]["days"], {"2025-03-09": 0, "2025-03-10": 1})
 
     def test_timeline_keeps_exact_offsets_and_removes_disabled_text(self):
         collect.put(self.db, "transcript", self.rid, dict(rows=[
@@ -203,8 +217,9 @@ class Timeline(unittest.TestCase):
         turns = [dict(start_ms=i * 10, text="散步" if i == 123 else "上下文") for i in range(500)]
         collect.put(db, "transcript", "r", dict(rows=turns))
         recording, = project.all_rows(db)
-        letter = project.row("letter", "l", "2024-01-03", start, "日期", "出行", "一起散步")
-        stats = dict(checked=project.instant(start), grant_expires=project.instant(start + 60000),
+        zone = collect.archive_zone(db)
+        letter = project.row(zone, "letter", "l", "2024-01-03", start, "日期", "出行", "一起散步")
+        stats = dict(checked=project.instant(start, zone), grant_expires=project.instant(start + 60000, zone),
                      unavailable=[], tools=4, requests=3)
         view.refresh(db, [recording, letter], stats)
         view.health(dict(stats, disabled=["audio"], history_before="2023-12-28"))

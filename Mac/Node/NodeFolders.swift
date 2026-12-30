@@ -108,7 +108,7 @@ enum NodeFolders {
         return try selection.scope.preview(selection.root, excluding: selection.excluding)
     }
 
-    static func sync(_ folders: [NodeSettings.Folder], peer: StudioPeer) async throws -> Result {
+    static func sync(_ folders: [NodeSettings.Folder], peer: PersonalHostPeer) async throws -> Result {
         guard peer.rights == [.collect], folders.count <= 32, Set(folders.map(\.id)).count == folders.count
         else { throw LinkFailure("Check folder approvals and pairing permissions.") }
         let manifest = try Manifest(peer: peer)
@@ -153,7 +153,7 @@ enum NodeFolders {
     private actor Manifest {
         let db: SQL
 
-        init(peer: StudioPeer) throws {
+        init(peer: PersonalHostPeer) throws {
             let root = Library.support.appendingPathComponent("Node")
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -192,13 +192,13 @@ enum NodeFolders {
     }
 
     private actor Sender {
-        let peer: StudioPeer
+        let peer: PersonalHostPeer
         var connected: Bool?
         private var bytes: Int64 = 128 * 1024 * 1024
         private var files = 256
         private var failures = 0
 
-        init(peer: StudioPeer) { self.peer = peer }
+        init(peer: PersonalHostPeer) { self.peer = peer }
 
         func canSend(_ size: Int64) -> Bool { connected != false && files > 0 && bytes >= size }
 
@@ -218,7 +218,7 @@ enum NodeFolders {
                   FolderFiles.acceptsFilename(name) else { throw FolderFiles.Failure.changed }
             let size = Int(info.st_size)
             let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
-            let file = StudioFolderPacket.File(id: id, name: name, digest: digest, size: size, modified: max(0, modified))
+            let file = PersonalHostFolderPacket.File(id: id, name: name, digest: digest, size: size, modified: max(0, modified))
             do {
                 if connected == nil {
                     connected = try await peer.call(.status).acceptsFiles == true
@@ -230,12 +230,12 @@ enum NodeFolders {
                 while offset < size {
                     try Task.checkCancellation()
                     try input.seek(toOffset: UInt64(offset))
-                    let count = min(StudioFolderPacket.chunk, size - offset)
+                    let count = min(PersonalHostFolderPacket.chunk, size - offset)
                     guard let block = try input.read(upToCount: count), block.count == count else { throw LinkFailure() }
-                    let packet = StudioFolderPacket(file: file, offset: offset, data: block)
+                    let packet = PersonalHostFolderPacket(file: file, offset: offset, data: block)
                     guard let ack = try await peer.call(.folder(packet)).fileReceipt,
                           ack.id == id, ack.digest == digest, ack.next >= offset + count, ack.next <= size,
-                          ack.committed == (ack.next == size), ack.committed || ack.next.isMultiple(of: StudioFolderPacket.chunk)
+                          ack.committed == (ack.next == size), ack.committed || ack.next.isMultiple(of: PersonalHostFolderPacket.chunk)
                     else { throw LinkFailure() }
                     offset = ack.next
                 }

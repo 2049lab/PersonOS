@@ -26,18 +26,23 @@ import WebKit
         }
         let check = """
         const cards=JSON.parse(json).map(c=>({...c,...c.view})), $=s=>document.querySelector(s), count=s=>document.querySelectorAll(s).length
-        const target=cards.find(c=>c.id==="macd")||cards.at(-1)
+        const target=cards.find(c=>c.chart && c.term && c.content.startsWith(c.term) && c.content.includes('$$'))||cards.at(-1)
         window.showKnowledge(json,target.id)
         await document.fonts.ready
         const md=knowledgeMarkdown()
         const prices=md.render('仅售 $X 你会买吗，还是 $20？')
         if(prices.includes('katex') || !prices.includes('$20')) throw Error('prices treated as math')
         if(!md.render('比例 $a/b$').includes('katex')) throw Error('inline formula lost')
+        for(const host of ['local','qpp','unknown']){
+          const url='personos-source://'+host+'/notes/one%20two.md'
+          if(md.render('[Note]('+url+')').includes('href=')!==(host!=='unknown'))throw Error('source link '+host)
+        }
         if ($('article h1').textContent!==target.title||$('#list,#catalog,#rail,#guide')) throw Error('initial page')
         if ($('#sky').hidden || !$('#sheet') || $('#sheet').hidden) throw Error('expected an in-place card')
         if ($('#approve,#edit,#panel,#meter,#state,#drafts,#export') || /通过并继续|待审|导出审阅/.test(document.body.innerText)) throw Error('review workflow')
         const article=$('article')
-        if (target.id==='macd' && target.chart && target.term && $('.equation')) {
+        if (target.chart && target.term?.match(/^(.+?)（(.+)）$/) && target.content.startsWith(target.term) &&
+            $('.equation') && article.scrollHeight>article.clientHeight+$('.equation').offsetTop) {
           for(const a of $('#sheet').getAnimations())a.finish()
           const line=$('.equation')
           const offset=()=>line.getBoundingClientRect().top-article.getBoundingClientRect().top
@@ -47,7 +52,7 @@ import WebKit
           if (Math.abs(offset()-before)>3)throw Error('lost formula on expand '+before+' -> '+offset())
           $('#expand').click()
           if (Math.abs(offset()-before)>3)throw Error('lost formula on collapse '+before+' -> '+offset())
-          if (!$('#jump option')||!$('.en')||$('.lead').textContent.includes('Moving Average Convergence'))throw Error('reading hierarchy')
+          if (!$('#jump option')||!$('.en')||$('.lead').textContent.startsWith(target.term))throw Error('reading hierarchy')
           $('#jump').selectedIndex=1
           $('#jump').dispatchEvent(new Event('change'))
           if (Math.abs($('.frame').offsetTop-article.scrollTop-14)>2)throw Error('jump to figure')

@@ -7,9 +7,9 @@ struct ConnectorGallery: View {
     @ObservedObject var planner: PlannerStore
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
-    @ObservedObject var hi: HiConnector
-    @ObservedObject var wechat: HiConnector
-    @ObservedObject var redoc: HiConnector
+    @ObservedObject var hi: LibraryConnector
+    @ObservedObject var wechat: LibraryConnector
+    @ObservedObject var redoc: LibraryConnector
     @Binding var permissions: [String: Bool]
     let allow: (String, Bool) -> Void
     @State var query = ""
@@ -462,7 +462,9 @@ struct ConnectorGallery: View {
         else if item == .folder { folders.folders.isEmpty && active }
         else if item == .appActivity { !appActivity.enabled }
         else if item == .applePlanner { !planner.enabled }
-        else { (item == .wechat && !wechat.connected && !WeChatImport.available) || (item == .hi && !hi.connected) || (item == .redoc && !redoc.connected) }
+        else if item == .hi { !hi.connected && hi.source.worker != nil }
+        else if item == .redoc { !redoc.connected && redoc.source.worker != nil }
+        else { item == .wechat && !wechat.connected && !WeChatImport.available }
         return Button { cloud.clearIssue(); selected = item } label: {
             HStack(spacing: POS.posSpace12) {
                 item.icon(size: POS.posSizeTile)

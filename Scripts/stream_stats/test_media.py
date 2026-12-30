@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -74,6 +75,17 @@ class MediaTests(TestCase):
         self.assertEqual(photos["labels"], {"tree": 1})
         self.assertEqual((photos["ocr"], photos["ocr_chars"], videos["ocr"]), (1, 10, 0))
         self.assertIsNone(photos["gps"])
+
+    def test_same_instant_uses_the_same_local_day_and_hour_for_media_and_text(self):
+        from measure import describe
+
+        self.execute(self.index, """UPDATE timeline_media SET local_time='2025-02-01T02:12:00',
+                                     utc_offset='+00:00',time_source='exif_with_offset' WHERE id='first-id'""")
+        _, data = media.read(self.app, self.library)
+        stamp = datetime.fromisoformat("2025-02-01T02:12:00+00:00")
+        text = describe([(stamp.timestamp(), "room", "sample", True)], [], None)
+        self.assertEqual(text["days"], data["photos"]["daily"])
+        self.assertEqual(text["heat"][stamp.astimezone().weekday()], data["photos"]["dated_hours"])
 
     def test_missing_vision_does_not_create_cache(self):
         self.vision.unlink()

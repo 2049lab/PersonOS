@@ -27,7 +27,7 @@ enum WeChatSearch {
         let directory = SourceDirectory(source: .wechat)
         func account() throws -> String {
             let pin = try directory.account()
-            let marker = HiSource.wechat.folder.appendingPathComponent("enabled")
+            let marker = WorkerSource.wechat.folder.appendingPathComponent("enabled")
             guard try String(contentsOf: marker, encoding: .utf8) == pin else { throw LocalFailure("微信同步已暂停。") }
             return pin
         }
@@ -103,7 +103,7 @@ struct WeChatMessageText: View {
 
 struct WeChatSearchDetail: View {
     let hit: WeChatSearch.Hit
-    @ObservedObject var link: HiConnector
+    @ObservedObject var link: LibraryConnector
     @Environment(\.dismiss) private var dismiss
     @State private var rows = [WeChatMessage]()
     @State private var failed = false

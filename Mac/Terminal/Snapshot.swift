@@ -29,7 +29,6 @@ struct DashboardSnapshot: Equatable {
     var peers: [Peer] = []
     var records: [Record] = []
     var displayName = ""
-    var connections: [String] = []
     var issue = ""
 
     struct Source: Equatable {
@@ -81,9 +80,6 @@ struct DashboardSnapshot: Equatable {
             let found = (paths[id] ?? []).contains { fm.fileExists(atPath: agentHome.appendingPathComponent($0).path) }
             return Source(id: id, enabled: false, discovered: found)
         }
-        result.connections = ["Hi", "REDoc", "WeChat"].filter { name in
-            fm.fileExists(atPath: support.appendingPathComponent(name + "/connected").path)
-        }
         guard !isSymlink(folder) else {
             result.issue = "Cannot read pairing status."
             return result
@@ -109,7 +105,7 @@ struct DashboardSnapshot: Equatable {
         if role.mode == "node" {
             let settings = override == nil ? home.appendingPathComponent(".config/personos/node.json")
                                            : folder.appendingPathComponent("node.json")
-            result.readNode(settings: settings, status: folder.appendingPathComponent("status.json"))
+            result.readNode(settings: settings, status: folder.appendingPathComponent("status.json"), support: support)
             if let data = read(folder.appendingPathComponent("activity.json")),
                let records = try? JSONDecoder().decode([Record].self, from: data),
                records.count <= Record.limit, records.allSatisfy({ record in
@@ -152,7 +148,7 @@ struct DashboardSnapshot: Equatable {
 
     private static func valid(_ count: Int) -> Bool { (0...Int(Int32.max)).contains(count) }
 
-    /// Only display the host forms accepted by StudioWire. Never echo malformed
+    /// Only display the host forms accepted by PersonalHostWire. Never echo malformed
     /// settings or source names into the terminal.
     private static func validHost(_ host: String) -> Bool {
         guard host.utf8.count <= 253 else { return false }
@@ -169,7 +165,7 @@ struct DashboardSnapshot: Equatable {
             (octets[0] == 192 && octets[1] == 168) || (octets[0] == 100 && (64...127).contains(octets[1]))
     }
 
-    private mutating func readNode(settings: URL, status: URL) {
+    private mutating func readNode(settings: URL, status: URL, support: URL) {
         guard let data = Self.read(settings), let config = NodeSettings.decode(data), Self.validHost(config.host) else {
             issue = "Check host, sources and interval in node.json."
             return
@@ -182,11 +178,19 @@ struct DashboardSnapshot: Equatable {
             sources[i].enabled = config.sources.contains(id)
             sources[i].history = config.history?[id] != .new
         }
-        for name in ["Hi", "REDoc", "WeChat"] {
-            let id = name.lowercased()
+        // Discovery is a hint only. The node checks the grant and account before every read.
+        let resources = Bundle.main.executableURL!.resolvingSymlinksInPath()
+            .deletingLastPathComponent().appendingPathComponent("Resources/Kristal")
+        for source in WorkerSource.allCases {
+            let id = source.connectionID
             let enabled = config.connections?.contains(id) == true
-            if enabled || connections.contains(name) {
-                sources.append(Source(id: id, enabled: enabled, discovered: connections.contains(name), isConnection: true))
+            let folder = support.appendingPathComponent(source.rawValue)
+            let connected = FileManager.default.fileExists(atPath: folder.appendingPathComponent("connected").path)
+            let discovered = connected && (!source.requiresInstallation ||
+                (FileManager.default.fileExists(atPath: folder.appendingPathComponent("worker-grant").path)
+                 && source.installedWorker(in: support.appendingPathComponent("Hub"), resources: resources) != nil))
+            if enabled || discovered {
+                sources.append(Source(id: id, enabled: enabled, discovered: discovered, isConnection: true))
             }
         }
         for folder in config.folders ?? [] {

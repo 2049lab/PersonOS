@@ -18,13 +18,13 @@ struct NodeReport: Codable {
         return value
     }
 
-    static func sync(_ peer: StudioPeer, settings: NodeSettings) async throws {
+    static func sync(_ peer: PersonalHostPeer, settings: NodeSettings) async throws {
         guard peer.rights == [.collect], settings.agents.isSubset(of: peer.sources)
         else { throw LinkFailure("This pairing does not allow collection.") }
         var report = Self()
         report.sentBytes = 0
         if !settings.agents.isEmpty {
-            let box = try StudioOutbox(folder: NodeMain.root, peer: peer)
+            let box = try PersonalHostOutbox(folder: NodeMain.root, peer: peer)
             for agent in settings.agents {
                 let result: Source
                 do {
@@ -58,7 +58,7 @@ struct NodeReport: Codable {
         if report.failures > 0 || report.connected == false { throw LinkFailure("Delivery incomplete. Check status.") }
     }
 
-    private mutating func send(_ box: StudioOutbox, to peer: StudioPeer, sources: Set<LocalAgent>) async throws {
+    private mutating func send(_ box: PersonalHostOutbox, to peer: PersonalHostPeer, sources: Set<LocalAgent>) async throws {
         // Do not contact a peer for a paused source, even if it has queued sessions.
         if try await box.count(sources: sources) != 0 {
             do {
@@ -69,7 +69,7 @@ struct NodeReport: Codable {
                 for _ in 0..<256 {
                     try Task.checkCancellation()
                     guard let item = try await box.next(sources: sources, after: cursor) else { break }
-                    let request = StudioCall.upload(item.packet)
+                    let request = PersonalHostCall.upload(item.packet)
                     guard try budget.admit(request) else { break }
                     sentBytes = budget.bytes
                     cursor = Int(item.seq) ?? cursor
@@ -130,7 +130,7 @@ struct NodeReport: Codable {
         }
         let color = isatty(STDOUT_FILENO) == 1 && ProcessInfo.processInfo.environment["NO_COLOR"] == nil
         let strong = color ? "\u{1B}[1m" : "", reset = color ? "\u{1B}[0m" : ""
-        let heading = mode == "inbox" ? "Studio inbox" : mode == "node" ? "Capture node" : "Not paired"
+        let heading = mode == "inbox" ? "Archive inbox" : mode == "node" ? "Capture node" : "Not paired"
         print("\n  \(strong)PersonOS\(reset)   /   \(heading)   ·   \(NodeLogin.enabled ? "At login" : "Manual")\n")
         if mode == "inbox" {
             print("  Network      Tailscale only")

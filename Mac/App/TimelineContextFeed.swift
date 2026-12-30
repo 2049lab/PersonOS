@@ -31,7 +31,7 @@ import SwiftUI
         func allowed() -> Bool {
             !Task.isCancelled && token == generation && initial == owner.revision && owner.canPresent &&
                 (owner.page == .timeline || owner.page == .memory) &&
-                !(owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing)
+                !(owner.localAccess.personalHost.remoteView && owner.localAccess.personalHost.browsing)
         }
         var expiration = Date.distantPast
         while allowed() {
@@ -43,7 +43,7 @@ import SwiftUI
                     let points = try await TimelineConnectors.points()
                     let result = await Task.detached(priority: .utility) {
                         let bySource = Dictionary(grouping: points, by: \.source)
-                        return ["微信","Hi","Sayver","REDoc"].compactMap { source -> TimelineSeries? in
+                        return TimelineConnectors.labels.compactMap { source -> TimelineSeries? in
                             guard let data = bySource[source], !data.isEmpty else { return nil }
                             return TimelineSeries(kind: .connector(source), samples: data.map { ($0.at, $0.count) })
                         }

@@ -13,7 +13,7 @@ if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
   app="${PERSONOS_STAGING_DIR:?Use Scripts/dmg.sh}/PersonOS.app"
   [[ ! -e "$app" ]] || exit 1
   export PERSONOS_SIGN_IDENTITY=-
-  unset PERSONOS_ICLOUD_PROFILE PERSONOS_QPP_SOURCE PERSONOS_SAYVER_HOST
+  unset PERSONOS_ICLOUD_PROFILE PERSONOS_COURSE_MODELS PERSONOS_QPP_SOURCE PERSONOS_SAYVER_HOST
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 Scripts/prepare-pico.sh "$app/Contents"

@@ -45,7 +45,7 @@ import SwiftUI
         NSApplication.shared.setActivationPolicy(.accessory)
         let shelf = KnowledgeShelf()
         let source = Library.support.appendingPathComponent("fixture.jsonl")
-        let examples = ["时间序列动量", "成交量与流动性", "波动率", "均线与滤波", "市场状态", "价格变化", "数据去重"]
+        let examples = ["数据采集", "完整性与准确性", "缺失值", "均值与中位数", "样本分布", "异常检测", "数据去重"]
         let lines = try examples.enumerated().map { index, name in
             try JSONEncoder().encode(["id": "x\(index)", "title": name, "content": "示例 \(index)"])
         }
@@ -58,21 +58,21 @@ import SwiftUI
         try check(draft.name.isEmpty && draft.ids.isEmpty && draft.source.count == 7, shelf)
         draft.ids = ["x2", "x4"]
         try check(shelf.libraries.isEmpty && draft.ids == ["x2", "x4"], shelf)
-        try check(await shelf.save(nil, name: "量化知识库", ids: ["x0","x2","x1","x4","x3","x5"]), shelf)
+        try check(await shelf.save(nil, name: "数据分析", ids: ["x0","x2","x1","x4","x3","x5"]), shelf)
         let first = shelf.library!
         try check(await shelf.save(nil, name: "入门版", ids: ["x1","x0"]), shelf)
         let second = shelf.library!
         try check(!shelf.cardsJSON!.contains("示例 2"), shelf)
         let choice = KristalLibrary.Choice(id: second.id, name: second.name)
-        let initial = try await KristalLibrary.evidence("时间序列动量", in: choice)
+        let initial = try await KristalLibrary.evidence("数据采集", in: choice)
         try check(initial.map(\.id) == ["knowledge:x0"], shelf)
-        let outside = try await KristalLibrary.evidence("波动率", in: choice)
+        let outside = try await KristalLibrary.evidence("缺失值", in: choice)
         try check(!outside.contains { $0.id == "knowledge:x2" }, shelf)
-        let inside = try await KristalLibrary.evidence("流动性", in: choice)
+        let inside = try await KristalLibrary.evidence("准确性", in: choice)
         try check(inside.contains { $0.id == "knowledge:x1" }, shelf)
         try check(await shelf.save(second, name: "进阶版", ids: ["x2"]), shelf)
         do {
-            _ = try await KristalLibrary.evidence("波动率", in: choice)
+            _ = try await KristalLibrary.evidence("缺失值", in: choice)
             throw LocalFailure("Stale selection returned initial excerpts")
         } catch let error as LocalFailure where error.localizedDescription.contains("重新选择") {}
         let reopened = KnowledgeShelf()

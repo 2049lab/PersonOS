@@ -10,9 +10,9 @@ from datetime import datetime
 
 import local_inputs
 import story_sources
-from reading import SENSITIVE, ZONE, digest, encode, messages
+from reading import SENSITIVE, digest, encode, messages
 
-SCHEMA = 1
+SCHEMA = 2  # Every citation keeps the UTC offset at its instant, including repeated local hours.
 RISK = re.compile(
     r"身份证|住址|收货|微信号|车牌|家庭地址|门牌|卡号|联系方式|开户|发票|薪资|工资|病历|诊断|"
     r"credential|secret|private.key|\d{6,}|(?:\d[ \-()]){5}|[<>@]|"
@@ -41,7 +41,7 @@ def inputs(item):
         positions.setdefault(msg.get("id"), "U" + str(i))
     return [
         [
-            clock.strftime("%Y-%m-%d %H:%M:%S"),
+            clock.isoformat(sep=" ", timespec="seconds"),
             positions[key],
             excerpt(story_sources._owner_message(row, None, True), 66),
         ]
@@ -106,8 +106,8 @@ def project(row, turns):
         }
         card["times"] = {
             ref: datetime.fromisoformat(c["at"])
-            .astimezone(ZONE)
-            .strftime("%Y-%m-%d %H:%M:%S")
+            .astimezone()
+            .isoformat(sep=" ", timespec="seconds")
             for ref, c in row["citations"].items()
         }
     return card
@@ -129,7 +129,7 @@ def publish(db, path, generation, items, lookup, current):
     payload = dict(
         sessions=sessions,
         terms=list(reviewed_terms(db)),
-        updated=datetime.now(ZONE).strftime("%Y-%m-%d %H:%M:%S"),
+        updated=datetime.now().astimezone().isoformat(sep=" ", timespec="seconds"),
     )
     write(path, generation, payload, current)
 
