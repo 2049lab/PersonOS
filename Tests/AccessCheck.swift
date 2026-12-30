@@ -1163,6 +1163,13 @@ import SwiftUI
         let root = Bundle.main.executableURL!.deletingLastPathComponent()
         let home = root.appendingPathComponent("handoff-inbox", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        // Give the independent inbox the same interpreter as the desktop
+        // fixture without sharing its home directory, library or socket.
+        let runtime = "Library/Application Support/PersonOS/Runtime/kristal-0.2.3"
+        let interpreter = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(runtime)
+        let inboxRuntime = home.appendingPathComponent(runtime)
+        try FileManager.default.createDirectory(at: inboxRuntime.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: inboxRuntime, withDestinationURL: interpreter)
         var ports = Set<UInt16>()
         func peer(_ right: PersonalHostRight, read: Bool = false) -> PersonalHostPeer {
             var port = UInt16.random(in: 49152...65535)
