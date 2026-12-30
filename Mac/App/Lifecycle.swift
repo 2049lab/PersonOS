@@ -100,6 +100,7 @@ private final class QuickPanel: NSPanel {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !isTest { AppUpdates.shared.start() }
         buildMenu()
         if !isTest { ReleaseNotices.shared.start() }
         let w = WorkspaceWindow(
@@ -436,6 +437,7 @@ private final class QuickPanel: NSPanel {
 
     @objc private func didWake(_ notification: Notification) {
         secureSession(notification)
+        AppUpdates.shared.didWake()
         lock.resumeWithDevice()
         model?.agents.refreshAfterWake()
         model?.localAccess.personalHost.client.flush()
@@ -702,6 +704,7 @@ private final class QuickPanel: NSPanel {
         let app = top("PersonOS")
         app.addItem(
             menuEntry("关于 PersonOS", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp))
+        AppUpdates.shared.addCheckItem(to: app)
         app.addItem(menuEntry("重新体验 PersonOS", #selector(showSetup)))
         app.addItem(menuEntry("设置…", #selector(settings), ","))
         app.addItem(menuEntry("立即锁定", #selector(lockNow), "l"))
@@ -738,6 +741,7 @@ private final class QuickPanel: NSPanel {
         menu.addItem(.separator())
         menu.addItem(menuEntry("立即锁定", #selector(lockNow)))
         menu.addItem(menuEntry("设置…", #selector(settings)))
+        AppUpdates.shared.addCheckItem(to: menu)
         menu.addItem(menuEntry("退出 PersonOS", #selector(NSApplication.terminate(_:)), target: NSApp))
         item.menu = menu
         status = item

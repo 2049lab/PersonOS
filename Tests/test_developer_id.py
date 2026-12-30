@@ -131,6 +131,66 @@ class SigningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hard-linked"):
             signer.signing_order(self.app)
 
+    def add_sparkle(self):
+        info = self.app / "Contents/Info.plist"
+        config = plistlib.loads(info.read_bytes())
+        config.update(SUPublicEDKey="fixture", SUFeedURL="https://example.invalid/stable.xml")
+        self.put(info, plistlib.dumps(config))
+        framework = self.app / "Contents/Frameworks/Sparkle.framework"
+        version = framework / "Versions/B"
+        for name in ("Sparkle", "Autoupdate", "Updater.app/Contents/MacOS/Updater"):
+            self.put(version / name)
+        self.put(version / "Resources/Info.plist", plistlib.dumps({
+            "CFBundleIdentifier": "org.sparkle-project.Sparkle", "CFBundleExecutable": "Sparkle",
+            "CFBundleShortVersionString": "2.11.2",
+        }))
+        self.put(version / "Updater.app/Contents/Info.plist", plistlib.dumps({
+            "CFBundleIdentifier": "org.sparkle-project.Sparkle.Updater", "CFBundleExecutable": "Updater",
+        }))
+        (framework / "Versions/Current").symlink_to("B")
+        for name in ("Sparkle", "Resources", "Autoupdate", "Updater.app"):
+            (framework / name).symlink_to("Versions/Current/" + name)
+        return framework
+
+    def test_sparkle_order_and_links(self):
+        framework = self.add_sparkle()
+        version = framework / "Versions/B"
+        self.assertEqual(signer.signing_order(self.app)[-5:], [
+            version / "Autoupdate", version / "Updater.app", framework, self.widget, self.app,
+        ])
+        current = framework / "Versions/Current"
+        current.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing framework link"):
+            signer.signing_order(self.app)
+        current.symlink_to("../../external")
+        with self.assertRaisesRegex(ValueError, "Unexpected link"):
+            self.invoke(self.app, "--identity", NAME)
+        self.command.assert_not_called()
+
+    def test_sparkle_does_not_allow_other_code(self):
+        framework = self.add_sparkle()
+        version = framework / "Versions/B"
+        self.put(version / "another-helper")
+        with self.assertRaisesRegex(ValueError, "Unexpected Mach-O"):
+            signer.signing_order(self.app)
+        (version / "another-helper").unlink()
+        self.put(version / "Updater.app/Contents/Info.plist", plistlib.dumps({"CFBundleIdentifier": "wrong"}))
+        with self.assertRaisesRegex(ValueError, "identifier"):
+            signer.signing_order(self.app)
+
+    def test_sparkle_requires_matching_configuration(self):
+        info = self.app / "Contents/Info.plist"
+        original = info.read_bytes()
+        framework = self.add_sparkle()
+        configured = info.read_bytes()
+        self.put(info, original)
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            signer.signing_order(self.app)
+        self.put(info, configured)
+        framework.rename(self.app.parent / "removed")
+        with self.assertRaisesRegex(ValueError, "configuration"):
+            signer.signing_order(self.app)
+
     def test_inside_out_and_least_privilege(self):
         signed, verified, grants = [], [], {}
 
