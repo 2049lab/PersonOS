@@ -10,15 +10,16 @@ from datetime import datetime
 from memory_attribution import _label, load, locked, person_name, write_locked
 from story_index import ORIGINAL_PAGE
 from story_sources import digest, readonly
+from person_sources import channels, fingerprint, snapshot, update_import
 
 
 def direct_contacts(turns, owner):
-    """One representative original per name per two-sided direct conversation."""
+    """Retain bounded, separately locatable observations, including repeated exchanges."""
     peers = {t["sender"]["id"] for t in turns if t["role"] == "participant" and t.get("sender")}
     if len(peers) != 1 or digest("Hi/sender/" + owner[:32])[:32] in peers:
         return []
     account = digest("Hi/" + owner + "/" + peers.pop())
-    result = {}
+    result = []
     position = 0
     for turn in turns:
         start = position + len(turn["at"]) + len(turn["role"]) + 2
@@ -34,9 +35,8 @@ def direct_contacts(turns, owner):
         if when.tzinfo is None:
             continue
         at = when.timestamp()
-        if alias not in result or result[alias][2] < at:
-            result[alias] = (account, alias, at, start, turn["text"][:160])
-    return list(result.values())
+        result.append((account, alias, at, start, turn["text"][:240]))
+    return sorted(result, key=lambda x: -x[2])[:96]
 
 
 def index_contacts(db, rows):
@@ -45,24 +45,49 @@ def index_contacts(db, rows):
         primary key(account,source,position)) without rowid""")
     db.executemany("insert into attribution_contacts values(?,?,?,?,?,?)", (
         (account, alias, at, row["external"], pos, quote)
-        for row in rows if row["origin"]["library"] == "Hi"
+        for row in rows if row["origin"]["library"] in ("Hi", "Feishu")
         for account, alias, at, pos, quote in row.get("contacts", ())
         if row["text"].startswith(quote, pos)
     ))
+    db.execute("""create table attribution_owner(
+        account text, source text, at real, position integer, quote text,
+        primary key(account,source,position)) without rowid""")
+    db.executemany("insert into attribution_owner values(?,?,?,?,?)", (
+        (row["contacts"][0][0], row["external"], datetime.fromisoformat(t["at"].replace("Z", "+00:00")).timestamp(),
+         t["start"], t["text"][:240])
+        for row in rows if row.get("contacts") for t in row.get("contact_owner", ())[-96:]
+        if row["text"].startswith(t["text"], t["start"])
+    ))
 
 
-def _accounts(db, start=None, end=None):
+def _accounts(db, start=None, end=None, *, state=None, own=None):
     result = defaultdict(list)
-    for account, alias, at, source, position, quote in db.execute("""
-        select c.account,c.alias,c.at,c.source,c.position,c.quote
+    for account, alias, at, source, position, quote, name in db.execute("""
+        select c.account,c.alias,c.at,c.source,c.position,c.quote,o.name
         from attribution_contacts c join originals o on o.id=c.source
-        where o.name='Hi' and substr(o.body,c.position+1,length(c.quote))=c.quote
+        where o.name in ('Hi','飞书') and substr(o.body,c.position+1,length(c.quote))=c.quote
         order by c.at desc,c.source,c.position desc
     """):
         if (start is not None and at < start) or (end is not None and at >= end):
             continue
         result[account].append(dict(id=digest(f"{source}/{position}"), alias=alias, at=at,
-                                    name="Hi", quote=quote, source=source, offset=position // ORIGINAL_PAGE))
+                                    name=name, quote=quote, source=source, offset=position // ORIGINAL_PAGE))
+    if own is not None:
+        for key, source, at, pos, quote, name in db.execute("""
+            select c.account,c.source,c.at,c.position,c.quote,o.name from attribution_owner c
+            join originals o on o.id=c.source where substr(o.body,c.position+1,length(c.quote))=c.quote
+        """):
+            if key in result:
+                own[key].append(dict(id=digest(f"{source}/{pos}"), at=at, name=name, quote=quote,
+                                     source=source, offset=pos // ORIGINAL_PAGE, me=True))
+    for key, entries in channels(state or {}):
+        for event in entries:
+            if event["me"]:
+                if own is not None:
+                    own[key].append(event)
+            else:
+                result[key].append(event)
+        result[key].sort(key=lambda e: -e["at"])
     return result
 
 
@@ -78,7 +103,7 @@ def _people(accounts, rules):
         by_alias = {}
         for event in accounts[account]:
             by_alias.setdefault(event["alias"], event)
-        result.append(dict(id=account, title=title, parent=target,
+        result.append(dict(id=account, title=title, parent=target, name=accounts[account][0]["name"],
                            corrected=bool(rule), evidence=list(by_alias.values())))
     return sorted(result, key=lambda x: -x["evidence"][0]["at"])
 
@@ -138,8 +163,8 @@ def _encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _revision(rules):
-    return digest(_encode(rules))
+def _revision(rules, state):
+    return digest(_encode(rules) + fingerprint(state))
 
 
 def _undoable(rules, accounts, events):
@@ -223,7 +248,9 @@ def review(support, index, stamp, request, current):
         db.execute("begin")
         if db.execute("select stamp from state").fetchone()[0] != stamp:
             return dict(status="changed")
-        accounts = _accounts(db)
+        state = snapshot(support)
+        own = defaultdict(list)
+        accounts = _accounts(db, state=state, own=own)
         # Validate the selected and previously edited ids, independently of
         # the requested page. Opening the editor need not load the whole archive.
         with locked(support) if command.get("operation") else nullcontext() as directory:
@@ -234,16 +261,22 @@ def review(support, index, stamp, request, current):
                 keys.update(k for k in selected if isinstance(k, str))
             events = {e["id"] for _, e in _passages(db, keys)}
             if directory is not None:
-                if command.get("revision") != _revision(rules):
+                if command.get("revision") != _revision(rules, state):
+                    return dict(status="changed")
+                if not current() or snapshot(support) != state:
                     return dict(status="changed")
                 try:
-                    updated = _edit(rules, command, accounts, events)
-                except ValueError:
+                    if command["operation"] in ("importFeishu", "removeFeishu"):
+                        update_import(directory, command["operation"], command.get("value"))
+                        state = snapshot(support)
+                        own = defaultdict(list)
+                        accounts = _accounts(db, state=state, own=own)
+                    else:
+                        updated = _edit(rules, command, accounts, events)
+                        write_locked(directory, _encode(updated).encode())
+                        rules = updated
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                     return dict(status="invalid")
-                if not current():
-                    return dict(status="changed")
-                write_locked(directory, _encode(updated).encode())
-                rules = updated
 
         projects = rules.get("projects", {})
         term = request.get("query", "").strip().casefold()
@@ -258,8 +291,11 @@ def review(support, index, stamp, request, current):
             key = e["id"]
             label = projects.get(key)
             passages.append(dict(e, project=label, excluded=key in projects and label is None))
+    if snapshot(support) != state:
+        return dict(status="changed")
     return dict(status="ready", stamp=stamp, attribution=dict(
-        revision=_revision(rules), canUndo=_undoable(rules, accounts, events),
+        importedFeishu="FeishuImport" in state,
+        revision=_revision(rules, state), canUndo=_undoable(rules, accounts, events),
         people=_people(accounts, rules.get("people", {})), labels=sorted(labels),
         passages=passages[:100], more=len(passages) > 100))
 
@@ -365,7 +401,7 @@ def person_index(path, stamp):
             left join main.stories s on p.story=s.id where s.id is null group by p.story
         """).fetchall():
             target = targets[key]
-            summary = "\n".join("Hi · " + account[:8] + " · " + "、".join(sorted(labels))
+            summary = "\n".join(accounts[account][0]["name"] + " · " + account[:8] + " · " + "、".join(sorted(labels))
                                 for account, labels in sorted(aliases[key].items()))
             db.execute("insert into main.stories values(?,?,?,?,?,?,?,?)",
                        (key, "person", visible[target]["title"], summary, "直接对话", at, count, 0))

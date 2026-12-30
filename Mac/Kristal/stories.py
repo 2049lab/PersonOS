@@ -306,6 +306,10 @@ def dispatch(support, archive, media, helper, request, *, related=None):
         from story_reflection import prune
         return prune(support, index, current, lambda: current == stamp())
 
+    if request["action"] == "person_original":
+        from person_sources import original
+        result = original(support, request.get("id") or "", current)
+        return result if current == stamp() else dict(status="changed")
     if request["action"] == "attribution":
         from attribution_review import review
         result = review(support, index, current, request, lambda: stamp() == current)

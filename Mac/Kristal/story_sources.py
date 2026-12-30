@@ -295,7 +295,7 @@ def inputs(support, archive, counts, *, attribution=False):
             if name == "PersonOS" and meta.get("channel") == "browser":
                 origin["channel"] = "browser"
             phone_speakers = {}
-            contacts = []
+            contacts, contact_owner = [], []
             if kind == "conversation":
                 group = name == "Hi" and sub == "chat.im" and str((payload.get("context_info") or {}).get("chat_type")) == "2"
                 direct = (attribution and account and sub == "chat.im"
@@ -315,6 +315,10 @@ def inputs(support, archive, counts, *, attribution=False):
                     if direct and owner_turns:
                         from attribution_review import direct_contacts
                         contacts = direct_contacts(turns, folder.parent.name)
+                        contact_owner = owner_turns
+                    elif attribution and name == "Feishu":
+                        from person_sources import feishu_conversation
+                        contacts, contact_owner = feishu_conversation(folder, payload, turns)
                     if group:
                         phone_speakers = group_speakers(turns)
                     # Display labels stay in the phone index. Stable message tokens
@@ -356,7 +360,7 @@ def inputs(support, archive, counts, *, attribution=False):
                 discovery_thread=_discovery_thread(name, payload, external),
                 owner_turns=owner_turns,
                 phone_speakers=phone_speakers,
-                **({"contacts": contacts} if contacts else {}),
+                **({"contacts": contacts, "contact_owner": contact_owner} if contacts else {}),
                 **({"attribution_scope": digest("Hi/owner/" + folder.parent.name)}
                    if attribution and account and owner_turns else {}),
             )
@@ -364,7 +368,7 @@ def inputs(support, archive, counts, *, attribution=False):
 
 def signature(support, archive, media, *, include_collections=True, projection=None):
     """Detect edits and withdrawals without starting Kristal or touching payloads."""
-    stamp = hashlib.sha256(b"personos-timem-9")
+    stamp = hashlib.sha256(b"personos-timem-10")
 
     def add(value):
         stamp.update(json.dumps(value, separators=(",", ":")).encode())
