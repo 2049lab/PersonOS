@@ -98,6 +98,21 @@ class ContextIntent(unittest.TestCase):
             verified = search("Driftwood", context_type="original", intent="verify")
             self.assertEqual(verified["work"]["citations"], [prompt])
 
+    def test_adjacent_terms_keep_their_own_locations_among_repeated_lookups(self):
+        rows = [
+            ("decision", "山地林线", "山地林线用哪个频段？", "采用 FX 频段，下一步安排发射校准。"),
+            ("work", "山地林线", "山地林线 FX 的设备如何准备？", "先更换天线，再记录电压。"),
+            *[(f"echo{i}", "查询", "再找一下山地林线 FX 的原讨论。", f"第{i}次检索。") for i in range(12)]
+        ]
+        with sessions(rows, agents={"decision": "Claude Code"}) as (search, _):
+            options = dict(context_type="session", intent="continue", max_chars=600, limit=4)
+            hits = search("山地林线 FX", **options)
+            self.assertEqual(list(hits)[:2], ["decision", "work"])
+            self.assertEqual([c["role"] for c in hits["decision"]["citations"]], ["user", "assistant"])
+            self.assertEqual(hits["decision"]["focus"], "山地林线")
+            self.assertNotIn("decision", search("山地林线 FX", source="codex", **options))
+            self.assertEqual(list(search("山地林线 FX", source="claude", **options)), ["decision"])
+
     def test_continue_never_widens_scope_or_reuses_stale_rankings(self):
         with sessions(ROWS, agents=AGENTS) as (search, ids):
             options = dict(context_type="session", intent="continue")
