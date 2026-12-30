@@ -108,7 +108,8 @@ extension LocalStore {
     /// Use the same visibility checks and excerpt bounds when verifying an earlier approval.
     func linkedOriginals(scope: ContextScope, term: String, limit: Int, offset: Int = 0,
                          originalID: String? = nil) throws -> [LinkedItem] {
-        try originalPage(scope: scope, term: term, limit: limit, offset: offset, originalID: originalID, phone: false)
+        try originalCandidates(scope: scope, term: term, limit: limit, offset: offset, originalID: originalID,
+                               phone: false, sharedOnly: false, context: AgentCandidates(), review: true).items
     }
 
     /// Apply the same URL validation to search and display before paging. A rejected URL
@@ -138,7 +139,8 @@ extension LocalStore {
     }
 
     func originalCandidates(scope: ContextScope, term: String, limit: Int, offset: Int, originalID: String? = nil,
-                            phone: Bool, sharedOnly: Bool, context: AgentCandidates) throws -> AgentCandidates {
+                            phone: Bool, sharedOnly: Bool, context: AgentCandidates,
+                            review: Bool = false) throws -> AgentCandidates {
         try Task.checkCancellation()
         let archive = try archive()
         if phone { try Self.registerLibraryURL(in: archive.db) }
@@ -188,21 +190,31 @@ extension LocalStore {
         try Task.checkCancellation()
         // Merge IDs before paging. A related result on page one must neither
         // duplicate an original nor push the last literal of that page out of reach.
-        struct Key: Identifiable { let id: String }
-        let skip = context.items.isEmpty ? offset : 0
-        let end = limit + offset - skip
-        let ids = try archive.db.cancellableRead("""
-            SELECT id,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
-            FROM originals WHERE \(terms.joined(separator: " AND "))
-            ORDER BY exact_phrase DESC,at DESC,id LIMIT ? OFFSET ?
-            """, values + [String(end), String(skip)]).map { Key(id: $0["id"]) }
-        let ordered = OriginalResults.ordered(literal: ids, context: context.items.map { Key(id: $0.id) }, limit: end)
-        let page = ordered.dropFirst(offset - skip)
-        let direct = Set(ids.map(\.id))
+        let predicateSQL = terms.joined(separator: " AND ")
+        let direct: Set<String>, page: [String]
+        if review, originalID == nil, AgentShortlist.applies(to: term, scope: scope, phone: phone) {
+            let selected = try AgentShortlist.select(in: archive.db, matching: predicateSQL, values: values,
+                                                     context: context, end: limit + offset)
+            direct = selected.direct
+            page = Array(selected.ordered.dropFirst(offset))
+        } else {
+            struct Key: Identifiable { let id: String }
+            let skip = context.items.isEmpty ? offset : 0
+            let end = limit + offset - skip
+            let ids = try archive.db.cancellableRead("""
+                SELECT id,coalesce(\(Archive.eventTime),created) AS at,\(phrase) AS exact_phrase
+                FROM originals WHERE \(predicateSQL)
+                ORDER BY exact_phrase DESC,at DESC,id LIMIT ? OFFSET ?
+                """, values + [String(end), String(skip)]).map { Key(id: $0["id"]) }
+            let ordered = OriginalResults.ordered(literal: ids, context: context.items.map { Key(id: $0.id) }, limit: end)
+            page = ordered.dropFirst(offset - skip).map(\.id)
+            direct = Set(ids.map(\.id))
+        }
         guard !direct.contains(where: { context.references[$0]?.source != nil }) else { throw LinkFailure() }
-        let visible = page.map(\.id).filter { direct.contains($0) && context.references[$0]?.evidence == nil }
+        let visible = page.filter { direct.contains($0) && context.references[$0]?.evidence == nil }
         var items = Dictionary(uniqueKeysWithValues: context.items.map { ($0.id, $0) })
-        var references = context.references
+        let selected = Set(page)
+        var references = context.references.filter { selected.contains($0.key) }
         if !visible.isEmpty {
             let marks = Array(repeating: "?", count: visible.count).joined(separator: ",")
             let rows = try archive.db.cancellableRead("""
@@ -216,7 +228,7 @@ extension LocalStore {
                 references[row["id"]] = nil
             }
         }
-        return AgentCandidates(items: page.compactMap { items[$0.id] }, references: references)
+        return AgentCandidates(items: page.compactMap { items[$0] }, references: references)
     }
 
     static func originalText(_ row: DBRow) -> String {

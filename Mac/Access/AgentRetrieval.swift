@@ -190,6 +190,90 @@ struct AgentCandidates: Sendable {
     }
 }
 
+/// Keep the worker's leading evidence and the newest direct hit, but give
+/// earlier discussions a chance before filling a small review with repeats.
+enum AgentShortlist {
+    static let window = 20
+
+    static func applies(to topic: String, scope: ContextScope, phone: Bool) -> Bool {
+        !phone && (scope == .all || scope == .session)
+            && AgentQuery.hybridTopic(topic, in: scope) != nil && !topic.contains(where: \.isWhitespace)
+    }
+
+    struct Key: Identifiable {
+        let id: String
+        let at: Double
+        let discussion: String?
+
+        init(id: String, at: Double, text: String?) {
+            self.id = id
+            self.at = at
+            discussion = text.map {
+                String($0.unicodeScalars.prefix(256).filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
+            }
+        }
+    }
+
+    /// Sample the opening discussion of each recent day alongside the newest
+    /// matches. Both lists come from the same scoped scan. Only bounded prefixes
+    /// of the sampled conversations are read before choosing the final IDs.
+    static func select(in db: SQL, matching predicate: String, values: [String],
+                       context: AgentCandidates, end: Int) throws -> (direct: Set<String>, ordered: [String]) {
+        let rows = try db.cancellableRead("""
+            WITH matches AS MATERIALIZED (
+                SELECT id,kind,coalesce(\(Archive.eventTime),created) AS at FROM originals WHERE \(predicate)
+            ), openings AS (
+                SELECT id FROM (
+                    SELECT id,at,row_number() OVER (PARTITION BY CAST(at/86400 AS INTEGER) ORDER BY at,id) AS position
+                    FROM matches WHERE kind='conversation'
+                ) WHERE position=1 ORDER BY at DESC,id LIMIT \(window)
+            ), recent AS (
+                SELECT id FROM matches ORDER BY at DESC,id LIMIT \(window)
+            ), candidates AS (
+                SELECT id,at,kind,(id IN recent OR id IN openings) AS sampled FROM matches
+                ORDER BY sampled DESC,at DESC,id LIMIT ?
+            )
+            SELECT id,at,sampled,CASE WHEN sampled AND kind='conversation' THEN
+                (SELECT substr(body,1,256) FROM originals WHERE id=candidates.id) END AS sample
+            FROM candidates ORDER BY sampled DESC,at DESC,id
+            """, values + [String(end + 2 * window)])
+        let head = rows.prefix { $0["sampled"] == "1" }
+        let literal = head.map { Key(id: $0["id"], at: Double($0["at"]) ?? 0, text: $0.values["sample"]) }
+        let byID = Dictionary(uniqueKeysWithValues: literal.map { ($0.id, $0) })
+        let ranked = context.items.map { item in
+            byID[item.id] ?? Key(id: item.id, at: item.created, text: item.kind == "session" ? item.text : nil)
+        }
+        let merged = OriginalResults.ordered(literal: literal, context: ranked, limit: literal.count + ranked.count)
+        let tail = rows.dropFirst(head.count).map { $0["id"] }
+        let seen = Set(merged.map(\.id))
+        let ordered = diversify(merged) + tail.filter { !seen.contains($0) }
+        return (Set(rows.map { $0["id"] }), Array(ordered.prefix(end)))
+    }
+
+    /// Defer copies and bursts, never discard an original. A sparse literal
+    /// page must still wait for the ranked reader, and later pages must not skip IDs.
+    private static func diversify(_ keys: [Key]) -> [String] {
+        var seen = Set<String>()
+        var recent = [Double]()
+        var leading = [String](), nearby = [String](), copies = [String]()
+        for key in keys {
+            if let text = key.discussion, !text.isEmpty {
+                if !seen.insert(text).inserted {
+                    copies.append(key.id)
+                    continue
+                }
+                if recent.filter({ abs($0 - key.at) < 3600 }).count >= 2 {
+                    nearby.append(key.id)
+                    continue
+                }
+                recent.append(key.at)
+            }
+            leading.append(key.id)
+        }
+        return leading + nearby + copies
+    }
+}
+
 extension LocalStore {
     /// For archived originals, rank only shared records in the requested category.
     /// WeChat and gallery evidence use separate live checks on the Mac.
@@ -210,10 +294,11 @@ extension LocalStore {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
         func page(_ context: AgentCandidates = AgentCandidates()) throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
-                                   phone: phone, sharedOnly: sharedOnly, context: context)
+                                   phone: phone, sharedOnly: sharedOnly, context: context, review: true)
         }
         var result = AgentCandidates()
-        let count = min(20, max(limit, OriginalResults.highlights + 1))
+        let count = AgentShortlist.applies(to: topic, scope: scope, phone: phone)
+            ? AgentShortlist.window : min(20, max(limit, OriginalResults.highlights + 1))
         let library = try archive()
         let revision = library.revision
         let rows = try library.db.cancellableRead("SELECT id,item_id,version FROM originals WHERE " + agentScope(scope))
@@ -247,6 +332,7 @@ extension LocalStore {
         let originals = hits.filter { $0.source == nil }.map(\.item)
         let visible = try originals.isEmpty ? [:] : agentOriginals(scope: scope, items: originals, phone: phone)
         for hit in hits {
+            try Task.checkCancellation()
             if let source = hit.source {
                 guard !sources.isEmpty, !hit.segment.isEmpty, allowed[hit.item] == nil else { throw LinkFailure() }
                 let (item, locator) = try sourceCandidate(source, term: topic, item: hit.item)

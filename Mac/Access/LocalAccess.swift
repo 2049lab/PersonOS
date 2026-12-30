@@ -390,7 +390,7 @@ extension AgentCandidates {
             try await local.hybridCandidates(scope: scope, topic: topic, limit: query.limit, sharedOnly: true)
         }, literal: { [local] in
             try await local.originalCandidates(scope: scope, term: topic, limit: query.limit, offset: 0,
-                                               phone: false, sharedOnly: true, context: AgentCandidates()).items
+                                               phone: false, sharedOnly: true, context: AgentCandidates(), review: true).items
         })
         guard personalHost.config.upstream?.mcp != true else { throw LinkFailure() }
         return page
