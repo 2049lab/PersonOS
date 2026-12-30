@@ -12,6 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 from contextlib import closing
 from pathlib import Path
+from typing import NamedTuple
 
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
@@ -25,6 +26,7 @@ from search_index import SharedIndex, evidence_key
 
 INITIAL_INDEX_TIMEOUT = 5.5
 IMMEDIATE_TIMEOUT = 1.5
+PAGE = 20  # Kristal returns at most this many authorized handles per call.
 
 
 def excerpt_of(excerpt, term, span=None):
@@ -74,21 +76,29 @@ def _revision(query, title, text, span):
     return _status(before + text[start:end] + after)
 
 
-def _ranked(candidates):
-    """Within a relevance tier retain the provider's fused (or dated) order."""
-    groups = {}
-    for score, key, detail in sorted(candidates, key=lambda row: row[0], reverse=True):
-        groups.setdefault(key or detail["item"], []).append((score, detail))
+class _Candidate(NamedTuple):
+    strength: int
+    priority: int
+    evidence: tuple | None
+    detail: dict
 
+    @property
+    def identity(self):
+        return self.evidence or self.detail["item"]
+
+
+def _ranked(groups):
+    """Within a relevance tier retain the provider's fused (or dated) order."""
     result = []
     for group in groups.values():
         # Prefer a verifiable turn among equally relevant copies. Never borrow
         # the segment, offset or role from a different item.
-        _, winner = max(group, key=lambda pair: (pair[0], bool(pair[1].get("citations"))))
+        winner = max(group, key=lambda c: (c.strength, c.priority, bool(c.detail.get("citations"))))
         if len(group) > 1:
-            winner["copies"] = {d["item"]: d["version"] for _, d in group if d is not winner}
+            winner.detail["copies"] = {c.detail["item"]: c.detail["version"] for c in group if c is not winner}
         result.append(winner)
-    return result
+    result.sort(key=lambda c: (c.strength, c.priority), reverse=True)
+    return [c.detail for c in result]
 
 
 class InteractiveRequest(Exception):
@@ -265,7 +275,7 @@ class DesktopSearch:
                 self.stories = StoryReader(self.support, self.shared.embedder)
             return self.stories.call(request["story"], archive, Path(request["media"]))
         term = request["term"].strip()
-        limit = min(20, request["limit"])
+        limit = min(PAGE, request["limit"])
         if not term or len(term) > 256 or limit < 1 or term.startswith(("#", "＃")):
             return dict(hits=[])
         self._prepared()
@@ -297,16 +307,19 @@ class DesktopSearch:
         query = PassageQuery(term)
         memory = self.shared.memory
         literal = isinstance(memory, LiteralMemory)
-        candidates = []
+        groups = {}
         seen = set()
 
         def collect(probe, *, vectors=False, supplement=False):
             options = {"query": query} if literal else {}
-            hits = memory.context(probe, allowed=scope, executor=self.pool, limit=20,
+            remaining = {k: v for k, v in scope.items() if k not in seen} if seen else scope
+            if not remaining:
+                return 0
+            hits = memory.context(probe, allowed=remaining, executor=self.pool, limit=PAGE,
                                   readings=readings, vectors=vectors, **options)
             for hit in hits:
                 item = hit.item
-                if (item not in scope or item in seen or not hit.segment
+                if (item not in remaining or item in seen or not hit.segment
                         or hit.version != view.metadata[item]["version"] or not (hit.raw or readings)):
                     continue
                 candidate = self._candidate(view, query, hit)
@@ -314,17 +327,24 @@ class DesktopSearch:
                     continue
                 # A shorter probe must prove the complete query in the same passage.
                 # Reject loose character overlap, but keep genuine semantic hits.
-                if not candidate[0][0] and (supplement or (query.near and not hit.vector)):
+                if not candidate.strength and (supplement or (query.near and not hit.vector)):
                     continue
                 seen.add(item)
-                candidates.append(candidate)
+                groups.setdefault(candidate.identity, []).append(candidate)
+            return len(hits)
 
-        collect(term, vectors=not self.warming and self.shared.embedder.installed)
-        if not literal and query.near and len(seen) < limit:
+        count = collect(term, vectors=not self.warming and self.shared.embedder.installed)
+        # Backfill from the same scoped text ledger when copies consume a page.
+        # Bound the work even on archives dominated by syndicated documents.
+        for _ in range(2):
+            if count < PAGE or len(groups) >= limit or len(seen) == len(scope):
+                break
+            count = collect(term)
+        if not literal and query.near and len(groups) < limit:
             # TiMem stops at exact matches. Ask its authorized text ledger for
-            # adjacent words too, without encoding or caching a second query.
+            # adjacent words too, without encoding a second query.
             collect(term[:2] if len(term) >= 4 else term[:1], supplement=True)
-        return _ranked(candidates)[:limit]
+        return _ranked(groups)[:limit]
 
     def _candidate(self, view, query, hit):
         item = hit.item
@@ -346,14 +366,19 @@ class DesktopSearch:
         elif original:
             # An item can match its heading, summary and multiple turns. Return
             # the strongest actual passage, keeping the same authorized handle.
-            best = (span[0] if span else 0, 0, 0, 0)
+            best = (span[0] if span else 0, 0, 0, 0, 0)
             for i, text in enumerate(original.row["chunks"]):
                 found = query.locate(text)
                 if not found:
                     continue
-                body = i >= original.title_count
-                rank = (found[0], int(body), _revision(query, title, text, found),
-                        int(bool(original.locators[i])))
+                located = bool(original.locators[i])
+                if match and not located:
+                    continue  # Don't lose a reading's citations to a bare title or annotation.
+                revision = _revision(query, title, text, found)
+                # Windows follow native turn order. A later explicit correction
+                # supersedes a confirmation, while a later draft does not.
+                tie = i if located and revision > 0 else int(hit.raw and i == hit.part)
+                rank = (found[0], int(i >= original.title_count), revision, int(located), tie)
                 if rank > best:
                     index, span, best = i, found, rank
             if index is None and hit.raw:
@@ -377,9 +402,10 @@ class DesktopSearch:
         if span and info.get("raw") and span[2] - span[1] <= 256:
             detail["focus"] = text[span[1]:span[2]]
         strength = span[0] if span else 0
-        title_weight = int(bool(title_match)) + int(title.casefold() == query.term.casefold()) if strength else 0
-        rank = (strength, title_weight + _revision(query, title, text, span))
-        return rank, key, detail
+        title_weight = 0
+        if strength and title_match:
+            title_weight = 1 + int(title.casefold() == query.term.casefold())
+        return _Candidate(strength, title_weight + _revision(query, title, text, span), key, detail)
 
 
 def sync(support, archive):

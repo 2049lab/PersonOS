@@ -72,7 +72,7 @@ def capture(index, key, channel, title, text):
     return dict(channel=channel, capture=row)
 
 
-def corpus():
+def corpus(rows=ROWS):
     with TemporaryDirectory() as temp:
         support, root = Path(temp), Path(temp) / "archive"
         with closing(sqlite3.connect(support / "PersonOS.sqlite3")) as db:
@@ -80,10 +80,10 @@ def corpus():
         archive.request(root, dict(op="page"))
         with archive.Kristal(app=archive.APP, data_dir=root, storage="sqlite",
                              pipeline="off", llm_provider="mock", log_level="ERROR") as sdk:
-            batch = [archive.build(sdk, capture(i, *entry), None) for i, entry in enumerate(ROWS)]
+            batch = [archive.build(sdk, capture(i, *entry), None) for i, entry in enumerate(rows)]
             sdk.add(user_id=archive.USER, items=batch)
         meta = search_sources.snapshot(support, root).metadata
-        assert len(meta) == len(ROWS)
+        assert len(meta) == len(rows)
         for mode in MODES:
             with (patch.object(retrieval, "PassageMemory", mode),
                   closing(original_search.DesktopSearch(support)) as worker):
@@ -121,18 +121,59 @@ class RetrievalQuality(unittest.TestCase):
                     self.assertEqual(len(keys), len(set(keys)))
                     self.assertLessEqual(len(keys), 5)
                     self.assertTrue(all(h["segment"] and h["version"] == 1 for _, h in hits))
+                notice = dict(query("山谷观测站"))["notice"]
+                self.assertEqual(len(notice["copies"]), 3)
+                self.assertTrue(notice["raw"] and notice["citations"])
+                excluded = [notice["item"], next(iter(notice["copies"]))]
+                narrowed = query("山谷观测站", excluded=excluded)
+                for _, h in narrowed:
+                    self.assertFalse(set(excluded).intersection([h["item"], *h.get("copies", {})]))
                 self.assertEqual(query("渡船票价", 1)[0][0], "fare")
+                self.assertTrue(query("草稿", 1)[0][0].startswith("draft"))
                 self.assertEqual(query("潮汐表", 1)[0][0], "tide")
                 self.assertEqual([k for k, _ in query("R72")], ["code"])
                 self.assertNotIn("other", dict(query("雨伞归还")))
                 self.assertEqual(query("座次")[0][1]["citations"][0]["id"], "turn-000000001")
                 hit = dict(query("温室值班"))["lab"]
                 self.assertIn("温室本周值班", hit["excerpt"])
+                self.assertEqual(hit["focus"], "温室本周值班")
                 pointer = hit["citations"][0]
                 message = next(row[3] for row in ROWS if row[0] == "lab")
                 start = pointer["offset"]
                 self.assertIn(hit["excerpt"], message[start:start+pointer["length"]])
                 self.assertEqual(query("温室值班", excluded=[hit["item"]]), [])
+
+    def test_copy_flood_and_same_heading(self):
+        rows = [
+            ("north", "manual", "工坊预约", "工坊预约请在北楼办理。"),
+            ("west", "files", "工坊预约", "工坊预约请在西楼办理。"),
+            *[(f"copy{i}", "browser", "工坊预约", "工坊预约周日暂停办理。") for i in range(23)],
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                hits = dict(query("工坊预约"))
+                self.assertEqual(len(hits), 3)
+                self.assertTrue({"north", "west"} <= hits.keys())
+                self.assertEqual(sum(len(h.get("copies", {})) for h in hits.values()), 22)
+
+    def test_revision_in_a_single_session(self):
+        rows = [("turns", "agents", "值班记录", (
+            "班次已确认在上午。", "班次更正为下午。", "班次旧版保留在备忘录里。",
+        ))]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                hit = dict(query("班次"))["turns"]
+                self.assertEqual(hit["citations"][0]["id"], "turn-000000001")
+                self.assertIn("下午", hit["excerpt"])
+
+    def test_nearby_match_keeps_every_character_and_boundaries(self):
+        locate = local_passages.PassageQuery("借书续期").locate
+        self.assertTrue(locate("借书可在前台续期"))
+        self.assertIsNone(locate("借书。续期"))
+        self.assertIsNone(locate("借阅续期"))
+        self.assertIsNone(locate("借书" + "远" * 9 + "续期"))
+        self.assertTrue(local_passages.PassageQuery("电车").locate("电 车"))
+        self.assertIsNone(local_passages.PassageQuery("电车").locate("电动汽车"))
 
 
 if __name__ == "__main__":
