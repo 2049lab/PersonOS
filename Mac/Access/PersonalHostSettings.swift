@@ -4,10 +4,10 @@ import SwiftUI
 struct PersonalHostRow: View {
     @ObservedObject var personalHost: PersonalHostGateway
     var body: some View {
-        POSNavigationRow(title: String(localized: "个人主机"), icon: "desktopcomputer",
-                         value: personalHost.config.upstream?.name ?? (personalHost.config.hosting ? String(localized: "这台 Mac") : String(localized: "未连接"))) {
+        let name = personalHost.config.upstream?.name ?? (personalHost.config.hosting ? String(localized: "这台 Mac") : String(localized: "未连接"))
+        POSNavigationRow(title: String(localized: "个人主机"), icon: "desktopcomputer", value: name) {
             personalHost.presenting = true
-        }
+        }.lineLimit(2).truncationMode(.middle).help(name)
     }
 }
 
