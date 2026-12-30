@@ -15,15 +15,21 @@ import uuid
 
 NODE = Path.home() / ".local/share/personos/personos-node"
 SCOPES = ("all", "session", "note", "web", "file", "audio")
+# WeChat excerpts require local review and cannot be requested by a paired Node.
+SOURCES = (
+    "codex", "claude", "chatgpt", "gemini", "hermes", "opencode", "openclaw", "dsh", "kimi",
+    "browser", "manual", "files", "agents",
+)
 CONTEXT_TYPES = ("auto", "session", "project", "decision", "person", "event", "knowledge", "preference", "original")
 INTENTS = ("auto", "continue", "review", "research", "verify")
-CONTEXT_OPTIONS = ("context_type", "intent", "max_chars")
+CONTEXT_OPTIONS = ("source", "context_type", "intent", "max_chars")
 DEFAULT_CHARS = 4000
 
 
 def _valid_review(arguments):
     """Allow only a canonical reviewed search, including any optional controls in order."""
-    if (len(arguments) not in (8, 10, 12, 14) or arguments[:3] != ["library", "search", "--scope"]
+    if (len(arguments) not in (8, 10, 12, 14, 16)
+            or arguments[:3] != ["library", "search", "--scope"]
             or arguments[3] not in {"review-v1.hermes." + scope for scope in SCOPES}
             or arguments[-4] != "--limit" or arguments[-3] not in {str(i) for i in range(1, 21)}
             or arguments[-1] != "--json"):
@@ -34,7 +40,7 @@ def _valid_review(arguments):
             or any(unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") for c in query)):
         return False
     options = arguments[4:-4]
-    for name, values in (("--context-type", CONTEXT_TYPES), ("--intent", INTENTS)):
+    for name, values in (("--source", SOURCES), ("--context-type", CONTEXT_TYPES), ("--intent", INTENTS)):
         if options and options[0] == name:
             if options[1] not in values:
                 return False
@@ -116,6 +122,8 @@ def _in_login_session(arguments):
 
 def reviewed_search(args, **kwargs):
     """Use only the reviewed scope. Never retry with unreviewed library access."""
+    if isinstance(args, dict) and args.get("source") == "wechat":
+        return json.dumps({"error": "微信摘录只支持本机逐次审批。请勿改为其他来源。"}, ensure_ascii=False)
     try:
         command = _review_command(args)
     except ValueError:
@@ -149,6 +157,8 @@ def register(ctx):
                 "scope": {"type": "string", "enum": list(SCOPES), "default": "all",
                           "description": "all 全部共享原件，session AI 会话，note 手记，web 剪藏，file 文件，audio 音频。"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 4},
+                "source": {"type": "string", "enum": list(SOURCES),
+                           "description": "在范围内限定单一来源，如 codex。未指定时省略。无结果时不得移除来源限制重试。"},
                 "context_type": {"type": "string", "enum": list(CONTEXT_TYPES),
                                  "description": "按证据类型查找。续接会话选 session，查选择依据选 decision。默认自动判断。"},
                 "intent": {"type": "string", "enum": list(INTENTS),

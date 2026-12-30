@@ -70,10 +70,15 @@ class HandoffHelper(unittest.TestCase):
             self.call(a, "prepare", "hermes", body=bad, success=False)
         self.call(a, "node", "hermes", "--executable", "/usr/bin/false", success=False)
 
-    def test_paired_review_is_opt_in_and_never_retries_as_library(self):
+    @staticmethod
+    def review_plugin():
         spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
         plugin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(plugin)
+        return plugin
+
+    def test_paired_review_is_opt_in_and_never_retries_as_library(self):
+        plugin = self.review_plugin()
         with patch.object(plugin, "_in_login_session") as run:
             args = {"query": "潮汐", "scope": "session", "limit": 2}
             run.return_value = b'[{"text":"selected"}]'
@@ -89,22 +94,22 @@ class HandoffHelper(unittest.TestCase):
             run.assert_called_once()
 
     def test_typed_review_preserves_source_options_and_shared_budget(self):
-        spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
-        plugin = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(plugin)
+        plugin = self.review_plugin()
         ctx = Mock()
         plugin.register(ctx)
         properties = ctx.register_tool.call_args.kwargs["schema"]["parameters"]["properties"]
+        self.assertIn("codex", properties["source"]["enum"])
         self.assertIn("decision", properties["context_type"]["enum"])
         self.assertIn("continue", properties["intent"]["enum"])
         self.assertEqual(properties["max_chars"]["minimum"], 256)
-        args = dict(query="海堤灯会", scope="session", context_type="decision", intent="review", max_chars=256)
+        args = dict(query="海堤灯会", scope="session", source="codex", context_type="decision",
+                    intent="review", max_chars=256)
         with patch.object(plugin, "_in_login_session") as run:
             items = [{"text": "🪷" * 130, "source": "River"}, {"text": "潮" * 126}]
             run.return_value = json.dumps([dict(items[0], ownerTags=["private"]), items[1]])
             self.assertEqual(json.loads(plugin.reviewed_search(args))["items"], items)
             run.assert_called_once_with(["library", "search", "--scope", "review-v1.hermes.session",
-                                         "--context-type", "decision", "--intent", "review",
+                                         "--source", "codex", "--context-type", "decision", "--intent", "review",
                                          "--max-chars", "256", "--limit", "4", "海堤灯会", "--json"])
             run.reset_mock()
             run.return_value = json.dumps([{"text": "🪷" * 130}, {"text": "潮" * 127}])
@@ -116,7 +121,8 @@ class HandoffHelper(unittest.TestCase):
             run.assert_called_once_with(["library", "search", "--scope", "review-v1.hermes.all", "--intent",
                                          "continue", "--limit", "4", "海堤灯会", "--json"])
             run.reset_mock()
-            for bad in ({"context_type": "wrong"}, {"intent": "--json"}, {"intent": None},
+            for bad in ({"source": "all"}, {"source": "wechat"}, {"source": "--json"}, {"source": []},
+                        {"context_type": "wrong"}, {"intent": "--json"}, {"intent": None},
                         {"max_chars": 255}, {"max_chars": 16001}, {"max_chars": "256"},
                         {"max_chars": True}, {"query": "@PersonOS/handoff:test"},
                         {"query": "~/test"}, {"query": "one\ntwo"}, {"extra": "ignored"}):
@@ -124,9 +130,7 @@ class HandoffHelper(unittest.TestCase):
             run.assert_not_called()
 
     def test_review_job_uses_only_a_scoped_signed_node_command_once(self):
-        spec = importlib.util.spec_from_file_location("hermes_review", TOOL.with_name("hermes_review.py"))
-        plugin = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(plugin)
+        plugin = self.review_plugin()
         calls = []
         review = ["library", "search", "--scope", "review-v1.hermes.session", "--limit", "2", "潮汐", "--json"]
         temporary = tempfile.TemporaryDirectory
@@ -148,6 +152,8 @@ class HandoffHelper(unittest.TestCase):
                 patch.object(plugin.subprocess, "run", side_effect=run), \
                 patch.object(plugin.tempfile, "TemporaryDirectory", side_effect=lambda **_: temporary(dir=self.home)):
             for invalid in (["library", "get", "test"], ["library", "search", "--scope", "all"] + review[4:],
+                            review[:4] + ["--source", "wechat"] + review[4:],
+                            review[:4] + ["--source", "manual", "--source", "files"] + review[4:],
                             review[:4] + ["--intent", "all"] + review[4:],
                             review[:4] + ["--max-chars", "255"] + review[4:],
                             review[:4] + ["--intent", "verify", "--intent", "review"] + review[4:],
@@ -179,6 +185,7 @@ class HandoffHelper(unittest.TestCase):
                 request["id"] = index
             lines.append(json.dumps(request))
         explicit = ROOT / "Hub/connectors/agent-access/plugins/personos-local/personos.py"
+        paired = self.review_plugin()
         for flags in [[], ["--connector", str(explicit)]]:
             out = self.call(self.home, "hermes-mcp", *flags, body="\n".join(lines) + "\n")
             results = {reply["id"]: reply["result"] for reply in map(json.loads, out.splitlines())}
@@ -186,6 +193,11 @@ class HandoffHelper(unittest.TestCase):
             self.assertEqual(results[1]["ttlMs"], 60000)
             self.assertEqual([tool["name"] for tool in results[1]["tools"]], ["context_read"])
             self.assertEqual(results[5], {"tools": results[1]["tools"]})
+            options = results[1]["tools"][0]["inputSchema"]["properties"]
+            self.assertEqual(set(options["source"]["enum"]), {*paired.SOURCES, "wechat"})
+            self.assertNotIn("wechat", paired.SOURCES)
+            self.assertEqual(options["context_type"]["enum"], list(paired.CONTEXT_TYPES))
+            self.assertEqual(options["intent"]["enum"], list(paired.INTENTS))
             self.assertNotIn("cacheScope", results[2])
             self.assertNotIn("ttlMs", results[2])
         self.call(self.home, "hermes-mcp", "--connector", str(self.home / "personos.py"), success=False)
