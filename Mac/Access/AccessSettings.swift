@@ -73,11 +73,14 @@ struct AccessSettings: View {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
                 POSFormGroup {
                     if cloud.offersHostedLibrary {
-                        POSNavigationRow(title: String(localized: "自建资料库"), icon: "icloud",
-                                         value: cloud.signedIn ? cloud.username : String(localized: "未连接")) { showingCloud = true }
+                        let account = cloud.signedIn ? cloud.username : String(localized: "未连接")
+                        POSNavigationRow(title: String(localized: "自建资料库"), icon: "icloud", value: account) {
+                            showingCloud = true
+                        }.lineLimit(2).truncationMode(.middle).help(account)
                     }
-                    POSNavigationRow(title: String(localized: "iCloud 同步"), icon: "arrow.triangle.2.circlepath.icloud",
-                                     value: apple.status) { showingApple = true }
+                    POSNavigationRow(title: String(localized: "iCloud 同步"), icon: "arrow.triangle.2.circlepath.icloud", value: apple.status) {
+                        showingApple = true
+                    }.lineLimit(2).truncationMode(.middle).help(apple.status)
                 }
                 Text(String(localized: "局域网配对无需 iCloud。仅同步你主动加入的文字。"))
                     .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
@@ -93,7 +96,7 @@ struct AccessSettings: View {
     }
 }
 
-enum AgentSetupMethod: Int, CaseIterable {
+private enum AgentSetupMethod: Int, CaseIterable {
     case mcp, plugin, a2a
 
     var title: String {
@@ -210,7 +213,8 @@ struct AgentClientSetup: View {
     private var identityMenu: some View {
         let identities = access.identities
         let options = [String(localized: "不使用凭据")] + identities.map { identity in
-            let name = identity.name.count > 10 ? String(identity.name.prefix(10)) + "…" : identity.name
+            // The menu has an intrinsic width. Keep the distinguishing ID visible even for wide names.
+            let name = identity.name.count > 7 ? String(identity.name.prefix(7)) + "…" : identity.name
             return name + " · " + String(identity.id.prefix(8))
         }
         let selected = identities.firstIndex { $0.id == credentialID }.map { $0 + 1 } ?? 0
@@ -254,31 +258,13 @@ private struct DeviceSettings: View {
     @State private var confirming = false
     @State private var failure = ""
     @State private var showingCode = false
+    private var issue: String { failure.isEmpty ? phone.issue : failure }
+    private var offline: Bool { phone.paired && !phone.online }
+
     var body: some View {
         POSFormGroup {
             PersonalHostRow(personalHost: host)
-            POSFormRow(title: String(localized: "iPhone 直连"), icon: "iphone") {
-                if phone.paired {
-                    Text(phone.online ? String(localized: "已配对") : String(localized: "未连接")).foregroundStyle(Color.hint)
-                    Button(String(localized: "解除配对")) { confirming = true }.buttonStyle(POSChoice()).fixedSize()
-                } else {
-                    Button(String(localized: "配对 iPhone")) {
-                        failure = ""
-                        Task { await phone.beginPairing() }
-                    }.buttonStyle(POSChoice()).disabled(phone.busy)
-                }
-            }
-            if !failure.isEmpty || !phone.issue.isEmpty || (phone.paired && !phone.online) {
-                HStack(spacing: POS.posSpace12) {
-                    Text(failure.isEmpty ? phone.issue : failure)
-                        .font(.posControl).foregroundStyle(POS.posTextWarning)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if phone.paired && !phone.online {
-                        Spacer(minLength: 0)
-                        Button(String(localized: "重试")) { phone.resume() }.buttonStyle(POSChoice()).fixedSize()
-                    }
-                }.padding(.vertical, POS.posSpace12)
-            }
+            phoneConnection
             if phone.paired {
                 RemoteSettings(phone: phone, relay: phone.relay)
             }
@@ -304,6 +290,34 @@ private struct DeviceSettings: View {
             }
         }
         .onDisappear { if phone.code != nil { phone.cancelPairing() } }
+    }
+
+    private var phoneConnection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            POSFormRow(title: String(localized: "iPhone 直连"), icon: "iphone") {
+                if phone.paired {
+                    if phone.online { Text(String(localized: "已配对")).foregroundStyle(Color.hint) }
+                    Button(String(localized: "解除配对")) { confirming = true }.buttonStyle(POSChoice()).fixedSize()
+                } else {
+                    Button(String(localized: "配对 iPhone")) {
+                        failure = ""
+                        Task { await phone.beginPairing() }
+                    }.buttonStyle(POSChoice()).disabled(phone.busy)
+                }
+            }
+            if offline || !issue.isEmpty {
+                HStack(spacing: POS.posSpace12) {
+                    VStack(alignment: .leading, spacing: POS.posSpace4) {
+                        if offline { Text(String(localized: "未连接")).foregroundStyle(Color.hint) }
+                        if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
+                    }.font(.posControl).fixedSize(horizontal: false, vertical: true)
+                    if offline {
+                        Spacer(minLength: 0)
+                        Button(String(localized: "重试")) { phone.resume() }.buttonStyle(POSChoice()).fixedSize().disabled(phone.busy)
+                    }
+                }.padding(.leading, POS.posSpace32).padding(.bottom, POS.posSpace12)
+            }
+        }
     }
 
     private func qr(_ code: String) -> CGImage? {

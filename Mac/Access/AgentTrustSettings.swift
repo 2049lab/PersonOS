@@ -56,16 +56,8 @@ struct AgentTrustSettings: View {
                 }
                 .padding(.vertical, POS.posSpace8).frame(minHeight: POS.posSizeRow)
             }
-            if !access.grants.isEmpty {
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    VStack(spacing: 0) {
-                        let grants = access.grants
-                        ForEach(grants) { grant in
-                            if grant.id != grants.first?.id { Rule() }
-                            grantRow(grant, at: clock.date)
-                        }
-                    }
-                }
+            ForEach(access.grants) { grant in
+                grantRow(grant)
             }
         }.sheet(isPresented: $adding) {
             AddAgentIdentity(access: access, copied: $copied)
@@ -84,8 +76,7 @@ struct AgentTrustSettings: View {
         }
     }
 
-    private func grantRow(_ grant: LinkedGrant, at date: Date) -> some View {
-        let seconds = max(0, Int(ceil(grant.expires - date.timeIntervalSince1970)))
+    private func grantRow(_ grant: LinkedGrant) -> some View {
         let scope = ContextScope(rawValue: grant.scope)?.settingsTitle ?? grant.scope
         return VStack(alignment: .leading, spacing: POS.posSpace4) {
             HStack(spacing: POS.posSpace12) {
@@ -98,8 +89,11 @@ struct AgentTrustSettings: View {
             }
             Text(verbatim: grant.purpose)
             Text(verbatim: String(localized: "\(scope) · \(grant.query) · 已选 \(grant.count.formatted()) 条 · 上限 \(grant.limit.formatted()) 条"))
-            Text(verbatim: String(localized: "剩余 \(String(seconds / 60)) 分 \(String(seconds % 60)) 秒 · 仅原摘录"))
-                .font(.posMeta.monospacedDigit()).foregroundStyle(Color.muted)
+            TimelineView(.periodic(from: .now, by: 1)) { clock in
+                let seconds = max(0, Int(ceil(grant.expires - clock.date.timeIntervalSince1970)))
+                Text(verbatim: String(localized: "剩余 \(String(seconds / 60)) 分 \(String(seconds % 60)) 秒 · 仅原摘录"))
+                    .font(.posMeta.monospacedDigit()).foregroundStyle(Color.muted)
+            }
         }
         .font(.posControl).fixedSize(horizontal: false, vertical: true).padding(.vertical, POS.posSpace12)
     }
