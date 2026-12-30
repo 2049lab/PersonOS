@@ -244,6 +244,12 @@ final class Archive {
             try db.run("INSERT OR REPLACE INTO policy VALUES(?,?)", [key, value ? "on" : "off"])
             try log(key, value ? "开启" : "暂停", "")
         }
+        if !value, !browserOnly {
+            if key == "files" { clearPhotoCache() }
+            for prefix in ["restore:", "local-journal:"] where key.hasPrefix(prefix) {
+                clearPhotoCache(id: String(key.dropFirst(prefix.count)))
+            }
+        }
     }
     func log(_ channel: String, _ action: String, _ id: String) throws {
         try db.run(
@@ -257,6 +263,7 @@ final class Archive {
             try Task.checkCancellation()
             revision = try rebuildIndex()
         }
+        if !browserOnly { clearPhotoCache() }
     }
 
     private func rebuildIndex() throws -> String {
@@ -394,6 +401,7 @@ final class Archive {
                 return result
             }
             revision = result.revision
+            if channel == "files" { clearPhotoCache(id: c.id) }
             guard let saved = try get(c.id) else { throw LocalFailure("无法读回新原件。") }
             return saved
         } catch {
@@ -429,6 +437,7 @@ final class Archive {
             return result.revision
         }
         revision = next
+        if !browserOnly { clearPhotoCache(id: id) }
     }
     static func decode(_ r: DBRow) -> Capture {
         let tags = r["tags"]

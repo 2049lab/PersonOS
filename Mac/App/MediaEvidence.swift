@@ -13,6 +13,7 @@ struct MediaMatch: Sendable {
     let seconds: Double?
     let end: Double?
     let highlights: [CGRect]
+    let visionToken: String?
 
     var heading: String {
         guard let seconds else { return label }
@@ -84,6 +85,7 @@ struct MediaMatch: Sendable {
         guard let first = words.first, let hit = text.range(of: first, options: .caseInsensitive) else { return nil }
         let start = text.index(hit.lowerBound, offsetBy: -24, limitedBy: text.startIndex) ?? text.startIndex
         self.label = label
+        visionToken = row.values["vision_token"]
         highlights = row["match_kind"] == "ocr" ? PhotoLine.highlights(row["match_lines"], words: words) : []
         self.excerpt = String(text[start...].prefix(220))
         self.generation = generation
@@ -116,25 +118,30 @@ struct MediaMatch: Sendable {
 }
 
 extension Archive {
-    // The entries live only on the in-memory original row. Removal, rewrite and
-    // projection rebuild replace the locator and its text in one transaction.
-    static let visibleFileMedia = """
-        channel='files' AND media_passages IS NOT NULL AND blob_path<>''
-        AND NOT EXISTS (SELECT 1 FROM policy WHERE value='off' AND
-            key IN ('files','local-journal:'||originals.id,'restore:'||originals.id))
-        """
-
-    static func fileMediaQuery(scope: String, matching: String, limit: Int) -> String {
-        """
-        WITH matches AS (
-            SELECT m.id AS source_id, p.value AS passage, min(p.key) AS ordinal
-            FROM (SELECT id,media_passages FROM originals
-                  WHERE \(visibleFileMedia) AND (\(scope.isEmpty ? "1" : scope))) m
-            JOIN json_each(m.media_passages) p
-            WHERE \(matching)
-            GROUP BY m.id
+    static func fileMediaQuery(scope: String, matching: String, limit: Int, indexed: Bool = false) -> String {
+        let scanned = indexed ? """
+            UNION ALL
+            SELECT originals.id, p.value, p.key, v.token
+            FROM eligible originals JOIN local_photo.images v ON \(photoIdentity)
+            JOIN json_each(v.passages) p
+            WHERE \(matching) AND NOT EXISTS (
+                SELECT 1 FROM json_each(originals.media_passages) supplied
+                WHERE json_extract(supplied.value,'$.kind')=json_extract(p.value,'$.kind'))
+            """ : ""
+        return """
+        WITH eligible AS (
+            SELECT id,item_id,version,blob_path,media_passages FROM originals
+            WHERE \(visibleFileMedia) AND (\(scope.isEmpty ? "1" : scope))
+        ), passages AS (
+            SELECT m.id AS source_id, p.value AS passage, p.key AS ordinal, NULL AS vision_token
+            FROM eligible m JOIN json_each(m.media_passages) p WHERE \(matching)
+            \(scanned)
+        ), matches AS (
+            SELECT source_id,passage,vision_token,
+                   min(CASE WHEN vision_token IS NULL THEN ordinal ELSE 1000000 + ordinal END) AS first_match
+            FROM passages GROUP BY source_id
         )
-        SELECT \(summary),json_extract(passage,'$.kind') AS match_kind,
+        SELECT \(summary),vision_token,json_extract(passage,'$.kind') AS match_kind,
                json_extract(passage,'$.text') AS match_text,
                json_extract(passage,'$.lines') AS match_lines,
                json_extract(passage,'$.time_ms[0]')/1000.0 AS seconds,
@@ -215,5 +222,24 @@ extension MediaEdit {
         let seconds = numbers.dropLast().reduce(0) { $0 * 60 + $1 }
         guard seconds < 1_000_000_000 else { return nil }
         return seconds * 1000 + numbers.last!
+    }
+}
+
+/// One image at a time across imports, scoped search and manual retries.
+actor PhotoRecognizer {
+    static let shared = PhotoRecognizer()
+
+    struct Output: Sendable {
+        let status: String
+        let passages: String
+    }
+
+    func recognize(_ input: PhotoInput) throws -> Output {
+        try Task.checkCancellation()
+        guard let url = input.url else { return Output(status: "missing", passages: "[]") }
+        let photo = autoreleasepool { PhotoVision.read(url) }
+        try Task.checkCancellation()
+        let status = !photo.readable ? "failed" : photo.lines.isEmpty ? "noText" : "ocr"
+        return Output(status: status, passages: String(decoding: try JSONEncoder().encode(photo.passages), as: UTF8.self))
     }
 }

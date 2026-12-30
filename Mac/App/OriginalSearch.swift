@@ -123,6 +123,16 @@ extension LocalStore {
         let query = term.trimmingCharacters(in: .whitespacesAndNewlines)
         guard limit > 0, !query.isEmpty || filter.category == .session else { return [] }
         var hits = try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
+        if filter.category == .photo, !filter.liveOnly, !query.isEmpty, ContextTags.filter(query) == nil,
+           (try? archive().pendingPhotos(limit: 1).isEmpty) == false {
+            if !hits.isEmpty { await onLiteral?(hits) }
+            // Older file imports predate local Vision. Bound the first pass to a few
+            // originals and keep the already-visible literal results on cache failure.
+            _ = try? await scanPhotoPage(limit: 4)
+            try Task.checkCancellation()
+            // Access may have changed while recognition ran, even if no rows were published.
+            hits = try literalMatches(query, filter: filter, limit: limit, sessions: sessions)
+        }
         guard !query.isEmpty, ContextTags.filter(query) == nil,
               let predicate = filter.capturePredicate else { return hits }
         let words = OriginalText.components(query)

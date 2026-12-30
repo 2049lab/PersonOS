@@ -52,10 +52,12 @@ import Foundation
             return file
         }
         func find(_ word: String, scope: String = "", using source: Archive? = nil) throws -> [MediaMatch] {
-            let query = Archive.fileMediaQuery(scope: scope, matching: matching, limit: 10)
             let db = source ?? archive
             try db.refresh()
-            return try db.db.run(query, [word]).compactMap { MediaMatch($0, words: [word]) }
+            return try db.withPhotoCache { attached in
+                let query = Archive.fileMediaQuery(scope: scope, matching: matching, limit: 10, indexed: attached)
+                return try db.db.run(query, [word]).compactMap { MediaMatch($0, words: [word]) }
+            }
         }
         func kinds(_ c: Capture) throws -> Set<String>? {
             try archive.mediaKinds(id: c.id, item: c.itemID!, version: c.itemVersion!)
@@ -78,8 +80,40 @@ import Foundation
         print("PASS  Apple Vision OCR on flattened pixels, upright line coordinates and text-free color")
         let photo = try save("folder-photo", picture, "file")
         try check(try kinds(photo) == [])
+        guard let pending = try archive.pendingPhotos().first else { throw LocalFailure("Missing unindexed photo") }
+        let result = try await PhotoRecognizer.shared.recognize(pending)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try check(try archive.pendingPhotos().isEmpty)
+        let cached = try Archive()
+        let scanned = try find("northbridge", scope: "kind='file' AND mime_type LIKE 'image/%'", using: cached)
+        try check(scanned.count == 1 && scanned[0].file?.item == photo.itemID && scanned[0].id == photo.id)
+        try check(scanned[0].highlights == boxes && scanned[0].visionToken != nil)
+        try check(try cached.pendingPhotos().isEmpty)
+        try archive.setEnabled("files", false)
+        try check(try find("northbridge", using: cached).isEmpty)
+        try check(try !archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try archive.setEnabled("files", true)
+        try check(try cached.pendingPhotos().count == 1 && find("northbridge").isEmpty)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try archive.setEnabled("restore:" + photo.id, false)
+        try check(try find("northbridge").isEmpty)
+        try archive.setEnabled("restore:" + photo.id, true)
+        try check(try archive.pendingPhotos().count == 1)
+        let colorPhoto = try save("folder-color", blue, "file")
+        let colorInput = try archive.pendingPhotos(id: colorPhoto.id)[0]
+        let colorResult = try await PhotoRecognizer.shared.recognize(colorInput)
+        try check(colorResult.status == "noText")
+        try check(try archive.storePhoto(colorInput, status: colorResult.status, passages: colorResult.passages))
+        try check(try find("蓝色").first?.id == colorPhoto.id && find("blue").first?.highlights == [])
+        try archive.remove(colorPhoto.id)
+        try check(try find("蓝色", using: cached).isEmpty)
+        try check(try SQL(Archive.photoCache, readOnly: true).run("SELECT source FROM images").isEmpty)
+        try check(try archive.storePhoto(pending, status: result.status, passages: result.passages))
         let caption = try MediaEdit.read(fixture("caption.txt", "雪桥边的松树"), kind: "description")
         let described = try archive.editMedia(caption, on: photo)
+        try check(try !archive.storePhoto(pending, status: result.status, passages: result.passages))
+        try check(try find("northbridge", using: cached).isEmpty)
+        print("PASS  Vision cache, cold reopen, coordinates, stale write, policy purge and source deletion")
         let ocr = try MediaEdit.read(fixture("ocr.txt", "站牌 Z49"), kind: "ocr")
         let annotated = try archive.editMedia(ocr, on: described)
         try check(try kinds(annotated) == ["ocr", "description"])
