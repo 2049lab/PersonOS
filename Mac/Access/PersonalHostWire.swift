@@ -10,7 +10,7 @@ enum PersonalHostRight: String, Codable, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .browse: "浏览与搜索资料"
-        case .collect: "同步 AI 会话"
+        case .collect: "同步 AI 会话及另行授权的来源"
         case .retired: "已停用"
         }
     }
@@ -34,6 +34,12 @@ struct PersonalHostPeer: Codable, Identifiable, Sendable {
     var newSessionsOnly: Set<LocalAgent>?
     var acceptsConnections: Bool?
     var connectionApprovals: [String: String]?
+    // Host-owned, optional so pre-clip grants stay closed after an upgrade.
+    var acceptsClips: Bool?
+    var acceptsClipRemovals: Bool?
+    // Sender-only. Always cleared on join, even if present in a reply.
+    var clipApproval: String?
+    var clipScope: PersonalHostClipScope?
 
     func call(_ request: PersonalHostCall) async throws -> PersonalHostReply {
         try await PersonalHostWire.call(request, address: address, port: port, key: key)
@@ -48,12 +54,14 @@ enum PersonalHostCall: Codable, Sendable {
     case upload(PersonalHostTranscript)
     case folder(PersonalHostFolderPacket)
     case connection(PersonalHostConnectionPacket)
+    case clip(PersonalHostClipPacket)
+    case withdrawClip(PersonalHostClipRemoval)
     case leave
 
     var timeout: TimeInterval {
         switch self {
         case .library(.search), .library(.item): 90
-        case .library(.block), .upload, .folder, .connection: 45
+        case .library(.block), .upload, .folder, .connection, .clip, .withdrawClip: 45
         default: 18
         }
     }
@@ -71,6 +79,9 @@ struct PersonalHostReply: Codable, Sendable {
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
     var fileReceipt: PersonalHostFolderReceipt?
+    var acceptsClips: Bool?
+    var acceptsClipRemovals: Bool?
+    var clipReceipt: PersonalHostClipReceipt?
     var error: String?
 }
 

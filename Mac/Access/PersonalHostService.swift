@@ -9,7 +9,7 @@ extension PersonalHostGateway {
 
     private func allowsUpload(_ peer: PersonalHostPeer, _ grant: KeyPath<PersonalHostPeer, Bool?>) -> Bool {
         serving && peer.rights.contains(.collect) && peer[keyPath: grant] == true &&
-            config.peers.contains { $0.id == peer.id && $0.rights.contains(.collect) && $0[keyPath: grant] == true }
+            config.peers.contains { $0.id == peer.id && $0.key == peer.key && $0.rights.contains(.collect) && $0[keyPath: grant] == true }
     }
 
     func handle(_ call: PersonalHostCall, peer: PersonalHostPeer) async throws -> PersonalHostReply {
@@ -32,9 +32,29 @@ extension PersonalHostGateway {
             if allowsUpload(peer, \.acceptsFiles) {
                 acceptsFiles = (try? await local.folderImportAllowed()) == true
             }
+            var clips = false
+            if allowsUpload(peer, \.acceptsClips) {
+                clips = (try? await local.clipImportAllowed()) == true && allowsUpload(peer, \.acceptsClips)
+            }
             return PersonalHostReply(name: name,
                                acceptsFiles: acceptsFiles,
-                               acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil)
+                               acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil,
+                               acceptsClips: clips ? true : nil,
+                               acceptsClipRemovals: clips && allowsUpload(peer, \.acceptsClipRemovals) ? true : nil)
+        case .clip, .withdrawClip:
+            let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
+                guard self?.allowsUpload(peer, \.acceptsClips) == true else {
+                    throw LinkFailure("主机未授权此设备同步剪藏。")
+                }
+                if case .withdrawClip = call, self?.allowsUpload(peer, \.acceptsClipRemovals) != true {
+                    throw LinkFailure("主机未授权此设备撤回剪藏。")
+                }
+            }
+            try authorize()
+            let receipt = try await local.receiveClip(call, from: device, authorize: authorize)
+            try authorize()
+            if receipt.changed { changed() }
+            return PersonalHostReply(clipReceipt: receipt)
         case let .connection(packet):
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure("主机未授权此设备上传连接器资料。") }
             let receipt = try await local.acceptConnection(packet, from: device)

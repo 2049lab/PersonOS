@@ -24,6 +24,7 @@ struct PersonalHostConfiguration: Codable {
     @Published private(set) var pairingName: String?
     @Published private(set) var active = Set<UUID>()
     @Published private(set) var seen = [UUID: Date]()
+    @Published var clipStatus = [UUID: PersonalHostClipSync.Result]()
     @Published var issue = ""
     @Published var presenting = false
     @Published var remoteView = false
@@ -218,6 +219,15 @@ struct PersonalHostConfiguration: Codable {
         startServices()
     }
 
+    func allowClips(from device: UUID, enabled: Bool) throws {
+        var next = config
+        guard current, config.hosting, let index = next.peers.firstIndex(where: { $0.id == device }),
+              next.peers[index].rights.contains(.collect) else { throw LinkFailure() }
+        next.peers[index].acceptsClips = enabled
+        next.peers[index].acceptsClipRemovals = enabled
+        try persist(next)
+    }
+
     func configure(_ peer: PersonalHostPeer) throws {
         guard current, peer.id == config.upstream?.id, peer.key == config.upstream?.key,
               PersonalHostWire.accepts(peer.address), peer.rights == config.upstream?.rights,
@@ -288,6 +298,10 @@ struct PersonalHostConfiguration: Codable {
                     peer.acceptsFiles = nil
                     peer.connectionApprovals = nil
                     peer.acceptsConnections = nil
+                    peer.acceptsClips = nil
+                    peer.acceptsClipRemovals = nil
+                    peer.clipApproval = nil
+                    peer.clipScope = nil
                     peer.mcp = false
                     self.joining = nil
                     do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }

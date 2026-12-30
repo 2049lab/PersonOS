@@ -16,7 +16,7 @@ struct WebArticle: Codable, Sendable {
         return info
     }
 
-    private static func raster(_ uri: String) -> Bool {
+    static func raster(_ uri: String) -> Bool {
         let parts = uri.split(separator: ",", maxSplits: 1)
         guard parts.count == 2, let mime = parts.first?.lowercased(),
               ["png","jpeg","jpg","gif","webp","avif"].contains(where: { mime == "data:image/\($0);base64" }),
