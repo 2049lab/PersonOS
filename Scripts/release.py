@@ -47,15 +47,15 @@ def render(spec: dict, template: str) -> tuple[dict, str, dict]:
     names = {"mac": f"PersonOS-{version}-{mac['arch']}.dmg"}
     fields = {
         "compare_url": f"{REPO}/compare/{previous}...{tag}", "version": version,
-        "version_zh": version.replace("0.2.0-preview.", "预览版 "), "build": str(mac["build"]),
+        "build": str(mac["build"]),
         "mac_url": base + names["mac"], "revision_url": f"{REPO}/commit/{spec['revision']}",
         "bundled_chrome": mac["bundled_chrome"],
     }
     rows = [
-        "| Component | Version | Requirements | Download | SHA-256 |",
-        "| --- | --- | --- | --- | --- |",
-        f"| PersonOS for Mac | {version} · Build {mac['build']} | {mac['requirements']} "
-        f"| [Mac installer]({fields['mac_url']}) | [DMG checksum]({fields['mac_url']}.sha256) |",
+        "| Download | Version | Requirements | SHA-256 |",
+        "| --- | --- | --- | --- |",
+        f"| [Mac app (DMG)]({fields['mac_url']}) | {version} · Build {mac['build']} "
+        f"| {mac['requirements']} | [DMG checksum]({fields['mac_url']}.sha256) |",
     ]
     if "chrome" in spec:
         chrome = spec["chrome"]
@@ -67,8 +67,8 @@ def render(spec: dict, template: str) -> tuple[dict, str, dict]:
         names["chrome"] = f"PersonOS-Chrome-Extension-{ext}.zip"
         url = base + names["chrome"]
         fields.update(chrome_url=url, chrome_version=ext, chrome_minimum=str(chrome["minimum"]))
-        rows.append(f"| PersonOS Chrome Extension | {ext} | Chrome {chrome['minimum']}+ · Mac app above "
-                    f"| [Chrome extension ZIP]({url}) | [ZIP checksum]({url}.sha256) |")
+        rows.append(f"| [Chrome extension (ZIP)]({url}) | {ext} | Chrome {chrome['minimum']}+ · Mac app above "
+                    f"| [ZIP checksum]({url}.sha256) |")
     for component in names:
         if not re.fullmatch("[0-9a-f]{64}", spec[component]["sha256"]):
             raise ValueError(f"Invalid SHA-256 for {component}")

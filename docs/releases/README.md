@@ -2,7 +2,7 @@
 
 [Downloads](https://github.com/2049lab/PersonOS/releases) · [Release record](current.toml) · [Release notes template](notes.md) · [Mac signing](../../CONTRIBUTING.md#build-a-mac-release)
 
-A GitHub release describes a tested combination. The Mac app ships with its local connector. PersonOS Node is a separate installation. The Chrome extension has its own update cycle. Publish only the components that changed and identify compatible builds of the others.
+The Mac app includes the local connector. Node and the Chrome extension ship separately. Publish only the components that changed and list the versions you tested together.
 
 ## Versions and channels
 
@@ -18,21 +18,19 @@ Use [SemVer](https://semver.org/) for the Mac release. Bump the patch for compat
 
 **Preview 4 remains a preview.** SemVer sorts `beta` before `preview` at the same base version. Continue 0.2.0 with another preview, an RC or a final release. Start beta on a new base. Count from 1 per stage. Skip stages that add no testing value. A notarization ticket or a store approval never promotes the Mac channel.
 
-- **Mac** — The tag includes `v`. Use the numeric core in `CFBundleShortVersionString` and increment `CFBundleVersion` for every new build. Include the build number in the table.
+- **Mac** — The tag includes `v`. Use the numeric core in `CFBundleShortVersionString` and increment `CFBundleVersion` for every new build. Record the build number in `current.toml`.
 - **Chrome** — Increment the [numeric manifest version](https://developer.chrome.com/docs/extensions/reference/manifest/version) on each changed store upload. Use three parts. Keep store review, availability and manual installation separate. A store-only update needs no Mac tag or new DMG if the verified connector still works. Publish future standalone extension downloads with the extension source in [PersonOS Hub](https://github.com/2049lab/personos-hub), linking the tested Mac release. Leave previously published pairs intact.
 - **Node and connectors** — State which host and collector versions were tested if the wire format changes. Say which side to upgrade first, what works offline, which records sync and which stay local.
 
 ## What users see
 
-Use `PersonOS vX.Y.Z[-stage.N]` as the title. GitHub supplies the date and channel badge. Keep the first screen useful at laptop width. Adapt [the current template](notes.md) and preview it with `python3.11 -IB Scripts/release.py`.
+Write one set of release notes in English. Keep translations in the project READMEs. Title the release `PersonOS vX.Y.Z[-stage.N]`. GitHub shows the date and channel.
 
-1. Open with the user-visible outcome and who benefits. For a patch, identify the failure and who needs to update.
-2. Put **Downloads** first. Keep `{{downloads}}` for the generated component, version, requirements, file and checksum table. State the actual store status and any manual installation requirement.
-3. Use **Highlights** for the few changes most people will notice. Add **Changes** and **Fixes** only when they carry distinct information. Start each bullet with the affected component and describe one outcome. Combine related commits. Omit empty sections, build noise and speculative dates.
-4. Put breaking changes and data migration warnings before the steps they affect. Under **Upgrade notes** name what to install, what to keep, backup requirements and known limits. Distinguish reinstalling a previous app from restoring data.
-5. Keep installation steps, Simplified Chinese instructions and **Release verification** in expandable sections. Use `{{checksums}}` for copyable commands. Include a comparison, privacy link and issue tracker. Credit contributors when applicable. Use the previous published test for a prerelease comparison and the previous stable for a final release if one exists.
+1. Lead with the main change and who needs it. Put `{{downloads}}` next. It lists each file once with its version, requirements and checksum. Mention store availability and manual installation requirements.
+2. Group related changes by what users can do. Put breaking changes, backup instructions and migration warnings before the affected steps. Explain what a downgrade can restore.
+3. Fold setup and verification into `<details>` sections. Include `{{checksums}}`, relevant privacy information, an issue link and contributor credits where appropriate. Compare a prerelease with the previous test release and a final release with the previous stable version, if available.
 
-[Hermes patch notes](https://github.com/NousResearch/hermes-agent/releases/tag/v1.1.1) illustrate the download and upgrade layout. [OpenClaw beta notes](https://github.com/openclaw/openclaw/releases/tag/v2026.12.24-beta.3) illustrate grouping changes by outcome.
+Edit [notes.md](notes.md) and preview it with `python3.11 -IB Scripts/release.py`.
 
 ## Prepare a candidate
 
@@ -63,7 +61,7 @@ Keep signing status, build numbers and internal staging names out of filenames. 
 
 - Push the reviewed tag and open a **draft** using the generated title, body and channel. Upload the exact tested assets. Verify the tag target, asset digests, links, platform requirements and channel before publication. Keep stable and prerelease flags explicit. Only the current stable becomes Latest. For a backport, set `backport = true` above the first table in the release record to keep Latest on the current line.
 - **Stable** requires a tested upgrade from the last supported version, documented migration and restore behavior, and no unresolved release-blocking failures. Validate the final version itself. Reuse the verified candidate bytes through publication. Any rebuild needs a new build number and another verification pass.
-- After publication, download all listed files and checksums without signing in to an empty directory. Run `python3.11 -IB Scripts/release.py --verify "$DOWNLOADS"`. Check both languages and merge the README and release record together. Use the tag page for review links. Use `/releases` for discovery before the first stable.
+- After publication, download all listed files and checksums without signing in to an empty directory. Run `python3.11 -IB Scripts/release.py --verify "$DOWNLOADS"`. Check the download links in both project READMEs and merge them with the release record. Use the tag page for review links. Use `/releases` for discovery before the first stable.
 - If publication stops mid-flight, reconcile the draft against the tested digests and resume with the missing files. If a published build is wrong, mark it affected, link the last verified release and ship a new version. Never silently replace published bytes. Reinstalling an older binary cannot undo a data migration. Confirm library compatibility or restore a verified matching backup.
 
 ## Homebrew
