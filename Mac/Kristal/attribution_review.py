@@ -187,8 +187,10 @@ def _edit(rules, command, accounts, events):
         rule = people.get(key, {})
         orphan = "sameAs" in rule and rule["sameAs"] not in accounts
         if orphan:
-            rule = {}
-        if (operation == "split" and "sameAs" in rule) or (operation == "reset" and orphan):
+            rule = {"title": rule["title"]} if "title" in rule else {}
+        if operation == "split" and "sameAs" in rule and "title" in rule:
+            people[key] = {"title": rule["title"]}
+        elif (operation == "split" and "sameAs" in rule) or (operation == "reset" and orphan):
             del people[key]
         elif operation == "merge":
             if (not isinstance(value, str) or value not in accounts or value == key
@@ -200,8 +202,8 @@ def _edit(rules, command, accounts, events):
                 if link and link.get("sameAs") == key:
                     if child not in accounts:
                         raise ValueError("Unavailable group member")
-                    people[child] = {"sameAs": value}
-            people[key] = {"sameAs": value}
+                    people[child] = dict(link, sameAs=value)
+            people[key] = dict(rule, sameAs=value)
         elif operation == "rename" and "sameAs" not in rule and _label(value):
             people[key] = {"title": value}
         elif operation == "reset" and "title" in rule:
@@ -353,17 +355,18 @@ def person_index(path, stamp):
         db.execute("delete from main.stories where id in (select id from rebound)")
         # Only names supported by the rebound steps belong in this historical list.
         targets = {"person:" + p["parent"][:44]: p["parent"] for p in visible.values()}
-        aliases = defaultdict(set)
-        for key, alias in db.execute("""
-            select p.story,c.alias from main.steps p join attribution_contacts c on p.source=c.source
+        aliases = defaultdict(lambda: defaultdict(set))
+        for key, account, alias in db.execute("""
+            select p.story,c.account,c.alias from main.steps p join attribution_contacts c on p.source=c.source
         """):
-            aliases[key].add(alias)
+            aliases[key][account].add(alias)
         for key, at, count in db.execute("""
             select p.story,max(p.at),count(distinct p.source) from main.steps p
             left join main.stories s on p.story=s.id where s.id is null group by p.story
         """).fetchall():
             target = targets[key]
-            summary = "Hi · " + target[:8] + " · " + "、".join(sorted(aliases[key]))
+            summary = "\n".join("Hi · " + account[:8] + " · " + "、".join(sorted(labels))
+                                for account, labels in sorted(aliases[key].items()))
             db.execute("insert into main.stories values(?,?,?,?,?,?,?,?)",
                        (key, "person", visible[target]["title"], summary, "直接对话", at, count, 0))
         db.execute("pragma query_only=on")

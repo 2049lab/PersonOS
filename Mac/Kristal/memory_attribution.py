@@ -56,16 +56,20 @@ def _parse(raw):
             raise ValueError("Expected a person key")
         if value is None:  # Hide an account or a source-scoped mention.
             continue
-        if not isinstance(value, dict) or len(value) != 1:
-            raise ValueError("Expected a single person correction")
-        if _label(value.get("title")):
+        if not isinstance(value, dict) or not value or value.keys() - {"title", "sameAs"}:
+            raise ValueError("Expected a person correction")
+        # A member can keep its previous display name while grouped. Its name
+        # is used again only if the account is independently visible.
+        if "title" in value and not _label(value["title"]):
+            raise ValueError("Invalid display name")
+        if "sameAs" not in value:
             continue
         target = value.get("sameAs")
         # No cycles, indirect joins or joins onto hidden accounts.
         if (not isinstance(target, str) or not re.fullmatch("[a-f0-9]{64}", target)
                 or target == key):
             raise ValueError("Invalid account link")
-        if target in people and (not isinstance(people[target], dict) or "title" not in people[target]):
+        if target in people and (not isinstance(people[target], dict) or "sameAs" in people[target]):
             raise ValueError("Only direct account links are supported")
     for key, value in projects.items():
         if not re.fullmatch("[a-f0-9]{24}", key) or (value is not None and not _label(value)):
