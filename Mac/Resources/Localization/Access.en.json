@@ -259,5 +259,9 @@
   "Mac 撤回剪藏 · %@": "Mac clip withdrawal · %@",
   "资料库 · 检索": "Library · Search",
   "%@ · 自动整理": "%@ · Auto-organized",
-  "个人主机 · %@": "Personal Host · %@"
+  "个人主机 · %@": "Personal Host · %@",
+  "申请未获批准或已结束，请勿自动重试。": "This request was declined or has ended. Do not retry automatically.",
+  "本次仅支持申请一页原文摘录。": "Request one page of excerpts at a time.",
+  "%@ · 配对设备 %@": "%@ · Paired Device %@",
+  "在配对设备上继续讨论「%@」，仅申请本次选中的摘录。": "Continue discussing “%@” on the paired device. Only excerpts selected for this request will be shared."
 }

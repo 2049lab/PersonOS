@@ -343,7 +343,7 @@ extension AgentCandidates {
             }
         }
         try Task.checkCancellation()
-        guard answer.status == .approved else { throw LinkFailure("申请未获批准或已结束，请勿自动重试。") }
+        guard answer.status == .approved else { throw LinkFailure(String(localized: "申请未获批准或已结束，请勿自动重试。")) }
         return answer.items
     }
 

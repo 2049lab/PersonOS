@@ -45,11 +45,12 @@ extension PersonalHostGateway {
                       let agent = ["hermes": "Hermes", "claude": "Claude Code", "codex": "Codex"][String(fields[1])],
                       let kind = ContextScope(rawValue: String(fields[2])),
                       let topic = AgentQuery.hybridTopic(term, in: kind), let reviewSearch
-                else { throw LinkFailure("本次仅支持申请一页原文摘录。") }
+                else { throw LinkFailure(String(localized: "本次仅支持申请一页原文摘录。")) }
                 // Only the peer is authenticated. Never grant the declared agent
                 // a plugin identity, an automatic rule or a reusable permission.
-                let query = AgentQuery(client: "\(agent) · 配对设备 \(source)",
-                    purpose: "在配对设备上继续讨论「\(String(topic.prefix(120)))」，仅申请本次选中的摘录。",
+                let subject = String(topic.prefix(120))
+                let query = AgentQuery(client: String(localized: "\(agent) · 配对设备 \(source)"),
+                    purpose: String(localized: "在配对设备上继续讨论「\(subject)」，仅申请本次选中的摘录。"),
                     query: topic, scope: kind.rawValue, limit: limit)
                 guard query.valid else { throw LinkFailure() }
                 result = .page(try await reviewSearch(query, peer))
