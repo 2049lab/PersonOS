@@ -34,6 +34,7 @@ struct StoryReply: Decodable, Sendable {
     let more: Bool?
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
+    var attribution: AttributionPage? = nil
 }
 
 enum StoryWorker {
@@ -52,6 +53,7 @@ enum StoryWorker {
         let start, end: Double?
         let newest: Bool
         var manual: [Manual]? = nil
+        var attribution: AttributionChange? = nil
     }
     // Publishing, direct reads and literal-only checks use independent short-lived workers.
     private static let readers: OperationQueue = {
@@ -64,12 +66,13 @@ enum StoryWorker {
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
                      newest: Bool = false, literalOnly: Bool = false,
-                     manual: [Manual]? = nil) async throws -> StoryReply {
+                     manual: [Manual]? = nil, attribution: AttributionChange? = nil) async throws -> StoryReply {
         try Task.checkCancellation()
-        let writer = action == "sync" || action == "reflect"
+        let writer = action == "sync" || action == "reflect" || attribution != nil
         let request = Request(action: action, mode: mode, query: query, id: id, offset: offset,
                               excluded: excluded, start: interval?.start.timeIntervalSince1970,
-                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual)
+                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual,
+                              attribution: attribution)
         if !literalOnly, id == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            ["question", "list", "library", "phone_library", "facet", "threads", "phone_threads",
             "phone_originals", "manual"].contains(action) {
@@ -237,6 +240,13 @@ final class TimeStories: ObservableObject {
                 self.reflectionFailed = true
             }
         }
+    }
+
+    @Published private(set) var attributionRevision = 0
+
+    func attributionChanged() {
+        attributionRevision += 1
+        retryReflection()
     }
 
     func retryReflection() {
@@ -408,7 +418,7 @@ struct TimeStoriesView: View {
     }
     private var scope: String {
         let section = intentions ? "intentions" : evolution ? "evolution" : sections[mode].key
-        return "\(lens.key)/\(model.stamp ?? "")/\(section)/\(term)"
+        return "\(lens.key)/\(model.stamp ?? "")/\(section)/\(term)/\(model.attributionRevision)"
     }
     private var reviewing: Bool { evolution && !intentions }
     private var request: String { "\(scope)/\(page)/\(retry)/\(reviewing ? model.reflectionRevision : 0)" }
@@ -454,6 +464,7 @@ struct TimeStoriesView: View {
             }
         }
         .onChange(of: model.stamp) { reset() }
+        .onChange(of: model.attributionRevision) { reset() }
         .onChange(of: term) { reset() }
         .onChange(of: lens.key) { reset() }
         .task(id: id) { await load(id) }

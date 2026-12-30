@@ -262,6 +262,7 @@ struct InsightsMemoryView: View {
     @State private var preview: MemorySnapshot?
     @State private var previewError: String?
     @State private var reviewingFolder = false
+    @State private var reviewingAttribution = false
     @State private var compactActions = false
     @State private var insightReload = 0
     @State private var removing: MemoryEntry?
@@ -454,6 +455,9 @@ struct InsightsMemoryView: View {
             set: { if !$0 { previewError = nil } })) {
             Button("好") { previewError = nil }
         } message: { Text(previewError ?? "") }
+        .sheet(isPresented: $reviewingAttribution) {
+            AttributionSheet(owner: owner, model: timeStories, open: open)
+        }
         .sheet(isPresented: $reviewingFolder) { FolderReview() }
         .sheet(item: $editing, onDismiss: { importing = false }) { draft in
             MemoryEditor(original: draft, importing: importing, records: file.value, search: search) { revised in
@@ -531,6 +535,11 @@ struct InsightsMemoryView: View {
                     }
                     Divider()
                     if overview { Button("从原件发现目标", systemImage: "scope", action: discoverGoals) }
+                    if !owner.localAccess.personalHost.remoteView {
+                        Button(AttributionText.value("核对人物与项目"), systemImage: "person.2") {
+                            reviewingAttribution = true
+                        }
+                    }
                     Button("整理文件夹", systemImage: "folder.badge.plus") { reviewingFolder = true }
                     Button("打开记忆预览…", systemImage: "doc.text.magnifyingglass", action: openPreview)
                 } label: {
