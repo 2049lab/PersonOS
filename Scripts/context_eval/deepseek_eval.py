@@ -19,12 +19,8 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "Mac/Kristal")]
 import answers
 import model_config
 from consumer import delivery
-from scoring import _unique, suite
+from scoring import CORPORA, _unique, suite
 
-CORPORA = {
-    "baseline": "be13e46f5f0e78d96648b71c7ff019145d4c330a134aaf455a37be8e02bb9b21",
-    "blind": "55ef0c4e5665934642c760fd8014b4ceb9bd2ed24ba98880b699dc856c6ca03d",
-}
 ROUTE = Path.home() / "Library/Application Support/PersonOS/Runtime/session-memory/current/Scripts/session_memory/route.json"
 
 

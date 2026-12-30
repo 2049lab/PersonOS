@@ -121,3 +121,10 @@ def support_state(row):
     if any(h["id"] in gaps and gaps[h["id"]] in h["excerpt"] for h in row["hits"]):
         return "explicit_gap"
     return "no_basis"
+
+
+# Only these reviewed synthetic corpora are eligible for provider runs.
+CORPORA = {
+    "baseline": "be13e46f5f0e78d96648b71c7ff019145d4c330a134aaf455a37be8e02bb9b21",
+    "blind": "55ef0c4e5665934642c760fd8014b4ceb9bd2ed24ba98880b699dc856c6ca03d",
+}

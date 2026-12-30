@@ -16,7 +16,7 @@ sys.path.insert(0, str(HERE))
 
 import answers
 from engine import CHANNELS, desktop
-from scoring import _unique, score, suite, summarize, support_state
+from scoring import CORPORA, _unique, score, suite, summarize, support_state
 
 SUITES = {"baseline": HERE, "blind": HERE / "blind"}
 SOURCES = {"all": None, "chat": "聊天", "file": "文件", "meeting": "会议", "photo": "照片转写"}
@@ -107,7 +107,8 @@ def run(command):
         raise ValueError("Replay does not match these prompts")
     grades = answers.summarize_outputs(delivered, replay)
     by_id = {v["id"]: v for v in grades["rows"]}
-    report.update(summary=summarize(rows), delivered=summarize(delivered), jobs=jobs,
+    report.update(pinned=all(report["corpora"][k] == CORPORA.get(k) for k in names),
+                  summary=summarize(rows), delivered=summarize(delivered), jobs=jobs,
                   strict=grades["summary"], facts=grades["facts"], rows=[])
     if defaults:
         report["baseline"] = summarize(defaults)
