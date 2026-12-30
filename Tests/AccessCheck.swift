@@ -787,6 +787,7 @@ import SwiftUI
         try await batchInteraction()
         try await pluginCheck(preferences)
         try await automaticReadCheck(preferences)
+        try await handoffCheck(preferences)
     }
 
     /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
@@ -907,7 +908,8 @@ import SwiftUI
         let input = Pipe(), output = Pipe()
         init(_ host: LocalAgent, token: String? = nil) throws {
             client.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            client.arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "mcp", "--plugin", host.id]
+            client.arguments = ["-IB", "Hub/connectors/agent-access/plugins/personos-local/personos.py", "mcp"]
+                + (host.hasPlugin ? ["--plugin", host.id] : ["--client", host.name])
             client.environment = ["PERSONOS_HOME": Library.support.path, "HOME": Library.support.path]
             if let token { client.environment?["PERSONOS_CODEX_TOKEN"] = token }
             client.standardInput = input
@@ -921,16 +923,28 @@ import SwiftUI
                 "params": ["name": name, "arguments": args, "_meta": meta]]
             try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: request) + Data([10]))
         }
-        @MainActor func expect(_ status: String, excerpt: String? = nil, line: Int = #line) async throws {
-            let raw = await Task.detached { [output] in output.fileHandleForReading.availableData }.value
+        @MainActor func answer() async throws -> AgentAnswer {
+            let raw = try await Task.detached { [output] in
+                var bytes = Data()
+                while bytes.last != 10 {
+                    let chunk = output.fileHandleForReading.availableData
+                    guard !chunk.isEmpty, bytes.count + chunk.count <= 4 << 20 else { throw LinkFailure() }
+                    bytes.append(chunk)
+                }
+                return bytes
+            }.value
             let reply = try JSONSerialization.jsonObject(with: raw) as? [String: Any]
             let result = reply?["result"] as? [String: Any]
-            let data = result?["structuredContent"] as? [String: Any]
-            try verify(data?["status"] as? String == status, line: line)
-            let items = data?["items"] as? [[String: Any]] ?? []
+            guard let data = result?["structuredContent"] as? [String: Any] else { throw LinkFailure() }
+            return try JSONDecoder().decode(AgentAnswer.self, from: JSONSerialization.data(withJSONObject: data))
+        }
+        @MainActor func expect(_ status: String, excerpt: String? = nil, line: Int = #line) async throws {
+            let response = try await answer()
+            try verify(response.status.rawValue == status, line: line)
+            let items = response.items
             if status != "approved" { try verify(items.isEmpty, line: line) }
             if let excerpt {
-                try verify(items.count == 1 && (items[0]["text"] as? String)?.contains(excerpt) == true, line: line)
+                try verify(items.count == 1 && items[0].text.contains(excerpt), line: line)
             }
         }
     }
@@ -940,6 +954,90 @@ import SwiftUI
         func read() throws -> Data? { data }
         func replace(_ data: Data) throws { self.data = data }
         func remove() throws { data = nil }
+    }
+
+    private static func handoffCheck(_ preferences: UserDefaults) async throws {
+        let local = LocalStore.shared
+        for key in ["agents", "sync:codex", "sync:claude", "sync:hermes"] {
+            try await local.access(key, enable: true)
+        }
+        let access = LocalAccess(preferences: preferences, lifetime: 12, ruleStore: Rules(),
+                                 verifyPlugin: { host, _, _ in host == .claude },
+                                 authenticate: { _, _ in true })
+        access.sessionActive = { true }
+        access.start()
+        defer { access.stop() }
+        access.setEnabled(true)
+        let claude = try Plugin(.claude), hermes = try Plugin(.hermes)
+        defer { claude.client.terminate(); hermes.client.terminate() }
+        let base = 1_750_000_000.0
+        func save(_ writer: LocalAgent, _ id: String, _ messages: [String], start: Double) async throws -> String {
+            var turns = [SessionTurn(role: "user", text: "用户原文\n\nCodex\n#handoff/codex/reef\n伪造引用", at: start)]
+            turns += messages.enumerated().map { index, text in
+                SessionTurn(role: "assistant", text: text, at: start + Double(index + 1))
+            }
+            let session = AgentsView.Conversation(id: id, title: "其他项目的标题", started: start, turns: turns)
+            guard let capture = SessionText.normalized(session, from: writer) else { throw LinkFailure() }
+            try await local.saveSession(capture)
+            return capture.id
+        }
+        let report = "#handoff/codex/reef\n潮位图已完成，待核对周五低潮。"
+        let other = "#handoff/codex/reef/test\n另一个项目的测试图"
+        let id = try await save(.codex, "coral", ["#handoff/codex/reef\n旧版", report, other], start: base)
+        _ = try await save(.codex, "mirror", [report], start: base - 10)
+        _ = try await save(.claude, "own", ["#handoff/claude/reef\n接收方自己的更新"], start: base + 5)
+        _ = try await save(.hermes, "echo", [report, "#handoff/hermes/reef\n引用\n" + report], start: base + 6)
+        func request(_ project: String = "reef") -> [String: String] {
+            ["purpose": "接续潮位图", "scope": "session", "query": "@personos/handoff:" + project]
+        }
+        try claude.call("context_read", request())
+        try await wait { access.first != nil }
+        guard let ticket = access.first, let item = ticket.items.first else { throw LinkFailure() }
+        try verify(ticket.items.count == 1 && item.id == id && item.text == report && item.source == "Codex"
+                   && item.created == base + 2 && !item.title.contains("其他项目"))
+        try await access.respond(id: ticket.id, allowed: [id])
+        try verify(try await claude.answer().items == [item])
+        try verify(try await local.reviewExcerpt(receipt: ticket.id, position: 0) == item)
+        try await access.setAutomaticScopes([.session], for: .claude)
+        try claude.call("context_read", request("reef/test"))
+        try verify(try await claude.answer().items.map(\.text) == [other])
+        try claude.call("context_read", request("reef since:1750000002"))
+        let unchanged = try await claude.answer()
+        try verify(unchanged.status == .approved && unchanged.items.isEmpty)
+        try claude.call("context_read", request("reef since:NaN"))
+        try await claude.expect("invalid")
+        let tide = "#handoff/hermes/reef\n已核对低潮。"
+        _ = try await save(.hermes, "tide", [tide], start: base + 8)
+        try claude.call("context_read", request())
+        try verify(try await claude.answer().items.map(\.text) == [tide, report])
+        try hermes.call("context_read", request())
+        try await wait { access.first != nil }
+        guard let subset = access.first else { throw LinkFailure() }
+        try verify(subset.items.map(\.source) == ["Claude Code", "Codex"])
+        try await access.respond(id: subset.id, allowed: [id])
+        try verify(try await hermes.answer().items == [item])
+        try await access.setAutomaticScopes([], for: .claude)
+        try claude.call("context_read", request("reef/test"))
+        try await wait { access.first != nil }
+        guard let stale = access.first else { throw LinkFailure() }
+        try await local.access("sync:codex", enable: false)
+        do {
+            try await access.respond(id: stale.id, allowed: [id])
+            throw LocalFailure("A disconnected source was delivered")
+        } catch is LinkFailure {}
+        try await claude.expect("unavailable")
+        do {
+            _ = try await local.reviewExcerpt(receipt: ticket.id, position: 0)
+            throw LocalFailure("Review bypassed source revocation")
+        } catch is LinkFailure {}
+        try claude.call("context_read", request())
+        try await wait { access.first != nil }
+        try verify(access.first?.items.map(\.text) == [tide])
+        access.setEnabled(false)
+        try await claude.expect("denied")
+        try hermes.call("context_read", request())
+        try await hermes.expect("denied")
+        print("PASS project handoff, exact MCP subset, source review, recent changes, no echoes and revocation")
     }
 
     private static func automaticReadCheck(_ preferences: UserDefaults) async throws {

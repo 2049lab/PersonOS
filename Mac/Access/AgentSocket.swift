@@ -19,6 +19,7 @@ struct AgentQuery: Codable, Sendable {
             }
         }
         if let plugin, !plugin.hasPlugin || client != plugin.name { return false }
+        if AgentHandoff.reserved(query), scope != "session" || AgentHandoff(query) == nil { return false }
         return line(client, maximum: 80) && line(purpose, maximum: 300) &&
             (query.isEmpty || line(query, maximum: 256)) &&
             ContextScope(rawValue: scope) != nil && (1...20).contains(limit)
