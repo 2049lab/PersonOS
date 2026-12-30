@@ -9,15 +9,17 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from kristal.application.container import sql_repos
-from kristal.infrastructure.clients.sqlite import SQLite
-from memory_layers import encode, folder, read, readonly, start
-from memory_publish import init, write_native
+from memory_actors import reviewed_people
+from memory_attribution import load
+from memory_scope import folder, readonly, support
 
 
-def output(rows):
+def output(rows, *, read=None):
+    if read is None:
+        from memory_layers import read
+
     events = read("matters")
-    people = read("people")
+    people = reviewed_people(read("people"), load(support).get("people", {}))
     goals = read("intentions")
     threads = read("narratives")
     context = read("context")
@@ -107,6 +109,7 @@ def output(rows):
             ],
             steps=[timeline[x]["unit"] for x in g["members"]],
         )
+    titles = collections.Counter(p["title"].casefold() for p in people.values())
     for k, p in people.items():
         refs = ordered(p["links"])
         dates = {rows[x]["day"] for x in refs}
@@ -118,14 +121,35 @@ def output(rows):
             + str(len(refs))
             + " 个片段"
         )
-        if p["relation"].startswith("同名"):
-            detail += "。保留原文中的称呼，未合并到通讯录。"
-        links = {
-            s: dict(quote=p["links"][s]["quote"], role=p["links"][s].get("role", ""))
-            for s in refs
-        }
-        if not all(links[s]["quote"] in rows[s]["text"] for s in refs):
-            raise ValueError("Invalid participant")
+        direct = p["relation"] == "直接对话"
+        if not direct:
+            detail += "。仅记录原文称呼，身份和参与情况待核实。"
+        elif p.get("corrected"):
+            detail += " · 本人已校正"
+        if titles[p["title"].casefold()] > 1:
+            detail += " · " + rows[refs[0]]["lib"] + " · " + k[:8]
+        links, aliases = {}, {}
+        for sid in refs:
+            link = p["links"][sid]
+            quote = link["quote"]
+            if not quote or quote not in rows[sid]["text"]:
+                raise ValueError("Invalid participant")
+            entry = dict(quote=quote, role="" if direct else "仅提及「" + quote + "」，参与情况待核实")
+            if direct:
+                account = link["account"]
+                entry.update(account=account, source=rows[sid]["lib"], aliases=sorted(link["aliases"]))
+                for name, at in link["aliases"].items():
+                    key = (account, name)
+                    if key not in aliases or at > aliases[key]["at"]:
+                        aliases[key] = dict(name=name, source=entry["source"], account=account,
+                                            at=at, sid=sid)
+            links[sid] = entry
+        if aliases:
+            labels = sorted({name for _, name in aliases if name != p["title"]})
+            if labels:
+                detail += " · 来源称呼 " + "、".join(labels)
+            if len({account for account, _ in aliases}) > 1:
+                detail += " · " + str(len({account for account, _ in aliases})) + " 个账号"
         yield summary(
             "person",
             k,
@@ -133,11 +157,18 @@ def output(rows):
             detail,
             refs,
             mentions=links,
+            aliases=list(aliases.values()),
+            corrected=p.get("corrected", False),
             relation=p["relation"],
         )
 
 
 def native(build, rows, cards, path):
+    from kristal.application.container import sql_repos
+    from kristal.infrastructure.clients.sqlite import SQLite
+    from memory_layers import encode
+    from memory_publish import init, write_native
+
     base = folder / "kristal.db"
     db = SQLite(path=str(base))
     try:
@@ -209,6 +240,8 @@ def native(build, rows, cards, path):
 
 
 def publish():
+    from memory_layers import start
+
     build, rows, views = start()
     cards = list(output(rows))
     print("cards", collections.Counter(c["kind"] for c in cards))
