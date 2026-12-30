@@ -46,7 +46,8 @@ def evidence_key(texts):
     result = []
     for text in texts:
         value = " ".join(unicodedata.normalize("NFC", text).split())
-        value = re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", value)
+        if " " in value:
+            value = re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", value)
         result.append(value)
     return tuple(result) if sum(map(len, result)) >= 8 else None
 
