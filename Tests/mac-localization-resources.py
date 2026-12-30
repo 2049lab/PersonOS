@@ -1,4 +1,5 @@
 """Offline localization regressions. Never mutate the source catalogs."""
+import ast
 from contextlib import redirect_stdout
 import importlib.util
 import io
@@ -68,6 +69,35 @@ class Resources(unittest.TestCase):
         (self.tmp / "Mixed.stringsdata").write_text(json.dumps(table))
         with self.assertRaisesRegex(ValueError, "compiler-generated"):
             mac.compiled_keys(self.tmp, {"%@ 项": {}})
+
+    def test_pinned_disclosures_and_worker_messages(self):
+        # The app must explain precisely the version the user is approving.
+        # Never use an older translation for a changed permission description.
+        hub = mac.load(ROOT / "Hub/index.json")
+        packages = hub["connectors"] + hub["scoped"] + hub["support"]
+        collectors = {p["id"] for p in packages if p["kind"] == "collector"}
+        disclosures = hub["disclosures"]
+        self.assertEqual(collectors, disclosures.keys())
+        scope = (ROOT / "Mac/App/HubCatalogLabels.swift").read_text()
+        bindings = re.findall(
+            r'case \("([^"]+)", "([^"]+)", "([^"]+)"\):\s+'
+            r'reads = String\(localized: "([^"]+)"\)\s+saves = String\(localized: "([^"]+)"\)', scope
+        )
+        self.assertEqual(len(bindings), len(collectors))
+        for package, reads, saves, reads_key, saves_key in bindings:
+            expected = disclosures[package]
+            self.assertEqual((reads, saves), (expected["reads"], expected["saves"]))
+            self.assertEqual((reads_key, saves_key), (reads, saves))
+            self.assertIn(reads_key, self.keys)
+            self.assertIn(saves_key, self.keys)
+            self.assertNotIn(expected["example"], self.keys)
+        worker = ast.parse((ROOT / "Mac/Kristal/hub.py").read_text())
+        messages = {node.value for node in ast.walk(worker)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and mac.HAN.search(node.value)}
+        mapped = {raw for raw, key in re.findall(r'case "([^"]+)": String\(localized: "([^"]+)"\)', scope)
+                  if raw == key}
+        self.assertEqual(messages, mapped | {"本地安装"})
+        self.assertFalse(messages - self.keys.keys())
 
     def test_reader_bindings(self):
         reader = ROOT / "Mac/Kristal"
