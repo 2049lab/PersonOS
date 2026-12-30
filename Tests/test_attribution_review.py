@@ -45,7 +45,8 @@ class Review(unittest.TestCase):
     def publish(self, *, withdraw=False, extra=0):
         items = [self.chat(1, "peer-a", "小川"), self.chat(2, "peer-a", "青川"),
                  self.chat(3, "peer-b", "青川"), self.chat(4, "peer-c", "群聊", group=True),
-                 self.chat(5, "peer-d", "冒用", spoof=True)]
+                 self.chat(5, "peer-d", "冒用", spoof=True), self.chat(6, "peer-e", "隐去")]
+        items[-1]["payload"]["withheld"] = True
         if withdraw:
             del items[2]
         for n in range(extra):
@@ -55,13 +56,14 @@ class Review(unittest.TestCase):
         libraries = [("Hi", self.root / self.account / "Kristal", {"allowed"})]
         with patch("story_sources.libraries", return_value=libraries), patch("story_sources.original_items", return_value=items):
             rows = list(story_sources.inputs(self.root, self.root, Counter(), attribution=True))
+        self.rows = rows
         for r in rows:
             self.assertNotIn("青川", str(list(stories.material(r))))
         story_index.publish(self.index, self.stamp.return_value, rows, None, {}, Counter())
 
     def call(self, action="attribution", **options):
         return stories.dispatch(self.root, self.root, self.root, None,
-                                dict({"action": action, "id": self.stamp.return_value}, **options))
+                                dict({"action": action, "id": getattr(self, "formal", self.stamp.return_value)}, **options))
 
     def page(self):
         return self.call()["attribution"]
@@ -95,6 +97,24 @@ class Review(unittest.TestCase):
         saved = (self.root / "Insights/Attribution.json").read_text()
         for private in ("peer-a", "peer-b", "路线"):
             self.assertNotIn(private, saved)
+
+    def test_delayed_split_restores_individually_edited_name(self):
+        page = self.page()
+        first, second = [x["id"] for x in page["people"]]
+        named = self.edit(page, "rename", [second], "旧站同事")
+        merged = self.edit(named, "merge", [second], first)
+        changed = self.edit(merged, "rename", [first], "同学")
+        self.assertEqual({p["title"] for p in changed["people"]}, {"同学"})
+        self.publish()
+        split = self.edit(self.page(), "split", [second])
+        self.assertEqual({p["id"]: p["title"] for p in split["people"]}, {first: "同学", second: "旧站同事"})
+        self.assertEqual(self.edit(split, "undo")["people"], changed["people"])
+        with self.assertRaises(ValueError):
+            memory_attribution.replace(self.root, json.dumps(dict(version=1, people={
+                first: {"title": "同学", "sameAs": second},
+                second: {"title": "旧站同事", "sameAs": first},
+            })).encode())
+        self.assertEqual(self.page()["people"], changed["people"])
 
     def test_isolation_stale_write_invalid_scope_and_withdrawal(self):
         view = self.page()
@@ -230,33 +250,49 @@ class Review(unittest.TestCase):
         # Model an edition that had already merged the two accounts. Even its
         # old single card must become two again by evidence, never by title.
         atlas = self.folder / "atlas.sqlite3"
-        with closing(sqlite3.connect(self.index)) as source, closing(sqlite3.connect(atlas)) as db, db:
-            source.backup(db)
+        production = self.root / "TiMem/production"
+        production.mkdir()
+        native = production / "atlas.db"
+        with closing(sqlite3.connect(native)) as db, db:
             db.executescript("""
-                drop table stories;
-                drop table steps;
-                create table stories(id text primary key,kind text,title text,summary text,names text,
-                                     at real,amount int,mixed int);
-                create table steps(story text,at real,phase text,body text,source text,locator text,
-                                   child text,head text);
-                insert into stories values('person:old','person','青川','旧分组','直接对话',1,3,0);
-                insert into stories values('person:mention','person','青川','仅提及','同名提及',1,1,0);
-                insert into steps select 'person:old',at,'',quote,source,'直接对话',null,alias
-                    from attribution_contacts;
+                create table kristal_items(item_id,metadata,owner_app_id,visibility,user_id,account_domain);
+                create table kristal_memories(unit,level,end_ms,data,user_id,account_domain,memory_type);
+                create table timem_review(segment_id,start_ms,end_ms,title,summary,quote,phase);
+                create table kristal_segment_sources(segment_id,item_id);
             """)
-            db.execute("update stories set id=? where id='person:old'", ("person:" + a[:44],))
-            db.execute("update steps set story=? where story='person:old'", ("person:" + a[:44],))
-        original = atlas.read_bytes()
+            evidence = {}
+            for r in self.rows[:3]:
+                sid = r["origin"]["item"]
+                _, alias, at, _, quote = r["contacts"][0]
+                evidence[sid] = dict(quote=quote, role="")
+                db.execute("insert into kristal_items values(?,?,'personos','app','local','default')",
+                           (sid, json.dumps(r["origin"])))
+                db.execute("insert into timem_review values(?,?,?,?,?,?,?)",
+                           (sid, at * 1000, at * 1000, alias, quote, quote, "discussion"))
+                db.execute("insert into kristal_segment_sources values(?,?)", (sid, sid))
+            for key, relation in ((a[:44], "直接对话"), ("mention", "同名提及")):
+                body = dict(title="青川", summary="旧分组", relation=relation, mentions=evidence)
+                card = dict(hits=[dict(segments=list(evidence))], interpretation=body)
+                db.execute("insert into kristal_memories values(?,'person',1,?,'local','default','timem')",
+                           ("person:" + key, json.dumps(card)))
+        original = native.read_bytes()
+        self.formal = story_sources.digest(self.stamp.return_value + story_atlas.revision(production))
+        story_atlas.publish(atlas, production, self.formal, self.rows)
+        projection = atlas.read_bytes()
 
         def read(**kw):
-            return story_atlas.read(atlas, "edition", dict(mode=4, **kw))
+            action = kw.pop("action", "detail" if "id" in kw else "list")
+            return self.call(action, mode=4, **dict({"id": None}, **kw))
 
+        self.assertEqual(self.page(), view)
         self.assertEqual(len(read()["items"]), 3)
         joined = self.edit(view, "merge", [b], a)
         renamed = self.edit(joined, "rename", [a], "同行者")
         self.assertEqual({x["title"] for x in read()["items"]}, {"同行者", "青川"})
         card, = read(query="同行者")["items"]
         self.assertEqual(card["amount"], 3)
+        self.assertIn("Hi · " + a[:8] + " · 青川", card["summary"])
+        self.assertIn("Hi · " + b[:8] + " · 小川、青川", card["summary"])
         self.assertEqual(read(id=card["id"], action="saved_story")["items"][0]["title"], "同行者")
         self.assertFalse(read(id=card["id"], action="saved_story", excluded=["Hi"])["items"])
         self.assertEqual(len(read(id=card["id"])["steps"]), 3)
@@ -264,7 +300,8 @@ class Review(unittest.TestCase):
         self.edit(renamed, "split", [b])
         self.assertEqual(len(read(id=card["id"])["steps"]), 1)
         self.assertEqual(len(read(id="person:" + b[:44])["steps"]), 2)
-        self.assertEqual(atlas.read_bytes(), original)
+        self.assertEqual(atlas.read_bytes(), projection)
+        self.assertEqual(native.read_bytes(), original)
 
     def test_edited_body_and_stale_stamp_cannot_receive_a_correction(self):
         page = self.page()

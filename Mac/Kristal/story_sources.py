@@ -307,6 +307,8 @@ def inputs(support, archive, counts, *, attribution=False):
                 counts[name + "_turns"] += len(turns)
                 if not turns:
                     counts[name + "_pending"] += 1
+                if attribution and payload.get("withheld"):
+                    owner_turns = []
                 if sub == "chat.im":
                     # Keep the exact review text for quote offsets alongside structured messages.
                     text = "\n".join(t["at"] + " " + t["role"] + " " + t["text"] for t in turns)
