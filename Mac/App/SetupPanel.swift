@@ -12,7 +12,7 @@ import SwiftUI
                            y: round(parent.frame.midY - Self.size.height / 2),
                            width: Self.size.width, height: Self.size.height)
         super.init(contentRect: frame, styleMask: [.borderless, .closable], backing: .buffered, defer: false)
-        title = "体验 PersonOS"
+        title = String(localized: "体验 PersonOS")
         isRestorable = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
@@ -23,7 +23,7 @@ import SwiftUI
         isOpaque = false
         backgroundColor = .clear
         let host = NSHostingView(rootView: AgentSetupView(m: model, sync: model.agents)
-            .environment(\.locale, Locale(identifier: "zh_CN"))
+            .environment(\.locale, .autoupdatingCurrent)
             .preferredColorScheme(.light)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous)))
         host.sizingOptions = []

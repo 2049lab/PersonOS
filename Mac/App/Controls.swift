@@ -119,7 +119,7 @@ struct ControlCenterView: View {
     private var accessAndAudit: some View {
         let audit = m.page == .audit
         return VStack(alignment: .leading, spacing: POS.posSpace12) {
-            POSPageHeader(m.page.rawValue) {
+            POSPageHeader(m.page.title) {
                 POSSegments(labels: audit ? Self.auditTabs : Self.accessTabs, selected: selectedTab, width: Self.tabWidth) {
                     selectedTab = $0
                 }
@@ -179,8 +179,8 @@ struct ControlCenterView: View {
 
     private var accessLinks: some View {
         Group {
-            POSNavigationRow(title: SectionID.access.rawValue, icon: SectionID.access.icon) { m.route(.access) }
-            POSNavigationRow(title: SectionID.audit.rawValue, icon: SectionID.audit.icon) { m.route(.audit) }
+            POSNavigationRow(title: SectionID.access.title, icon: SectionID.access.icon) { m.route(.access) }
+            POSNavigationRow(title: SectionID.audit.title, icon: SectionID.audit.icon) { m.route(.audit) }
         }
     }
 
@@ -204,7 +204,7 @@ struct ControlCenterView: View {
             POSFormGroup {
                 POSNavigationRow(title: "快捷浮窗", icon: "command", value: HotKeys.names[hot]) { m.settingsKey = 1 }
                 POSNavigationRow(title: "桌面小组件", icon: "rectangle.grid.2x2", value: "隐私选项") { m.settingsKey = 3 }
-                POSNavigationRow(title: SectionID.sources.rawValue, icon: SectionID.sources.icon) { m.route(.sources) }
+                POSNavigationRow(title: SectionID.sources.title, icon: SectionID.sources.icon) { m.route(.sources) }
                 accessLinks
             }
         case 1:

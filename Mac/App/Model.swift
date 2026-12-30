@@ -1237,7 +1237,7 @@ final class PersonModel: ObservableObject {
         choose(e.date)
         page = .timeline
         reload()
-        notify("已保存到这台 Mac")
+        notify(String(localized: "已保存到这台 Mac"))
     }
     func endSearch() {
         browsingCategory = false

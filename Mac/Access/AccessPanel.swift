@@ -116,7 +116,7 @@ import SwiftUI
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: view.frame(width: 504, height: 548)
             .background(.white).preferredColorScheme(.light).tint(.iris)
-            .environment(\.locale, Locale(identifier: "zh_CN")))
+            .environment(\.locale, .autoupdatingCurrent))
         panel.center()
         window = panel
         panel.makeKeyAndOrderFront(nil)

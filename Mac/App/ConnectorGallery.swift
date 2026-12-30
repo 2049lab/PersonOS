@@ -315,7 +315,7 @@ struct ConnectorGallery: View {
                 Divider().frame(height: POS.posSpace16)
                 Button { m.route(.access) } label: {
                     HStack(spacing: 5) {
-                        Text(SectionID.access.rawValue)
+                        Text(SectionID.access.title)
                         Image(systemName: "arrow.up.right").font(.caption)
                     }.font(.posControl).foregroundStyle(Color.hint)
                 }

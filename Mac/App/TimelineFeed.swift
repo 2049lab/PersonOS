@@ -63,7 +63,7 @@ struct TimelineFeed: View {
         .overlay(alignment: .top) {
             if m.fetching && m.timeline.keys.isEmpty {
                 ProgressView().controlSize(.small).padding(.top, POS.posSpace24)
-                    .accessibilityLabel("正在读取时间线").allowsHitTesting(false)
+                    .accessibilityLabel(String(localized: "正在读取时间线")).allowsHitTesting(false)
             }
         }
         .padding(.horizontal, -POS.posSpace4)
@@ -156,7 +156,7 @@ private struct FeedCell: View, Equatable {
                 let date = card.items.first?.date ?? Dates.sql.date(from: item.day + "T12:00:00") ?? m.selected
                 DaySummary(date: date, card: card, selected: selected,
                            expanded: expanded, monthBoundary: item.monthBoundary,
-                           emptyLabel: page == nil ? "" : (m.category == .all ? "暂无记录" : "没有匹配的记录")) {
+                           emptyLabel: page == nil ? "" : (m.category == .all ? String(localized: "暂无记录") : String(localized: "没有匹配的记录"))) {
                     toggle(date)
                 }
                 .padding(.bottom, POS.posSpace12)
@@ -202,9 +202,9 @@ private struct TimelineMarker: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(row.first.clock + " " + row.first.kind.rawValue)
-        .help(([row.first.clock, row.first.kind.rawValue] +
-            row.spansBelow.map { "同期" + $0.rawValue }).joined(separator: " · "))
+        .accessibilityLabel(row.first.clock + " " + row.first.kind.title)
+        .help(([row.first.clock, row.first.kind.title] +
+            row.spansBelow.map { String(localized: "同期\($0.title)") }).joined(separator: " · "))
     }
 
     private func segment(_ spans: [Category], hidden: Bool) -> some View {
@@ -226,7 +226,7 @@ private struct RecordCard: View {
     private var e: Event { row.first }
 
     private var source: String {
-        row.displayLabel.isEmpty ? e.kind.rawValue : row.displayLabel
+        row.displayLabel.isEmpty ? e.kind.title : row.displayLabel
     }
 
     var body: some View {
@@ -266,7 +266,7 @@ private struct RecordCard: View {
         let snippet = Self.excerpt(e)
         return Button { m.open(e.id) } label: {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
-                Text(verbatim: e.title.isEmpty ? e.kind.rawValue : e.title)
+                Text(verbatim: e.title.isEmpty ? e.kind.title : e.title)
                     .font(.posTitle).lineLimit(2)
                     .foregroundStyle(hover ? Color.iris : Color.ink)
                 if !snippet.isEmpty && snippet != e.title {

@@ -149,7 +149,7 @@ private struct SourceFlow: View {
         .clipShape(RoundedRectangle(cornerRadius: source.size * 0.25, style: .continuous))
     }
     .buttonStyle(SetupButtonStyle(kind: .plain)).help(source.item.name)
-    .accessibilityLabel("了解如何接入 " + source.item.name)
+    .accessibilityLabel(String(localized: "了解如何接入 \(source.item.name)"))
     .shadow(color: Color.ink.opacity(0.12), radius: 15, y: 10)
     .shadow(color: Color.ink.opacity(0.06), radius: 1, y: 1)
     .rotationEffect(.degrees(angle * (1 - glide)))
@@ -203,30 +203,30 @@ enum SampleRecord: CaseIterable {
   }
   var date: String {
     switch self {
-    case .note: "11 月 16 日"
-    case .clip: "11 月 19 日"
-    case .session: "11 月 28 日"
+    case .note: String(localized: "11 月 16 日")
+    case .clip: String(localized: "11 月 19 日")
+    case .session: String(localized: "11 月 28 日")
     }
   }
   var step: String {
     switch self {
-    case .note: "出游心愿"
-    case .clip: "路线攻略"
-    case .session: "出发时间"
+    case .note: String(localized: "出游心愿")
+    case .clip: String(localized: "路线攻略")
+    case .session: String(localized: "出发时间")
     }
   }
   var headline: String {
     switch self {
-    case .note: "周末带爸妈去海边"
-    case .clip: "海边灯塔步行路线"
-    case .session: "灯塔日落行程"
+    case .note: String(localized: "周末带爸妈去海边")
+    case .clip: String(localized: "海边灯塔步行路线")
+    case .session: String(localized: "灯塔日落行程")
     }
   }
   var excerpt: String {
     switch self {
-    case .note: "想带爸妈去海边看日落。选条平坦的路，少爬台阶。"
-    case .clip: "从东门沿海边木栈道走，约 15 分钟到灯塔。西门近一些，但有一段长台阶。"
-    case .session: "16:30 东门集合，沿海边木栈道步行。16:45 到达灯塔，拍照、等日落。"
+    case .note: String(localized: "想带爸妈去海边看日落。选条平坦的路，少爬台阶。")
+    case .clip: String(localized: "从东门沿海边木栈道走，约 15 分钟到灯塔。西门近一些，但有一段长台阶。")
+    case .session: String(localized: "16:30 东门集合，沿海边木栈道步行。16:45 到达灯塔，拍照、等日落。")
     }
   }
   @ViewBuilder func icon(agent: LocalAgent) -> some View {
@@ -242,7 +242,7 @@ enum SampleRecord: CaseIterable {
   func stamp(agent: LocalAgent, hideIcon: Bool = false) -> some View {
     HStack(spacing: 8) {
       icon(agent: agent).opacity(hideIcon ? 0 : 1)
-      Text(self == .session ? agent.name : category.rawValue).font(.posReading)
+      Text(self == .session ? agent.name : category.title).font(.posReading)
         .lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(Color.hint)
     }
   }
@@ -285,7 +285,7 @@ private struct RecordFace: View {
     .padding(margin)
     .frame(width: rect.width, height: rect.height, alignment: .topLeading)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel(record.headline + "，" + record.excerpt)
+    .accessibilityLabel(String(localized: "\(record.headline)，\(record.excerpt)"))
   }
 }
 
@@ -301,13 +301,13 @@ private struct SampleTimeline: View {
     let heading = enter.cue(0.55, 0.95) * (1 - focus.cue(0, 0.63))
     ZStack {
       HStack(spacing: 14) {
-        Label("时间线示例", systemImage: SectionID.timeline.icon)
-        Text("11 月").fontWeight(.medium)
+        Label(String(localized: "时间线示例"), systemImage: SectionID.timeline.icon)
+        Text(String(localized: "11 月")).fontWeight(.medium)
         Spacer()
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass")
-          Text("海边")
-          Text("3 条原件").foregroundStyle(Color.muted).padding(.leading, 22)
+          Text(String(localized: "海边"))
+          Text(String(localized: "3 条原件")).foregroundStyle(Color.muted).padding(.leading, 22)
         }.padding(.horizontal, 14).frame(height: 32).background(.white.opacity(0.78), in: Capsule())
       }.font(.posReading).foregroundStyle(Color.hint).frame(width: 678)
         .offset(y: -121 - 20 * (1 - heading)).opacity(heading)
@@ -337,7 +337,7 @@ private struct SampleTimeline: View {
       RecordFace(record: record, agent: agent, focus: p)
         .background(RoundedRectangle(cornerRadius: rect.radius, style: .continuous).fill(.white).posFloating())
     }
-    .buttonStyle(SetupButtonStyle(kind: .plain)).help("在记忆主线中查看原文")
+    .buttonStyle(SetupButtonStyle(kind: .plain)).help(String(localized: "在记忆主线中查看原文"))
     .scaleEffect(0.84 + 0.16 * sort - 0.32 * stack)
     .rotationEffect(.degrees((Double(index) - 1) * (11 * (1 - sort) + 6 * stack)))
     .offset(x: rect.x * sort + (-205 - rect.x) * stack,
@@ -358,9 +358,9 @@ private struct SampleMemory: View {
     let heading = 1 - max(arrange, pack).cue(0.08, 0.65)
     return HStack(spacing: 24) {
       VStack(alignment: .leading, spacing: 14) {
-        Label("记忆主线示例", systemImage: SectionID.memory.icon)
+        Label(String(localized: "记忆主线示例"), systemImage: SectionID.memory.icon)
           .font(.posReading).foregroundStyle(Color.iris)
-        Text("周末去海边").font(.system(size: 24, weight: .medium)).padding(.bottom, 5)
+        Text(String(localized: "周末去海边")).font(.system(size: 24, weight: .medium)).padding(.bottom, 5)
         ForEach(SampleRecord.allCases, id: \.self) { item in
           let active = item == record
           Button {

@@ -5,7 +5,7 @@ struct JournalBinButton: View {
     @State private var showing = false
 
     var body: some View {
-        POSIconButton(symbol: "trash", label: "最近删除") { showing = true }
+        POSIconButton(symbol: "trash", label: String(localized: "最近删除")) { showing = true }
             .sheet(isPresented: $showing) { DeletedJournalView(m: m) }
     }
 }

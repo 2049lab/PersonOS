@@ -39,7 +39,7 @@ struct TagDirectoryButton: View {
     }
 
     var body: some View {
-        POSIconButton(symbol: "number", label: "按标签浏览", filled: ContextTags.filter(m.query) != nil) {
+        POSIconButton(symbol: "number", label: String(localized: "按标签浏览"), filled: ContextTags.filter(m.query) != nil) {
             showing = true
         }.popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {

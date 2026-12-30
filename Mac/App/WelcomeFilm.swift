@@ -24,52 +24,52 @@ struct WelcomeStory {
 
     var title: String {
       switch self {
-      case .opening: "你的个人记忆库"
-      case .capture: "记下想去的地方，存好攻略"
-      case .agents: "留住和 AI 敲定的行程"
-      case .local: "把旅行资料收进 Mac"
-      case .cloud: "出发前，查一查预订和日程"
-      case .timeline: "搜「海边」，找回三份原件"
-      case .memory: "当时为什么选了东门？"
-      case .devices: "多台 Mac，共用一份资料库"
-      case .ready: "开始使用 PersonOS"
+      case .opening: String(localized: "你的个人记忆库")
+      case .capture: String(localized: "记下想去的地方，存好攻略")
+      case .agents: String(localized: "留住和 AI 敲定的行程")
+      case .local: String(localized: "把旅行资料收进 Mac")
+      case .cloud: String(localized: "出发前，查一查预订和日程")
+      case .timeline: String(localized: "搜「海边」，找回三份原件")
+      case .memory: String(localized: "当时为什么选了东门？")
+      case .devices: String(localized: "多台 Mac，共用一份资料库")
+      case .ready: String(localized: "开始使用 PersonOS")
       }
     }
 
     var caption: String {
       switch self {
       case .opening:
-        "周末想带爸妈去海边看日落。从记下这个念头，到选好路线，\n看看 PersonOS 怎么把手记、攻略和对话串起来。"
+        String(localized: "周末想带爸妈去海边看日落。从记下这个念头，到选好路线，\n看看 PersonOS 怎么把手记、攻略和对话串起来。")
       case .capture:
-        "按 ⌥ 空格随手记，也能在时间线用 ⌘ N 写手记、⌘ Return 保存。\n在 Chrome 或 Dia 里，点 PersonOS 扩展就能剪藏网页和对话。"
+        String(localized: "按 ⌥ 空格随手记，也能在时间线用 ⌘ N 写手记、⌘ Return 保存。\n在 Chrome 或 Dia 里，点 PersonOS 扩展就能剪藏网页和对话。")
       case .agents:
-        "和 Agent 商量好几点集合。开启同步，历史和新增对话都会\n留在这台 Mac。以后搜「灯塔」，就能找到当时定好的行程。"
+        String(localized: "和 Agent 商量好几点集合。开启同步，历史和新增对话都会\n留在这台 Mac。以后搜「灯塔」，就能找到当时定好的行程。")
       case .local:
-        "选一个来源，看看如何保存旅行照片、收藏网页或同步步数。\n只想导入一次？在时间线用「导入」添加文档、照片或录音。"
+        String(localized: "选一个来源，看看如何保存旅行照片、收藏网页或同步步数。\n只想导入一次？在时间线用「导入」添加文档、照片或录音。")
       case .cloud:
-        "点图标或搜索应用，看看能同步哪些内容。安装插件并授权后，\nPersonOS 会定时同步，例如 Gmail 的邮件标题和 Google 日历的日程。"
+        String(localized: "点图标或搜索应用，看看能同步哪些内容。安装插件并授权后，\nPersonOS 会定时同步，例如 Gmail 的邮件标题和 Google 日历的日程。")
       case .timeline:
-        "按 ⌘ F 跨日期搜索，手记、剪藏和对话都能按原文找回来。\n点一张卡片，看看这条路线是怎么定下来的。"
+        String(localized: "按 ⌘ F 跨日期搜索，手记、剪藏和对话都能按原文找回来。\n点一张卡片，看看这条路线是怎么定下来的。")
       case .memory:
-        "西门更近，但爸妈走台阶吃力。东门的木栈道平坦，适合一起走。\n「记忆」按主题串起每次决定。点左侧日期，对照当时的原文。"
+        String(localized: "西门更近，但爸妈走台阶吃力。东门的木栈道平坦，适合一起走。\n「记忆」按主题串起每次决定。点左侧日期，对照当时的原文。")
       case .devices:
-        "一台 Mac 就能开始。也可以把常开的 Mac 设为个人主机。\n其他设备配对后，再分别选择要浏览的资料和要同步的对话。"
+        String(localized: "一台 Mac 就能开始。也可以把常开的 Mac 设为个人主机。\n其他设备配对后，再分别选择要浏览的资料和要同步的对话。")
       case .ready:
-        "⌘ N 写手记　　⌘ I 导入资料　　⌘ F 查原文"
+        String(localized: "⌘ N 写手记　　⌘ I 导入资料　　⌘ F 查原文")
       }
     }
 
     var next: String {
       switch self {
-      case .opening: "开始体验"
-      case .capture: "保存对话"
-      case .agents: "本机来源"
-      case .local: "云端应用"
-      case .cloud: "查看时间线"
-      case .timeline: "查看主线"
-      case .memory: "多台设备"
-      case .devices: "完成体验"
-      case .ready: "进入时间线"
+      case .opening: String(localized: "开始体验")
+      case .capture: String(localized: "保存对话")
+      case .agents: String(localized: "本机来源")
+      case .local: String(localized: "云端应用")
+      case .cloud: String(localized: "查看时间线")
+      case .timeline: String(localized: "查看主线")
+      case .memory: String(localized: "多台设备")
+      case .devices: String(localized: "完成体验")
+      case .ready: String(localized: "进入时间线")
       }
     }
   }
@@ -185,9 +185,9 @@ struct WelcomeScreen: View {
       Spacer()
       Button { perform(.skip) } label: {
         if ready {
-          Image(systemName: "xmark").frame(width: 30, height: 30).accessibilityLabel("关闭")
+          Image(systemName: "xmark").frame(width: 30, height: 30).accessibilityLabel(String(localized: "关闭"))
         } else {
-          Text("跳过介绍").frame(height: 30)
+          Text(String(localized: "跳过介绍")).frame(height: 30)
         }
       }
       .font(.posReading).foregroundStyle(Color.hint).keyboardShortcut(.cancelAction)
@@ -202,7 +202,7 @@ struct WelcomeScreen: View {
               .frame(width: 25, height: 28).contentShape(Rectangle())
           }
           .help(page.title)
-          .accessibilityLabel("第 \(page.rawValue + 1) 步，\(page.title)")
+          .accessibilityLabel(String(localized: "第 \(String(page.rawValue + 1)) 步，\(page.title)"))
           .accessibilityAddTraits(current ? .isSelected : [])
         }
       }
@@ -234,7 +234,7 @@ struct WelcomeScreen: View {
         Button { story.move(-1) } label: {
           Image(systemName: "arrow.left").frame(width: 46, height: 46)
             .background(.white.opacity(0.8), in: Circle()).contentShape(Circle())
-        }.buttonStyle(SetupButtonStyle(kind: .plain)).help("上一步").accessibilityLabel("上一步")
+        }.buttonStyle(SetupButtonStyle(kind: .plain)).help(String(localized: "上一步")).accessibilityLabel(String(localized: "上一步"))
           .keyboardShortcut(.leftArrow, modifiers: [])
           .offset(x: 15 * (1 - appear)).opacity(appear).disabled(story.chapter == .opening)
       }
@@ -242,7 +242,7 @@ struct WelcomeScreen: View {
         ZStack {
           ForEach(frame.layers.filter { $0.page != .ready }) { layer in
             let shift = layer.direction > 0 ? layer.away.cue(0.2, 0.56) : layer.away.cue(0.44, 0.8)
-            Text(layer.page.next).offset(y: -layer.direction * 23 * shift)
+            Text(layer.page.next).lineLimit(1).minimumScaleFactor(0.85).offset(y: -layer.direction * 23 * shift)
           }
         }.frame(width: 82, height: 21).clipped()
       }.buttonStyle(SetupButtonStyle(kind: .primary))
@@ -257,15 +257,15 @@ struct WelcomeScreen: View {
         .accessibilityAddTraits(.isHeader)
       Text(WelcomeStory.Chapter.ready.caption).font(.posReading).foregroundStyle(Color.hint).padding(.top, 16)
       HStack(spacing: 12) {
-        Button("打开连接器") { perform(.sources) }.buttonStyle(SetupButtonStyle(kind: .secondary))
-        Button("查找本机 Agent") { perform(.agents) }.buttonStyle(SetupButtonStyle(kind: .secondary))
-        Button("进入时间线") { perform(.timeline) }
+        Button(String(localized: "打开连接器")) { perform(.sources) }.buttonStyle(SetupButtonStyle(kind: .secondary))
+        Button(String(localized: "查找本机 Agent")) { perform(.agents) }.buttonStyle(SetupButtonStyle(kind: .secondary))
+        Button(String(localized: "进入时间线")) { perform(.timeline) }
           .buttonStyle(SetupButtonStyle(kind: .primary)).keyboardShortcut(.defaultAction).disabled(!ready)
       }.padding(.top, 32)
       HStack(spacing: 24) {
-        Button("写第一条手记") { perform(.compose) }
-        Button("连接个人主机") { perform(.personalHost) }
-        Button("在访达中查看原件库") { perform(.originals) }
+        Button(String(localized: "写第一条手记")) { perform(.compose) }
+        Button(String(localized: "连接个人主机")) { perform(.personalHost) }
+        Button(String(localized: "在访达中查看原件库")) { perform(.originals) }
       }.font(.posBody).foregroundStyle(Color.hint).padding(.top, 36)
     }.frame(maxWidth: .infinity).padding(.bottom, 22)
   }
