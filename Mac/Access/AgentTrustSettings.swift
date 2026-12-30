@@ -33,41 +33,41 @@ struct AgentTrustSettings: View {
 
     var body: some View {
         POSFormGroup {
-            POSFormRow(title: "AI 专用凭据", icon: "key") {
-                Button("新建凭据") { adding = true }.buttonStyle(POSChoice()).disabled(!access.enabled)
+            POSFormRow(title: String(localized: "AI 专用凭据"), icon: "key") {
+                Button(String(localized: "新建凭据")) { adding = true }.buttonStyle(POSChoice()).disabled(!access.enabled)
             }
             VStack(alignment: .leading, spacing: 12) {
-                Text("每个 AI 使用独立凭据。默认仅允许一次。你可以在 Mac 上允许同一请求重读已选摘录，最长 1 小时，锁定即失效。")
+                Text(String(localized: "每个 AI 使用独立凭据。默认仅允许一次。你可以在 Mac 上允许同一请求重读已选摘录，最长 1 小时，锁定即失效。"))
                     .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
-                if copied { Text("已复制凭据，请在 60 秒内存入密码管理器。").foregroundStyle(Color.iris) }
+                if copied { Text(String(localized: "已复制凭据，请在 60 秒内存入密码管理器。")).foregroundStyle(Color.iris) }
                 if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextWarning) }
                 ForEach(access.identities) { identity in
                     HStack {
                         Text(verbatim: identity.label).lineLimit(2)
                         Spacer()
-                        Button("撤销凭据") {
+                        Button(String(localized: "撤销凭据")) {
                             do { try access.removeIdentity(id: identity.id); issue = ""; copied = false }
-                            catch { issue = (error as? LinkFailure)?.reason ?? "撤销失败，请重试。" }
-                        }.buttonStyle(POSChoice()).help("同时结束该凭据的限时授权和待审批申请")
+                            catch { issue = (error as? LinkFailure)?.reason ?? String(localized: "撤销失败，请重试。") }
+                        }.buttonStyle(POSChoice()).help(String(localized: "同时结束该凭据的限时授权和待审批申请"))
                     }
                 }
                 TimelineView(.periodic(from: .now, by: 1)) { clock in
                     ForEach(access.grants) { grant in
                         let seconds = max(0, Int(ceil(grant.expires - clock.date.timeIntervalSince1970)))
-                        let scope = ContextScope(rawValue: grant.scope)?.title ?? grant.scope
+                        let scope = ContextScope(rawValue: grant.scope)?.settingsTitle ?? grant.scope
                         Rule()
                         HStack(alignment: .top) {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(verbatim: grant.identity).font(.posTitle)
                                 Text(verbatim: grant.purpose)
-                                Text(verbatim: "\(scope) · \(grant.query) · 已选 \(grant.count) 条 · 上限 \(grant.limit) 条")
-                                Text(verbatim: "剩余 \(seconds / 60) 分 \(seconds % 60) 秒 · 仅原摘录")
+                                Text(verbatim: String(localized: "\(scope) · \(grant.query) · 已选 \(grant.count.formatted()) 条 · 上限 \(grant.limit.formatted()) 条"))
+                                Text(verbatim: String(localized: "剩余 \(String(seconds / 60)) 分 \(String(seconds % 60)) 秒 · 仅原摘录"))
                                     .font(.posMeta.monospacedDigit()).foregroundStyle(Color.muted)
                             }.font(.posControl)
                             Spacer()
-                            Button("结束授权") {
+                            Button(String(localized: "结束授权")) {
                                 do { try access.revokeGrant(id: grant.id); issue = "" }
-                                catch { issue = "授权已结束。" }
+                                catch { issue = String(localized: "授权已结束。") }
                             }.buttonStyle(POSChoice())
                         }
                     }
@@ -92,17 +92,17 @@ private struct AddAgentIdentity: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("新建专用凭据").font(.posSection)
-            TextField("名称，例如 Codex 工作区", text: $name)
-            Text("凭据只复制一次。请存入密码管理器，勿发给 AI 或写入代码。任何持有人都能以此身份申请读取，并使用你给它的限时授权。")
-            Text("Codex 插件可注入 PERSONOS_CODEX_TOKEN。其他 MCP 和 CLI 请用 --credential-env 指定专用环境变量名，详见接入说明。")
+            Text(String(localized: "新建专用凭据")).font(.posSection)
+            TextField(String(localized: "名称，例如 Codex 工作区"), text: $name)
+            Text(String(localized: "凭据只复制一次。请存入密码管理器，勿发给 AI 或写入代码。任何持有人都能以此身份申请读取，并使用你给它的限时授权。"))
+            Text(String(localized: "Codex 插件可注入 PERSONOS_CODEX_TOKEN。其他 MCP 和 CLI 请用 --credential-env 指定专用环境变量名，详见接入说明。"))
                 .foregroundStyle(Color.hint).textSelection(.enabled)
             if !warning.isEmpty { Text(warning).foregroundStyle(POS.posTextWarning) }
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button { create() } label: {
-                    Label("创建并复制", systemImage: "touchid")
+                    Label(String(localized: "创建并复制"), systemImage: "touchid")
                 }.buttonStyle(POSChoice(primary: true)).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.font(.posBody).padding(24).frame(width: 440).background(.white)
@@ -117,8 +117,8 @@ private struct AddAgentIdentity: View {
                 let token = try await access.createIdentity(name: name)
                 copied = AgentClipboard.copy(token)
                 if copied { dismiss() }
-                else { warning = "凭据已创建，复制失败。请撤销凭据后重新创建。" }
-            } catch { warning = (error as? LinkFailure)?.reason ?? "未完成验证，请重试。" }
+                else { warning = String(localized: "凭据已创建，复制失败。请撤销凭据后重新创建。") }
+            } catch { warning = (error as? LinkFailure)?.reason ?? String(localized: "未完成验证，请重试。") }
         }
     }
 }

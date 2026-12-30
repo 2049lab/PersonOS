@@ -94,7 +94,7 @@ struct SyncNodeSnapshot: Sendable {
             guard role.mode == "node", let raw = try read(config) else { throw Failure.invalid }
             let settings = try decoder.decode(Settings.self, from: raw)
             guard settings.valid, let minutes = settings.minutes else {
-                return Self(issue: "请检查后台主机地址、同步间隔和来源是否重复。")
+                return Self(issue: String(localized: "请检查后台主机地址、同步间隔和来源是否重复。"))
             }
             snapshot.settings = settings
             snapshot.configurationID = Library.hash(raw.base64EncodedString())
@@ -102,19 +102,19 @@ struct SyncNodeSnapshot: Sendable {
             let report = try decoder.decode(Report.self, from: bytes)
             guard report.valid else { throw Failure.invalid }
             if let hash = report.hostHash, hash != Library.hash(settings.host) {
-                snapshot.issue = "主机已更改。等待新主机的首次报告。"
+                snapshot.issue = String(localized: "主机已更改。等待新主机的首次报告。")
                 return snapshot
             }
             snapshot.report = report
             let age = now.timeIntervalSince(report.lastPass)
             if report.hostHash == nil {
-                snapshot.issue = "旧版报告未标明主机。更新后台采集工具并重新同步后才能核对目标。"
+                snapshot.issue = String(localized: "旧版报告未标明主机。更新后台采集工具并重新同步后才能核对目标。")
             } else if age < -60 || age > Double(minutes * 120 + 60) {
-                snapshot.issue = "报告已过期。请检查同步间隔、后台服务和系统时间。"
+                snapshot.issue = String(localized: "报告已过期。请检查同步间隔、后台服务和系统时间。")
             }
             return snapshot
         } catch {
-            snapshot.issue = snapshot.settings == nil ? "无法读取后台配置，请检查文件和访问权限。" : "无法读取上次同步报告，请重试。"
+            snapshot.issue = snapshot.settings == nil ? String(localized: "无法读取后台配置，请检查文件和访问权限。") : String(localized: "无法读取上次同步报告，请重试。")
             return snapshot
         }
     }
@@ -148,7 +148,9 @@ struct SyncNodeSnapshot: Sendable {
         return settings.selected.compactMap { id in
             let agent = LocalAgent(rawValue: id)
             let folder = UUID(uuidString: id) != nil
-            let label = agent?.name ?? WorkerSource.labels[id] ?? (folder ? "文件夹 · " + String(id.prefix(6)) : "浏览器剪藏")
+            let shortID = String(id.prefix(6))
+            let label = agent?.name ?? WorkerSource.labels[id] ??
+                (folder ? String(localized: "文件夹 · \(shortID)") : String(localized: "浏览器剪藏"))
             let counts = folder ? current?.folders?[id] : current?.sources[id]
             let transfer = current?.transfers?[id]
             var row = SyncStatusSource(id: id, title: label, pending: transfer?.pending,
@@ -158,14 +160,14 @@ struct SyncNodeSnapshot: Sendable {
                 row.stored = inventory?.stored[agent, default: 0]
                 row.readable = permissions?.sessionReading(desktop: false)
                 if current?.sessionQueueUnavailable == true {
-                    row.failure = "无法读取会话队列，请检查本机存储和权限。"
-                } else if permissions?.acceptsSessions == false { row.failure = "主机未开放会话同步。" }
+                    row.failure = String(localized: "无法读取会话队列，请检查本机存储和权限。")
+                } else if permissions?.acceptsSessions == false { row.failure = String(localized: "主机未开放会话同步。") }
             } else if folder {
                 if rejected == 0 {
                     row.pending = counts?.pending
                     row.delivered = counts?.delivered
                 }
-                if current?.permissions?.acceptsFiles == false && issue == nil { row.failure = "主机未开放文件上传。" }
+                if current?.permissions?.acceptsFiles == false && issue == nil { row.failure = String(localized: "主机未开放文件上传。") }
             } else if id == "clips" {
                 guard let clips = current?.clips, clips.scope == settings.clips else {
                     return SyncStatusSource(id: id, title: label)
@@ -175,13 +177,13 @@ struct SyncNodeSnapshot: Sendable {
                 row.delivered = clips.confirmed
                 rejected = clips.errors
             } else if permissions?.acceptsConnections == false {
-                row.failure = "主机未开放连接器同步。"
+                row.failure = String(localized: "主机未开放连接器同步。")
             }
             if let rejected, rejected > 0, row.failure == nil {
-                row.failure = "\(rejected) 项失败，请检查来源和授权。"
+                row.failure = String(localized: "\(rejected.formatted()) 项失败，请检查来源和授权。")
             }
             if row.delivered == nil, let sent = transfer?.sent, sent > 0 {
-                row.detail = "本轮收到 \(sent) 份回执"
+                row.detail = String(localized: "本轮收到 \(sent.formatted()) 份回执")
             }
             return row
         }

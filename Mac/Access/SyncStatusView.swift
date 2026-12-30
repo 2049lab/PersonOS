@@ -8,7 +8,7 @@ struct SyncStatusRow: View {
 
     var body: some View {
         POSFormGroup {
-            POSNavigationRow(title: "同步状态", icon: "arrow.triangle.2.circlepath", value: "按主机与来源查看") {
+            POSNavigationRow(title: String(localized: "同步状态"), icon: "arrow.triangle.2.circlepath", value: String(localized: "按主机与来源查看")) {
                 showing = true
             }
         }
@@ -39,14 +39,14 @@ private struct SyncStatusView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             HStack(spacing: POS.posSpace12) {
-                Text("同步状态").font(.posPage)
+                Text(String(localized: "同步状态")).font(.posPage)
                 Spacer()
                 if let date = snapshot?.date {
-                    Text("本机刷新于 " + date.formatted(date: .omitted, time: .standard))
+                    Text(String(localized: "本机刷新于 \(date.formatted(date: .omitted, time: .standard))"))
                         .monospacedDigit().font(.posMeta).foregroundStyle(Color.hint)
                 }
-                POSIconButton(symbol: "arrow.clockwise", label: "刷新本机状态") { revision += 1 }
-                Button("完成") { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新本机状态")) { revision += 1 }
+                Button(String(localized: "完成")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 if host.current, let snapshot {
@@ -54,10 +54,10 @@ private struct SyncStatusView: View {
                 } else { ProgressView().controlSize(.small).padding() }
             }.scrollBounceBehavior(.basedOnSize)
             HStack(spacing: POS.posSpace16) {
-                Text("已送达按主机回执统计。异机读取仅表示此配对的读取权限，单条资料仍受共享范围限制。")
+                Text(String(localized: "已送达按主机回执统计。异机读取仅表示此配对的读取权限，单条资料仍受共享范围限制。"))
                     .font(.posMeta).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("个人主机设置", action: settings).buttonStyle(POSChoice())
+                Button(String(localized: "个人主机设置"), action: settings).buttonStyle(POSChoice())
             }
         }
         .padding(POS.posSpace24).frame(width: 704, height: 576)
@@ -82,7 +82,8 @@ private struct SyncStatusView: View {
         let duplicate = SyncStatusSource.duplicates(in: local + desktop + nodeRows)
         return VStack(alignment: .leading, spacing: POS.posSpace20) {
             if !duplicate.isEmpty {
-                warning("重复来源 · " + duplicate.joined(separator: "、") + "。请核对桌面与后台的同步目标，只保留需要的来源。")
+                let names = duplicate.formatted(.list(type: .and, width: .short))
+                warning(String(localized: "重复来源 · \(names)。请核对桌面与后台的同步目标，只保留需要的来源。"))
             }
             if let peer = host.config.upstream {
                 desktopSection(peer, state, desktop)
@@ -91,18 +92,18 @@ private struct SyncStatusView: View {
             if !host.config.peers.isEmpty { receiving(state.inventory) }
             if !local.isEmpty || host.config.upstream == nil && state.node == nil && host.config.peers.isEmpty {
                 VStack(alignment: .leading, spacing: POS.posSpace8) {
-                    Text("这台 Mac").font(.posSection)
+                    Text(String(localized: "这台 Mac")).font(.posSection)
                     if !local.isEmpty {
                         SyncSourceTable(rows: local, localOnly: true)
                     } else {
-                        note("暂无同步来源。可在「连接器」选择本机会话，或在「个人主机设置」连接主机。")
+                        note(String(localized: "暂无同步来源。可在「连接器」选择本机会话，或在「个人主机设置」连接主机。"))
                     }
                 }
             }
             if !sync.issue.isEmpty && sync.paused {
                 HStack {
-                    warning("无法读取本机会话设置，请检查资料库后重试。")
-                    Button("重试") { sync.refresh() }.buttonStyle(POSChoice())
+                    warning(String(localized: "无法读取本机会话设置，请检查资料库后重试。"))
+                    Button(String(localized: "重试")) { sync.refresh() }.buttonStyle(POSChoice())
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, POS.posSpace4)
@@ -115,44 +116,44 @@ private struct SyncStatusView: View {
         return VStack(alignment: .leading, spacing: POS.posSpace8) {
             HStack {
                 Text(peer.name).lineLimit(1).font(.posSection)
-                note("桌面同步")
+                note(String(localized: "桌面同步"))
                 Spacer()
-                if let last = client.lastContact { note("上次连接 " + stamp(last)) }
-                Button(client.syncing ? "同步中" : client.issue.isEmpty ? "立即同步" : "重试同步") {
+                if let last = client.lastContact { note(String(localized: "上次连接 \(stamp(last))")) }
+                Button(client.syncing ? String(localized: "同步中") : client.issue.isEmpty ? String(localized: "立即同步") : String(localized: "重试同步")) {
                     client.flush()
                 }.buttonStyle(POSChoice()).disabled(client.syncing || !host.current)
             }
             if client.issue == PersonalHostWire.incompatible {
-                warning("主机版本不兼容，请更新两端的 PersonOS 后重试。")
+                warning(String(localized: "主机版本不兼容，请更新两端的 PersonOS 后重试。"))
             } else if client.queueUnavailable || (peer.rights.contains(.collect) && totals == nil && !client.syncing) {
-                warning("无法读取本机队列，请检查存储空间和文件权限后重试。")
+                warning(String(localized: "无法读取本机队列，请检查存储空间和文件权限后重试。"))
             } else if !client.connected && !client.issue.isEmpty {
-                warning("连接中断，待送内容保留在本机。请检查网络、主机地址和解锁状态。")
+                warning(String(localized: "连接中断，待送内容保留在本机。请检查网络、主机地址和解锁状态。"))
             } else if permissions?.legacy == true {
-                warning("主机未报告完整权限。请更新主机版本后重新检查。")
+                warning(String(localized: "主机未报告完整权限。请更新主机版本后重新检查。"))
             } else if !client.issue.isEmpty && client.failedSources.isEmpty {
-                warning("本轮同步未完成，请检查已选来源和主机授权。")
+                warning(String(localized: "本轮同步未完成，请检查已选来源和主机授权。"))
             } else if permissions == nil {
-                note("等待主机确认权限")
+                note(String(localized: "等待主机确认权限"))
             } else {
-                note("上次连接成功 · 浏览与搜索 " + SyncSourceTable.grant(permissions?.allowsBrowsing))
+                note(String(localized: "上次连接成功 · 浏览与搜索 \(SyncSourceTable.grant(permissions?.allowsBrowsing))"))
             }
             if let totals, totals.unattributed > 0 {
-                note("会话共 \(totals.confirmed) 份回执，含 \(totals.unattributed) 份没有来源标记的旧回执。")
+                note(String(localized: "会话共 \(totals.confirmed.formatted()) 份回执，含 \(totals.unattributed.formatted()) 份没有来源标记的旧回执。"))
             }
             if !rows.isEmpty { SyncSourceTable(rows: rows) }
-            else { note("此连接尚未选择发送来源。") }
+            else { note(String(localized: "此连接尚未选择发送来源。")) }
         }
     }
 
     private func nodeSection(_ node: SyncNodeSnapshot, _ rows: [SyncStatusSource]) -> some View {
         VStack(alignment: .leading, spacing: POS.posSpace8) {
             HStack {
-                Text(node.settings?.host ?? "这台 Mac").font(.posSection).lineLimit(1).truncationMode(.middle)
-                note(node.inboxDevices == nil ? "后台采集" : "后台接收")
+                Text(node.settings?.host ?? String(localized: "这台 Mac")).font(.posSection).lineLimit(1).truncationMode(.middle)
+                note(node.inboxDevices == nil ? String(localized: "后台采集") : String(localized: "后台接收"))
                 Spacer()
                 if let settings = node.settings, !settings.selected.isEmpty, SyncNodeSnapshot.helper != nil {
-                    Button(retrying ? "同步中" : "重试后台同步") {
+                    Button(retrying ? String(localized: "同步中") : String(localized: "重试后台同步")) {
                         retrying = true
                         retryFailed = false
                         Task {
@@ -164,25 +165,25 @@ private struct SyncStatusView: View {
                 }
             }
             if let devices = node.inboxDevices {
-                note("已配对 \(devices) 台设备。发送队列和传输结果请在采集端查看。")
+                note(String(localized: "已配对 \(devices.formatted()) 台设备。发送队列和传输结果请在采集端查看。"))
             }
             if let issue = node.issue { warning(issue) }
             if let report = node.report {
                 let date = stamp(report.lastPass)
-                let target = report.hostHash == nil ? " · 目标未知" : ""
-                let counts = report.sessionQueueUnavailable == true ? "队列总数未知"
-                    : "排队 \(report.pending) · 已送达 \(report.delivered)"
-                note("上次报告 \(date)\(target) · \(counts) · 失败 \(report.failures)")
-                if report.incompatible == true { warning("版本不兼容，请更新采集端和主机。") }
-                else if report.connected == false { warning("上次传输中断，请检查网络、主机状态和上传授权。") }
-                else if node.permissions?.legacy == true { warning("主机未报告完整权限，请检查主机版本。") }
-                else if report.connected == nil { note("上次扫描未确认连接状态。") }
-            } else if node.issue == nil && node.settings != nil { note("等待首次同步报告") }
-            if retryFailed { warning("后台同步未完成。若已有任务运行，请稍后刷新再重试。") }
+                let target = report.hostHash == nil ? String(localized: " · 目标未知") : ""
+                let counts = report.sessionQueueUnavailable == true ? String(localized: "队列总数未知")
+                    : String(localized: "排队 \(report.pending.formatted()) · 已送达 \(report.delivered.formatted())")
+                note(String(localized: "上次报告 \(date)\(target) · \(counts) · 失败 \(report.failures.formatted())"))
+                if report.incompatible == true { warning(String(localized: "版本不兼容，请更新采集端和主机。")) }
+                else if report.connected == false { warning(String(localized: "上次传输中断，请检查网络、主机状态和上传授权。")) }
+                else if node.permissions?.legacy == true { warning(String(localized: "主机未报告完整权限，请检查主机版本。")) }
+                else if report.connected == nil { note(String(localized: "上次扫描未确认连接状态。")) }
+            } else if node.issue == nil && node.settings != nil { note(String(localized: "等待首次同步报告")) }
+            if retryFailed { warning(String(localized: "后台同步未完成。若已有任务运行，请稍后刷新再重试。")) }
             if !rows.isEmpty {
                 SyncSourceTable(rows: rows)
-                note(SyncNodeSnapshot.helper == nil ? "如需重试，请在终端运行 personos sync。"
-                    : "后台重试会按现有授权检查全部已选来源一次。")
+                note(SyncNodeSnapshot.helper == nil ? String(localized: "如需重试，请在终端运行 personos sync。")
+                    : String(localized: "后台重试会按现有授权检查全部已选来源一次。"))
             }
         }
     }
@@ -199,14 +200,14 @@ private struct SyncStatusView: View {
             VStack(alignment: .leading, spacing: POS.posSpace8) {
                 HStack {
                     Text(peer.name).font(.posSection).lineLimit(1)
-                    note("发送到这台 Mac")
+                    note(String(localized: "发送到这台 Mac"))
                     Spacer()
-                    if !active { note("接收已暂停") }
-                    else if let date = host.seen[peer.id] { note("上次访问 " + stamp(date)) }
-                    else { note("等待连接") }
+                    if !active { note(String(localized: "接收已暂停")) }
+                    else if let date = host.seen[peer.id] { note(String(localized: "上次访问 \(stamp(date))")) }
+                    else { note(String(localized: "等待连接")) }
                 }
                 if !rows.isEmpty { SyncSourceTable(rows: rows) }
-                else { note("本机暂无可核对的会话接收记录。") }
+                else { note(String(localized: "本机暂无可核对的会话接收记录。")) }
             }
         }
     }
@@ -227,14 +228,14 @@ struct SyncSourceTable: View {
     var localOnly = false
 
     static func grant(_ value: Bool?) -> String {
-        value.map { $0 ? "已授权" : "未授权" } ?? "未知"
+        value.map { $0 ? String(localized: "已授权") : String(localized: "未授权") } ?? String(localized: "未知")
     }
 
-    private func count(_ value: Int?) -> String { value?.formatted() ?? "未知" }
+    private func count(_ value: Int?) -> String { value?.formatted() ?? String(localized: "未知") }
 
     var body: some View {
         POSFormGroup {
-            columns("来源", "本机已存", "排队", "已送达", "异机读取")
+            columns(String(localized: "来源"), String(localized: "本机已存"), String(localized: "排队"), String(localized: "已送达"), String(localized: "异机读取"))
                 .font(.posMeta).foregroundStyle(Color.hint).padding(.vertical, POS.posSpace8)
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
@@ -242,15 +243,14 @@ struct SyncSourceTable: View {
                     columns(row.title, count(row.stored), count(row.pending), count(row.delivered), Self.grant(row.readable))
                         .font(.posControl).monospacedDigit()
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(row.title + "，本机已存 " + count(row.stored) + (localOnly ? "" :
-                            "，排队 " + count(row.pending) + "，已送达 " + count(row.delivered) + "，异机读取 " + Self.grant(row.readable)))
+                        .accessibilityLabel(accessibilitySummary(row))
                     if let failure = row.failure {
                         HStack {
                             Text(failure).font(.posMeta).foregroundStyle(POS.posTextWarning)
                             Spacer()
                             if row.enabled && row.retry != nil {
-                                Button("重试") { row.retryIfEnabled() }.buttonStyle(POSChoice())
-                                    .accessibilityLabel("重试" + row.title)
+                                Button(String(localized: "重试")) { row.retryIfEnabled() }.buttonStyle(POSChoice())
+                                    .accessibilityLabel(String(localized: "重试\(row.title)"))
                             }
                         }
                     } else if let detail = row.detail {
@@ -259,6 +259,11 @@ struct SyncSourceTable: View {
                 }.padding(.vertical, POS.posSpace12)
             }
         }
+    }
+
+    private func accessibilitySummary(_ row: SyncStatusSource) -> String {
+        if localOnly { return String(localized: "\(row.title)，本机已存 \(count(row.stored))") }
+        return String(localized: "\(row.title)，本机已存 \(count(row.stored))，排队 \(count(row.pending))，已送达 \(count(row.delivered))，异机读取 \(Self.grant(row.readable))")
     }
 
     private func columns(_ title: String, _ stored: String, _ pending: String, _ delivered: String, _ read: String) -> some View {

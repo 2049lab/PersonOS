@@ -15,26 +15,26 @@ enum AgentPlugin {
 
     var label: String {
       switch self {
-      case .current: "插件已安装"
-      case .legacy: "仅同步插件"
-      case .missing: "仅目录同步"
-      case .disabled: "插件已停用"
-      case .conflict: "已有其他入口"
-      case .foreign: "插件来源或版本不同"
-      case .failed: "未能确认插件状态"
-      case .checking: "正在检查插件"
-      case .installing: "正在安装插件"
-      case .removing: "正在卸载插件"
-      case .retained: "已保留原插件"
-      case .removalFailed: "插件未卸载"
+      case .current: String(localized: "插件已安装")
+      case .legacy: String(localized: "仅同步插件")
+      case .missing: String(localized: "仅目录同步")
+      case .disabled: String(localized: "插件已停用")
+      case .conflict: String(localized: "已有其他入口")
+      case .foreign: String(localized: "插件来源或版本不同")
+      case .failed: String(localized: "未能确认插件状态")
+      case .checking: String(localized: "正在检查插件")
+      case .installing: String(localized: "正在安装插件")
+      case .removing: String(localized: "正在卸载插件")
+      case .retained: String(localized: "已保留原插件")
+      case .removalFailed: String(localized: "插件未卸载")
       }
     }
     var installLabel: String? {
       switch self {
-      case .legacy: "升级插件"
-      case .missing: "安装插件"
-      case .failed: "重试安装"
-      case .conflict, .foreign, .disabled: "重新检查"
+      case .legacy: String(localized: "升级插件")
+      case .missing: String(localized: "安装插件")
+      case .failed: String(localized: "重试安装")
+      case .conflict, .foreign, .disabled: String(localized: "重新检查")
       default: nil
       }
     }
@@ -186,26 +186,27 @@ final class AgentSync: ObservableObject {
   func detail(_ agent: LocalAgent) -> String {
     let info = discoveries[agent]
     if connected.contains(agent) {
-      if paused { return "同步已暂停" }
+      if paused { return String(localized: "同步已暂停") }
       let state = progress[agent] ?? AgentProgress()
       if agent == .opencode, state.pending > 0, routes[agent] == .local {
-        let retry = state.failed > 0 ? " · 待重试 \(state.failed)" : ""
-        return "已保存 \(state.saved.formatted()) · 待检查 \(state.pending.formatted())" + retry
+        let retry = state.failed > 0 ? String(localized: " · 待重试 \(state.failed.formatted())") : ""
+        return String(localized: "已保存 \(state.saved.formatted()) · 待检查 \(state.pending.formatted())") + retry
       }
       if !state.issue.isEmpty {
-        return (state.failed > 0 ? "\(state.failed) 份未导入 · " : "") + state.issue
+        let issue = state.issue == "请检查来源目录与读取权限" ? String(localized: "请检查来源目录与读取权限") : state.issue
+        return state.failed > 0 ? String(localized: "\(state.failed.formatted()) 份未导入 · \(issue)") : issue
       }
-      if state.scanning { return "正在检查历史记录" }
-      if state.pending > 0 { return "正在导入 · 剩余 \(state.pending.formatted()) 份" }
-      if state.saved > 0 { return "同步完成 · 自动同步" }
-      return "已检查更新 · 自动同步"
+      if state.scanning { return String(localized: "正在检查历史记录") }
+      if state.pending > 0 { return String(localized: "正在导入 · 剩余 \(state.pending.formatted()) 份") }
+      if state.saved > 0 { return String(localized: "同步完成 · 自动同步") }
+      return String(localized: "已检查更新 · 自动同步")
     }
-    guard let info else { return "正在查找" }
-    if info.unreadable { return "无法读取，请检查权限" }
-    if !info.present { return "未发现" }
-    if info.files.isEmpty { return "暂无本机会话" }
-    if agent.usesDatabase { return "已找到本机数据库" }
-    return "已找到本机会话"
+    guard let info else { return String(localized: "正在查找") }
+    if info.unreadable { return String(localized: "无法读取，请检查权限") }
+    if !info.present { return String(localized: "未发现") }
+    if info.files.isEmpty { return String(localized: "暂无本机会话") }
+    if agent.usesDatabase { return String(localized: "已找到本机数据库") }
+    return String(localized: "已找到本机会话")
   }
 
   func discover() async {
@@ -359,7 +360,7 @@ final class AgentSync: ObservableObject {
             }
           } catch is CancellationError { break } catch {
             state.failed += 1
-            state.issue = (error as? LocalFailure)?.message ?? "记录暂时无法读取"
+            state.issue = (error as? LocalFailure)?.message ?? String(localized: "记录暂时无法读取")
           }
           state.pending -= 1
           if Date().timeIntervalSince(lastUpdate) > 0.5 {
@@ -371,7 +372,7 @@ final class AgentSync: ObservableObject {
         }
       } catch is CancellationError {
         // A revoked source can reject an otherwise live task. It did not complete a sync.
-        if !Task.isCancelled { state.issue = "同步已暂停" }
+        if !Task.isCancelled { state.issue = String(localized: "同步已暂停") }
       } catch { state.issue = error.localizedDescription }
       await self?.report(agent, state, done: true)
     }
