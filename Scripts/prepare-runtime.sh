@@ -26,11 +26,7 @@ rsync -a --exclude=__pycache__ --exclude='*.pyc' --exclude='*.pyo' --exclude=sit
     "$base/$stdlib/" "$root/$stdlib/"
 "$python" -IB Scripts/relocate-python.py "$root/$stdlib/_sysconfigdata__darwin_darwin.py"
 packages="$root/$stdlib/site-packages"
-"$python" -IB -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple \
-    --no-compile --only-binary=:all: --target "$packages" -r Mac/Kristal/requirements.txt
-# Console entry points and pip's wheel provenance embed absolute build paths.
-rm -rf "$packages/bin"
-find "$packages" -name direct_url.json -delete
+install_archive_packages "$python" "$packages"
 # Compile only runtime imports. Stable co_filename paths keep build-machine details private.
 "$python" -IB -m compileall -q --invalidation-mode unchecked-hash -s "$root" -p /PersonOS "$root/$stdlib"
 while IFS= read -r -d '' binary; do

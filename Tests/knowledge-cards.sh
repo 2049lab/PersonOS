@@ -16,7 +16,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -module-cache-path .build/module
 "$run/source-check"
 Scripts/prepare-kristal.sh "$run/Contents"
 dir="$run/Contents/Resources/Kristal"
-python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
+python="$run/Contents/Resources/Runtime/Archive/bin/python3.11"
 "$python" -IB Tests/test_knowledge.py
 "$python" -IB -c 'import json,sys;print(json.dumps(dict(action="import_cards",path=sys.argv[1])))' "$input" |
     "$python" -IB "$dir/bridge.py" "$run/Store" > "$run/cards.json"

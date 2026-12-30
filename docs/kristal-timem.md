@@ -46,7 +46,7 @@ PersonOS 的原件、连接器、知识卡、主线和离线发布分别锁定 `
 
 ## 运行环境
 
-开发版所有应用入口使用 `Runtime/kristal-0.2.3`。发行版只内置一份 `Runtime/Archive`，Node 的收件箱使用同一路径。主线适配器随应用发布，原件库与派生库保持独立。
+开发版、发行版与 Node 收件箱均从各自的 `Resources/Runtime/Archive` 加载依赖。开发版使用构建机上 Python 3.11 的标准库。独立会话任务使用 `Runtime/kristal-0.2.3`，桌面构建不会改写它。主线适配器随应用发布，原件库与派生库保持独立。
 
 [离线发布环境](../Scripts/prepare-memory-production.sh)单独暂存，运行时使用同一个开发版解释器。离线生产、观测统计和合并能力来自 TiMem 发行包。发布任务仍受原有快照、审批和生产锁约束。
 

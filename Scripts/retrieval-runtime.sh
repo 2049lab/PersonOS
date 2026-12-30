@@ -8,6 +8,15 @@ copy_evidence_adapter() {
     rm -f "$1/local_passages.py"
 }
 
+install_archive_packages() {
+    local python="$1" packages="$2"
+    "$python" -IB -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple \
+        --no-compile --only-binary=:all: --target "$packages" -r Mac/Kristal/requirements.txt
+    # Console entry points and pip's wheel provenance embed absolute build paths.
+    rm -rf "$packages/bin"
+    find "$packages" -name direct_url.json -delete
+}
+
 check_retrieval_packages() {
     "$1" -IB - Mac/Kristal/requirements.txt <<'PY'
 from importlib.metadata import PackageNotFoundError, version
@@ -27,7 +36,7 @@ PY
 
 prepare_retrieval_runtime() {
     local runtime="$1" python="$1/bin/python" pins="Mac/Kristal/requirements.txt"
-    if [[ ! -x "$python" ]]; then python3.11 -I -m venv "$runtime"; fi
+    if [[ ! -x "$python" ]]; then "${2:-python3.11}" -I -m venv "$runtime"; fi
     if ! cmp -s "$pins" "$runtime/requirements.txt" || ! check_retrieval_packages "$python" 2>/dev/null; then
         # Older installs may have a locally patched wheel with the same version.
         "$python" -IB -m pip --isolated install --disable-pip-version-check --force-reinstall \

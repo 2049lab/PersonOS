@@ -35,7 +35,7 @@ Use `--options-file` with an exported draft, or `--fixtures` with your own local
 
 ## Default build
 
-The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build verifies both package versions and the bundled adapter.
+The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The development app keeps its interpreter and wheels in its own `Contents/Resources/Runtime/Archive` and uses the standard library of the local Python 3.11 installation. Rebuild after replacing that installation. Distribution and inbox builds bundle the standard library too. Only the standalone session installer provisions the worker environment under `Runtime/kristal-0.2.3`. The build verifies both package versions and the bundled adapter.
 
 ## Concurrent updates
 

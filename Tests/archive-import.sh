@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 reader=${1:-.build/AgentsView/agentsview-reader}
-runtime=${PERSONOS_TEST_RUNTIME:-$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3}
+runtime=${PERSONOS_TEST_RUNTIME:-$PWD/.build/PersonOS.app/Contents/Resources/Runtime/Archive}
 [[ -x "$reader" ]] || { echo "Pass the path to a built agentsview-reader." >&2; exit 1; }
 test -x "$runtime/bin/python3.11"
 mkdir -p .build

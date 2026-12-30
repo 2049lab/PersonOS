@@ -14,7 +14,7 @@ if [[ ! -f "$source_root/course.json" ]]; then
 fi
 Scripts/prepare-kristal.sh "$run/Contents"
 dir="$run/Contents/Resources/Kristal"
-python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
+python="$run/Contents/Resources/Runtime/Archive/bin/python3.11"
 "$python" -IB -c 'import json,sys; print(json.dumps(dict(action="import",path=sys.argv[1])))' "$source_root" |
     "$python" -IB "$dir/bridge.py" "$run/Store" > "$run/pages.json"
 xcrun swiftc -parse-as-library -swift-version 5 -module-cache-path .build/modules Tests/KnowledgeReader.swift -o "$run/check"

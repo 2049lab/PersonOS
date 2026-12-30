@@ -109,7 +109,7 @@ echo '{"放在石阶旁":[["石阶旁"]]}' > "$sample/facets.json"
 40 个固定中文问题、30 份虚构原件。只用仓库已有的 Python 3.11 和 [Kristal 依赖](../../Mac/Kristal/requirements.txt)。不需要账号、模型、运行中的应用或用户归档。已有开发运行时的 Mac 可在仓库根目录执行以下命令，其他环境将 `PY` 指向已具备同一套依赖的解释器。
 
 ```sh
-PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
+PY="$PWD/.build/PersonOS.app/Contents/Resources/Runtime/Archive/bin/python3.11"
 "$PY" -IB Scripts/context_eval/run.py
 "$PY" -IB Scripts/context_eval/run.py --json
 "$PY" -IB Scripts/context_eval/run.py --keywords

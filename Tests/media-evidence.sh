@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-runtime="${PERSONOS_TEST_RUNTIME:-$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3}"
+runtime="${PERSONOS_TEST_RUNTIME:-$PWD/.build/PersonOS.app/Contents/Resources/Runtime/Archive}"
 test -x "$runtime/bin/python3.11"
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/media-evidence.XXXXXXXX")

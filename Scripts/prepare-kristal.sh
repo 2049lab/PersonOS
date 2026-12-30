@@ -7,13 +7,10 @@ cd "$(dirname "$0")/.."
 source_dir="$PWD/Mac/Kristal"
 if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
   Scripts/prepare-runtime.sh "$1"
-  python="$1/Resources/Runtime/Archive/bin/python3.11"
 else
-  source Scripts/retrieval-runtime.sh
-  runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3"
-  prepare_retrieval_runtime "$runtime"
-  python="$runtime/bin/python"
+  Scripts/prepare-development-runtime.sh "$1"
 fi
+python="$1/Resources/Runtime/Archive/bin/python3.11"
 mkdir -p "$dest/fonts"
 /bin/bash Scripts/prepare-library.sh "$dest" "$python"
 /bin/bash Scripts/prepare-retrieval-lab.sh "$dest"
