@@ -66,6 +66,20 @@ optimization=-Onone
 if [[ "${1:-}" == --benchmark-search ]]; then
     entry=Tests/SearchRowsBenchmark.swift
     optimization=-O
+elif [[ "${1:-}" == --host-sources ]]; then
+    # Only the archive adapter is used. Keep the worker and test data entirely
+    # under the checkout, without an installed runtime or agent log readers.
+    entry=Tests/PersonalHostSourcesCheck.swift
+    runtime="$build/source-test-runtime"
+    if [[ ! -x "$runtime/bin/python3.11" ]] || ! cmp -s Mac/Kristal/requirements.txt "$runtime/requirements.txt"; then
+        python3.11 -I -m venv "$runtime"
+        "$runtime/bin/python3.11" -IB -m pip --isolated install --no-cache-dir --disable-pip-version-check \
+            --only-binary=:all: -r Mac/Kristal/requirements.txt
+        cp Mac/Kristal/requirements.txt "$runtime/"
+    fi
+    mkdir -p "$run/Resources/Runtime" "$run/Resources/Kristal"
+    ln -s "$runtime" "$run/Resources/Runtime/Archive"
+    cp Mac/Kristal/archive.py "$run/Resources/Kristal/"
 else
     python3 Hub/connectors/agent-sessions/build.py "$run"
     runtime="$HOME/Library/Application Support/PersonOS/Runtime"

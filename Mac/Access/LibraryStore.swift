@@ -55,7 +55,7 @@ extension LocalStore {
 
 /// The stored relative path never crosses the wire. Open only immutable archive
 /// blobs. Pin the file identity as well as the Kristal item version across blocks.
-private struct LibrarySnapshot {
+struct LibrarySnapshot {
     static let unavailable = LinkFailure("原件不存在或已停止共享。")
     let item: LibraryItem
     private let file: FileHandle?
@@ -92,9 +92,13 @@ private struct LibrarySnapshot {
                            attachment: attachment, article: WebArticle.read(capture))
     }
 
-    private static func openBlob(_ path: String) throws -> (file: FileHandle, info: stat) {
+    static func openBlob(_ path: String) throws -> (file: FileHandle, info: stat) {
         guard path.wholeMatch(of: #/files\/blobs\/[A-Za-z0-9_-]+/#) != nil else { throw unavailable }
         let url = Library.kristal.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent(path)
+        return try openOriginal(url)
+    }
+
+    static func openOriginal(_ url: URL) throws -> (file: FileHandle, info: stat) {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw unavailable }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

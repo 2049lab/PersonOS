@@ -12,6 +12,12 @@ extension PersonalHostGateway {
             config.peers.contains { $0.id == peer.id && $0.key == peer.key && $0.rights.contains(.collect) && $0[keyPath: grant] == true }
     }
 
+    private func sourceGrants(_ peer: PersonalHostPeer) -> Set<PersonalHostSource> {
+        guard serving, let current = config.peers.first(where: { $0.id == peer.id && $0.key == peer.key }),
+              !current.rights.isDisjoint(with: PersonalHostRight.allCases) else { return [] }
+        return (current.acceptedSources ?? []).intersection(peer.acceptedSources ?? [])
+    }
+
     func handle(_ call: PersonalHostCall, peer: PersonalHostPeer) async throws -> PersonalHostReply {
         let device = peer.id
         let source = String(device.uuidString.prefix(8))
@@ -40,7 +46,8 @@ extension PersonalHostGateway {
                                acceptsFiles: acceptsFiles,
                                acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil,
                                acceptsClips: clips ? true : nil,
-                               acceptsClipRemovals: clips && allowsUpload(peer, \.acceptsClipRemovals) ? true : nil)
+                               acceptsClipRemovals: clips && allowsUpload(peer, \.acceptsClipRemovals) ? true : nil,
+                               acceptedSources: sourceGrants(peer))
         case .clip, .withdrawClip:
             let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
                 guard self?.allowsUpload(peer, \.acceptsClips) == true else {
@@ -55,6 +62,17 @@ extension PersonalHostGateway {
             try authorize()
             if receipt.changed { changed() }
             return PersonalHostReply(clipReceipt: receipt)
+        case let .source(packet):
+            let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
+                guard self?.sourceGrants(peer).contains(packet.manifest.source) == true else {
+                    throw LinkFailure("主机未授权此设备同步该来源。")
+                }
+            }
+            try authorize()
+            let receipt = try await sourceReceiver.receive(packet, from: device, into: local, authorize: authorize)
+            try authorize()
+            if receipt.changed { changed() }
+            return PersonalHostReply(sourceReceipt: receipt)
         case let .connection(packet):
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure("主机未授权此设备上传连接器资料。") }
             let receipt = try await local.acceptConnection(packet, from: device)

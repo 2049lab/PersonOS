@@ -29,6 +29,7 @@ struct PersonalHostSettings: View {
     @State private var mcp = false
     @State private var sources = Set<LocalAgent>()
     @State private var clipScope: PersonalHostClipScope?
+    @State private var sourceScopes = [PersonalHostSource: PersonalHostSourceScope]()
     @State private var busy = false
     @State private var message = ""
     @State private var removing: PersonalHostPeer?
@@ -100,6 +101,7 @@ struct PersonalHostSettings: View {
         mcp = upstream?.mcp ?? false
         sources = upstream?.sources ?? []
         clipScope = upstream?.clipScope
+        sourceScopes = upstream?.sourceSelections?.mapValues(\.scope) ?? [:]
         address = upstream?.address ?? ""
         mode = host || !personalHost.config.peers.isEmpty ? 1 : 0
         message = ""
@@ -171,7 +173,7 @@ struct PersonalHostSettings: View {
             Button("生成配对请求") {
                 perform { try personalHost.join(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
             }.buttonStyle(POSChoice(primary: true)).disabled(address.isEmpty)
-            note("已有本机资料保持原样。连接后再选择要同步的会话和剪藏。")
+            note("已有本机资料保持原样。连接后再选择要同步的来源和历史范围。")
         }
     }
 
@@ -268,6 +270,16 @@ struct PersonalHostSettings: View {
                                 }
                             }))
                     }
+                    if host {
+                        PersonalHostSourceGrants(device: device) { grants in
+                            perform {
+                                if !grants.isSubset(of: device.acceptedSources ?? []) {
+                                    try await personalHost.authenticate("允许这台 Mac 同步所选来源")
+                                }
+                                try personalHost.acceptSources(grants, from: device)
+                            }
+                        }
+                    }
                 }
             }
             if host && personalHost.config.peers.contains(where: { $0.rights.contains(.collect) }) {
@@ -321,6 +333,7 @@ struct PersonalHostSettings: View {
                 option("本机 AI 向这台主机申请摘录", icon: "doc.text", flag: $mcp)
             }
         }
+        PersonalHostSourceSettings(client: personalHost.client, scopes: $sourceScopes)
         if peer.rights.contains(.collect) {
             Text("同步到 \(peer.name)").font(.posSection)
             POSFormGroup {
@@ -343,11 +356,16 @@ struct PersonalHostSettings: View {
                     updated.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
                     updated.sources = sources
                     updated.mcp = mcp
-                    if updated.mcp != peer.mcp || updated.sources != peer.sources || (clipScope != nil && clipScope != peer.clipScope) {
+                    let scopeChanged = sourceScopes != (peer.sourceSelections?.mapValues(\.scope) ?? [:])
+                    if updated.mcp != peer.mcp || updated.sources != peer.sources || scopeChanged || (clipScope != nil && clipScope != peer.clipScope) {
                         try await personalHost.authenticate("更新本机向个人主机开放的权限")
                     }
                     if clipScope != peer.clipScope {
                         updated = try await PersonalHostClipSync.preparing(clipScope, for: updated)
+                    }
+                    if scopeChanged {
+                        updated.sourceSelections = try await personalHost.local.sourceSelections(
+                            sourceScopes, keeping: peer.sourceSelections ?? [:])
                     }
                     try personalHost.configure(updated)
                     await sync.connect(sources, installPlugins: false)
@@ -368,7 +386,7 @@ private struct PersonalHostConnection: View {
                 Label(name, systemImage: "desktopcomputer").font(.posSection)
                 Text(client.connected ? "已连接" : "等待主机").foregroundStyle(Color.hint)
                 Spacer()
-                Text("\(client.pending) 份待同步").font(.posControl)
+                if client.pending > 0 { Text("\(client.pending) 份会话待同步").font(.posControl) }
                 Button("立即同步") { client.flush() }.buttonStyle(POSChoice())
             }
             if let date = client.lastContact {

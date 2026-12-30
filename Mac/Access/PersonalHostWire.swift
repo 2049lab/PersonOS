@@ -40,6 +40,9 @@ struct PersonalHostPeer: Codable, Identifiable, Sendable {
     // Sender-only. Always cleared on join, even if present in a reply.
     var clipApproval: String?
     var clipScope: PersonalHostClipScope?
+    // Receiver grants and local publishing choices are never exchanged at pairing.
+    var acceptedSources: Set<PersonalHostSource>?
+    var sourceSelections: [PersonalHostSource: PersonalHostSourceSelection]?
 
     func call(_ request: PersonalHostCall) async throws -> PersonalHostReply {
         try await PersonalHostWire.call(request, address: address, port: port, key: key)
@@ -56,11 +59,13 @@ enum PersonalHostCall: Codable, Sendable {
     case connection(PersonalHostConnectionPacket)
     case clip(PersonalHostClipPacket)
     case withdrawClip(PersonalHostClipRemoval)
+    case source(PersonalHostSourcePacket)
     case leave
 
     var timeout: TimeInterval {
         switch self {
         case .library(.search), .library(.item): 90
+        case .source: 90
         case .library(.block), .upload, .folder, .connection, .clip, .withdrawClip: 45
         default: 18
         }
@@ -82,6 +87,8 @@ struct PersonalHostReply: Codable, Sendable {
     var acceptsClips: Bool?
     var acceptsClipRemovals: Bool?
     var clipReceipt: PersonalHostClipReceipt?
+    var acceptedSources: Set<PersonalHostSource>?
+    var sourceReceipt: PersonalHostSourceReceipt?
     var error: String?
 }
 
@@ -111,7 +118,11 @@ enum PersonalHostWire {
                 try Task.checkCancellation()
                 // Retry exactly once with the original revision, part and offset. A new
                 // authenticated request also rechecks the current grant on the host.
-                guard case .library(.block) = request, LinkWire.isInterruption(error) else { throw error }
+                guard LinkWire.isInterruption(error) else { throw error }
+                switch request {
+                case .library(.block), .source: break
+                default: throw error
+                }
                 try await Task.sleep(for: .milliseconds(150))
                 reply = try await exchange(request, address: address, port: port, key: key)
             }
