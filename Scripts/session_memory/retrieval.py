@@ -6,10 +6,13 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 
-from local_passages import PassageMemory, PassageSource
+from evidence_adapter import PassageMemory, PassageSource
+from timem.evidence import EvidencePolicy
 
 RESULT_LIMIT = 10
 CITATION_LIMIT = 8
+WINDOW = 480
+OVERLAP = 48
 
 
 class Changed(RuntimeError):
@@ -54,9 +57,29 @@ def parts(row):
             yield dict(kind="引文", path=f"$.evidence.{name}", text=text, refs=[name])
 
 
+def spans(text):
+    start = 0
+    while start < len(text):
+        end = start + WINDOW
+        section = text[start:end]
+        if part := section.strip():
+            yield start + len(section) - len(section.lstrip()), part
+        if end >= len(text):
+            return
+        start = end - OVERLAP
+
+
+def windows(text):
+    for _, part in spans(text):
+        yield part
+
+
 def _source(row):
     end = max(datetime.fromisoformat(c["at"]) for c in row["citations"].values())
-    return PassageSource(at=end, parts=tuple(part["text"] for part in parts(row)), order=row["id"])
+    material = list(parts(row))
+    return PassageSource(at=end, parts=tuple(p["text"] for p in material), order=row["id"],
+                         vector_lengths=tuple(len(w) for p in material for w in windows(p["text"])),
+                         quotes=frozenset(i for i, p in enumerate(material) if p["kind"] == "引文"))
 
 
 class ReadingIndex:
@@ -111,7 +134,7 @@ class ReadingIndex:
         scope = self._scope if allowed is None else {
             i: self._scope[i] for i in allowed if i in self._scope
         }
-        hits = self.memory.context(term, allowed=scope, limit=RESULT_LIMIT)
+        hits = self.memory.context(term, allowed=scope, limit=RESULT_LIMIT, policy=EvidencePolicy())
         return [
             self.match(hit) for hit in hits
             if hit.item in scope and not hit.raw and hit.segment

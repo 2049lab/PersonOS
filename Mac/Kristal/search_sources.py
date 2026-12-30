@@ -31,10 +31,27 @@ import story_sources
 
 DOMAIN = "default"
 CHANNELS = ("manual", "browser", "files", "agents")
+AGENT_SOURCES = {
+    "Codex": "codex", "Claude Code": "claude", "ChatGPT": "chatgpt", "Gemini CLI": "gemini",
+    "OpenCode": "opencode", "OpenClaw": "openclaw", "DeepSeek Harness": "dsh", "Kimi CLI": "kimi",
+    "Hermes": "hermes",
+}
+WEB_SOURCES = {"Claude": "claude", "ChatGPT": "chatgpt", "Gemini": "gemini"}
+SOURCES = frozenset(CHANNELS) | {"wechat"} | set(AGENT_SOURCES.values())
 BATCH = 32
 CHARS = 768
 CHUNKS = 64
 FORMAT = "local-original-1"
+
+
+def matches_source(meta, source):
+    channel = meta["channel"]
+    if source == channel:
+        return True
+    if meta["kind"] != "conversation":
+        return False
+    names = AGENT_SOURCES if channel == "agents" else WEB_SOURCES if channel == "browser" else {}
+    return names.get(meta.get("source")) == source
 
 
 class InputsChanging(RevisionChanged):
@@ -105,7 +122,9 @@ def _catalog(root, disabled, generation):
             select item_id,account_domain,user_id,owner_app_id,kind,subtype,external_id,schema_version,
                    kind_version,visibility,visibility_source,created_at,updated_at,occurred_at,version,
                    json_extract(metadata,'$.id') as id, json_extract(metadata,'$.channel') as channel,
-                   json_extract(metadata,'$.kind') as original_kind
+                   json_extract(metadata,'$.kind') as original_kind,
+                   case when json_extract(metadata,'$.kind')='conversation'
+                        then json_extract(metadata,'$.source') end as source_name
             from kristal_items where account_domain=? and user_id=? and owner_app_id=?
               {live} and visibility in ('app','domain') order by item_id
         """, (DOMAIN, USER, APP)))
@@ -126,6 +145,7 @@ def _select(disabled, guard, app, grants, rows):
         if (not key or not kind or channel not in CHANNELS or channel in disabled
                 or "restore:" + key in disabled or "local-journal:" + key in disabled):
             continue
+        source = fields.pop("source_name")
         item = ItemRecord(**fields, payload={})
         decision, setting = judge_item(item, permissions, context)
         if decision is not Decision.ALLOW or item.external_id != external_key(key):
@@ -134,8 +154,12 @@ def _select(disabled, guard, app, grants, rows):
             raise RevisionChanged("Ambiguous PersonOS original")
         seen.add(key)
         metadata[item.item_id] = dict(id=key, channel=channel, kind=kind, subtype=item.subtype, version=item.version)
+        if kind == "conversation":
+            metadata[item.item_id]["source"] = source
         policy = policies[setting.permission_id] if setting else None
-        fingerprints[item.item_id] = digest([FORMAT, tuple(row), policy])
+        # A source label only narrows a request. Keep existing vector fingerprints
+        # stable. Its persistently stored value is bound to the original version.
+        fingerprints[item.item_id] = digest([FORMAT, tuple(row)[:-1], policy])
     sessions = any(m["subtype"] == "agent.session" for m in metadata.values())
     return _Catalog(guard, digest([guard, fingerprints]), metadata, fingerprints, sessions)
 
@@ -427,6 +451,7 @@ def _document(item, expected, reading):
         item["owner_app_id"] != APP or item["visibility"] not in ("app", "domain")
         or item.get("withheld") or item["external_id"] != external_key(expected["id"])
         or item["version"] != expected["version"] or item["subtype"] != expected["subtype"]
+        or ("source" in expected and meta.get("source") != expected["source"])
         or any(meta[k] != expected[k] for k in ("id", "kind", "channel"))
     ):
         raise RevisionChanged("Original changed after selection")

@@ -44,9 +44,9 @@ def sessions(rows, *, agents=None):
         assert len(ids) == len(rows)
         with closing(original_search.DesktopSearch(support)) as worker:
             def search(term, *, exclude=(), stale=(), limit=4, context_type=None, intent=None,
-                       max_chars=None, **options):
+                       max_chars=None, source=None, **options):
                 allowed = {k: m["version"] - int(m["id"] in stale) for k, m in meta.items()}
-                context = dict(context_type=context_type, intent=intent, max_chars=max_chars)
+                context = dict(context_type=context_type, intent=intent, max_chars=max_chars, source=source)
                 request = dict(archive=str(root), term=term, allowed=allowed, readings=False,
                                limit=limit, retrieval=options, excluded=[ids[k] for k in exclude])
                 request.update({k: v for k, v in context.items() if v is not None})

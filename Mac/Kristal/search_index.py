@@ -3,24 +3,18 @@ from __future__ import annotations
 
 import fcntl
 import os
-import re
-import unicodedata
 from datetime import datetime, timezone
-from inspect import signature
 from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
 import search_sources
 from local_embeddings import LocalEmbeddings
-from local_passages import LiteralMemory, raw_matches
-from retrieval import CITATION_LIMIT, ReadingIndex, parts
+from timem.passages import Turn
+from retrieval import CITATION_LIMIT, ReadingIndex, parts, spans, windows
 
 
 FORMAT = "passages-v2"
-WINDOW = 480
-OVERLAP = 48
-LEGACY_BATCH = 8
 BATCH = 2048
 MAX_WINDOWS = 1024
 IMMEDIATE_WINDOWS = 24
@@ -32,67 +26,18 @@ class _Original(NamedTuple):
     title: str
     title_count: int
     header: str = ""
-    dialogue: bool = False
 
-    def lexical(self):
-        """Search the conversation and sender without embedding or citing them."""
-        if not self.header:
-            return self.row
-        return dict(self.row, chunks=[self.header + text for text in self.row["chunks"]])
-
-    def support(self, indices):
-        """Count distinct native turns, never repeated windows of one message."""
-        turns = {link["id"]: link["role"] for i in indices if isinstance(link := self.locators[i], dict)}
-        if len(turns) < 2:
-            return 0
-        return min(len(turns), 3) - 1 + int(len(set(turns.values())) > 1)
-
-    def evidence(self, index):
-        """Compare complete bounded bodies or turns, never a shared heading or preview."""
+    def lexical(self, meta):
+        """Pass native turn identity to TiMem without exposing paths or source handles."""
         chunks = self.row["chunks"]
-        locator = self.locators[index]
-        if isinstance(locator, int):
-            return None  # Local records have independent receipts.
-        if locator:
-            if self.dialogue:
-                # A shared prompt may have different replies, even when the
-                # replies omit the keyword. Never cite them just to compare.
-                return tuple((link["role"], link["offset"], text)
-                             for text, link in zip(chunks, self.locators) if link)
-            texts = [text for text, link in zip(chunks, self.locators)
-                     if link and link["id"] == locator["id"]]
-        else:
-            texts = chunks[self.title_count:]
-        return evidence_key(texts)
-
-
-def evidence_key(texts):
-    # Keep punctuation, amounts, case and word boundaries. A copied line can gain
-    # spaces at either side of Han characters when moving between text formats.
-    result = []
-    for text in texts:
-        value = " ".join(unicodedata.normalize("NFC", text).split())
-        if " " in value:
-            value = re.sub(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])", "", value)
-        result.append(value)
-    return tuple(result) if sum(map(len, result)) >= 8 else None
-
-
-def _spans(text):
-    start = 0
-    while start < len(text):
-        end = start + WINDOW
-        section = text[start:end]
-        if part := section.strip():
-            yield start + len(section) - len(section.lstrip()), part
-        if end >= len(text):
-            return
-        start = end - OVERLAP
-
-
-def windows(text):
-    for _, part in _spans(text):
-        yield part
+        if self.header:
+            chunks = [self.header + text for text in chunks]
+        turns = tuple(Turn(link["id"], link["role"], link["offset"])
+                      if isinstance(link, dict) else None for link in self.locators)
+        types = frozenset({"session"}) if meta.get("subtype") == "agent.session" else frozenset()
+        return dict(self.row, chunks=chunks, title=self.title, title_count=self.title_count,
+                    channel=meta.get("channel", ""), context_types=types,
+                    turns=turns if any(turns) else (), independent=any(isinstance(i, int) for i in self.locators))
 
 
 def passages(row):
@@ -126,7 +71,7 @@ def _original(doc):
     title_count = 0
     for pos, (text, origin) in enumerate(chunks):
         base = len(text) - len(text.lstrip())
-        for start, part in _spans(text.strip()):
+        for start, part in spans(text.strip()):
             citation = None
             if origin and origin.get("message") and origin.get("at") and origin.get("role"):
                 citation = dict(id=origin["message"], at=origin["at"], role=origin["role"],
@@ -137,9 +82,8 @@ def _original(doc):
             title_count = len(positions)
     at = datetime.fromtimestamp(doc.get("updated") or doc.get("created") or 0, timezone.utc)
     locators = tuple(positions.values())
-    dialogue = len({link["id"] for link in locators if link}) > 1
     return _Original(dict(item=doc["item"], version=doc["version"], chunks=list(positions),
-                          at=at, order=doc["item"], title=title), locators, title, title_count, dialogue=dialogue)
+                          at=at, order=doc["item"], title=title), locators, title, title_count)
 
 
 def _cached(raw, keys):
@@ -207,7 +151,6 @@ class SharedIndex:
         self._prepared = None
         self._clean = False
         self._raw = {}
-        self._dialogues = set()
         self._fingerprints = {}
         self._lock = None
         self._waiting = None
@@ -231,12 +174,11 @@ class SharedIndex:
 
         def lexical(keys):
             for row in raw_documents(view, keys, cache=raw):
-                yield raw[row["item"]].lexical()
+                yield raw[row["item"]].lexical(view.metadata[row["item"]])
 
         self.catalog.sync(view.readings, view.items, versions=versions, originals=originals or None,
                           load_originals=lexical)
         self._raw, self._fingerprints = raw, originals.copy()
-        self._dialogues = {key for key, doc in raw.items() if doc.dialogue}
         self._prepared = (view.stamp, view.items.copy())
 
     def needs_sync(self, view):
@@ -257,67 +199,28 @@ class SharedIndex:
             source.update(doc["parts"][chunk])
         return source
 
-    def has_discussions(self, scope):
-        return not scope.keys().isdisjoint(self._dialogues)
-
-    def discussions(self, scope, seen):
-        """Narrow a hybrid supplement without traversing the media or message catalog."""
-        return {key: scope[key] for key in self._dialogues if key in scope and key not in seen}
-
-    def keyword_priority(self, query, item, found, strength):
-        """Surface corroborating turns before a dated page can crowd them out."""
-        original = self._raw.get(item)
-        if not original or not original.dialogue:
-            return 0
-        if found is None:  # Reading part numbers never index raw windows.
-            indices = (i for i, text in enumerate(original.row["chunks"])
-                       if (loc := query.locate(text)) and loc[0] >= strength)
-        else:
-            indices = (i for i, loc in found.items() if loc[0] == strength)
-        return original.support(indices)
-
-    def raw_matches(self, query, scope, limit, rank=None):
-        """Use only the same versioned raw windows the active reader was allowed to index."""
-        # A reading changes the authorized item fingerprint, not the raw
-        # fingerprint. Compare like with like before using the raw-only cache.
-        if not self._prepared:
-            return []
-        revisions = self._prepared[1]
-        keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
-        return raw_matches(query, (self._raw[k].lexical() for k in keys if k in self._raw), limit, rank)
-
     def original(self, hit):
         original = self._raw.get(hit.item)
         if original and original.row["version"] != hit.version:
             raise search_sources.RevisionChanged("Original changed after recall")
         return original
 
-    def raw_match(self, hit, index=None, *, query=None, turns=None):
+    def raw_match(self, hit, index):
         original = self.original(hit)
         if not original:
             raise search_sources.RevisionChanged("Missing original after recall")
-        row, locators = original.row, original.locators
-        if index is None:
-            index = hit.part if hit.part is not None else hit.vector["chunk"]
-        text = row["chunks"][index]
-        links = []
-        if locators[index] is not None:
-            additional = hit.parts if hit.raw else ()
-            if turns is not None:
-                additional = turns
-            for i in (index, *additional):
-                if i != index and turns is None and query and not query.locate(row["chunks"][i]):
-                    continue
-                locator = locators[i]
-                if locator and not any(c["id"] == locator["id"] for c in links):
-                    links.append(locator)
-                if len(links) >= CITATION_LIMIT:
-                    break
+        chunks, locators = original.row["chunks"], original.locators
+        text, links = chunks[index], []
+        ranges = hit.ranges or ((index, 0, len(text)),)
+        for i, start, end in ranges[:CITATION_LIMIT]:
+            if not 0 <= i < len(chunks) or not 0 <= start < end <= len(chunks[i]):
+                raise search_sources.RevisionChanged("Invalid passage range")
+            locator = locators[i]
+            if locator:
+                links.append(dict(locator, offset=locator["offset"] + start, length=end - start))
         return text, links
 
     def acquire(self, *, scheduled=False, existing_only=False):
-        if isinstance(self.memory, LiteralMemory):
-            return False
         if self.memory.connected:
             return True
         path = self.directory
@@ -373,7 +276,6 @@ class SharedIndex:
 
     def close(self):
         self._raw, self._fingerprints, self._prepared = {}, {}, None
-        self._dialogues.clear()
         try:
             self.catalog.close()
         finally:
@@ -415,11 +317,6 @@ class SharedIndex:
         if not self.embedder.installed:
             self.prune(view, reconcile=reconcile)
             return
-        # Older optional providers still require preparing a text inventory first.
-        if "versions" not in signature(self.memory.sync_vectors).parameters:
-            versions = {key: view.metadata[key]["version"] for key in view.items}
-            self.catalog.sync(view.readings, view.items, versions=versions, originals=view.raw_items,
-                              load_originals=lambda keys: ())
         self.sync_vectors(view, reconcile=reconcile, lazy=True)
 
     def sync_vectors(self, view, *, reconcile, progress=None, best_effort=False, lazy=False):
@@ -432,18 +329,11 @@ class SharedIndex:
             return raw_documents(view, keys) if lazy else _cached(raw, keys)
 
         inventory = {}
-        parameters = signature(self.memory.sync_vectors).parameters
-        if lazy and "versions" in parameters:
+        if lazy:
             versions = {key: view.metadata[key]["version"] for key in view.items}
             inventory = dict(versions=versions, originals=view.raw_items, readings=set(view.readings))
-        # A bounded window budget lets small messages share one publication
-        # without putting whole conversations into a single encoding batch.
-        batch_size = LEGACY_BATCH
-        if "max_chunks" in parameters:
-            inventory["max_chunks"] = MAX_WINDOWS
-            batch_size = BATCH
         return self.memory.sync_vectors(
             view.items, lambda keys: documents(view, keys, originals=originals),
             load_originals=originals, reconcile=lambda: _check(reconcile),
-            batch_size=batch_size, progress=progress, best_effort=best_effort, **inventory,
+            batch_size=BATCH, max_chunks=MAX_WINDOWS, progress=progress, best_effort=best_effort, **inventory,
         )

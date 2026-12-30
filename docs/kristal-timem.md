@@ -1,6 +1,14 @@
 # Kristal 0.2.3 与 TiMem
 
-PersonOS 的原件、连接器、知识卡、主线和离线发布共用 `kristal[timem]==0.2.3`，TiMem Core 固定为 0.6.1。原件库关闭后台生产，各派生库仍独立存储。
+PersonOS 的原件、连接器、知识卡、主线和离线发布分别锁定 `kristal==0.2.3` 和 `timem-core==0.7.0`。原件库关闭后台生产，各派生库仍独立存储。
+
+## 检索边界
+
+- Kristal 负责原件、权限、撤回和统一的 Context 消费协议。PersonOS [随包注册适配器](../Mac/Kristal/evidence_adapter/)，把本机扩展类型、已授权原件与解读映射成同一版本的可核验句柄。
+- TiMem 独立处理问题解析、类型和意图推断、文字与向量召回、修订偏好、去重、排序、引用片段和长度预算。框架可用内存中的合成材料独立测试。
+- PersonOS 接受 Agent 的[请求参数](shared-retrieval.md#agent-requests)，先将来源与授权范围取交集，再按 TiMem 的顺序复核原件并交付。若原件已改动、撤回或权限发生变化，旧命中失效。
+
+会话、项目、决策、人物、事件、知识、偏好和原件是八种消费目标。同一场会话可以同时支持多个目标。继续工作会优先找出有进展的对话和相关回复，回顾决策会优先找选择和理由。核验原件时明确指定 `original`。具体来源和使用意图各自独立，省略来源时可跨已授权的 Agent 查询。
 
 ## 输入如何分类
 
@@ -40,16 +48,10 @@ PersonOS 的原件、连接器、知识卡、主线和离线发布共用 `krista
 
 开发版所有应用入口使用 `Runtime/kristal-0.2.3`。发行版只内置一份 `Runtime/Archive`，Node 的收件箱使用同一路径。主线适配器随应用发布，原件库与派生库保持独立。
 
-[离线发布环境](../Scripts/prepare-memory-production.sh)单独准备，运行时使用同一个开发版解释器。基础搜索和日常构建不需要此步骤。使用 [TiMem 公开源码](https://github.com/2049lab/timem/tree/a8f74b93bd9bced44ac9edcaf67097f64c19a634/src/timem) 的扩展时，将 `TIMEM_SRC` 指向含有 `timem/production.py` 和 `timem/consolidation.py` 的 `src` 目录。准备脚本只构建新目录并验证模块导入。发布任务仍受原有快照、审批和生产锁约束。
-
-```sh
-git clone https://github.com/2049lab/timem.git .build/timem
-git -C .build/timem checkout --detach a8f74b93bd9bced44ac9edcaf67097f64c19a634
-export TIMEM_SRC="$PWD/.build/timem/src"
-```
+[离线发布环境](../Scripts/prepare-memory-production.sh)单独暂存，运行时使用同一个开发版解释器。离线生产、观测统计和合并能力来自 TiMem 发行包。发布任务仍受原有快照、审批和生产锁约束。
 
 ## 验证
 
 在开发环境运行 `bash Tests/run.sh --timem`。安装 ffmpeg 后会生成临时媒体样本并验证全部八种输入。测试使用虚构数据、真实 Kristal 和 TiMem、本地模拟模型，检查消息归属、跨应用隔离、替换、撤回以及分散关键词查询。媒体测试不评估自动转写或图像识别质量。
 
-设置 `TIMEM_SRC` 后，同一套测试还会验证离线切段、引文和来源覆盖。
+同一套测试还会验证离线切段、引文和来源覆盖。

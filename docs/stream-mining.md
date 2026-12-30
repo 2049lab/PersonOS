@@ -34,10 +34,10 @@ IM 默认按区分度排序，展示词条时保持原始计数。区分度等�
 
 使用能读取本机存储的独立 Python 3.11 环境。词法依赖见 [requirements-nlp.txt](../Scripts/stream_stats/requirements-nlp.txt)。远程复核另外需要 httpx。为防止凭据进入命令历史，密钥在终端隐藏输入或通过环境变量 WORD_REVIEW_API_KEY 提供。将 MODEL 和 REVIEW_URL 设为已授权的模型标识与完整端点。
 
-先按[运行环境说明](kristal-timem.md#运行环境)设置 `TIMEM_SRC`。
+使用[运行环境说明](kristal-timem.md#运行环境)中的 TiMem 版本。
 
 ~~~sh
-python -IB Scripts/stream_stats/run.py --jieba --timem-src "$TIMEM_SRC" \
+python -IB Scripts/stream_stats/run.py --jieba \
   --documents --wechat --media --out "$HOME/Downloads/raw.html"
 python -IB Scripts/stream_stats/term_review.py --report "$HOME/Downloads/raw.html" \
   --cache "$HOME/Downloads/word-cache.json" --out "$HOME/Downloads/reviewed.html" \

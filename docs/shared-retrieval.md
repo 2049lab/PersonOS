@@ -13,13 +13,36 @@ python3.11 -IB Scripts/context_eval/lab.py evaluate --compare --options '{"topK"
 python3.11 -IB Scripts/context_eval/lab.py trace --suite blind --question '芦湾巡演那辆运布景的车到底什么时候走？'
 ```
 
-Use `--options-file` with an exported draft, or `--fixtures` with your own local directory of synthetic originals and questions. The lab reports retrieval, evidence after truncation and answer quality separately. Export prompts with `evaluate --prompts` and score an input-hash-to-response-string map with `evaluate --replay replies.json`. Only an explicit confirmed run on the built-in corpora can send prompts to the configured model from Settings. The CLI lab has no provider client. Applied retrieval settings can narrow the shared reader, while caller permissions, direct search, final merging and receipt validation remain in effect.
+Use `--options-file` with an exported draft, or `--fixtures` with your own local directory of synthetic originals and questions. The lab reports retrieval, evidence after truncation and answer quality separately. Export prompts with `evaluate --prompts` and score an input-hash-to-response-string map with `evaluate --replay replies.json`. Only an explicit confirmed run on the built-in corpora can send prompts to the configured model from Settings. The CLI lab has no provider client. Applied retrieval settings can narrow the shared reader, while caller permissions, version checks and receipt validation remain in effect.
 
 ## Default build
 
-The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build reports which retrieval mode it detected.
+The Mac, standalone inbox and session worker use the [pinned PyPI packages](../Mac/Kristal/requirements.txt). No extra wheels, encoder download or scheduled job are needed for text search. The Mac development build and `Scripts/session_memory/install.sh` provision and reuse the same Python 3.11 environment under `Runtime/kristal-0.2.3`. Distribution and inbox builds assemble a clean `Runtime/Archive`. The build verifies both package versions and the bundled adapter.
 
-The public Kristal 0.2.3 and TiMem 0.6.1 packages support the archive and its authorization checks. PersonOS searches the [authorized snapshot](search-sources.md) in memory. It matches literal, case-insensitive terms in one passage, in any order. A code such as `Z17` does not match `Z178`. Matches are ordered by recency with a stable tie-breaker. This mode does not perform semantic matching, create a search database or open a previous vector store.
+## Agent requests
+
+An approved request can combine four independent controls.
+
+| Field | Values or default | Effect |
+| --- | --- | --- |
+| `context_type` | `auto`, `session`, `project`, `decision`, `person`, `event`, `knowledge`, `preference`, `original` | Select the kind of evidence. An original session can support several kinds. |
+| `intent` | `auto`, `continue`, `review`, `research`, `verify` | Choose the ranking and supporting passages for this task. |
+| `source` | Omit to use the approved scope. See the [connector](../Hub/connectors/agent-access/README.md) for the supported names. | Narrow the allowed IDs before ranking. A filter grants no new access. |
+| `max_chars` | 256–16000, default 4000 | Total body budget in Unicode scalars. Titles, trace handles and other metadata are separate. |
+
+For example, a signed local connector can request the next steps in an earlier discussion.
+
+```sh
+python3 -IB Hub/connectors/agent-access/plugins/personos-local/personos.py read \
+  --purpose "Resume the kiln design" --query "kiln" --context-type session \
+  --intent continue --source codex --limit 4 --max-chars 1200
+```
+
+Omit `--source` to continue across approved agents. On the same topic, `decision` with `review` favors the choice and its rationale. `knowledge` with `research` favors findings and comparisons. `original` with `verify` excludes generated readings. Supply a topic even when the request implies continuation. Explicit controls take priority over language cues. Semantic types can rank unlabelled evidence by text signals. They do not establish facts or imply that every source has been classified. The local connector requires a one-time Mac review for WeChat. Paired requests cannot select it.
+
+The app bundles a [Kristal external memory adapter](../Mac/Kristal/evidence_adapter/) alongside the public Kristal 0.2.3 package. It registers opaque handles for the authorized snapshot. [TiMem Core 0.7.0](https://github.com/2049lab/timem/blob/v0.7.0/docs/integrations.md) owns query interpretation, passage recall, deduplication, rank fusion and evidence selection. It uses only the revisions permitted by the caller. An approved Agent request preserves the resulting order, including an empty page. The Mac reopens each cited original, checks the revision, role, time and offsets, and applies the final delivery budget. Offline literal browsing is separate.
+
+For continuity, TiMem counts matching turns once even when one message spans overlapping windows. A nearby answer may contribute progress and next actions without repeating the keyword. It keeps the source turn and reply independently locatable. Repeated lookups provide weaker support than work with concrete progress. An explicit correction can still supersede an older exchange. Equal questions with different replies keep separate receipts.
 
 Chinese questions also use bounded lexical matching on authorized passages. The reader compares adjacent character pairs, keeps numeric identifiers exact and looks for evidence within 180 characters. It ranks complete phrase matches above partial overlaps. Each hit is an excerpt of the original, including its location where available. A related passage can appear even if it does not contain an answer. Ordinary keyword and tag lookups retain their existing matching rules. See [the fixed offline question set](../Scripts/context_eval/README.md) for the measurement procedure.
 
@@ -27,13 +50,13 @@ English questions use whole words and exact alphanumeric codes in the same bound
 
 The desktop keeps its direct archive, tag and media lookups. The shared reader checks bounded original windows, including uncited turns. For an eligible completed reading, it searches the title and summary together, then each grounded statement, follow-up question and validated quotation separately. A quotation match links to its own message. The session CLI searches only the completed readings supplied by the session worker. A story search sees only the visible summaries supplied by that panel.
 
-Both retrieval modes restrict results to the requested item IDs, versions and current fingerprints. The caller rechecks the snapshot before delivery. A change during enumeration requires a retry. An Agent still needs approval and receives only authorized excerpts, never the index or vectors.
+Both text and vector retrieval restrict results to the requested item IDs, versions and current fingerprints. The caller rechecks the snapshot before delivery. A change during enumeration requires a retry. An Agent still needs approval and receives only authorized excerpts, never the index or vectors.
 
 ## Optional hybrid retrieval
 
-A compatible runtime that already provides `kristal.starter.passages.PassageMemory` and `PassageSource`, `timem.passages.PassageIndex` and `timem.vectors.VectorCollection` is detected automatically. The build verifies the APIs for exact recall, version checks, updates and withdrawal. Developers testing compatible local builds may supply absolute paths to trusted wheels of the pinned versions through `KRISTAL_WHEEL` and `TIMEM_WHEEL`. Explicit overrides require a complete hybrid API. Leave both variables unset for a standard build.
+The text path works offline without an encoder. The same adapter attaches a local vector store when an encoder is available. The build and the standalone worker use the same package pins and do not import a framework checkout.
 
-On Apple silicon with the hybrid API available, choose how to update the index.
+On Apple silicon, choose how to update the index.
 
 - For on-demand encoding, run `bash Scripts/install-embeddings.sh`.
 - For scheduled updates, install the Mac app in `~/Applications` and run `bash Scripts/install-retrieval.sh`. The script checks compatibility before downloading files or scheduling the per-user job `com.personos.kristal-retrieval`. The job checks permissions and fingerprints at login and every two minutes. The foreground worker takes over while it owns the database. If source revisions keep changing during three attempts, the scheduled worker releases its lock and retries on the next run. It never publishes an unverified batch.

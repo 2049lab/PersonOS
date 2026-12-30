@@ -50,13 +50,13 @@ IM 默认同时纳入微信和其他已授权聊天来源的单聊、群聊。�
 
 ## 复跑
 
-在 PersonOS 仓库根目录使用包含 Kristal 的 Python 3.11 环境，并指定含 feature_stats.py 的 TiMem 源码目录。当前使用本地源码的 Scripts/context_stats.py 和 TiMem 的独立统计模块。
+在 PersonOS 仓库根目录使用包含 Kristal 的 Python 3.11 环境，使用 TiMem 发行包中的统计模块。
 
-先按[运行环境说明](kristal-timem.md#运行环境)设置 `TIMEM_SRC`。
+使用[运行环境说明](kristal-timem.md#运行环境)中的 TiMem 版本。
 
 ~~~sh
 runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
-"$runtime" -IB Scripts/stream_stats/run.py --timem-src "$TIMEM_SRC" \
+"$runtime" -IB Scripts/stream_stats/run.py \
   --documents --wechat --media --out "$HOME/Downloads/stream-report.html"
 "$runtime" -IB -m unittest discover -s Scripts/stream_stats
 ~~~

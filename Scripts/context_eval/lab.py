@@ -106,9 +106,8 @@ def run(command, *, fixtures=None):
         # open the archive, start an encoder, download weights or read a query.
         sys.path.insert(0, str(WORKER))
         from local_embeddings import LocalEmbeddings
-        from local_passages import HYBRID
         model = LocalEmbeddings(Path.home())
-        return dict(capabilities=dict(hybrid=HYBRID, installed=model.installed,
+        return dict(capabilities=dict(hybrid=True, installed=model.installed,
                                       model=model.model_id, dimension=model.dim))
     if action == "catalog":
         return dict(cases=[dict(id=q["id"], suite=name, question=q["question"])

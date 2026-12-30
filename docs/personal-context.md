@@ -67,13 +67,11 @@ claim about the owner's goals and never starts an agent.
 diagnostic. It reports aggregate transcript timing. Supplying a comparison
 term also enables chat-month matching. Source permissions and revisions are
 checked before returning. No name, speakerprint or conversation text is part
-of the output. Use a trusted TiMem source checkout for the pinned runtime.
-
-Set `TIMEM_SRC` to the [public TiMem source directory](kristal-timem.md#运行环境).
+of the output. Use the [pinned Python runtime](kristal-timem.md#运行环境).
 
 ~~~sh
 runtime="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
-"$runtime" -IB Scripts/context_stats.py --timem-src "$TIMEM_SRC" --term telescope
+"$runtime" -IB Scripts/context_stats.py --term telescope
 "$runtime" -IB Tests/test_context_stats.py
 ~~~
 

@@ -53,6 +53,25 @@ class ContextIntent(unittest.TestCase):
                     start = citation["offset"]
                     self.assertIn(hit["excerpt"], line[start:start + citation["length"]])
 
+    def test_source_intersects_access_before_selection_and_copy_grouping(self):
+        rows = [("cedar", "Grow", "苔原标本已完成，下一步去称重。"),
+                ("maple", "Grow", "苔原标本已完成，下一步去称重。")]
+        with sessions(rows, agents={"maple": "Claude Code"}) as (search, ids):
+            options = dict(context_type="session", intent="continue")
+            self.assertEqual(list(search(TOPIC, source="claude", **options)), ["maple"])
+            single = search(TOPIC, source="codex", **options)
+            self.assertEqual(list(single), ["cedar"])
+            self.assertNotIn("copies", single["cedar"])
+            self.assertEqual(search(TOPIC, source="codex", stale=["cedar"], **options), {})
+            self.assertEqual(search(TOPIC, source="claude", exclude=["maple"], **options), {})
+            for unavailable in ("manual", "browser", "files", "wechat", "gemini"):
+                self.assertEqual(search(TOPIC, source=unavailable, **options), {})
+            combined = search(TOPIC, source="agents", **options)
+            self.assertEqual(combined["maple"]["copies"], {ids["cedar"]: 1})
+            for invalid in ("all", "Claude Code", "", 42):
+                with self.assertRaises(ValueError):
+                    search(TOPIC, source=invalid)
+
     def test_explicit_controls_override_inferred_continuation(self):
         prompt = "接着上次的苔原标本继续做"
         with sessions(ROWS, agents=AGENTS) as (search, _):
