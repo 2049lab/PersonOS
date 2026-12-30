@@ -78,22 +78,22 @@ struct AgentHandoff {
     /// client. Only the original speaker's explicitly marked, dated turn counts.
     private func latest(_ turns: [SessionTurn], writer: LocalAgent) -> Int? {
         let marker = header(writer)
-        var newest: Int?
-        var time = since
-        for (index, turn) in turns.enumerated() {
-            guard turn.role == "assistant", let stamp = turn.at, stamp.isFinite, stamp > since,
-                  stamp >= time, turn.text.hasPrefix(marker),
+        // The transcript is append ordered. A clock correction must not
+        // resurrect the previous update after a withdrawal or replacement.
+        for index in turns.indices.reversed() {
+            let turn = turns[index]
+            guard turn.role == "assistant", let stamp = turn.at, stamp.isFinite, stamp > 0,
+                  turn.text.hasPrefix(marker),
                   turn.text.unicodeScalars.count <= LinkedItem.excerptLimit,
                   let newline = turn.text.firstIndex(where: \.isNewline),
                   turn.text[..<newline] == marker else { continue }
             let body = turn.text[turn.text.index(after: newline)...]
             let value = body.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, !value.contains("#handoff/") else { continue }
-            time = stamp
             // Only this session, writer and exact project can withdraw its handoff.
-            newest = value == "!withdraw" ? nil : index
+            return value == "!withdraw" || stamp <= since ? nil : index
         }
-        return newest
+        return nil
     }
 
     fileprivate func read(in archive: Archive, visibility: String, client: String, limit: Int,

@@ -981,14 +981,22 @@ import SwiftUI
         return bytes
     }
 
-    private static func hermesHandoff(_ access: LocalAccess) async throws {
-        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == Library.support.path else { throw LinkFailure() }
-        let local = LocalStore.shared, fm = FileManager.default
-        let root = Library.agentHome.appendingPathComponent("海岸图")
+    private static func handoffWorkspace(_ root: URL, origin: String? = nil) throws {
+        let fm = FileManager.default
         // Keep Git from walking up to the checkout that contains this smoke test.
         try fm.createDirectory(at: root.appendingPathComponent(".git/refs"), withIntermediateDirectories: true)
         try fm.createDirectory(at: root.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
         try Data("ref: refs/heads/main\n".utf8).write(to: root.appendingPathComponent(".git/HEAD"))
+        if let origin {
+            try Data("[remote \"origin\"]\n\turl = \(origin)\n".utf8).write(to: root.appendingPathComponent(".git/config"))
+        }
+    }
+
+    private static func hermesHandoff(_ access: LocalAccess) async throws {
+        guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == Library.support.path else { throw LinkFailure() }
+        let local = LocalStore.shared, fm = FileManager.default
+        let root = Library.agentHome.appendingPathComponent("海岸图")
+        try handoffWorkspace(root)
         let update = try handoffTool(root, ["prepare", "hermes"], body: "浮标已校准，待补北侧航线。")
         let text = String(decoding: update, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         let args = try handoffTool(root, ["request"])
@@ -1188,15 +1196,24 @@ import SwiftUI
         let file = Library.support.appendingPathComponent("bay-session")
         try Data("synthetic".utf8).write(to: file)
         let folder = Library.support.appendingPathComponent("test-queue")
-        let selector = "@personos/handoff:bay"
+        let writerRoot = Library.support.appendingPathComponent("writer/bay")
+        let readerRoot = Library.support.appendingPathComponent("reader/work/海湾")
+        try handoffWorkspace(writerRoot, origin: "git@code.example.invalid:team/bay.git")
+        try handoffWorkspace(readerRoot, origin: "https://code.example.invalid/team/bay.git")
+        let args = try JSONSerialization.jsonObject(with: handoffTool(readerRoot, ["request", "--limit", "3"]))
+        guard let args = args as? [String: Any], let selector = args["query"] as? String,
+              let project = AgentHandoff(selector)?.project, project.hasPrefix("git-") else { throw LinkFailure() }
         let read = AgentHandoffRead(route: .node, selector: selector, limit: 3, receiver: .claude)
-        let args = ["purpose": "接续海湾项目", "query": selector, "scope": "session"]
-        let first = "#handoff/codex/bay\n浮标已归位"
-        let updated = "#handoff/codex/bay\n航线已更新"
+        func reply(_ body: String) throws -> String {
+            let data = try handoffTool(writerRoot, [body.isEmpty ? "withdraw" : "prepare", "codex"], body: body)
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let first = try reply("浮标已归位")
+        let updated = try reply("航线已更新")
         var turns = [SessionTurn(role: "user", text: "不交付的历史", at: 1750000000),
                      SessionTurn(role: "assistant", text: first, at: 1750000001),
-                     SessionTurn(role: "assistant", text: "#handoff/codex/bay/test\n子项目", at: 1750000002),
-                     SessionTurn(role: "assistant", text: "#handoff/codex/bay\n转贴\n" + first, at: 1750000003)]
+                     SessionTurn(role: "assistant", text: "#handoff/codex/\(project)/test\n子项目", at: 1750000002),
+                     SessionTurn(role: "assistant", text: "#handoff/codex/\(project)\n转贴\n" + first, at: 1750000003)]
         func stage() async throws {
             let box = try PersonalHostOutbox(folder: folder, peer: sender)
             let session = AgentsView.Conversation(id: "bay", title: "不交付的标题", started: 1750000000, turns: turns)
@@ -1245,6 +1262,13 @@ import SwiftUI
         try await control("offline")
         turns.append(SessionTurn(role: "assistant", text: updated, at: 1750000004))
         try await stage()
+        do {
+            let pending = try PersonalHostOutbox(folder: folder, peer: sender)
+            guard let delivery = try await pending.next(sources: [.codex]) else { throw LinkFailure() }
+            let result = try? await sender.call(.upload(delivery.packet))
+            try verify(result == nil)
+            try verify(try await pending.count() == 1)
+        }
         try reader.call("context_read", args)
         try await reader.expect("unavailable")
         try await control("online")
@@ -1257,7 +1281,8 @@ import SwiftUI
         try reader.call("context_read", args)
         try await wait { access.first != nil }
         guard let stale = access.first else { throw LinkFailure() }
-        turns.append(SessionTurn(role: "assistant", text: "#handoff/codex/bay\n!withdraw", at: 1750000005))
+        // A clock adjustment on the sending device must not undo withdrawal.
+        turns.append(SessionTurn(role: "assistant", text: try reply(""), at: 1750000003))
         try await stage()
         try await send(1)
         try verify(try await read.fromNode(node).isEmpty)
