@@ -42,9 +42,13 @@ enum AgentPlugin {
     var hasHook: Bool { self == .current || self == .legacy }
   }
 
+  static func supports(_ agent: LocalAgent) -> Bool {
+    !Library.separateInstall && agent.hasPlugin
+  }
+
   // Both the settings command and one-click setup use the same host-owned registry.
   static func run(_ agent: LocalAgent, _ action: Action, home: URL) -> State {
-    guard agent.hasPlugin, ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil,
+    guard AgentPlugin.supports(agent), ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil,
           let script = Bundle.main.resourceURL?.appendingPathComponent("AgentPlugins/plugin.py")
     else { return .missing }
     let process = Process()
@@ -128,6 +132,12 @@ final class AgentSync: ObservableObject {
   func start(_ m: PersonModel) {
     guard model == nil else { return }
     model = m
+    if !Library.separateInstall { observePluginUpdates() }
+    Task { [weak self] in await self?.resume() }
+    scheduleScan()
+  }
+
+  private func observePluginUpdates() {
     CFNotificationCenterAddObserver(
       CFNotificationCenterGetDarwinNotifyCenter(),
       Unmanaged.passUnretained(self).toOpaque(),
@@ -136,8 +146,6 @@ final class AgentSync: ObservableObject {
         let sync = Unmanaged<AgentSync>.fromOpaque(observer).takeUnretainedValue()
         Task { @MainActor in sync.refresh(pluginsOnly: true) }
       }, AgentPlugin.wake as CFString, nil, .deliverImmediately)
-    Task { [weak self] in await self?.resume() }
-    scheduleScan()
   }
 
   private func scheduleScan() {
@@ -170,7 +178,7 @@ final class AgentSync: ObservableObject {
       for job in work.values { job.cancel() }
       return
     }
-    for agent in connected where agent.hasPlugin && !configuring.contains(agent) {
+    for agent in connected where AgentPlugin.supports(agent) && !configuring.contains(agent) {
       configure(agent, action: .status)
     }
     refresh()
@@ -231,7 +239,7 @@ final class AgentSync: ObservableObject {
         try await store.checkImport("agents")
         try await store.access(agent.key, enable: true)
         connected.insert(agent)
-        if installPlugins && agent.hasPlugin { configure(agent, action: .install) }
+        if installPlugins && AgentPlugin.supports(agent) { configure(agent, action: .install) }
         enqueue(agent)
       } catch { issue = error.localizedDescription }
     }
@@ -247,7 +255,7 @@ final class AgentSync: ObservableObject {
       again.remove(agent)
       work[agent]?.cancel()
       progress[agent] = nil
-      if agent.hasPlugin {
+      if AgentPlugin.supports(agent) {
         model?.localAccess.disconnect(agent)
         configure(agent, action: .remove)
       } else {
@@ -257,7 +265,7 @@ final class AgentSync: ObservableObject {
     } catch { issue = error.localizedDescription }
   }
   func configure(_ agent: LocalAgent, action: AgentPlugin.Action) {
-    guard agent.hasPlugin, configuring.insert(agent).inserted else { return }
+    guard AgentPlugin.supports(agent), configuring.insert(agent).inserted else { return }
     plugins[agent] = action == .status ? .checking : action == .install ? .installing : .removing
     Task {
       let state = await Task.detached(priority: .utility) { [home] in
@@ -273,7 +281,8 @@ final class AgentSync: ObservableObject {
   }
 
   private func destination(_ agent: LocalAgent) -> (Route, PersonalHostOutbox?) {
-    guard let personalHost = model?.localAccess.personalHost, personalHost.config.upstream?.sources.contains(agent) == true
+    guard !Library.separateInstall, let personalHost = model?.localAccess.personalHost,
+          personalHost.config.upstream?.sources.contains(agent) == true
     else { return (.local, nil) }
     guard let queue = personalHost.client.box else { return (.waiting, nil) }
     return (.personalHost(ObjectIdentifier(queue)), queue)
@@ -304,7 +313,7 @@ final class AgentSync: ObservableObject {
       lastScan = now
       if model?.showsSessions == true, model?.checkingSessions == false { model?.refreshSessions() }
     }
-    for agent in connected where !pluginsOnly || agent.hasPlugin { enqueue(agent) }
+    for agent in connected where !pluginsOnly || AgentPlugin.supports(agent) { enqueue(agent) }
   }
   func enqueue(_ agent: LocalAgent) {
     guard !paused, connected.contains(agent), model != nil, !again.contains(agent) else { return }
@@ -384,7 +393,8 @@ final class AgentSync: ObservableObject {
       }
       progress[agent] = state
       if state.saved > 0 && (done || Date().timeIntervalSince(lastRefresh) > 4) {
-        if let personalHost = model?.localAccess.personalHost, personalHost.config.upstream?.sources.contains(agent) == true {
+        if !Library.separateInstall, let personalHost = model?.localAccess.personalHost,
+           personalHost.config.upstream?.sources.contains(agent) == true {
           personalHost.client.flush()
         } else { model?.reload() }
         lastRefresh = Date()

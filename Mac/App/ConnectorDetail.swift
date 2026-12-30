@@ -71,11 +71,12 @@ struct ConnectorDetail: View {
                 notes.append(String(localized: "只读预览从原文件读取对话。"))
             }
             notes.append(String(localized: "开启同步后，历史和新增对话会保存到本机 Kristal 库，可按正文搜索。"))
-            if agent.hasPlugin {
+            if AgentPlugin.supports(agent) {
                 notes.append(String(localized: "同一个 PersonOS 插件还可申请读取资料，经 Mac 或 iPhone 批准后取回摘录。"))
             }
             return notes.joined(separator: Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? "" : " ")
         case .browser:
+            guard !Library.separateInstall else { return "" }
             return String(localized: "在 Chrome 或 Dia 点工具栏的 PersonOS，预览当前网页或对话后保存到本机。自动保存需在扩展中按站点开启。")
         }
     }
@@ -83,7 +84,7 @@ struct ConnectorDetail: View {
     private var permissionTitle: String? {
         switch item {
         case .agent: String(localized: "允许访问本机 AI 会话（所有 Agent）")
-        case .browser: String(localized: "允许浏览器扩展访问剪藏")
+        case .browser: Library.separateInstall ? nil : String(localized: "允许浏览器扩展访问剪藏")
         default: nil
         }
     }
@@ -100,10 +101,10 @@ struct ConnectorDetail: View {
                             Button(String(localized: "取消"), role: .cancel) {}
                             Button(String(localized: "断开连接"), role: .destructive) { update(agent, connect: false) }
                         } message: {
-                            Text(agent.hasPlugin ? String(localized: "停止同步并尝试卸载插件。已经保存的对话会保留。") : String(localized: "停止同步。已经保存的对话会保留。"))
+                            Text(AgentPlugin.supports(agent) ? String(localized: "停止同步并尝试卸载插件。已经保存的对话会保留。") : String(localized: "停止同步。已经保存的对话会保留。"))
                         }
                 } else if sync.available(agent) {
-                    Button(agent.hasPlugin ? String(localized: "安装插件并同步") : String(localized: "开启同步")) { update(agent, connect: true) }
+                    Button(AgentPlugin.supports(agent) ? String(localized: "安装插件并同步") : String(localized: "开启同步")) { update(agent, connect: true) }
                         .buttonStyle(POSChoice(primary: true)).disabled(!enabled || busy || sync.scanning)
                 } else {
                     Button(String(localized: "重新查找")) { Task { await sync.discover() } }

@@ -4,7 +4,7 @@ extension FolderConnector {
     convenience init() {
         self.init(directory: Library.support.appendingPathComponent("FolderConnections"),
                   scope: FolderFiles(home: FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath(),
-                                     stores: [Library.support, Library.media, Library.kristal]),
+                                     stores: Library.protectedStores),
                   allowed: { try await SQL.retryRead { try await LocalStore.shared.folderImportAllowed() } },
                   save: { try await LocalStore.shared.importFolderFile($0, id: $1, title: $2, digest: $3) })
     }

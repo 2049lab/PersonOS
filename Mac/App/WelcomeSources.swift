@@ -64,11 +64,17 @@ struct WelcomeAgents: View {
       HStack(spacing: 24) {
         VStack(alignment: .leading, spacing: 12) {
           Text(selected.name).font(.system(size: 21, weight: .medium))
-          Text(selected.hasPlugin ? String(localized: "可以只同步对话，也可以同时安装 PersonOS 插件。")
-                                  : String(localized: "勾选后，直接从本机读取会话记录，无需安装插件。"))
-            .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(Color.hint)
-          SetupLink(title: String(localized: "查找本机 Agent"), action: discover)
+          if Library.separateInstall {
+            Text(String(localized: "独立资料库不会自动读取本机的 Agent 对话。"))
+              .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+              .foregroundStyle(Color.hint)
+          } else {
+            Text(AgentPlugin.supports(selected) ? String(localized: "可以只同步对话，也可以同时安装 PersonOS 插件。")
+                 : String(localized: "勾选后，直接从本机读取会话记录，无需安装插件。"))
+              .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+              .foregroundStyle(Color.hint)
+            SetupLink(title: String(localized: "查找本机 Agent"), action: discover)
+          }
         }.frame(width: 216, alignment: .leading)
         Color.line.frame(width: 1, height: 132)
         VStack(alignment: .leading, spacing: 12) {

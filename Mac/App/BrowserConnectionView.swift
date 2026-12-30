@@ -23,6 +23,15 @@ struct BrowserConnectionView: View {
     }
 
     var body: some View {
+        if Library.separateInstall {
+            Label(String(localized: "独立资料库不连接浏览器扩展。"), systemImage: "lock")
+                .font(.posControl).foregroundStyle(Color.hint)
+        } else {
+            connection
+        }
+    }
+
+    @ViewBuilder private var connection: some View {
         POSFormGroup {
             POSFormRow(title: String(localized: "浏览器"), icon: "globe") {
                 Picker(String(localized: "浏览器"), selection: $browser) {
@@ -122,7 +131,7 @@ struct BrowserConnectionView: View {
         registration = nil
         lastContact = nil
         confirmed = false
-        guard enabled else { return }
+        guard !Library.separateInstall, enabled else { return }
         do {
             registration = try installer.registration(for: browser)
             if registration == .current { lastContact = browser.lastContact(in: Library.support) }
@@ -133,7 +142,7 @@ struct BrowserConnectionView: View {
     }
 
     private func start(_ route: BrowserExtension.Route) {
-        guard enabled, !changing else { return }
+        guard !Library.separateInstall, enabled, !changing else { return }
         reset()
         guard registration != nil else { return }
         guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleIdentifier) else {

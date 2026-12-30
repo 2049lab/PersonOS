@@ -40,8 +40,8 @@ sparkle=$(bash Scripts/sparkle.sh embed "$app")
 if [[ -n "$sparkle" ]]; then
   args+=(-D PERSONOS_SPARKLE -F "$sparkle" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
 fi
-# SwiftUI.VideoPlayer needs the AVPlayerView superclass at runtime, even without direct AppKit references.
-xcrun swiftc "${args[@]}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library Mac/Shared/*.swift Mac/App/*.swift "${hub_sources[@]}" Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift -o "$app/Contents/MacOS/PersonOS"
+source Scripts/desktop.sh
+compile_desktop "$app" "${args[@]}"
 if [[ -n "$sparkle" ]]; then bash Scripts/sparkle.sh sign "$app"; fi
 if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
   chmod -R a+rX "$app"

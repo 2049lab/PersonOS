@@ -645,7 +645,7 @@ final class PersonModel: ObservableObject {
         }
     }
     func finishSetup() {
-        if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
+        if Library.separateInstall || ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
             UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
         }
         setupStage = nil

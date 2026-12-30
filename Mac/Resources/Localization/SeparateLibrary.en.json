@@ -1,0 +1,7 @@
+{
+  "独立资料库不会自动读取本机的 Agent 对话。": "This library does not automatically read agent conversations on this Mac.",
+  "独立资料库不连接浏览器扩展。": "The separate library does not connect to browser extensions.",
+  "独立资料库不提供 MCP 接入。": "MCP access is unavailable for the separate library.",
+  "独立资料库不接入 AI 客户端、个人主机、其他设备或云端同步。": "The separate library does not connect to AI clients, a personal host, other devices or cloud sync.",
+  "独立资料库不能调用本机 Codex。": "The separate library cannot run Codex on this Mac."
+}

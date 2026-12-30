@@ -85,7 +85,10 @@ struct AgentSetupView: View {
     case .agents:
       story.playback.settle()
       m.setupStage = .select
-    case .personalHost: m.finishSetup(); m.localAccess.personalHost.presenting = true
+    case .personalHost:
+      m.finishSetup()
+      if Library.separateInstall { m.openSettings(.devices) }
+      else { m.localAccess.personalHost.presenting = true }
     case .originals: m.openOriginals()
     case .configure(let item): settings = item
     }
@@ -141,7 +144,7 @@ struct AgentSetupView: View {
   }
 
   private var offersPlugins: Bool {
-    selection.contains { $0.hasPlugin && !sync.connected.contains($0) }
+    selection.contains { AgentPlugin.supports($0) && !sync.connected.contains($0) }
   }
   private var connectTitle: String {
     if selection.isEmpty { return sync.connected.isEmpty ? String(localized: "连接") : String(localized: "完成") }

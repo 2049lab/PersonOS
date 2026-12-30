@@ -9,6 +9,7 @@ struct PicoAgent: Identifiable, Sendable {
   var historyID: String { Library.hash(id + "\n" + executable) }
 
   static func discover(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [PicoAgent] {
+    guard !Library.separateInstall else { return [] }
     let fm = FileManager.default
     let nvm = home.appendingPathComponent(".nvm/versions/node")
     let versions = (try? fm.contentsOfDirectory(atPath: nvm.path)) ?? []
@@ -90,11 +91,13 @@ enum PicoHarness {
     process.executableURL = helpers.appendingPathComponent("pico-node")
     process.arguments = [contents.appendingPathComponent("Resources/Pico/run.mjs").path]
     let system = ProcessInfo.processInfo.environment
-    let user = FileManager.default.homeDirectoryForCurrentUser.path
+    let user = Library.separateInstall ? Library.support.path : FileManager.default.homeDirectoryForCurrentUser.path
+    if Library.separateInstall { process.currentDirectoryURL = Library.support }
     var environment = [
       "HOME": user, "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
     ]
     if case .agent(let agent) = route {
+      guard !Library.separateInstall else { throw LocalFailure(String(localized: "独立资料库不能调用本机 Codex。")) }
       let dir = URL(fileURLWithPath: agent.executable).deletingLastPathComponent().path
       environment["PATH"] = [
         dir, helpers.path, user + "/.local/bin", "/opt/homebrew/bin",

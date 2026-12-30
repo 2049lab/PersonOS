@@ -439,7 +439,7 @@ extension ImportChoice {
             && !["history", "session_index"].contains(log.deletingPathExtension().lastPathComponent.lowercased())
     }
 
-    fileprivate static let stores = [Library.support, Library.media, Library.kristal].map {
+    fileprivate static let stores = Library.protectedStores.map {
         FolderFiles.diskURL($0.standardizedFileURL).path.lowercased()
     }
 

@@ -3,6 +3,23 @@ import Foundation
 import SQLite3
 
 enum Library {
+    #if PERSONOS_SEPARATE_LIBRARY
+    static let separateInstall = true
+    // Derive storage from this signed bundle even when launched without an environment.
+    static let support: URL = {
+        let prefix = "com.personos.library."
+        guard let bundle = Bundle.main.bundleIdentifier, bundle.hasPrefix(prefix),
+              let id = UUID(uuidString: String(bundle.dropFirst(prefix.count))),
+              bundle == prefix + id.uuidString.lowercased() else { exit(78) }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/PersonOS Libraries")
+            .appendingPathComponent(id.uuidString.lowercased())
+    }()
+    static let media = support.appendingPathComponent("Media")
+    static let kristal = support.appendingPathComponent(".kristal")
+    static let agentHome = support.appendingPathComponent("fixture")
+    #else
+    static let separateInstall = false
     static let support =
         ProcessInfo.processInfo.environment["PERSONOS_HOME"].map { URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
@@ -17,10 +34,20 @@ enum Library {
         ? FileManager.default.homeDirectoryForCurrentUser : support).appendingPathComponent(".kristal")
     static let agentHome = (ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
         ? FileManager.default.homeDirectoryForCurrentUser : support.appendingPathComponent("fixture")).resolvingSymlinksInPath()
+    #endif
+    static var protectedStores: [URL] {
+        let current = [support, media, kristal]
+        guard separateInstall else { return current }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return current + [support.deletingLastPathComponent(), home.appendingPathComponent(".kristal"),
+                          home.appendingPathComponent("Library/Application Support/PersonOS"),
+                          home.appendingPathComponent("Pictures/PersonOS")]
+    }
     static let database = support.appendingPathComponent("PersonOS.sqlite3")
     static let imported = media.appendingPathComponent("Photos.sqlite3")
     static let attachments = support.appendingPathComponent("Attachments")
-    static let bus = NSNotification.Name("com.personos.local.didChange")
+    static let bus = NSNotification.Name(separateInstall ? (Bundle.main.bundleIdentifier ?? "") + ".didChange"
+                                         : "com.personos.local.didChange")
     static func prepare() throws {
         try FileManager.default.createDirectory(
             at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -405,8 +432,8 @@ final class Archive {
                     if !syncJournal, old == nil {
                         try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", [policy])
                     }
-                    let paired = UserDefaults.standard.bool(forKey: "personos.phone.paired")
-                        || ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil
+                    let paired = !Library.separateInstall && (UserDefaults.standard.bool(forKey: "personos.phone.paired")
+                        || ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil)
                     if paired, try allowed(policy) {
                         try db.run("INSERT OR REPLACE INTO paired_journals(item,removed) VALUES(?,0)", [c.id])
                     }

@@ -66,8 +66,13 @@ struct ControlCenterView: View {
     @ObservedObject var m: PersonModel
     @State private var detailPosition = ScrollPosition(edge: .top)
     @State private var permissions = [String: Bool]()
-    @State private var login = SMAppService.mainApp.status == .enabled
+    @State private var login = !Library.separateInstall && SMAppService.mainApp.status == .enabled
     @AppStorage("poShortcut") private var hot = 0
+
+    private var globalShortcut: String {
+        guard !Library.separateInstall, HotKeys.names.indices.contains(hot) else { return String(localized: "关") }
+        return HotKeys.names[hot]
+    }
 
     private func refresh() async {
         guard m.page != .audit else { return }
@@ -168,7 +173,9 @@ struct ControlCenterView: View {
 
     private var sourceControls: some View {
         POSFormGroup {
-            sourceToggle("browser", String(localized: "浏览器插件"), "globe", String(localized: "允许浏览器保存和读取剪藏。"))
+            if !Library.separateInstall {
+                sourceToggle("browser", String(localized: "浏览器插件"), "globe", String(localized: "允许浏览器保存和读取剪藏。"))
+            }
             sourceToggle("chat", String(localized: "外部资料分析"), "doc.text.magnifyingglass", String(localized: "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。"))
             sourceToggle("media", String(localized: "本地照片与视频"), "photo.on.rectangle", String(localized: "读取已导入这台 Mac 的照片与视频。"))
             sourceToggle("files", String(localized: "文件与录音"), "folder", String(localized: "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。"))
@@ -204,20 +211,20 @@ struct ControlCenterView: View {
             POSFormGroup {
                 POSFormRow(title: String(localized: "登录时启动"), icon: "power") {
                     Toggle(String(localized: "登录时启动"), isOn: Binding(get: { login }, set: setLogin))
-                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small).disabled(Library.separateInstall)
                 }
             }
             POSFormGroup {
-                POSNavigationRow(title: String(localized: "快捷浮窗"), icon: "command", value: HotKeys.names[hot]) { m.settingsPane = .shortcuts }
+                POSNavigationRow(title: String(localized: "快捷浮窗"), icon: "command", value: globalShortcut) { m.settingsPane = .shortcuts }
                 POSNavigationRow(title: String(localized: "桌面小组件"), icon: "rectangle.grid.2x2", value: String(localized: "隐私选项")) { m.settingsPane = .privacy }
                 POSNavigationRow(title: SectionID.sources.title, icon: SectionID.sources.icon) { m.route(.sources) }
             }
         case .shortcuts:
             POSFormGroup {
                 POSFormRow(title: String(localized: "全局记录与搜索"), icon: "command") {
-                    POSValueMenu(label: String(localized: "全局记录与搜索"), choices: HotKeys.names, current: HotKeys.names[hot]) {
-                        m.setHotKey?($0)
-                    }
+                    POSValueMenu(label: String(localized: "全局记录与搜索"), choices: HotKeys.names, current: globalShortcut) {
+                        if !Library.separateInstall { m.setHotKey?($0) }
+                    }.disabled(Library.separateInstall)
                 }
             }
             POSFormGroup {
@@ -267,11 +274,13 @@ struct ControlCenterView: View {
                 }
             }
         case .devices:
-            POSFormGroup {
-                ApprovalStyleRow(access: m.localAccess)
-                AutomaticReadRow(access: m.localAccess)
+            if !Library.separateInstall {
+                POSFormGroup {
+                    ApprovalStyleRow(access: m.localAccess)
+                    AutomaticReadRow(access: m.localAccess)
+                }
+                SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)
             }
-            SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)
             AccessSettings(access: m.localAccess, cloud: m.hosted, apple: m.appleSync)
         case .permissions:
             sourceControls
@@ -322,6 +331,7 @@ struct ControlCenterView: View {
     }
 
     private func setLogin(_ enabled: Bool) {
+        guard !Library.separateInstall else { return }
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             login = SMAppService.mainApp.status == .enabled

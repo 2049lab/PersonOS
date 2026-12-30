@@ -112,6 +112,8 @@ open .build/PersonOS.app
 
 Run `Scripts/install.sh --app-only` to install in your user Applications directory. For a standalone preview with bundled runtimes, install `uv` and run `Scripts/dmg.sh`. It tests a disposable library and writes the image and checksum to `.build/releases/`.
 
+To try first launch alongside your usual app, run `Scripts/build-separate.sh "$HOME/Applications/PersonOS Preview.app"` after the development build. Use an unused path. Each build creates a fresh library under `~/Library/Application Support/PersonOS Libraries/<uuid>`. Reopening the app keeps that library. The separate desktop supports local notes and manual imports. It skips global shortcuts, automatic agent discovery, browser registration, client access and device sync. It shares your macOS account and is not a sandbox. Removing the app leaves its library in place.
+
 ### Install a collector
 
 Open **连接器** to browse PersonOS Hub. Click the market name to switch to another market, add a Git repository or choose a local folder. Drag in a ZIP to install offline. Review the [market contract](docs/connector-protocol.md#mac-plugin-market) or [build a connector](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md).

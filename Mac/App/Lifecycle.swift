@@ -155,7 +155,7 @@ private final class QuickPanel: NSPanel {
         w.minSize = NSSize(width: 1000, height: 660)
         w.center()
         if !isTest { w.setFrameAutosaveName("PersonOS.Main.1") }
-        if !isTest || ProcessInfo.processInfo.environment["PO_KEYS"] == "1" {
+        if !Library.separateInstall, !isTest || ProcessInfo.processInfo.environment["PO_KEYS"] == "1" {
             keys.invoke = { [weak self] in self?.togglePanel() }
             let old = UserDefaults.standard.integer(forKey: "poShortcut")
             if !keys.replace(old) {
@@ -202,7 +202,7 @@ private final class QuickPanel: NSPanel {
 
     private func startAccess() {
         registryReady = true
-        access.start()
+        if !Library.separateInstall { access.start() }
         journalCleanup = Task {
             while !Task.isCancelled {
                 if FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("JournalBin").path) {
@@ -345,7 +345,7 @@ private final class QuickPanel: NSPanel {
         if !isTest { m.appActivity.resume() }
         if !isTest { m.planner.resume() }
         m.local.vectors.resume()
-        access.personalHost.resume()
+        if !Library.separateInstall { access.personalHost.resume() }
         if firstOpen, !isTest, !access.personalHost.config.hosting {
             Task { await BundledNode.refreshInboxAfterUpgrade() }
         }
@@ -360,17 +360,19 @@ private final class QuickPanel: NSPanel {
         m.reload()
         let action = pending
         pending = nil
-        if firstOpen, !isTest, action == nil, access.waitingCount == 0,
+        if firstOpen, !isTest || Library.separateInstall, action == nil, access.waitingCount == 0,
            !UserDefaults.standard.bool(forKey: AgentSetupStage.preference) {
             m.setupStage = .welcome
         }
         if action != nil, m.setupStage != nil { m.setupStage = nil }
         action?(m)
         updateSetup()
-        access.resume()
+        if !Library.separateInstall { access.resume() }
         if !firstOpen { m.agents.refreshAfterWake() }
-        m.hosted.start()
-        m.appleSync.start()
+        if !Library.separateInstall {
+            m.hosted.start()
+            m.appleSync.start()
+        }
         m.prepareSearch()
         updateApprovals()
     }
@@ -491,7 +493,7 @@ private final class QuickPanel: NSPanel {
         AppUpdates.shared.didWake()
         lock.resumeWithDevice()
         model?.agents.refreshAfterWake()
-        model?.localAccess.personalHost.client.flush()
+        if !Library.separateInstall { model?.localAccess.personalHost.client.flush() }
         model?.folders.refresh()
         checkConnectedSources()
     }
@@ -564,6 +566,7 @@ private final class QuickPanel: NSPanel {
         return true
     }
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard !Library.separateInstall else { return }
         if !isTest, let url = urls.last, ReleaseSignal.accepts(url) {
             DispatchQueue.main.async { AppUpdates.shared.checkForUpdates() }
             return
@@ -598,6 +601,7 @@ private final class QuickPanel: NSPanel {
         returnToWorkspace(recheck: false)
     }
     func setShortcut(_ n: Int) {
+        guard !Library.separateInstall else { return }
         guard lock.unlocked, let m = model, n != UserDefaults.standard.integer(forKey: "poShortcut") else { return }
         guard keys.replace(n) else {
             m.error = String(localized: "这个快捷键已被占用，请换一个。")
@@ -799,6 +803,13 @@ private final class QuickPanel: NSPanel {
 @main enum PersonOSApp {
     @MainActor static func main() {
         umask(0o077)
+        #if PERSONOS_SEPARATE_LIBRARY
+        if CommandLine.arguments.contains("--personos-background") { exit(0) }
+        LibraryInstallation.prepare()
+        #else
+        // A renamed production binary must never open the default store as a second desktop.
+        if Bundle.main.bundleIdentifier?.hasPrefix("com.personos.library.") == true { exit(78) }
+        #endif
         let app = NSApplication.shared
         let delegate = Desktop(lock: AppLock(device: MacSecurity()))
         app.delegate = delegate

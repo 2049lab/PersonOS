@@ -116,6 +116,8 @@ open .build/PersonOS.app
 
 运行 `Scripts/install.sh --app-only` 安装到当前用户的「应用程序」。要制作自带运行环境的独立安装包，先安装 `uv`，再运行 `Scripts/dmg.sh`。脚本会用临时资料库自测，并将 DMG 与校验文件写到 `.build/releases/`。
 
+开发版构建完成后，运行 `Scripts/build-separate.sh "$HOME/Applications/PersonOS 体验版.app"` 即可并行体验首次启动。请选择未占用的路径。每次构建会在 `~/Library/Application Support/PersonOS Libraries/<uuid>` 创建独立资料库，重开应用会继续使用该库。体验版支持写手记和手动导入，停用全局快捷键、Agent 自动发现、浏览器注册、客户端接入和跨设备同步。两个应用使用同一 macOS 账户，资料库隔离不提供系统沙箱。移除应用后资料库仍会保留。
+
 ### 安装采集器
 
 「连接器」默认打开公开的 PersonOS Hub。点左上角的市场名称可切换市场，或添加 Git 仓库和本地文件夹。也可以拖入 ZIP 离线安装。安装后再授权。见[使用指南](docs/local-mac.md#插件市场)和[开发指南](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md)。

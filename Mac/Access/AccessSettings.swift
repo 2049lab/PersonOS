@@ -13,6 +13,7 @@ enum MCPSetup {
     }
 
     static func configuration(script: URL, vscode: Bool, identity: AgentIdentity? = nil) throws -> String {
+        guard !Library.separateInstall else { throw LocalFailure(String(localized: "独立资料库不提供 MCP 接入。")) }
         var arguments = ["-IB", script.path, "mcp"]
         if let identity { arguments += ["--credential-env", identity.variable] }
         var options: [String: Any] = ["command": python, "args": arguments]
@@ -44,6 +45,15 @@ struct AccessSettings: View {
     @State private var showingCloud = false
 
     var body: some View {
+        if Library.separateInstall {
+            Label(String(localized: "独立资料库不接入 AI 客户端、个人主机、其他设备或云端同步。"), systemImage: "lock")
+                .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+        } else {
+            connections
+        }
+    }
+
+    private var connections: some View {
         VStack(alignment: .leading, spacing: POS.posSpace20) {
             POSFormGroup {
                 VStack(alignment: .leading, spacing: 0) {
@@ -139,6 +149,7 @@ struct AgentClientSetup: View {
     }
 
     private var setup: String? {
+        guard !Library.separateInstall else { return nil }
         switch method {
         case .plugin:
             let installer = folder.deletingLastPathComponent().appendingPathComponent("AgentPlugins/plugin.py")
