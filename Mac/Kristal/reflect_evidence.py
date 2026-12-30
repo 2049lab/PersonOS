@@ -282,7 +282,9 @@ def _entries(row, samples):
                 continue
             pos = start + ix + len(part) - len(part.lstrip())
             source = row["external"]
-            key = digest(json.dumps([source, value, pos, quote], ensure_ascii=False))[:24]
+            # A different local Hi connection can reuse the same external id.
+            scope = row.get("attribution_scope", "") if own else ""
+            key = digest(scope + json.dumps([source, value, pos, quote], ensure_ascii=False))[:24]
             if own:
                 # Safe short statements inform recurrence, but cannot bypass
                 # the existing evidence gate or turn peers into the owner.
@@ -397,12 +399,14 @@ def discovery_windows(rows):
         yield month, buckets.pop(month, []), report
 
 
-def index_evidence(db, rows):
+def index_evidence(db, rows, *, owner_passages=None):
     """Attach bounded references to the same transaction as the original index."""
     db.execute("""create table reflection_evidence (
         month text, source text, position integer, payload text,
         primary key(month, source, position)) without rowid""")
     for month, items, report in discovery_windows(rows):
+        if owner_passages is not None:
+            owner_passages((pos, event) for _, _, _, own, pos, event in items if own)
         preferred = [p["ref"] for p in report["picks"]]
         db.executemany(
             "insert into reflection_evidence values(?,?,?,?)",

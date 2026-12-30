@@ -256,7 +256,7 @@ def _discovery_thread(library, payload, external):
     return digest(library + "|" + external)
 
 
-def inputs(support, archive, counts):
+def inputs(support, archive, counts, *, attribution=False):
     seen = set()
     for name, folder, allowed in libraries(support, archive):
         account = _account_id(folder) if name == "Hi" and allowed is not None else None
@@ -295,11 +295,14 @@ def inputs(support, archive, counts):
             if name == "PersonOS" and meta.get("channel") == "browser":
                 origin["channel"] = "browser"
             phone_speakers = {}
+            contacts = []
             if kind == "conversation":
                 group = name == "Hi" and sub == "chat.im" and str((payload.get("context_info") or {}).get("chat_type")) == "2"
+                direct = (attribution and account and sub == "chat.im"
+                          and str((payload.get("context_info") or {}).get("chat_type")) == "1")
                 agent = name == "PersonOS" and sub == "agent.session" and meta.get("channel") == "agents"
                 turns, owner_turns = _conversation(
-                    payload.get("messages", []), chat=sub == "chat.im", group=group, account=account, agent=agent
+                    payload.get("messages", []), chat=sub == "chat.im", group=group or direct, account=account, agent=agent
                 )
                 counts[name + "_turns"] += len(turns)
                 if not turns:
@@ -307,6 +310,9 @@ def inputs(support, archive, counts):
                 if sub == "chat.im":
                     # Keep the exact review text for quote offsets alongside structured messages.
                     text = "\n".join(t["at"] + " " + t["role"] + " " + t["text"] for t in turns)
+                    if direct and owner_turns:
+                        from attribution_review import direct_contacts
+                        contacts = direct_contacts(turns, folder.parent.name)
                     if group:
                         phone_speakers = group_speakers(turns)
                     # Display labels stay in the phone index. Stable message tokens
@@ -348,12 +354,15 @@ def inputs(support, archive, counts):
                 discovery_thread=_discovery_thread(name, payload, external),
                 owner_turns=owner_turns,
                 phone_speakers=phone_speakers,
+                **({"contacts": contacts} if contacts else {}),
+                **({"attribution_scope": digest("Hi/owner/" + folder.parent.name)}
+                   if attribution and account and owner_turns else {}),
             )
 
 
 def signature(support, archive, media, *, include_collections=True, projection=None):
     """Detect edits and withdrawals without starting Kristal or touching payloads."""
-    stamp = hashlib.sha256(b"personos-timem-7")
+    stamp = hashlib.sha256(b"personos-timem-9")
 
     def add(value):
         stamp.update(json.dumps(value, separators=(",", ":")).encode())

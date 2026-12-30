@@ -34,6 +34,7 @@ struct StoryReply: Decodable, Sendable {
     let more: Bool?
     var reviews: [DecisionTopic]? = nil
     var displayName: String? = nil
+    var attribution: AttributionPage? = nil
 }
 
 enum StoryWorker {
@@ -52,6 +53,7 @@ enum StoryWorker {
         let start, end: Double?
         let newest: Bool
         var manual: [Manual]? = nil
+        var attribution: AttributionChange? = nil
     }
     // Publishing, direct reads and literal-only checks use independent short-lived workers.
     private static let readers: OperationQueue = {
@@ -64,12 +66,13 @@ enum StoryWorker {
     static func call(_ action: String, mode: Int = 0, query: String = "", id: String? = nil,
                      offset: Int = 0, excluded: [String]? = nil, interval: DateInterval? = nil,
                      newest: Bool = false, literalOnly: Bool = false,
-                     manual: [Manual]? = nil) async throws -> StoryReply {
+                     manual: [Manual]? = nil, attribution: AttributionChange? = nil) async throws -> StoryReply {
         try Task.checkCancellation()
-        let writer = action == "sync" || action == "reflect"
+        let writer = action == "sync" || action == "reflect" || attribution != nil
         let request = Request(action: action, mode: mode, query: query, id: id, offset: offset,
                               excluded: excluded, start: interval?.start.timeIntervalSince1970,
-                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual)
+                              end: interval?.end.timeIntervalSince1970, newest: newest, manual: manual,
+                              attribution: attribution)
         if !literalOnly, id == nil, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            ["question", "list", "library", "phone_library", "facet", "threads", "phone_threads",
             "phone_originals", "manual"].contains(action) {
@@ -236,6 +239,15 @@ final class TimeStories: ObservableObject {
                 self.reflectionProgress = nil
                 self.reflectionFailed = true
             }
+        }
+    }
+
+    @Published private(set) var attributionRevision = 0
+
+    func attributionChanged(_ edit: AttributionChange) {
+        attributionRevision += 1
+        if ["assign", "exclude", "automatic", "undo"].contains(edit.operation) {
+            retryReflection()
         }
     }
 
@@ -408,7 +420,7 @@ struct TimeStoriesView: View {
     }
     private var scope: String {
         let section = intentions ? "intentions" : evolution ? "evolution" : sections[mode].key
-        return "\(lens.key)/\(model.stamp ?? "")/\(section)/\(term)"
+        return "\(lens.key)/\(model.stamp ?? "")/\(section)/\(term)/\(model.attributionRevision)"
     }
     private var reviewing: Bool { evolution && !intentions }
     private var request: String { "\(scope)/\(page)/\(retry)/\(reviewing ? model.reflectionRevision : 0)" }
@@ -446,7 +458,7 @@ struct TimeStoriesView: View {
                     .id(scope + "/" + group.id)
             } else if !evolution, let entry = active {
                 StoryTimeline(entry: entry, mode: mode, stamp: model.stamp ?? "", open: open,
-                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")")
+                              invalidated: { model.refresh() }, prepare: prepare, lens: lens, formal: formal).id("\(lens.key)/\(mode)/\(entry.id)/\(model.stamp ?? "")/\(model.attributionRevision)")
             } else if loading {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -454,6 +466,7 @@ struct TimeStoriesView: View {
             }
         }
         .onChange(of: model.stamp) { reset() }
+        .onChange(of: model.attributionRevision) { reset() }
         .onChange(of: term) { reset() }
         .onChange(of: lens.key) { reset() }
         .task(id: id) { await load(id) }
@@ -698,8 +711,8 @@ struct TimeStoriesView: View {
                     } else if evolution && (!issue || !currentGroups.isEmpty) {
                         Text("\(currentGroups.count)\(more ? "+" : "") 个" + (intentions ? "意向" : "方向")).font(.posTime)
                     } else if !issue || !rows.isEmpty {
-                        let count = term.isEmpty && lens.interval == nil ? model.stats[section.key, default: 0] : rows.count
-                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil) && more ? "+" : "") 条").font(.posTime)
+                        let count = term.isEmpty && lens.interval == nil && mode != 4 ? model.stats[section.key, default: 0] : rows.count
+                        Text("\(count.formatted())\((!term.isEmpty || lens.interval != nil || mode == 4) && more ? "+" : "") 条").font(.posTime)
                     }
                     Spacer(minLength: POS.posSpace4)
                     Text(formal ? "\((model.stats["segments"] ?? 0).formatted()) 段记忆" : "整理范围")

@@ -74,7 +74,8 @@ struct EvolutionRow: View {
                     if let intent, !intent.horizon.isEmpty {
                         Text(verbatim: intent.horizon).lineLimit(1)
                     } else {
-                        Text(verbatim: group.state).lineLimit(1)
+                        Text(verbatim: group.state == "已校正" ? AttributionText.value("已校正") : group.state)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     Text(Date(timeIntervalSince1970: intent?.at ?? group.end), format: .dateTime.year(.twoDigits).month().day())
@@ -153,9 +154,14 @@ struct EvolutionDetail: View {
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
                 }
             }
-            Text(prepareGoal == nil ? "根据你的表达推测关联，选取部分原话。方向和进展仍需你确认。" :
-                 "从你的原话中发现的意向。是否仍想做、进展如何，都由你确认。")
-                .font(.posMeta).foregroundStyle(POS.posTextMuted).fixedSize(horizontal: false, vertical: true)
+            Group {
+                if group.state == "已校正" {
+                    Text(verbatim: AttributionText.value("你指定了这些原话的项目归属。可在「核对人物与项目」中修改。"))
+                } else {
+                    Text(prepareGoal == nil ? "根据你的表达推测关联，选取部分原话。方向和进展仍需你确认。" :
+                         "从你的原话中发现的意向。是否仍想做、进展如何，都由你确认。")
+                }
+            }.font(.posMeta).foregroundStyle(POS.posTextMuted).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -198,14 +204,15 @@ struct EvolutionDetail: View {
     private func evidence(_ event: EvolutionGroup.Event) -> some View {
         VStack(alignment: .leading, spacing: POS.posSpace4) {
             HStack(spacing: POS.posSpace8) {
-                Text(verbatim: event.kind).fontWeight(.medium).foregroundStyle(POS.posTextAccent)
+                Text(verbatim: event.kind == "本人发言" ? AttributionText.value("本人发言") : event.kind)
+                    .fontWeight(.medium).foregroundStyle(POS.posTextAccent)
                 if !event.horizon.isEmpty { Text(verbatim: event.horizon).lineLimit(1) }
                 Text(Date(timeIntervalSince1970: event.at), format: .dateTime.month().day().hour().minute())
                     .monospacedDigit().lineLimit(1)
                 Spacer(minLength: 0)
                 Button { selected = event } label: {
                     HStack(spacing: POS.posSpace4) {
-                        Text(verbatim: event.name).lineLimit(1)
+                        Text(verbatim: AttributionText.sourceName(event.name)).lineLimit(1)
                         Image(systemName: "arrow.up.right")
                     }
                 }.buttonStyle(.plain).foregroundStyle(POS.posTextAccent).help("查看原话和上下文")

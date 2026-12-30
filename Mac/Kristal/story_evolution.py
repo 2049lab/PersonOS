@@ -5,7 +5,7 @@ from contextlib import closing
 import json
 
 from story_index import ORIGINAL_PAGE, source as render, time_range
-from story_sources import readonly
+from story_sources import digest, readonly
 
 GROUP_PAGE = 30
 EVENT_FIELDS = frozenset(("id", "source", "name", "kind", "quote", "horizon", "at"))
@@ -44,6 +44,9 @@ def _events(batch):
                     position += 1
                 if not text.startswith(quote, position):
                     continue
+                event["absolute"] = start + position
+                if scope := row.get("attribution_scope"):
+                    event["review"] = digest(scope + event["id"])[:24]
                 page = (start + position) // ORIGINAL_PAGE
                 yield event["id"], source, event["at"], page, json.dumps(
                     event, ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -61,8 +64,9 @@ def index_originals(db, rows):
         db.executemany("insert into evolution values(?,?,?,?,?)", _events(batch))
         yield from batch
     db.execute("create index evolution_by_date on evolution(at)")
-    from reflect_evidence import index_evidence
-    index_evidence(db, rows)
+    from attribution_review import index_contacts, index_passages
+    index_contacts(db, rows)
+    index_passages(db, rows)
 
 
 def _locate(db, groups):
@@ -97,10 +101,16 @@ def read(path, stamp, request):
         rows = db.execute(f"select payload from evolution where {window} order by at,id,source", bounds)
         events = (json.loads(data) for data, in rows)
         query = request.get("query", "")
-        groups = directions(events, query, intentions_only=True) if request.get("mode") == 3 else directions(events, query)
+        from memory_attribution import load
+        from attribution_review import grouped_projects
+        assigned = []
+        intentions = request.get("mode") == 3
+        if not intentions and (projects := load(path.parents[2]).get("projects")):
+            assigned, events = grouped_projects(db, events, projects, request)
+        groups = assigned + directions(events, query, intentions_only=intentions)
         offset = max(0, int(request.get("offset", 0)))
         page = groups[offset:offset + GROUP_PAGE]
-        _locate(db, page)
+        _locate(db, page[max(0, len(assigned) - offset):])
         result = dict(status="ready", stamp=stamp, groups=page, more=offset + GROUP_PAGE < len(groups))
         if offset == 0 and request.get("mode") != 3:
             from story_reflection import read as read_reflections
