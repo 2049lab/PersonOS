@@ -81,3 +81,15 @@ See [Mac app updates](mac-updates.md) for the direct-install channels, signed fe
 3. Publish the cask and test the fully qualified install on a clean Mac. Verify Gatekeeper, upgrade detection and uninstall. Retain the user's library. Link to the upstream tag for downloads of a particular version.
 
 **Historical exception** — [Preview 4](https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4) points to the base commit. Its signed build contains extra connector and sync changes. The release notes record this gap. Download verification checks distributed files and cannot establish source reproducibility.
+
+## Upgrade rehearsal
+
+Before inviting users, run `bash Tests/mac-delivery.sh /absolute/path/to/staged/PersonOS.app` from the same clean checkout with [the relay dependencies](../../Relay/requirements.txt) active. Use a staging copy with the bundled runtime. These isolated checks use synthetic libraries, temporary signing keys and loopback connections. They never submit a build, change a login item or publish a feed.
+
+Then record these results against the exact candidates on disposable test devices.
+
+- On a clean Mac, launch from Applications, pair a second Mac and save a clip while offline. Reconnect and open the saved attachment on the other Mac. Repeat after locking, revoking and re-pairing. Changing the private interface must never open a listener on another address.
+- Back up the test library. Upgrade Preview 4 manually. Confirm that the same library, pending items, browser registration and pairing are intact. Test direct and Homebrew installs independently. Retain the last verified backup and installer.
+- Use two consecutive signed, notarized, update-enabled builds on a test-only channel. Verify a deferred prompt, an accepted update, replacement, relaunch and the next scheduled sync. Check Homebrew ownership and a disabled automatic-check setting. Repeat with no network and a damaged download. The old app must stay usable on failed installation.
+- On a paired iPhone choose one local photo. Interrupt transfer, unlock the two devices and verify one saved copy after reconnection. Confirm no upload of other photos. Verify an older peer receives no image bytes.
+- Rehearse a [signed channel pause](appcast.md). Stop offering the faulty release and ship a higher corrective build. Recover from the backup in isolation before attempting to restore anything on a user device. A previous executable cannot be assumed to understand a migrated library.
