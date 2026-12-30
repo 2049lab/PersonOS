@@ -33,8 +33,12 @@ struct PersonalHostClipPacket: Codable, Sendable {
     // Only manual saves. Earlier extensions also recorded reading progress.
     // Never relay another device's imports or an automatic browser subscription.
     static func eligible(_ row: Capture) -> Bool {
-        !isImport(row.id) && !["visit-", "thread-", "bookmark-", "weread-"].contains(where: row.id.hasPrefix)
-            && !["浏览器访问", "浏览器书签"].contains(row.source)
+        eligible(id: row.id, source: row.source)
+    }
+
+    static func eligible(id: String, source: String) -> Bool {
+        !isImport(id) && !["visit-", "thread-", "bookmark-", "weread-"].contains(where: id.hasPrefix)
+            && !["浏览器访问", "浏览器书签"].contains(source)
     }
 
     func hostID(for device: UUID) -> String {

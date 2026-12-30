@@ -56,6 +56,8 @@ enum PersonalHostClipCheck {
             other.id = id
             try archive.save(other, channel: channel)
         }
+        try archive.remove("visit-123")
+        try require(try PersonalHostClipSource().removals(since: 0).isEmpty)
         let source = try PersonalHostClipSource()
         let items = try source.items()
         try require(items.count == 3)

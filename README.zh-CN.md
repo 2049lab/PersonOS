@@ -73,7 +73,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 每台都装同一个客户端。在「授权 → AI 与设备 → 个人主机」中，保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。主机分别批准浏览搜索和 AI 会话上传。[查看配对步骤](docs/personal-host.md#使用桌面-app)
 
-预览版 4 的 Chrome 剪藏保存在当前 Mac，桌面配对不会转发剪藏。退出应用后仍需定时采集时，可单独配置 [Node](docs/node.md#install-and-pair)。同一来源只在一处开启。
+预览版 4 的 Chrome 剪藏保存在当前 Mac。从此分支构建的版本支持在两台 Mac 分别开启[手动剪藏同步](docs/personal-host.md#手动剪藏)。退出应用后仍需定时采集时，可单独配置 [Node](docs/node.md#install-and-pair)。同一来源只在一处开启。
 
 ## 当时，我想做成什么？
 

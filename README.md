@@ -73,7 +73,7 @@ Install with `brew install 2049lab/tap/personos`. For later updates, run `brew u
 
 Install the same app on each Mac. In **授权 → AI 与设备 → 个人主机**, choose **使用这台 Mac 托管** on the Mac that holds your library. On the others choose **连接已有主机**. Approve browsing and AI conversation uploads separately. [Pair your Macs](docs/node.md#connect-two-macs-with-the-desktop-app)
 
-Preview 4 saves Chrome clips on the Mac where you clip. The desktop connection does not forward clips. Use [standalone Node](docs/node.md#install-and-pair) for scheduled collection while the app is closed. Enable each source in one place.
+Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. Use [standalone Node](docs/node.md#install-and-pair) for scheduled collection while the app is closed. Enable each source in one place.
 
 ## What was I trying to do then?
 
