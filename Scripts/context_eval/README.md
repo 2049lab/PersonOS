@@ -23,3 +23,43 @@ PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 ## 比较限制
 
 引擎由产品自动选择，查看 `runtime.engine`。安装可选扩展的 `PassageMemory` 和公开环境的 `LiteralMemory` 即使包版本相同，中文能力也可能不同。只在运行时和题库指纹一致时比较改动。这里没有编码器，也没有 L2 阅读。未覆盖照片识别、语音转写、真实消息导入、桌面最终排序、自动关系推理、答案生成、实际引用和 Agent 交付。
+
+## Agent 消费侧
+
+在 Apple Silicon Mac 上使用 macOS 26 和对应 Swift SDK，运行以下定向检查。用临时目录编译一次小型 Swift 宿主，限制 `-j 2`。不构建整包，不启动已安装的应用。
+
+```sh
+"$PY" -IB Scripts/context_eval/consumer.py --json
+```
+
+`native.py` 从当前工作树取完整的 Swift 方法和类型，排除界面、写入、远程主机等依赖。找不到源码边界时直接失败。宿主使用真实的归档投影、`LocalStore.hybridCandidates`、`AgentReference`、`AccessHistory.record` 和回执复查、`AgentSocket`。当前仓库的本机插件在独立 stdio 进程调用 `context_read`。只连接临时 `PERSONOS_HOME` 下的 Unix 套接字。两个读者使用同一份临时归档。
+
+测试宿主代替人在合成资料上选择全部、仅首条或拒绝。它不测 Touch ID、正式应用中的 `LocalAccess` 决策流程、长期授权或安装版。每条交付都要求回执可复现，并核验 MCP 两种响应、来源、标题、时间和原件正文。`retrieval` 统计桌面原件检索，`delivered` 只用客户端实际收到的文字评估证据，`first_only` 单列多证据题只批准首条的情况。完整证据表示有据可查，不能算作回答正确。
+
+默认 `--suite both` 将原 40 题和 [18 道留出题](blind/questions.json) 分开运行，也可传 `--suite baseline` 或 `--suite blind`。留出题使用另一份 17 条合成资料的归档，没有给引擎提供答案或关键词。这组题在首次评测时未参与当前引擎调优，公开后应当视为固定回归集。
+
+`support` 将证据分为齐全、部分、遗漏、原文明确说明尚未确定、没有足够依据。最后两项对应缺证题，只有实际收到 [标注的未定措辞](gaps.json) 才算 `explicit_gap`。有候选或能找到“暂拟”均不能证明最终票价。输出中星号表示返回文字支持一个目标事实。风险标签来自题目和原件的独立标注。
+
+## 最终回答与误引
+
+```sh
+"$PY" -IB Scripts/context_eval/test_consumer.py -v
+"$PY" -IB Scripts/context_eval/consumer.py --generate --json
+```
+
+`--generate` 在另一临时目录使用 Apple Foundation Models 默认本机模型。每次只传问句和 MCP 返回的条目，使用独立会话、温度 0、最多 800 个输出 token。只有支持简体中文且可用时才生成。缺少模型时 `output` 记录未覆盖题数，`summary` 为 null。默认不生成。此步骤评估本机模型基于工具结果进行摘录式问答的效果，未测任意外部 Agent 的自由改写。
+
+对其他已在本机运行的推理程序，可分两步导出和回放。两次使用相同的代码、运行时和题集。
+
+```sh
+out=$(mktemp -d)
+"$PY" -IB Scripts/context_eval/consumer.py --suite blind --prompts > "$out/prompts.json"
+# 使用本机模型依次读取每个 instructions 和 prompt，按相同键将回答写入 $out/replies.json。
+"$PY" -IB Scripts/context_eval/consumer.py --suite blind --replay "$out/replies.json" --json
+```
+
+输入是按提示内容 SHA-256 索引的 JSON 对象，相同输入合并一次。回放文件保留相同的键，值为模型原始响应字符串或解析后的回答对象。只接受与本次实际交付内容匹配的键，缺失的键记作未覆盖。回放单列为 `offline_replay`，来源无法验证。测试中手写的错误示例只验证计分逻辑。
+
+- 回答约定为 `{"status":"answer","claims":[{"id":"…","quote":"…","answer":"…"}]}`。每个回答短语必须逐字出现在引句中，引句要能从交付文字复查，所引原件及回答短语还须支持该题的目标事实。无关材料、旧提议、同名者或错项目均记错。重复材料不补齐另一项事实。
+- 只要本次交付不足以回答全题，预期 `{"status":"insufficient","claims":[]}`。缺证强答和有据不答分别统计。只批准首条的题另算，不能从全部候选中补取材料。
+- `output.all` 和 `output.first_only` 分列可支持题正确数、应说明不足题正确数、原始缺证题正确数、坏引文数及逐项原因。格式非法计错误，模型不可用、调用失败或未回放不计正确也不计错误。该严格评分只核对标注事实和逐字证据，可能漏计正确意译，不能替代开放式语义审查。
