@@ -151,6 +151,13 @@ def _question_results(query, groups, limit):
             # question about that collection. Avoid returning a page of it.
             if len(pool) >= 4 and not q.codes and len(q.terms) >= len(context) + 4:
                 pool = [c for c in pool if terms[c.identity] != context or c.strength >= 1]
+        if q.multiple and not q.history and context and not q.codes:
+            # A shared topic alone does not answer either half of a compound question.
+            # Keep it unless two different passages supply distinct additional cues.
+            common = frozenset.intersection(*(terms[c.identity] for c in pool)) if pool else frozenset()
+            topics = {terms[c.identity] - common for c in pool}
+            if common and len(topics - {frozenset()}) >= 2:
+                pool = [c for c in pool if terms[c.identity] != common or c.strength >= 1]
         if not q.multiple and not q.history:
             # A strict subset often names only the same project, or the same
             # person without the qualifying role. Do not fill the page with it.
@@ -189,7 +196,8 @@ def _question_results(query, groups, limit):
             extra = len(terms[c.identity] - covered) if q.multiple and result else 0
             phase = q.history and q.multiple and c.state not in states and c.state != 0
             return (int(phase), c.strength + extra / (1 + len(q.terms)),
-                    c.state if q.current else 0, c.priority, c.channel not in channels, not c.forward)
+                    c.state if q.current else 0, c.priority, c.channel not in channels, not c.forward,
+                    tuple(t in terms[c.identity] for t in q.terms) if q.multiple else ())
 
         selected = max(pool, key=rank)
         pool.remove(selected)
@@ -448,8 +456,11 @@ class DesktopSearch:
                     continue
                 # A shorter probe must prove the complete query in the same passage.
                 # Reject loose character overlap, but keep genuine semantic hits.
-                if not candidate.strength and (supplement or ((query.near or query.question) and not hit.vector)):
-                    continue
+                if not candidate.strength:
+                    if supplement or (query.question and query.question.codes):
+                        continue
+                    if (query.near or query.question) and not hit.vector:
+                        continue
                 seen.add(item)
                 groups.setdefault(candidate.identity, []).append(candidate)
             return len(hits)

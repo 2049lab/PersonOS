@@ -143,6 +143,30 @@ class RetrievalQuality(unittest.TestCase):
                 self.assertIn(hit["excerpt"], message[start:start+pointer["length"]])
                 self.assertEqual(query("温室值班", excluded=[hit["item"]]), [])
 
+    def test_english_questions_require_verifiable_body_evidence(self):
+        rows = [
+            ("draft", "files", "Orion draft", "The original Orion budget draft was $200."),
+            ("approved", "agents", "Orion final", "The final approved Orion budget is $320."),
+            ("other", "manual", "Orion budget", "An unrelated Orion event budget estimate."),
+            ("mira", "agents", "Milestone", "Mira approved the AX-72 budget."),
+            ("gus", "manual", "Milestone", "Gus approved the AX-72-1 budget."),
+            ("gate", "manual", "Pickup", "Willow workshop pickup is at the red gate."),
+            ("lunch", "manual", "Schedule", "Willow workshop lunch starts at noon."),
+            ("maple", "files", "Maple", "Maple workshop pickup is at the depot."),
+            ("badges", "files", "Supplies", "Willow workshop attendees must bring their badges."),
+        ]
+        for mode, query in corpus(rows):
+            with self.subTest(mode=mode):
+                self.assertEqual(query("What was the original Orion budget?")[0][0], "draft")
+                self.assertEqual(query("What is the latest Orion budget?")[0][0], "approved")
+                hits = query("Who approved the AX-72 budget?")
+                self.assertEqual([k for k, _ in hits], ["mira"])
+                self.assertIn("AX-72", hits[0][1]["excerpt"])
+                self.assertEqual(query("Who approved the AX-72 budget?", excluded=[hits[0][1]["item"]]), [])
+                self.assertEqual(query("Who approved the AX-721 budget?"), [])
+                both = query("Where is the Willow workshop pickup and when is lunch?")
+                self.assertEqual([k for k, _ in both], ["gate", "lunch"])
+
     def test_edition_scope_and_reposted_draft(self):
         rows = [
             ("first", "manual", "暂行草案", "夏季陶艺班的入场时间暂定周六上午。"),
