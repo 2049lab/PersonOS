@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 import search_sources
 from local_embeddings import LocalEmbeddings
-from local_passages import LiteralMemory, raw_questions
+from local_passages import LiteralMemory, raw_matches
 from retrieval import CITATION_LIMIT, ReadingIndex, parts
 
 
@@ -32,12 +32,20 @@ class _Original(NamedTuple):
     title: str
     title_count: int
     header: str = ""
+    dialogue: bool = False
 
     def lexical(self):
         """Search the conversation and sender without embedding or citing them."""
         if not self.header:
             return self.row
         return dict(self.row, chunks=[self.header + text for text in self.row["chunks"]])
+
+    def support(self, indices):
+        """Count distinct native turns, never repeated windows of one message."""
+        turns = {link["id"]: link["role"] for i in indices if isinstance(link := self.locators[i], dict)}
+        if len(turns) < 2:
+            return 0
+        return min(len(turns), 3) - 1 + int(len(set(turns.values())) > 1)
 
     def evidence(self, index):
         """Compare complete bounded bodies or turns, never a shared heading or preview."""
@@ -46,6 +54,11 @@ class _Original(NamedTuple):
         if isinstance(locator, int):
             return None  # Local records have independent receipts.
         if locator:
+            if self.dialogue:
+                # A shared prompt may have different replies, even when the
+                # replies omit the keyword. Never cite them just to compare.
+                return tuple((link["role"], link["offset"], text)
+                             for text, link in zip(chunks, self.locators) if link)
             texts = [text for text, link in zip(chunks, self.locators)
                      if link and link["id"] == locator["id"]]
         else:
@@ -123,8 +136,10 @@ def _original(doc):
         if pos == 0 and title_only:
             title_count = len(positions)
     at = datetime.fromtimestamp(doc.get("updated") or doc.get("created") or 0, timezone.utc)
+    locators = tuple(positions.values())
+    dialogue = len({link["id"] for link in locators if link}) > 1
     return _Original(dict(item=doc["item"], version=doc["version"], chunks=list(positions),
-                          at=at, order=doc["item"], title=title), tuple(positions.values()), title, title_count)
+                          at=at, order=doc["item"], title=title), locators, title, title_count, dialogue=dialogue)
 
 
 def _cached(raw, keys):
@@ -240,15 +255,29 @@ class SharedIndex:
             source.update(doc["parts"][chunk])
         return source
 
-    def question_matches(self, query, scope, limit):
+    def keyword_priority(self, query, item, found, strength):
+        """Surface corroborating turns before a dated page can crowd them out."""
+        original = self._raw.get(item)
+        if not original or not original.dialogue:
+            return 0
+        if found is None:  # Reading part numbers never index raw windows.
+            indices = (i for i, text in enumerate(original.row["chunks"])
+                       if (loc := query.locate(text)) and loc[0] >= strength)
+        else:
+            indices = (i for i, loc in found.items() if loc[0] == strength)
+        return original.support(indices)
+
+    def raw_matches(self, query, scope, limit, rank=None):
         """Use only the same versioned raw windows the active reader was allowed to index."""
         # A reading changes the authorized item fingerprint, not the raw
         # fingerprint. Compare like with like before using the raw-only cache.
         if not self._prepared:
             return []
         revisions = self._prepared[1]
-        keys = (k for k, revision in scope.items() if revisions.get(k) == revision)
-        return raw_questions(query, (self._raw[k].lexical() for k in keys if k in self._raw), limit)
+        documents = (original.lexical() for k, revision in scope.items()
+                     if revisions.get(k) == revision and (original := self._raw.get(k))
+                     and (not rank or original.dialogue))
+        return raw_matches(query, documents, limit, rank)
 
     def original(self, hit):
         original = self._raw.get(hit.item)
