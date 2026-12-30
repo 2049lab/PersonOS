@@ -37,6 +37,12 @@ Save this JSON in `Runtime/embeddings.json`. The setting leaves any existing mod
 
 Changing weights, dimensions, projection, pooling or templates changes the vector space. Allow time for indexing before comparing semantic results. To restore the default selection, move `embeddings.json` out of `Runtime` and restart the reader. Run the installer only if you want to install or verify the default artifacts.
 
+## If the encoder stops responding
+
+Search can still return authorized text matches. If the server fails its startup check or the connection times out or breaks during inference, PersonOS stops that process. The next embedding request starts a fresh server and checks its health before sending text. The provider does not replay the failed request. With the same profile and files, existing vectors remain usable without reindexing.
+
+If the server rejects an input or returns a vector of the wrong width, PersonOS discards that batch and keeps the server running. Check that `dimensions` matches the model's full output width even when `projection` is smaller.
+
 ## Calibrate search
 
 The optional numbers `minimum` and `margin` are in the range 0 to 1. `minimum` bounds the cosine similarity of an accepted vector match. `margin` bounds the drop from the leading score. The compatibility defaults are 0.56 and 0.05. Tune on held-out questions for the selected encoder. A change to these two thresholds alone does not require re-embedding the archive.

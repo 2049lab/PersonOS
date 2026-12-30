@@ -17,6 +17,10 @@ from . import identity, signature
 from .profile import BUNDLED, DEFAULT, Profile
 
 
+class _StatusError(OSError):
+    """The server replied but rejected this request."""
+
+
 class _Connection(http.client.HTTPConnection):
     def __init__(self, path):
         super().__init__("localhost", timeout=12)
@@ -118,13 +122,10 @@ class LlamaCpp:
     def warm(self):
         """Start the local server without sending any user text or a synthetic query."""
         with self._lock:
-            if not self.installed:
-                return False
             try:
                 self._start()
                 return True
             except (OSError, RuntimeError, ValueError, http.client.HTTPException):
-                self.close()
                 return False
 
     def _start(self):
@@ -134,6 +135,14 @@ class LlamaCpp:
         if self._process and self._process.poll() is None:
             return
         self.close()
+        try:
+            self._launch()
+        except BaseException:
+            # A live child is reusable only after a successful health check.
+            self.close()
+            raise
+
+    def _launch(self):
         self._directory = TemporaryDirectory(prefix="po-embed-", dir="/tmp")
         self._socket = str(Path(self._directory.name) / "encoder.sock")
         # No TCP listener, no request log, no shell, no model hub or token environment.
@@ -158,7 +167,6 @@ class LlamaCpp:
                 except (OSError, http.client.HTTPException):
                     pass
             time.sleep(0.05)
-        self.close()
         raise RuntimeError("Local embedding server did not start")
 
     def _http(self, verb, path, body=None):
@@ -167,7 +175,7 @@ class LlamaCpp:
             conn.request(verb, path, body, {"Content-Type": "application/json"})
             response = conn.getresponse()
             if response.status != 200:
-                raise OSError(f"Embedding status {response.status}")
+                raise _StatusError(f"Embedding status {response.status}")
             return json.loads(response.read(4_000_000))
         finally:
             conn.close()
@@ -176,7 +184,14 @@ class LlamaCpp:
         with self._lock:
             self._start()
             body = json.dumps(dict(input=texts, encoding_format="float"), ensure_ascii=False).encode()
-            result = self._http("POST", "/v1/embeddings", body)["data"]
+            try:
+                result = self._http("POST", "/v1/embeddings", body)["data"]
+            except _StatusError:
+                raise
+            except (OSError, http.client.HTTPException):
+                # Let this call fall back to text. Recheck a fresh server on the next call.
+                self.close()
+                raise
             if not self.installed:
                 self.close()
                 raise OSError("Embedding profile changed during inference")

@@ -46,6 +46,74 @@ class ConfiguredEmbeddings(unittest.TestCase):
         path.chmod(0o600)
         return LocalEmbeddings(self.home)
 
+    def fake_service(self, *responses):
+        processes = []
+
+        def launch(args, **kwargs):
+            Path(args[args.index("--host") + 1]).touch()
+            process = Mock()
+            process.poll.return_value = None  # A hung server still looks alive.
+            processes.append(process)
+            return process
+
+        self.enterContext(patch("subprocess.Popen", side_effect=launch))
+        connection = self.enterContext(patch("embedding_providers.llama_cpp._Connection")).return_value
+        connection.getresponse.side_effect = responses
+        return processes, connection.request
+
+    @staticmethod
+    def reply(**payload):
+        return Mock(status=200, read=Mock(return_value=json.dumps(payload).encode()))
+
+    def test_failed_health_check_cannot_leave_a_ready_server(self):
+        malformed = Mock(status=200, read=Mock(return_value=b"{"))
+        processes, request = self.fake_service(malformed, self.reply(status="ok"))
+        with closing(self.configure(**self.profile)) as model:
+            with self.assertRaises(ValueError):
+                model.embed(["cedar"])
+            processes[0].terminate.assert_called_once()
+            self.assertTrue(model.warm())
+            self.assertEqual(len(processes), 2)
+            self.assertEqual([c.args[:2] for c in request.call_args_list], [("GET", "/health")] * 2)
+
+    def test_rejected_input_and_wrong_width_do_not_restart_a_responsive_server(self):
+        processes, _ = self.fake_service(self.reply(status="ok"), Mock(status=400),
+                                         self.reply(data=[dict(index=0, embedding=[3, 4])]),
+                                         self.reply(data=[dict(index=0, embedding=[3, 4, 0])]))
+        with closing(self.configure(**self.profile)) as model:
+            with self.assertRaisesRegex(OSError, "400"):
+                model.embed(["elm"])
+            with self.assertRaises(ValueError):
+                model.embed(["cedar"])
+            self.assertEqual(model.embed(["fir"]), [[0.6, 0.8]])
+            self.assertEqual(len(processes), 1)
+
+    def test_timeout_keeps_text_and_next_query_recovers_without_reindexing(self):
+        self.configure(**self.profile)
+        scope = {"a": "1"}
+        vector = self.reply(data=[dict(index=0, embedding=[3, 4, 0])])
+        health = self.reply(status="ok")
+        processes, request = self.fake_service(health, vector, TimeoutError(), health, vector)
+        with closing(SharedIndex(self.home)) as shared:
+            self.assertTrue(shared.acquire())
+            source = PassageSource(datetime(2026, 1, 1, tzinfo=timezone.utc), ("spruce",))
+            shared.memory.prepare(scope, {"a": 1}, lambda _: source)
+            shared.memory.sync_vectors(scope, lambda keys: [dict(item=k, version=1, chunks=["spruce"])
+                                                           for k in keys], reconcile=lambda: None)
+            hit, = shared.memory.context("spruce", allowed=scope)
+            self.assertEqual((hit.item, hit.vector), ("a", None))
+            self.assertEqual(len(processes), 1)
+            processes[0].terminate.assert_called_once()
+            hit, = shared.memory.context("forest", allowed=scope)
+            self.assertEqual(hit.vector["item"], "a")
+            self.assertEqual(len(processes), 2)
+            self.assertEqual(shared.ready, scope)
+            document, first, second = [json.loads(c.args[2])["input"][0] for c in request.call_args_list
+                                       if c.args[0] == "POST"]
+            self.assertEqual(document, "Note: spruce")
+            self.assertRegex(first, r"^Find .+: spruce$")
+            self.assertEqual(second, first.removesuffix("spruce") + "forest")
+
     def test_default_and_explicit_text(self):
         default = LocalEmbeddings(self.home)
         self.assertEqual(default.dim, 512)
