@@ -28,7 +28,9 @@ python3 -IB Tests/checks.py
 
 The checks initialize the pinned Hub submodule on first use, validate tracked files and design tokens, and run connector, WeChat archive, browser and memory tests with synthetic data. You can run them without installing the app or signing in. Some fixtures open loopback sockets. The optional Codex CLI installation test is skipped when unavailable.
 
-Pull requests and pushes to main run these checks and parse each Swift source on Linux. The Mac packaging script also runs the Apple sync tests locally. Use **Actions → Checks → Run workflow** for a separate hosted Mac sync test. DMGs are built locally.
+Run `Tests/retrieval.sh` for the retrieval suite on Linux or macOS. It installs the pinned wheels in `.build/retrieval-tests` on first use and tests synthetic originals, source restrictions, revocation, ranking, citation offsets, model failures and profile comparisons. Pass an absolute path to an already prepared Python interpreter to run offline with the checked-out Hub. The script verifies the pins and leaves that interpreter unchanged.
+
+Pull requests and pushes to main run both checks and parse each Swift source on Linux. The Mac packaging script also runs the Apple sync tests locally. Use **Actions → Checks → Run workflow** for a separate hosted Mac sync test. DMGs are built locally.
 
 For Mac changes, follow the [build instructions](README.md), then run the checks relevant to your change. [iPhone tests](iPhone/README.md) use a clean simulator.
 

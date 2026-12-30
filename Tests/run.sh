@@ -84,14 +84,10 @@ else
     python3 Hub/connectors/agent-sessions/build.py "$run"
     mkdir -p "$run/home/Library/Application Support/PersonOS" "$run/Resources/Kristal"
     runtime="$run/home/Library/Application Support/PersonOS/Runtime"
-    if [[ "${1:-}" == --timem ]]; then
-        source Scripts/retrieval-runtime.sh
-        prepare_retrieval_runtime "$build/timem-test-runtime"
-        mkdir "$runtime"
-        ln -s "$build/timem-test-runtime" "$runtime/kristal-0.2.3"
-    else
-        ln -s "$HOME/Library/Application Support/PersonOS/Runtime" "$runtime"
-    fi
+    source Scripts/retrieval-runtime.sh
+    prepare_retrieval_runtime "$build/retrieval-tests"
+    mkdir "$runtime"
+    ln -s "$build/retrieval-tests" "$runtime/kristal-0.2.3"
     ditto Hub/connectors/cloud-apps/resources "$run/Resources/CloudApps"
     /bin/bash Scripts/prepare-library.sh "$run/Resources/Kristal"
     /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal" --test-fixtures
@@ -111,11 +107,10 @@ if [[ "${1:-}" == --timem ]]; then
     /bin/bash Scripts/session_memory/prepare.sh "$run/worker"
     "$python" -IB "$run/worker/Scripts/session_memory/worker.py" --help >/dev/null
     /bin/bash Scripts/prepare-memory-production.sh "$runtime/production"
+    Tests/retrieval.sh "$python"
     for check in test_kristal_timem_adapter test_sayver_options test_sayver_sync test_sayver_registration \
         test_sayver_search test_sayver_playback test_sayver_reconcile test_sayver_memory test_vertical_context \
-        test_embedding_providers test_embedding_packaging test_session_recipe_compatibility \
-        test_evidence_adapter test_local_retrieval test_session_ranking test_retrieval_quality test_context_intent \
-        test_search_sources test_search_media test_search_wechat test_memory_publication test_memory_decisions \
+        test_embedding_packaging test_memory_publication test_memory_decisions \
         test_memory_history StoryMedia test_story_authorship \
         test_story_evolution test_reflect_evidence test_context_stats test_local_reflection \
         test_reflection_worker test_story_references test_directions StoryAtlas DecisionReviews; do
@@ -169,6 +164,6 @@ for source in Mac/App/*.swift; do
         sources+=("$source")
     fi
 done
-xcrun --sdk macosx swiftc "$optimization" -swift-version 5 -j 6 -framework AVKit -framework Photos -framework PhotosUI -parse-as-library -module-cache-path "$run/modules" \
+xcrun --sdk macosx swiftc "$optimization" -swift-version 5 -j "${PERSONOS_SWIFT_JOBS:-6}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library -module-cache-path "$run/modules" \
     -target "$(uname -m)-apple-macosx26.0" "${sources[@]}" -o "$run/smoke"
 "$run/smoke"

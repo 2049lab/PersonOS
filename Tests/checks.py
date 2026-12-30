@@ -94,9 +94,11 @@ def main() -> None:
     python = [sys.executable, "-IB"]
     subprocess.run([*python, "Hub/scripts/checks.py"], cwd=ROOT, check=True)
     subprocess.run([*python, "Scripts/sync-design.py", "--check"], cwd=ROOT, check=True)
+    subprocess.run([*python, "Tests/mac-localization-resources.py"], cwd=ROOT, check=True)
     for folder, pattern in [
         ("Scripts/knowledge_probe", "test_scenes.py"),
         ("Tests", "test_developer_id.py"),
+        ("Tests", "test_development_runtime.py"),
         ("Tests", "test_private_hub.py"),
         ("Tests", "test_model_config.py"),
         ("Tests", "test_public_sources.py"),
