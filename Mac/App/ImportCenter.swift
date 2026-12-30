@@ -246,6 +246,8 @@ struct ImportCenter: View {
                 }
                 Text(heading).font(.system(size: 22, weight: .semibold))
                 Spacer()
+                Label(m.localAccess.studio.config.upstream == nil ? "这台 Mac" : "导入这台 Mac，不发送到个人主机",
+                      systemImage: "internaldrive").font(.posControl).foregroundStyle(Color.hint)
                 if !flow.busy {
                     POSIconButton(symbol: "xmark", label: "关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                 }

@@ -47,11 +47,16 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 """
         writes = [dict(op='put', channel='manual', capture=capture(str(i))) for i in range(64)]
         commands = writes + [dict(op='page')]
-        child = subprocess.run(
-            [sys.executable, '-IB', '-c', launch, archive.__file__, str(self.root)],
-            input=''.join(json.dumps(cmd) + '\n' for cmd in commands),
-            capture_output=True, text=True, timeout=45, check=True,
-        )
+        # Darwin can block the parent and worker on opposing full pipes. Feed
+        # the same requests from a file so the timeout also covers busy hosts.
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as requests:
+            for command in commands:
+                requests.write(json.dumps(command) + "\n")
+            requests.seek(0)
+            child = subprocess.run(
+                [sys.executable, '-IB', '-c', launch, archive.__file__, str(self.root)],
+                stdin=requests, capture_output=True, text=True, timeout=45, check=True,
+            )
         replies = [json.loads(line) for line in child.stdout.splitlines()]
         self.assertEqual(len(replies), len(commands))
         for index, reply in enumerate(replies):
@@ -98,6 +103,34 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             with patch.object(archive, "BATCH_CHARS", 1):
                 self.assertEqual(self.call("page", page=1)["nextPage"], 2)
 
+    def test_large_scan_keeps_first_reply_small_and_bounds_followups(self):
+        for i in range(8):
+            self.put(capture(str(i), text="字" * 200, created=1780201012 + i))
+        scan = archive.IndexScan()
+        with (patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_CHARS", 1),
+              patch.object(archive, "monotonic", return_value=10.0)):
+            first = archive.request(self.root, dict(op="page"), scan)
+            self.assertEqual(first["nextPage"], 2)
+
+            def advance(previous):
+                return archive.request(self.root, dict(op="page", page=previous["nextPage"],
+                                                       revision=first["revision"]), scan)
+
+            bulk = advance(first)
+            self.assertEqual(len(bulk["rows"]), 4)
+            # One 200-character note already exceeds this budget in UTF-8.
+            with patch.object(archive, "CONTINUATION_BYTES", 512):
+                large = advance(bulk)
+                self.assertEqual(len(large["rows"]), 1)
+            with patch.object(archive, "monotonic", side_effect=[10.0, 10.5]):
+                slow = advance(large)
+                self.assertEqual(len(slow["rows"]), 1)
+            last = advance(slow)
+            self.assertFalse(last["more"])
+            self.assertEqual([row["capture"]["id"] for part in (first, bulk, large, slow, last)
+                              for row in part["rows"]], list("76543210"))
+            self.assertIsNone(scan.ids)
+
     def test_index_scan_sorts_once_and_authorizes_each_continuation(self):
         for i in range(7):
             self.put(capture(str(i), created=1780201012 + i // 2))
@@ -106,7 +139,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             expected = k.items(archive.USER, owner_app_ids=[archive.APP])["items"]
             with (patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_PAGES", 2),
                   patch.object(k, "items", wraps=k.items) as listing,
-                  patch.object(k, "get_items", wraps=k.get_items) as reads):
+                  patch.object(k.services.items, "get_many", wraps=k.services.items.get_many) as reads):
                 scan = archive.IndexScan()
                 rows = []
                 page = 1
@@ -120,13 +153,69 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                 self.assertEqual([row["itemID"] for row in rows], [item["item_id"] for item in expected])
                 self.assertEqual(listing.call_count, 1)
                 self.assertEqual(reads.call_count, len(expected) - 1)
-                self.assertTrue(all(call.kwargs["purpose"] for call in reads.call_args_list))
+                self.assertTrue(all(call.args[1].access.purpose for call in reads.call_args_list))
                 self.assertIsNone(scan.ids)
 
                 first = archive.index_batch(k, dict(page=1, revision="two"), scan)
-                with patch.object(k, "get_items", return_value=dict(complete=False, items=[], not_found=[])):
+                with patch.object(k.services.items, "get_many", return_value=dict(complete=False, items=[], not_found=[])):
                     with self.assertRaises(archive.ArchiveError):
                         archive.index_batch(k, dict(page=first["nextPage"], revision="two"), scan)
+
+    def test_index_scan_omits_unused_attributions_when_supported(self):
+        for i in range(4):
+            self.put(capture(str(i)))
+        with (archive.Kristal(app=archive.APP, data_dir=self.root, storage="sqlite", pipeline="off",
+                              llm_provider="mock", log_level="ERROR") as k,
+              patch.object(archive, "PAGE", 1)):
+            read = k.services.items.get_many
+            flags = []
+
+            def updated(caller, req, *, include_attributions=True):
+                flags.append(include_attributions)
+                return read(caller, req)
+
+            with patch.object(k.services.items, "get_many", updated):
+                result = archive.index_batch(k, dict(page=1, revision="one"))
+                self.assertEqual(len(result["rows"]), 4)
+                self.assertEqual(flags, [False] * 3)
+
+    def test_browser_scan_has_its_own_bounded_cursor(self):
+        clips = []
+        for i in range(5):
+            self.put(capture(f"doc-{i}", created=1780201012 + i), "files")
+            clips.append(self.put(capture(f"clip-{i}", kind="page", created=1780201012 + i), "browser"))
+        with (archive.Kristal(app=archive.APP, data_dir=self.root, storage="sqlite", pipeline="off",
+                              llm_provider="mock", log_level="ERROR") as k,
+              patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_CHARS", 1),
+              patch.object(k, "items", wraps=k.items) as listing,
+              patch.object(k.services.items, "get_many", wraps=k.services.items.get_many) as reads):
+            scan = archive.IndexScan()
+            for page, clip in enumerate(reversed(clips), 1):
+                result = archive.index_batch(k, dict(page=page, channel="browser", revision="one"), scan)
+                self.assertEqual(result["rows"], [clip])
+                self.assertEqual(result["total"], 5)
+            self.assertEqual(listing.call_count, 1)
+            self.assertEqual([call.args[1].item_ids for call in reads.call_args_list],
+                             [[row["itemID"]] for row in reversed(clips[:-1])])
+            self.assertIsNone(scan.ids)
+            archive.index_batch(k, dict(page=1, channel="browser", revision="one"), scan)
+            full = archive.index_batch(k, dict(page=2, revision="one"), scan)
+            self.assertEqual(full["total"], 10)
+
+    def test_browser_continuation_rechecks_the_origin(self):
+        for i in range(4):
+            self.put(capture(f"clip-{i}", kind="page"), "browser")
+        with (archive.Kristal(app=archive.APP, data_dir=self.root, storage="sqlite", pipeline="off",
+                              llm_provider="mock", log_level="ERROR") as k,
+              patch.object(archive, "PAGE", 1), patch.object(archive, "BATCH_PAGES", 1)):
+            scan = archive.IndexScan()
+            request = dict(channel="browser", revision="one")
+            archive.index_batch(k, dict(request, page=1), scan)
+            batch = k.get_items(archive.USER, [scan.ids[1]])
+            batch["items"][0]["source"] = {"origin": "x.sample.other"}
+            with patch.object(k.services.items, "get_many", return_value=batch):
+                with self.assertRaises(archive.ArchiveError):
+                    archive.index_batch(k, dict(request, page=2), scan)
 
     def test_index_scan_never_reuses_other_scopes_or_generations(self):
         for i in range(5):
@@ -160,11 +249,22 @@ runpy.run_path(sys.argv[0], run_name="__main__")
             with patch.object(k.services.ctx.permissions, "of_user", return_value=[denied]):
                 with self.assertRaises(archive.ArchiveError):
                     archive.index_batch(k, dict(page=first["nextPage"], revision="one"), scan)
-                current = archive.index_batch(k, dict(page=1, revision="two"), scan)
-                self.assertEqual(current["total"], 4)
+                with patch.object(k, "items", wraps=k.items) as listing:
+                    current = archive.index_batch(k, dict(page=1, revision="two"), scan)
+                    self.assertEqual(current["total"], 4)
+                    rest = archive.index_batch(k, dict(page=current["nextPage"], revision="two"), scan)
+                    self.assertEqual([row["capture"]["id"] for row in rest["rows"]], ["1", "0"])
+                    self.assertEqual(listing.call_count, 1)
+
+            # Whole withheld items must still invalidate the scan, even if the
+            # first two results are complete and the SDK excludes them from total.
+            withheld = PermissionRecord("sample", k.account_domain, archive.USER, archive.APP, archive.APP,
+                                        "once", "user", archive.stamp(1780201111), item_ids=[items[2]["itemID"]])
+            with patch.object(k.services.ctx.permissions, "of_user", return_value=[withheld]):
+                first = archive.index_batch(k, dict(page=1, revision="three"), scan)
                 self.assertIsNone(scan.ids)
-                rest = archive.index_batch(k, dict(page=current["nextPage"], revision="two"), scan)
-                self.assertEqual([row["capture"]["id"] for row in rest["rows"]], ["1", "0"])
+                with self.assertRaises(archive.ArchiveError):
+                    archive.index_batch(k, dict(page=first["nextPage"], revision="three"), scan)
 
     def test_roundtrip_update_and_remove(self):
         record = capture('example')
@@ -248,6 +348,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                       turns=[dict(role="user", text="Hello")])
         self.assertEqual(self.put(row, "agents")["subtype"], "doc")
         self.assertEqual(self.call("page")["total"], 2)
+
+    def test_studio_document_keeps_mixed_times_and_message_boundaries(self):
+        turns = [dict(role="user", text="Hello", at=1780201100, imageCount=1),
+                 dict(role="assistant", text="Quoted\n\n我\nStill quoted")]
+        row = capture("studio-sample", kind="conversation", source="Codex", turns=turns,
+                      text="我\nHello\n\nCodex\nQuoted\n\n我\nStill quoted")
+        saved = self.put(row, "agents")
+        self.assertEqual(saved["subtype"], "doc")
+        self.assertNotIn("turns", saved["capture"])
+        self.assertEqual(self.call("dialogue", id=row["id"], channel="agents")["turns"], turns)
+        self.put(dict(saved["capture"], note="Local note"), "agents", annotation=True)
+        self.assertEqual(self.call("dialogue", id=row["id"], channel="agents")["turns"], turns)
 
     def test_reading_legacy_dialogues_does_not_change_the_archive(self):
         record = capture("legacy", kind="conversation", source="Codex",

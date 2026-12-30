@@ -2,7 +2,6 @@ import AppKit
 import Darwin
 import Foundation
 
-let origin = "chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/"
 typealias Object = [String: Any]
 func message(_ entry: Capture, limit: Int) -> Object {
     [
@@ -13,6 +12,37 @@ func message(_ entry: Capture, limit: Int) -> Object {
         "updated": entry.updated,
         "createdAt": Int(entry.created * 1000), "updatedAt": Int(entry.updated * 1000),
     ]
+}
+func notifyBrowserSave() {
+    guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil else { return }
+    DistributedNotificationCenter.default().postNotificationName(
+        Library.bus, object: nil, userInfo: nil, deliverImmediately: true)
+}
+
+// Reserve room for the full annotation and selector, then budget the preview
+// in escaped JSON bytes without splitting a Unicode scalar.
+func detail(_ entry: Capture) throws -> Object {
+    var item = message(entry, limit: 0)
+    item["title"] = entry.title
+    item["note"] = entry.note
+    if WebArticle.read(entry) != nil {
+        item["article"] = try JSONSerialization.jsonObject(with: Data(entry.anchor.utf8))
+        item["version"] = entry.itemVersion
+    }
+    var budget = 999_900 - (try JSONSerialization.data(withJSONObject: item, options: .withoutEscapingSlashes)).count
+    var end = entry.text.startIndex
+    for scalar in entry.text.unicodeScalars {
+        switch scalar.value {
+        case 8, 9, 10, 12, 13, 34, 92: budget -= 2
+        case 0...31: budget -= 6
+        default: budget -= scalar.utf8.count
+        }
+        if budget < 0 { break }
+        entry.text.unicodeScalars.formIndex(after: &end)
+    }
+    item["text"] = String(entry.text[..<end])
+    item["textTruncated"] = end != entry.text.endIndex
+    return ["ok": true, "item": item]
 }
 func handle(_ req: Object, store: Archive) throws -> Object {
     func field(_ k: String) -> String { req[k] as? String ?? "" }
@@ -92,14 +122,15 @@ func handle(_ req: Object, store: Archive) throws -> Object {
             capture.attachment = name
         }
         try store.save(capture, channel: "browser", image: image)
-        if ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
-            DistributedNotificationCenter.default().postNotificationName(
-                Library.bus, object: nil, userInfo: nil, deliverImmediately: true)
-        }
+        notifyBrowserSave()
         if let info = WebArticle.read(capture) {
             return ["ok": true, "id": id, "offline": info.offline]
         }
         return ["ok": true, "id": id]
+    case "repairArticle":
+        let offline = try repairArticle(req, id: id, store: store)
+        notifyBrowserSave()
+        return ["ok": true, "id": id, "offline": offline]
     case "list":
         try store.refresh()
         let filter = field("url")
@@ -120,12 +151,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
     case "get":
         guard let entry = try store.get(id, browserOnly: true) else { throw LocalFailure("没有找到这条剪藏") }
         try store.log("browser", "读取剪藏", id)
-        var item = message(entry, limit: 780000)
-        if WebArticle.read(entry) != nil {
-            item["article"] = try JSONSerialization.jsonObject(with: Data(entry.anchor.utf8))
-            item["version"] = entry.itemVersion
-        }
-        return ["ok": true, "item": item]
+        return try detail(entry)
     case "articleChunk":
         // Native replies are capped at 1 MB. Only expose the saved browser article,
         // never a client-supplied file path or a different version mid-transfer.
@@ -137,7 +163,7 @@ func handle(_ req: Object, store: Archive) throws -> Object {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let size = try file.seekToEnd()
-        guard offset < size, size <= 16_000_000 else { throw LocalFailure("请在 Mac 上查看长文。") }
+        guard offset < size, size <= WebArticle.fileByteLimit else { throw LocalFailure("请在 Mac 上查看长文。") }
         try file.seek(toOffset: UInt64(offset))
         guard let bytes = try file.read(upToCount: 600_000), !bytes.isEmpty else {
             throw LocalFailure("图片读取不完整。")
@@ -161,7 +187,8 @@ func readExactly(_ size: Int) throws -> Data? {
     return data
 }
 umask(0o077)
-guard CommandLine.arguments.dropFirst().first == origin else { exit(64) }
+guard let origin = CommandLine.arguments.dropFirst().first,
+      BrowserExtension.Identity.bridge.origins.contains(origin) else { exit(64) }
 // A cold Mac launch can hold the index writer past SQLite's first busy timeout.
 // Retry opening once, before dispatch. Never replay a save after dispatch.
 var connectedArchive: Archive?
@@ -183,7 +210,7 @@ while let head = try readExactly(4) {
         guard let req = try JSONSerialization.jsonObject(with: data) as? Object else { throw LocalFailure("格式错误") }
         result = try handle(req, store: browserArchive())
     } catch { result = ["ok": false, "error": error.localizedDescription] }
-    var body = try JSONSerialization.data(withJSONObject: result)
+    var body = try JSONSerialization.data(withJSONObject: result, options: .withoutEscapingSlashes)
     if body.count > 1_000_000 {
         body = try JSONSerialization.data(withJSONObject: ["ok": false, "error": "内容过大，请在 PersonOS 中查看"])
     }

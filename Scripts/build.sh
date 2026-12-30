@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -n "${PERSONOS_BROWSER_STORE_ID:-}" && ! "$PERSONOS_BROWSER_STORE_ID" =~ ^[a-p]{32}$ ]]; then
+    echo "Invalid Chrome Web Store item ID." >&2
+    exit 2
+fi
 source Scripts/hub-sources.sh
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]];then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
@@ -33,7 +37,18 @@ ditto Hub/connectors/agent-sessions/icons "$app/Contents/Resources/AgentIcons"
 ditto Mac/Resources/HardwareIcons "$app/Contents/Resources/HardwareIcons"
 args=(-swift-version 5 -j 6 -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-O); fi
-xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
+# Pin the same reviewed store identity in the app and the standalone helper.
+bridge_args=("${args[@]}")
+if [[ -n "${PERSONOS_BROWSER_STORE_ID:-}" ]]; then
+    metadata=$(mktemp -d "$PWD/.build/browser-id.XXXXXXXX")
+    trap 'unlink "$metadata/Info.plist"; rmdir "$metadata"' EXIT
+    plutil -create xml1 "$metadata/Info.plist"
+    for plist in "$metadata/Info.plist" "$app/Contents/Info.plist"; do
+        plutil -insert PersonOSBrowserStoreID -string "$PERSONOS_BROWSER_STORE_ID" "$plist"
+    done
+    bridge_args+=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$metadata/Info.plist")
+fi
+xcrun swiftc "${bridge_args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/App/BrowserExtension.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"
 # SwiftUI.VideoPlayer needs the AVPlayerView superclass at runtime, even without direct AppKit references.
 xcrun swiftc "${args[@]}" -framework AVKit -framework Photos -framework PhotosUI -parse-as-library Mac/Shared/*.swift Mac/App/*.swift "${hub_sources[@]}" Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift -o "$app/Contents/MacOS/PersonOS"
 if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then

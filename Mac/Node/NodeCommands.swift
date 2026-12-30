@@ -3,7 +3,7 @@ import Foundation
 /// All control paths share the same settings and approvals. Editing JSON can
 /// pause a grant, but cannot enroll another agent or authorize a directory.
 enum NodeCommands {
-    static let operations = Set(["source", "history", "folder", "connection", "host", "name", "preview"])
+    static let operations = Set(["source", "history", "folder", "connection", "clips", "host", "name", "preview"])
     private static let usage = LinkFailure("Check the command with personos help.")
     private static let cache = NodeMain.root.appendingPathComponent("approvals.json")
 
@@ -39,6 +39,13 @@ enum NodeCommands {
             update = try await source(args, &config)
         case "connection":
             update = try connection(args, &config)
+        case "clips":
+            let scope = try NodeClips.scope(args)
+            var state = try NodeMain.paired()
+            guard var peer = state.upstream, peer.rights == [.collect] else { throw LinkFailure("Pair a node first.") }
+            try NodeClips.configure(scope, settings: &config, peer: &peer)
+            state.upstream = peer
+            update = state
         case "folder":
             update = try folder(args, &config)
             if args.count == 2 && args[1] == "list" { return }
@@ -55,6 +62,13 @@ enum NodeCommands {
             }
             try remember(peer)
         } else { try config.save() }
+        if args[0] == "clips" {
+            print("  Manual browser clips   \(NodeClips.label(config.clips))   →   \(config.host)")
+            if config.clips != nil {
+                print("  Includes saved text, URLs, notes and attachments. Excludes automatic capture.")
+                print("  The inbox must allow clips for this device.")
+            } else { print("  Archived copies are unchanged.") }
+        }
         print("  PersonOS   /   Saved · applies on the next scan")
     }
 

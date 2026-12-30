@@ -196,6 +196,11 @@ final class AgentSync: ObservableObject {
         return (state.failed > 0 ? "\(state.failed) 份未导入 · " : "") + state.issue
       }
       if state.scanning { return "正在检查历史记录" }
+      if let peer = model?.localAccess.studio.config.upstream, peer.sources.contains(agent) {
+        if routes[agent] == .waiting { return "等待主机同步队列" }
+        if state.pending > 0 { return "准备发送到 \(peer.name) · 剩余 \(state.pending.formatted()) 份" }
+        return state.saved > 0 ? "已提交到发送队列 · \(peer.name)" : "已检查更新 · 发送到 \(peer.name)"
+      }
       if state.pending > 0 { return "正在导入 · 剩余 \(state.pending.formatted()) 份" }
       if state.saved > 0 { return "同步完成 · 自动同步" }
       return "已检查更新 · 自动同步"

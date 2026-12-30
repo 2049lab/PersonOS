@@ -76,7 +76,7 @@ struct Dashboard {
     var choices: [Choice] {
         var options: [Choice] = []
         if page == .sources {
-            if let source = selected {
+            if let source = selected, !source.isClips {
                 let verb = source.isFolder ? (source.enabled ? "Pause" : "Resume") : (source.enabled ? "Disable" : "Enable")
                 options.append(Choice(" ", verb + (source.isFolder ? " folder" : " source")))
                 if source.isAgent { options.append(Choice("t", "Change history")) }
@@ -160,6 +160,7 @@ struct Dashboard {
         case "hi": "Hi"
         case "redoc": "REDoc"
         case "wechat": "WeChat"
+        case "clips": "Browser clips"
         default: "Unknown"
         }
     }
@@ -311,8 +312,7 @@ struct Dashboard {
                 let id = sources[cursor].id
                 if !chosen.insert(id).inserted { chosen.remove(id) }
             case .enter:
-                if chosen.isEmpty { warn("Choose an agent with Space.") }
-                else { sheet = .interval(0) }
+                sheet = .interval(0)
             default: break
             }
         case .search, .edit: break
@@ -348,7 +348,8 @@ struct Dashboard {
             case .enter, .character(" "):
                 if page == .sync || page == .settings { return activate(controls[focus]) }
                 if page == .sources, let source = selected {
-                    if source.isFolder { sheet = .confirm(.folder(source.id, !source.enabled)) }
+                    if source.isClips { warn("Use personos clips enable or disable in the terminal.") }
+                    else if source.isFolder { sheet = .confirm(.folder(source.id, !source.enabled)) }
                     else if source.isConnection { sheet = .confirm(.connection(source.id, !source.enabled)) }
                     else { sheet = .confirm(.source(source.id, !source.enabled)) }
                 }
@@ -425,7 +426,8 @@ struct Dashboard {
 }
 
 extension DashboardSnapshot.Source {
-    var isAgent: Bool { !isFolder && !isConnection }
+    var isClips: Bool { id == "clips" }
+    var isAgent: Bool { !isFolder && !isConnection && !isClips }
 
     var label: String {
         isFolder ? (path as NSString).lastPathComponent + "/" : Dashboard.name(id)
@@ -438,6 +440,7 @@ extension DashboardSnapshot.Source {
         copy.staged = 0
         copy.rejected = 0
         copy.skipped = 0
+        copy.transfer = nil
         return copy
     }
 }

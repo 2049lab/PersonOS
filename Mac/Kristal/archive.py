@@ -12,11 +12,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
+from inspect import signature
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from kristal import Kristal, KristalError
-from kristal.api.common import Caller
+from kristal.api.capture.items import ItemsGetRequest
+from kristal.api.common import Access, Caller
+from kristal.domain.access.reading import Decision, ReadContext, judge_item
 from kristal.domain.capture.file_formats import CODE_EXTENSION_LANG, DOCUMENT_EXTENSIONS, ext_of
 from kristal.domain.errors import DomainError
 from kristal.domain.timeutil import ts_key
@@ -27,6 +31,8 @@ BROWSER_ORIGIN = "x.personos.browser"
 PAGE = 32
 BATCH_PAGES = 4
 BATCH_CHARS = 512 * 1024
+CONTINUATION_BYTES = 8 * 1024 * 1024
+CONTINUATION_SECONDS = 0.25
 ORIGINS = {"ChatGPT": "x.personos.chatgpt", "Codex": "codex", "Claude Code": "claude_code", "Hermes": "x.personos.hermes",
            "OpenCode": "x.personos.opencode", "OpenClaw": "x.personos.openclaw", "DeepSeek Harness": "x.personos.dsh",
            "Gemini CLI": "x.personos.gemini", "Kimi CLI": "x.personos.kimi"}
@@ -192,6 +198,16 @@ def build(k: Kristal, data: Record, old: Record | None) -> Record:
         return item
     content = [{"type": "text", "text": row["text"]}]
     extras = {"html": row["html"]} if row["html"] else {}
+    if channel == "agents" and row["id"].startswith("studio-") and row["kind"] == "conversation":
+        # Incomplete clocks require a document. Keep the same message boundaries
+        # as the sender, including available timestamps, for retries and deltas.
+        turns = row.get("turns") or (web_turns(old["payload"]) if old else [])
+        if turns:
+            rendered = "\n\n".join(("我" if t["role"] == "user" else row["source"]) + "\n" + t["text"] for t in turns)
+            if any(t["role"] not in {"user", "assistant"} for t in turns) or rendered != row["text"]:
+                raise ArchiveError("会话正文与角色记录不一致。")
+            extras["turns"] = [{key: t[key] for key in ("role", "text", "at") if t.get(key) is not None}
+                               for t in turns]
     if channel == "browser" and row["kind"] == "conversation":
         # An annotation edit comes from the search index, which stores only the rendered text.
         dialogue = row.get("turns") or (web_turns(old["payload"]) if old else [])
@@ -287,11 +303,41 @@ def read_turns(item: Record) -> list[Record]:
     return result
 
 
+def _ordered_ids(k: Kristal, browser: bool, total: int) -> list[str] | None:
+    """Plan from lightweight owner rows. Never use them to serve content."""
+    ctx = k.services.ctx
+    rows = ctx.items.list_light(k.account_domain, USER, owner_app_ids=[APP], kinds=["document"] if browser else ())
+    if browser:
+        rows = [r for r in rows if r.subtype == "doc" and (r.source or {}).get("origin") == BROWSER_ORIGIN]
+    if len(rows) != total:
+        # A denied item is absent from items(). A withheld item must still surface
+        # through scoped SDK pagination, where it can invalidate the entire scan.
+        permissions = ctx.permissions.of_user(k.account_domain, USER)
+        reader = ReadContext(ctx.app(k.app_id))
+        rows = [r for r in rows if judge_item(r, permissions, reader)[0] is not Decision.NOT_FOUND]
+        if len(rows) != total:
+            return None
+    rows.sort(key=lambda row: (ts_key(row.occurred_at), row.item_id), reverse=True)
+    return [row.item_id for row in rows]
+
+
+def _read_index_page(k: Kristal, ids: list[str], purpose: str) -> Record:
+    # Newer installations can skip the person graph without changing read
+    # decisions, message filtering or audit. The original SDK lacks this flag.
+    read = k.services.items.get_many
+    if "include_attributions" not in signature(read).parameters:
+        return k.get_items(USER, ids, purpose=purpose)
+    caller = Caller(k.app_id, k.account_domain, USER, None, "aksk")
+    request = ItemsGetRequest(item_ids=ids, access=Access(purpose=purpose))
+    return read(caller, request, include_attributions=False)
+
+
 @dataclass
 class IndexScan:
     """A single worker's disposable pagination cursor. Never retain payloads or a database lease."""
     revision: str | None = None
     ids: list[str] | None = None
+    browser: bool = False
 
     def page(self, k: Kristal, number: int, scope: Record) -> Record:
         purpose = "重建本机原件查询索引"
@@ -299,22 +345,17 @@ class IndexScan:
         if self.ids is None:
             result = k.items(USER, owner_app_ids=[APP], **scope, page=number, page_size=PAGE, purpose=purpose)
             # Kristal 0.2.3 loads and sorts the whole catalog on every items() page.
-            # Only use its payload-free owner index to plan a full-library scan. Browser
-            # reads and permission-filtered catalogs keep the SDK's scoped pagination.
-            if number == 1 and not scope and result["complete"] and result["total"] > 2 * PAGE:
-                rows = k.services.ctx.items.list_light(k.account_domain, USER, owner_app_ids=[APP])
-                if len(rows) == result["total"]:
-                    rows.sort(key=lambda row: (ts_key(row.occurred_at), row.item_id), reverse=True)
-                    ids = [row.item_id for row in rows]
-                    if ids[:PAGE] == [item["item_id"] for item in result["items"]]:
-                        self.ids = ids
+            if number == 1 and result["complete"] and result["total"] > 2 * PAGE:
+                ids = _ordered_ids(k, self.browser, result["total"])
+                if ids and ids[:PAGE] == [item["item_id"] for item in result["items"]]:
+                    self.ids = ids
             return result
 
         # All contents still pass through the SDK's authorization, withholding and audit.
         ids = self.ids[offset:offset + PAGE]
         if not ids:
             raise ArchiveError("原件分页异常。")
-        batch = k.get_items(USER, ids, purpose=purpose)
+        batch = _read_index_page(k, ids, purpose)
         if (not batch["complete"] or batch["not_found"]
                 or any(item["owner_app_id"] != APP for item in batch["items"])
                 or [item["item_id"] for item in batch["items"]] != ids):
@@ -322,31 +363,47 @@ class IndexScan:
         return dict(items=batch["items"], complete=True, has_more=offset + PAGE < len(self.ids), total=len(self.ids))
 
 
+def _projected_text_bytes(capture: Record) -> int:
+    # Legacy dialogues carry both a display transcript and the original turns.
+    size = sum(len(value.encode("utf-8")) for value in capture.values() if isinstance(value, str))
+    return size + sum(len(turn["text"].encode("utf-8")) for turn in capture.get("turns") or ())
+
+
 def index_batch(k: Kristal, data: Record, scan: IndexScan | None = None) -> Record:
-    """Amortize SDK startup for short records, yielding the lease between bounded batches."""
+    """Amortize SDK startup across pages while yielding the lease between batches."""
     browser = data.get("channel") == "browser"
     scope = dict(kinds=["document"], subtypes=["doc"], origins=[BROWSER_ORIGIN]) if browser else {}
     page = data.get("page", 1)
     if not isinstance(page, int) or page < 1:
         raise ArchiveError("原件分页异常。")
     scan = scan or IndexScan()
-    if browser or page == 1 or scan.revision != data.get("revision"):
+    if page == 1 or scan.browser != browser or scan.revision != data.get("revision"):
         scan.ids = None
+    scan.browser = browser
     scan.revision = data.get("revision")
+    # Keep the first response and scoped reads small. Only a validated owner
+    # cursor can amortize the SDK lease over several transcript-heavy pages.
+    continuation = not browser and scan.ids is not None
+    budget = CONTINUATION_BYTES if continuation else BATCH_CHARS
+    deadline = monotonic() + CONTINUATION_SECONDS
     rows = []
-    chars = 0
     for _ in range(BATCH_PAGES):
         result = scan.page(k, page, scope)
         if not result["complete"] or (result["has_more"] and not result["items"]):
             raise ArchiveError("原件读取不完整。")
         for item in result["items"]:
-            if browser and item["metadata"]["channel"] != "browser":
+            if browser and (item["metadata"]["channel"] != "browser" or item["kind"] != "document"
+                            or item["subtype"] != "doc" or (item.get("source") or {}).get("origin") != BROWSER_ORIGIN):
                 raise ArchiveError("剪藏来源与原件通道不符。")
             row = project(k, item)
             rows.append(row)
-            chars += sum(len(value) for value in row["capture"].values() if isinstance(value, str))
+            if continuation:
+                budget -= _projected_text_bytes(row["capture"])
+            else:
+                budget -= sum(len(value) for value in row["capture"].values() if isinstance(value, str))
         page += 1
-        if not result["has_more"] or chars >= BATCH_CHARS:
+        # Yield between complete SDK pages so the cursor never loses a row.
+        if not result["has_more"] or budget <= 0 or (continuation and monotonic() >= deadline):
             break
     if not result["has_more"]:
         scan.ids = None

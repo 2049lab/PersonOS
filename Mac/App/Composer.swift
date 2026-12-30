@@ -179,6 +179,17 @@ struct RecordSurface: View {
             }
             if let prefix = tagInput.fragment {
                 tagChoices(prefix)
+                    .task(id: m.revision) {
+                        guard !Task.isCancelled else { return }
+                        do {
+                            let paths = try await m.local.tagDirectory().map(\.path)
+                            guard !Task.isCancelled else { return }
+                            tagInput.paths = paths
+                        } catch {
+                            if !Task.isCancelled { draft.issue = "暂时无法读取标签。" }
+                        }
+                    }
+                    .onDisappear { tagInput.paths = [] }
             }
             if draft.file != nil || previousFile {
                 attachment
@@ -189,6 +200,9 @@ struct RecordSurface: View {
             }
             if !draft.issue.isEmpty {
                 Text(draft.issue).font(.posBody).foregroundStyle(POS.posTextDanger).lineLimit(2)
+            }
+            if m.localAccess.studio.config.upstream != nil && (quick || editing || draft.modified || prior != nil) {
+                Text("手记保存在这台 Mac，不发送到个人主机。").font(.posMeta).foregroundStyle(Color.hint)
             }
             if !quick {
                 HStack(spacing: POS.posSpace4) {
@@ -228,10 +242,6 @@ struct RecordSurface: View {
         .modifier(RecordChrome(quick: quick, editing: editing))
         .animation(reduce ? nil : .smooth(duration: 0.2), value: editing)
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
-        .task(id: m.revision) {
-            do { tagInput.paths = try await m.local.tagDirectory().map(\.path) }
-            catch { if !Task.isCancelled { draft.issue = "暂时无法读取标签。" } }
-        }
         .onExitCommand(perform: leave)
         .fileImporter(isPresented: $picking, allowedContentTypes: [fileType]) { result in
             do { draft.attach(try result.get()) }

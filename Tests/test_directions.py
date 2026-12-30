@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,17 @@ class Directions(unittest.TestCase):
             with self.subTest(text=text):
                 turn = dict(id="m", at="2024-01-02T03:04:05Z", text=text)
                 self.assertFalse(directions(observe("source", "Notes", turn)))
+
+    def test_owner_terms_large_bidirectional_batch(self):
+        # Exceed a Darwin pipe in both directions. The real helper emits a row
+        # for each input line before it reads the next one.
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "terms"
+            helper.write_text("#!/bin/sh\nexec /usr/bin/awk '{ print $0; fflush() }'\n")
+            helper.chmod(0o700)
+            turns = [dict(text=f"Sample {n} " + "x" * 1100) for n in range(800)]
+            annotate([dict(owner_turns=turns)], helper)
+            self.assertEqual([t.get("terms") for t in turns], [t["text"] for t in turns])
 
     def test_tokenizer(self):
         helper = ROOT / ".build/PersonOS.app/Contents/Helpers/PersonOSVision"

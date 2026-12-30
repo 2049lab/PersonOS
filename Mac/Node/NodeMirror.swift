@@ -5,19 +5,25 @@ import Foundation
 extension NodeReport {
     mutating func mirror(_ source: String, peer: StudioPeer) async throws {
         var totals = Source()
+        var progress = Transfer()
         defer {
             sources[source] = totals
             failures += totals.rejected
+            progress.sent = totals.staged
+            pending += progress.pending ?? 0
+            transfers?[source] = progress
         }
         guard let grant = peer.connectionApprovals?[source], peer.rights == [.collect] else {
             totals.rejected = 1
             return
         }
         do {
-            try NodeConnections.check(source, fingerprint: grant)
             let db = try SQL(NodeMain.root.appendingPathComponent(peer.id.uuidString + ".connections.sqlite3"))
             try db.run("CREATE TABLE IF NOT EXISTS confirms(source TEXT, item TEXT, digest TEXT, PRIMARY KEY(source,item))")
             try db.run("CREATE TABLE IF NOT EXISTS cursors(scope TEXT PRIMARY KEY, token TEXT)")
+            // Retain confirmed totals even when a later page fails or exceeds the byte budget.
+            delivered += Int(try db.run("SELECT COUNT(*) AS n FROM confirms WHERE source=?", [source]).first?["n"] ?? "") ?? 0
+            try NodeConnections.check(source, fingerprint: grant)
             let scope = Library.hash(source + "/" + grant)
             var after = try db.run("SELECT token FROM cursors WHERE scope=?", [scope]).first?["token"]
             var remaining = 8 * 1024 * 1024
@@ -36,7 +42,10 @@ extension NodeReport {
                     if old.first?["digest"] == digest { totals.skipped += 1; continue }
                     let request = StudioCall.connection(packet)
                     let bytes = try JSONEncoder().encode(request).count
-                    guard bytes <= remaining else { pending += 1; return }
+                    // Only this changed version is known to be waiting. The rest
+                    // of the page may already have been acknowledged.
+                    progress.pending = 1
+                    guard bytes <= remaining else { progress.more = true; return }
                     remaining -= bytes
                     if !ready {
                         guard try await peer.call(.status).acceptsConnections == true else {
@@ -47,24 +56,36 @@ extension NodeReport {
                     }
                     try Task.checkCancellation()
                     try NodeConnections.check(source, fingerprint: grant, revision: page.revision)
-                    guard let receipt = try await peer.call(request).fileReceipt,
+                    let reply = try await peer.call(request)
+                    if reply.removed == true {
+                        // Explicit deletion is final for this version. Checkpoint the
+                        // source cursor immediately so repeats cannot consume every pass.
+                        try db.run("INSERT OR REPLACE INTO cursors VALUES(?,?)", [scope, doc.id])
+                        totals.skipped += 1
+                        progress.pending = 0
+                        continue
+                    }
+                    guard let receipt = reply.fileReceipt,
                           receipt.committed, receipt.id == packet.id, receipt.digest == digest else {
                         totals.rejected += 1
                         return
                     }
                     try db.run("INSERT OR REPLACE INTO confirms VALUES(?,?,?)", [source, packet.id, digest])
+                    if old.isEmpty { delivered += 1 }
+                    progress.pending = 0
                     totals.staged += 1
                     if connected == nil { connected = true }
                 }
                 guard let next = page.next else {
                     try db.run("DELETE FROM cursors WHERE scope=?", [scope])
-                    break
+                    progress.pending = 0
+                    return
                 }
                 guard next != after, next.utf8.count <= 256 else { throw LinkFailure("Invalid continuation.") }
                 try db.run("INSERT OR REPLACE INTO cursors VALUES(?,?)", [scope, next])
                 after = next
             }
-            delivered += Int(try db.run("SELECT COUNT(*) AS n FROM confirms WHERE source=?", [source]).first?["n"] ?? "") ?? 0
+            progress.more = true
         } catch is CancellationError { throw CancellationError() }
         catch { totals.rejected += 1 }
     }

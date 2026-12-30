@@ -128,6 +128,9 @@ struct Presentation {
     var service: String { state.loaded ? "Pause service" : "Start service" }
     var sourceName: String { state.displayName.isEmpty ? "This Mac" : state.displayName }
     var transfer: String {
+        if state.failures > 0 { return "Needs attention" }
+        if state.pending > 0 { return "Delivery pending" }
+        if state.more { return "Scan continues" }
         if let sent = state.connected { return sent ? "Reached host" : "Interrupted" }
         return state.lastPass == nil ? "No transfer yet" : "Nothing queued"
     }

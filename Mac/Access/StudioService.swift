@@ -9,7 +9,9 @@ extension StudioGateway {
 
     private func allowsUpload(_ peer: StudioPeer, _ grant: KeyPath<StudioPeer, Bool?>) -> Bool {
         serving && peer.rights.contains(.collect) && peer[keyPath: grant] == true &&
-            config.peers.contains { $0.id == peer.id && $0.rights.contains(.collect) && $0[keyPath: grant] == true }
+            config.peers.contains {
+                $0.id == peer.id && $0.key == peer.key && $0.rights.contains(.collect) && $0[keyPath: grant] == true
+            }
     }
 
     func handle(_ call: StudioCall, peer: StudioPeer) async throws -> StudioReply {
@@ -28,17 +30,33 @@ extension StudioGateway {
             try authorize()
             return StudioReply(library: result)
         case .status:
-            var acceptsFiles = false
-            if allowsUpload(peer, \.acceptsFiles) {
-                acceptsFiles = (try? await local.folderImportAllowed()) == true
-            }
+            guard peer.rights.contains(.collect) else { return StudioReply(name: name) }
+            let policy = try await local.linkPermissions()
+            guard serving, let current = config.peers.first(where: {
+                $0.id == device && $0.key == peer.key && $0.rights.contains(.collect)
+            }) else { throw LinkFailure() }
+            let files = policy["files"] == true
             return StudioReply(name: name,
-                               acceptsFiles: acceptsFiles,
-                               acceptsConnections: allowsUpload(peer, \.acceptsConnections) ? true : nil)
+                               acceptsFiles: files && allowsUpload(peer, \.acceptsFiles),
+                               acceptsConnections: files && allowsUpload(peer, \.acceptsConnections) ? true : nil,
+                               acceptsClips: policy["browser"] == true && allowsUpload(peer, \.acceptsClips) ? true : nil,
+                               readsLibrary: current.readsLibrary == true,
+                               acceptsSessions: policy["agents"] == true)
+        case let .clip(packet):
+            let authorize: @MainActor @Sendable () throws -> Void = { [weak self] in
+                guard self?.allowsUpload(peer, \.acceptsClips) == true
+                else { throw LinkFailure("主机未授权此设备上传浏览器剪藏。") }
+            }
+            try authorize()
+            let receipt = try await local.acceptClip(packet, from: device, authorize: authorize)
+            try authorize()
+            if receipt.changed { changed() }
+            return StudioReply(clipReceipt: receipt)
         case let .connection(packet):
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure("主机未授权此设备上传连接器资料。") }
             let receipt = try await local.acceptConnection(packet, from: device)
             guard allowsUpload(peer, \.acceptsConnections) else { throw LinkFailure() }
+            guard let receipt else { return StudioReply(removed: true) }
             if receipt.changed { changed() }
             return StudioReply(fileReceipt: receipt)
         case let .folder(packet):

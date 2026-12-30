@@ -288,6 +288,8 @@ struct StudioConfiguration: Codable {
                     peer.acceptsFiles = nil
                     peer.connectionApprovals = nil
                     peer.acceptsConnections = nil
+                    peer.clipApproval = nil
+                    peer.acceptsClips = nil
                     peer.mcp = false
                     self.joining = nil
                     do { try self.setUpstream(peer) } catch { self.issue = "未能保存连接，请在主机移除本设备后重试。" }

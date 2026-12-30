@@ -162,6 +162,10 @@ private extension LocalStore {
             let invalid = StudioConnectionPacket(source: "hi", id: badID, title: "Example", text: body, modified: 12345678)
             await expectFailure { _ = try await peer.call(.connection(invalid)) }
         }
+        try await host.local.allowFixtureFiles(false)
+        let disabled = try await peer.call(.status)
+        precondition(disabled.acceptsConnections != true)
+        try await host.local.allowFixtureFiles(true)
         let accepted = try await peer.call(.connection(document)).fileReceipt!
         let replay = try await peer.call(.connection(document)).fileReceipt!
         precondition(accepted.committed && accepted.changed && accepted.id == id && accepted.digest == document.digest)
@@ -173,6 +177,11 @@ private extension LocalStore {
         precondition(!duplicate.changed && duplicate.committed && duplicate.digest == edited.digest)
         let counts = try await host.local.connectorFixtureCounts(peer.id)
         precondition(counts == (1, 2))
+        let target = "connector-studio-" + Library.hash(peer.id.uuidString + "/hi/" + id)
+        try await host.local.access("restore:" + target, enable: false)
+        let removed = try await peer.call(.connection(edited))
+        precondition(removed.removed == true && removed.fileReceipt == nil)
+        try await host.local.access("restore:" + target, enable: true)
         print("PASS · independent connector grant, invalid packets, idempotent receipts and in-place update")
     }
 

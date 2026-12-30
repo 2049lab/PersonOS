@@ -32,7 +32,62 @@ private final class TestVault: PAConfigurationStore {
         let blue = try await LocalStore.shared.linkedItems(scope: .session, query: "blue", limit: 5)
         precondition(blue.count == 1 && blue[0].id == first.id)
         print("PASS · receipt, replay and fork")
+        try await sessionRevisions()
         try await network(newer)
+    }
+
+    private static func sessionRevisions() async throws {
+        let store = LocalStore.shared
+        let peer = UUID()
+        let turns = [SessionTurn(role: "user", text: "sample", at: 1780201100),
+                     SessionTurn(role: "assistant", text: "Quoted\n\n我\nStill quoted", at: nil)]
+        let mixed = StudioTranscript(id: "session-" + Library.hash("mixed"), agent: .codex, title: "Mixed", turns: turns)
+        let first = try await store.ingest(mixed, from: peer)
+        let retry = try await store.ingest(mixed, from: peer)
+        var continuation = mixed
+        continuation.turns.append(.init(role: "user", text: "next", at: 1780201110))
+        let more = try await store.ingest(continuation, from: peer)
+        let kept = try await store.one(first.id)?.capture
+        let noFork = retry.id == first.id && !retry.changed && more.id == first.id && more.changed
+            && kept?.text == AgentsView.transcript(continuation.turns, speaker: "Codex")
+
+        let id = "session-" + Library.hash("metadata")
+        let original = StudioTranscript(id: id, agent: .codex, title: "Original", turns: [turns[0]], started: 1780201000)
+        let receipt = try await store.ingest(original, from: peer)
+        let renamed = StudioTranscript(id: id, agent: .codex, title: "Renamed", turns: original.turns, started: original.started)
+        let rename = try await store.ingest(renamed.delta(since: receipt), from: peer)
+        let retimed = StudioTranscript(id: id, agent: .codex, title: renamed.title, turns: original.turns, started: 1780200900)
+        let retime = try await store.ingest(retimed.delta(since: rename), from: peer)
+        let replay = try await store.ingest(retimed, from: peer)
+        let current = try await store.one(receipt.id)?.capture
+        let titleOK = rename.changed && current?.title == renamed.title
+        let timeOK = retime.changed && current?.occurred == retimed.started
+        guard noFork, titleOK, timeOK, !replay.changed else {
+            throw LocalFailure("Session retry preserved branch=\(noFork), title=\(titleOK), start=\(timeOK)")
+        }
+        _ = try await store.annotate(receipt.id, title: "My title", note: "Keep this")
+        let edited = try await store.ingest(retimed, from: peer)
+        let preserved = try await store.one(receipt.id)?.capture
+        precondition(!edited.changed && preserved?.title == "My title" && preserved?.note == "Keep this")
+
+        // A paragraph added inside a prior message is a fork, even if the
+        // untimed transcript looks like a prefix. An appended turn is not.
+        let unclockedID = "session-" + Library.hash("unclocked")
+        let untimed = StudioTranscript(id: unclockedID, agent: .codex, title: "Original",
+                                       turns: [.init(role: "user", text: "Original", at: nil)])
+        let before = try await store.ingest(untimed, from: peer)
+        var variant = untimed
+        variant.turns[0] = .init(role: "user", text: "Original\n\nmore", at: 1780201101)
+        let variantReceipt = try await store.ingest(variant, from: peer)
+        let prior = try await store.one(before.id)?.capture
+        precondition(before.id != variantReceipt.id && prior?.text == "我\nOriginal")
+        var extended = untimed
+        extended.turns = [.init(role: "user", text: "Original", at: 1780201101),
+                          .init(role: "assistant", text: "Next", at: nil)]
+        let appended = try await store.ingest(extended, from: peer)
+        let repeated = try await store.ingest(extended, from: peer)
+        precondition(appended.id == before.id && appended.changed && repeated.id == before.id && !repeated.changed)
+        print("PASS · mixed session clocks, deltas, title, start and host edits")
     }
 
     private static func usage() -> (cpu: Double, peak: Double) {

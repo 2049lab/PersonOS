@@ -64,6 +64,7 @@ private final class TestVault: PAConfigurationStore {
 
     @MainActor static func main() async throws {
         guard ProcessInfo.processInfo.environment["PERSONOS_HOME"] != nil else { throw LinkFailure("Isolate the test home.") }
+        try await searchBudget()
         try await transport()
         let store = LocalStore()
         var sample = Capture(id: "library-sample", kind: "page", url: "https://example.invalid/story",
@@ -93,6 +94,11 @@ private final class TestVault: PAConfigurationStore {
         try await host.approve(code: node.joining!.code, rights: [.collect])
         for _ in 0..<60 where node.config.upstream == nil { try await Task.sleep(for: .milliseconds(100)) }
         guard let peer = node.config.upstream else { throw LinkFailure("pair failed") }
+        let initial = try await peer.call(.status)
+        precondition(initial.acceptsSessions == true && initial.readsLibrary == false)
+        precondition(initial.acceptsClips != true)
+        let legacy = try JSONDecoder().decode(StudioReply.self, from: Data(#"{"wire":1}"#.utf8))
+        precondition(legacy.readsLibrary == nil && legacy.acceptsSessions == nil)
         let client = LibraryReader.remote(peer)
         let local = LibraryReader.local(store)
         try await expectFailure { _ = try await client.item(sample.id) }
@@ -100,12 +106,35 @@ private final class TestVault: PAConfigurationStore {
         var config = host.config
         host.lock(stopping: true)
         config.peers[0].readsLibrary = true
+        config.peers[0].acceptsClips = true
         vault.replace(try JSONEncoder().encode(config))
         let service = StudioGateway(vault: vault, local: store, name: "Archive")
         service.resume()
         defer { service.lock(stopping: true) }
         for _ in 0..<60 where !service.active.contains(peer.id) { try await Task.sleep(for: .milliseconds(100)) }
 
+        let grants = try await peer.call(.status)
+        precondition(grants.readsLibrary == true && grants.acceptsSessions == true)
+        precondition(grants.acceptsClips == true)
+        var clip = Capture(id: "fixture-cross-device", kind: "highlight", url: "https://example.invalid/clip",
+                           title: "Horizon", text: "A saved highlight", source: "Browser")
+        clip.itemVersion = 1
+        let packet = try StudioClipPacket(clip)
+        let firstClip = try await peer.call(.clip(packet))
+        let again = try await peer.call(.clip(packet))
+        precondition(firstClip.clipReceipt?.changed == true && again.clipReceipt?.changed == false)
+        let rows = try await client.search(scope: "web", term: "", limit: 5)
+        let id = packet.hostID(for: peer.id)
+        precondition(rows.filter { $0.id == id }.count == 1)
+        let copy = try await client.text(client.item(id))
+        precondition(copy == clip.text)
+        try await store.access("browser", enable: false)
+        let off = try await peer.call(.status)
+        precondition(off.acceptsClips != true && off.readsLibrary == true)
+        try await expectFailure { _ = try await client.item(id) }
+        try await store.access("browser", enable: true)
+        try await store.remove(id)
+        print("PASS · paired clip upload, replay, remote search, detail and host source switch")
         try await service.startLocalLibrary()
         guard let loop = service.config.localLibrary, loop.host == "127.0.0.1", loop.key != peer.key
         else { throw LinkFailure("local endpoint unavailable") }
@@ -156,5 +185,37 @@ private final class TestVault: PAConfigurationStore {
         let afterStop = try await stopped.item(sample.id)
         precondition(afterStop.stamp == fresh.stamp)
         print("PASS · opt-in library, TLS read, original visibility, version pin, revocation")
+    }
+
+    static func searchBudget() async throws {
+        let hit = OriginalVectors.Hit(item: "sample", kind: "match", segment: "excerpt",
+                                      version: 1, excerpt: nil, citations: nil)
+        let normal = try await RelatedSearch.hits(within: nil) { [hit] }
+        let quick = try await RelatedSearch.hits(within: .seconds(1)) { [hit] }
+        precondition(normal.first?.item == hit.item && quick.first?.item == hit.item)
+
+        let start = ContinuousClock.now
+        let slow = try await RelatedSearch.hits(within: .milliseconds(20)) {
+            try await Task.sleep(for: .seconds(10))
+            return [hit]
+        }
+        precondition(slow.isEmpty && start.duration(to: .now) < .seconds(3))
+
+        let started = AsyncStream<Void>.makeStream()
+        let pending = Task {
+            try await RelatedSearch.hits(within: .seconds(2)) {
+                started.continuation.yield(())
+                try await Task.sleep(for: .seconds(2))
+                return [hit]
+            }
+        }
+        for await _ in started.stream { break }
+        started.continuation.finish()
+        pending.cancel()
+        do {
+            _ = try await pending.value
+            preconditionFailure("A cancelled search returned results")
+        } catch is CancellationError {}
+        print("PASS · related search success, literal fallback and parent cancellation")
     }
 }

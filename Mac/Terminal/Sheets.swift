@@ -59,7 +59,8 @@ extension Presentation {
         }
         if !short {
             line()
-            paragraph("New only skips later edits to older sessions.")
+            paragraph(ui.chosen.isEmpty ? "Enter continues without agent sessions." :
+                "New only skips later edits to older sessions.")
         }
     }
 
@@ -147,7 +148,8 @@ extension Presentation {
             explanation = "Remove this folder from collection. Local files and the archive stay in place."
         case .pair(let host, let ids, let interval, let newOnly):
             heading = "Pair this Mac"
-            detail = [("Destination", host), ("Agents", ids.map { Dashboard.name($0) + (newOnly.contains($0) ? " (new only)" : " (all)") }.joined(separator: ", ")),
+            detail = [("Destination", host), ("Agents", ids.isEmpty ? "No agent sessions" :
+                      ids.map { Dashboard.name($0) + (newOnly.contains($0) ? " (new only)" : " (all)") }.joined(separator: ", ")),
                       ("Interval", duration(interval))]
             explanation = "Enable scheduled scans after pairing. Keep the two-minute request private."
         case .accept:

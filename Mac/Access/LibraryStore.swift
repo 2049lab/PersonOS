@@ -11,7 +11,9 @@ extension LocalStore {
         switch request {
         case let .search(scope, term, limit, offset):
             guard (1...24).contains(limit), scope.utf8.count <= 64 else { throw LinkFailure("请缩小检索范围。") }
-            let page = try await phonePage(scope: scope, query: term, limit: limit, offset: offset, allowRefresh: false)
+            // Leave time for the authorized literal query and the reply on a cold inbox.
+            let page = try await phonePage(scope: scope, query: term, limit: limit, offset: offset,
+                                           allowRefresh: false, relatedBudget: .seconds(3))
             try Task.checkCancellation()
             let a = try archive()
             var rows = page.items

@@ -11,10 +11,16 @@ struct ConnectorDetail: View {
     @State private var changing = false
     @State private var confirmDisconnect = false
     @State private var copied = false
-    @State private var plugin: URL?
+    @State private var installation: BrowserExtension.Destination?
+    @State private var installing: BrowserExtension.Browser?
     @State private var preparationError = ""
 
     private var enabled: Bool { item.enabled(permissions) }
+    private var sessionHost: StudioPeer? {
+        guard case .agent(let agent) = item, let peer = m.localAccess.studio.config.upstream,
+              peer.sources.contains(agent) else { return nil }
+        return peer
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace20) {
@@ -72,6 +78,9 @@ struct ConnectorDetail: View {
             let plugin = agent.hasPlugin ? "同一个 PersonOS 插件还可申请读取资料，经 Mac 或 iPhone 批准后取回摘录。" : ""
             let preview = enabled && !sync.connected.contains(agent) && m.previewAgents.contains(agent)
                 ? "只读预览从原文件读取对话。" : ""
+            if let sessionHost {
+                return "\(preview)开启同步后，历史和新增对话会发送到个人主机「\(sessionHost.name)」。原始日志保留在这台 Mac。\(plugin)"
+            }
             return "\(preview)开启同步后，历史和新增对话会保存到本机 Kristal 库，可按正文搜索。\(plugin)"
         case .browser:
             return "在 Chrome 或 Dia 点工具栏的 PersonOS，预览当前网页或对话后保存到本机。自动保存需在扩展中按站点开启。"
@@ -113,11 +122,19 @@ struct ConnectorDetail: View {
                 let active = state.scanning || state.pending > 0
                 let paused = !enabled || sync.paused
                 let notice = paused ? "同步已暂停" : state.issue
-                ConnectorSyncRows(
-                    frequency: SyncCadence.standard.agentLabel(plugin: sync.plugins[agent]?.hasHook == true, minutes: sync.minutes),
-                    lastSuccess: sync.lastSuccess(agent), notice: notice, running: active && !paused,
-                    queued: sync.again.contains(agent), disabled: paused || busy
-                ) { sync.enqueue(agent) }
+                let frequency = SyncCadence.standard.agentLabel(plugin: sync.plugins[agent]?.hasHook == true, minutes: sync.minutes)
+                if sessionHost != nil {
+                    POSFormRow(title: "同步频率", icon: "timer") { Text(frequency).foregroundStyle(Color.hint) }
+                    HostSessionQueue(client: m.localAccess.studio.client, notice: notice,
+                                     disabled: paused || busy || active || sync.again.contains(agent)) {
+                        sync.enqueue(agent)
+                    }
+                } else {
+                    ConnectorSyncRows(
+                        frequency: frequency, lastSuccess: sync.lastSuccess(agent), notice: notice, running: active && !paused,
+                        queued: sync.again.contains(agent), disabled: paused || busy
+                    ) { sync.enqueue(agent) }
+                }
                 AgentIntervalRow(sync: sync)
             } else {
                 POSFormRow(title: enabled ? sync.detail(agent) : "本机 AI 会话访问已暂停", icon: "clock") {}
@@ -155,48 +172,103 @@ struct ConnectorDetail: View {
         }
     }
 
-    private func prepareBrowser() {
+    private func installBrowser(_ browser: BrowserExtension.Browser) {
+        guard enabled, !changing else { return }
+        installation = nil
+        copied = false
+        guard let browserApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundleIdentifier) else {
+            preparationError = "没有找到 \(browser.rawValue)。请先安装浏览器，再试一次。"
+            return
+        }
         changing = true
+        installing = browser
         preparationError = ""
         let support = ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil
             ? Library.support.deletingLastPathComponent() : Library.support.appendingPathComponent("Application Support")
         let installer = BrowserExtension(app: Bundle.main.bundleURL, applicationSupport: support)
         Task {
-            defer { changing = false }
+            defer {
+                installing = nil
+                changing = false
+            }
             do {
-                plugin = try await Task.detached(priority: .userInitiated) { try installer.prepare() }.value
+                let destination = try await Task.detached(priority: .userInitiated) {
+                    try installer.prepare(for: browser)
+                }.value
+                installation = destination
+                if let folder = destination.folder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                _ = try await NSWorkspace.shared.open(
+                    [destination.page], withApplicationAt: browserApp, configuration: .init())
             } catch {
-                preparationError = error.localizedDescription
+                if let installation {
+                    preparationError = "请在 \(browser.rawValue) 的地址栏打开 \(installation.page.absoluteString)"
+                } else {
+                    preparationError = error.localizedDescription
+                }
             }
         }
     }
 
     @ViewBuilder private var browser: some View {
         POSFormGroup {
-            POSFormRow(title: "Chrome 和 Dia 本机连接器", icon: "link") {
-                if plugin != nil {
-                    Label("已准备", systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
-                } else {
-                    Button(changing ? "正在准备…" : "准备扩展", action: prepareBrowser)
-                        .buttonStyle(POSChoice(primary: true)).disabled(changing)
+            POSFormRow(title: "浏览器扩展", icon: "puzzlepiece.extension") {
+                ForEach(BrowserExtension.Browser.allCases, id: \.self) { browser in
+                    Button(installing == browser ? "正在打开…" : "安装到 \(browser.rawValue)") {
+                        installBrowser(browser)
+                    }.buttonStyle(POSChoice()).disabled(changing || !enabled)
                 }
             }
-            if let plugin {
-                POSFormRow(title: "扩展目录", icon: "puzzlepiece.extension") {
+            if enabled, let folder = installation?.folder {
+                POSFormRow(title: "扩展目录", icon: "folder") {
                     Button(copied ? "已复制" : "复制路径") {
                         NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(plugin.path, forType: .string)
+                        copied = NSPasteboard.general.setString(folder.path, forType: .string)
                     }.buttonStyle(POSChoice())
-                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([plugin]) }
+                    Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                         .buttonStyle(POSChoice())
                 }
             }
         }
-        let hint = plugin == nil
-            ? "准备扩展会为这两个浏览器注册 PersonOS 本机连接器。扩展需在浏览器中手动加载。"
-            : "复制路径后，在浏览器的扩展管理页开启开发者模式，选择「加载已解压的扩展程序」。按 ⇧⌘G 粘贴路径，选择该目录。更新后点「重新加载」。"
-        Text(preparationError.isEmpty ? hint : preparationError)
-            .font(.posControl).foregroundStyle(preparationError.isEmpty ? Color.hint : POS.posTextDanger)
-            .fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+        VStack(alignment: .leading, spacing: POS.posSpace8) {
+            if enabled, !preparationError.isEmpty {
+                Text(preparationError).foregroundStyle(POS.posTextDanger).textSelection(.enabled)
+            }
+            Text(browserHint).foregroundStyle(Color.hint)
+        }
+        .font(.posControl).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+    }
+
+    private var browserHint: String {
+        if !enabled { return "浏览器剪藏已暂停。要安装扩展，请先在下方允许访问剪藏。" }
+        if installation?.folder != nil {
+            return "在扩展管理页开启「开发者模式」，点「加载已解压的扩展程序」，选择访达中已选的 Browser 文件夹。也可复制路径，按 ⇧⌘G 粘贴。若页面未打开，请在地址栏输入 chrome://extensions/。"
+        }
+        if BrowserExtension.Identity.application.storePage != nil {
+            return "PersonOS 只为所选浏览器注册本机连接器。请在 Chrome 应用商店确认添加 PersonOS 扩展。"
+        }
+        return "PersonOS 会为所选浏览器注册本机连接器，并打开扩展管理页和访达。请手动开启「开发者模式」并加载随附扩展。"
+    }
+}
+
+/// The sender tracks acknowledgements for the entire host queue, not per agent.
+private struct HostSessionQueue: View {
+    @ObservedObject var client: StudioClient
+    let notice: String
+    let disabled: Bool
+    let check: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            POSFormRow(title: client.connected ? "已连接主机" : "等待主机", icon: "desktopcomputer") {
+                if client.pending > 0 {
+                    Text("所有 Agent 共 \(client.pending) 份待确认").foregroundStyle(Color.hint)
+                }
+                Button("立即检查", action: check).buttonStyle(POSChoice()).disabled(disabled)
+            }
+            let issue = notice.isEmpty ? client.issue : notice
+            if !issue.isEmpty {
+                Text(issue).font(.posControl).foregroundStyle(Color.hint).padding(.bottom, POS.posSpace12)
+            }
+        }
     }
 }

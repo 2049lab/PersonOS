@@ -33,9 +33,17 @@ mkdir -p "$support/Browser"
 ditto "$source_app/Contents/Resources/Browser" "$support/Browser"
 python3 - "$destination/Contents/Helpers/PersonOSBridge" <<'PY'
 from pathlib import Path
-import sys, os, json
+import sys, os, json, plistlib, re
 config = dict(name="com.personos.local", description="PersonOS for Mac", path=sys.argv[1],type="stdio",
               allowed_origins=["chrome-extension://fmiijgjgdlcnhfclofbhpmamhhjegbdn/"])
+info = plistlib.loads((Path(sys.argv[1]).parents[1] / "Info.plist").read_bytes())
+store_id = info.get("PersonOSBrowserStoreID")
+if store_id is not None:
+    if not isinstance(store_id, str) or not re.fullmatch("[a-p]{32}", store_id):
+        raise RuntimeError("Invalid Chrome Web Store item ID")
+    origin = f"chrome-extension://{store_id}/"
+    if origin not in config['allowed_origins']:
+        config['allowed_origins'].append(origin)
 for app in ("Google/Chrome","Dia/User Data"):
     dest=Path.home()/"Library/Application Support"/app/"NativeMessagingHosts"
     dest.mkdir(parents=True,exist_ok=True)

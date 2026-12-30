@@ -1,5 +1,26 @@
 import Foundation
 
+/// A slow context worker can finish warming while the reader uses the literal page.
+/// KristalSearchPipe releases a cancelled waiter and drains its reply on its own queue.
+enum RelatedSearch {
+    static func hits(within budget: Duration?, fetch: @escaping @Sendable () async throws -> [OriginalVectors.Hit])
+        async throws -> [OriginalVectors.Hit] {
+        guard let budget else { return try await fetch() }
+        try Task.checkCancellation()
+        let hits = try await withThrowingTaskGroup(of: [OriginalVectors.Hit].self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await fetch() }
+            group.addTask {
+                try await Task.sleep(for: budget)
+                return []
+            }
+            return try await group.next() ?? []
+        }
+        try Task.checkCancellation()
+        return hits
+    }
+}
+
 extension AgentQuery {
     static func hybridTopic(_ query: String, in scope: ContextScope) -> String? {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -173,7 +194,8 @@ extension LocalStore {
     /// Preserve direct matches and their approval text. Only an explicitly reviewed
     /// request (or a paired reader) may receive additional evidence from Kristal.
     func hybridCandidates(scope: ContextScope, topic: String, limit: Int, offset: Int = 0,
-                          sharedOnly: Bool = false, phone: Bool = false) async throws -> AgentCandidates {
+                          sharedOnly: Bool = false, phone: Bool = false,
+                          relatedBudget: Duration? = nil) async throws -> AgentCandidates {
         guard AgentQuery.permitsTopic(topic, in: scope), (1...50).contains(limit) else { throw LinkFailure() }
         func page(_ context: AgentCandidates = AgentCandidates()) throws -> AgentCandidates {
             try originalCandidates(scope: scope, term: topic, limit: limit, offset: offset,
@@ -196,7 +218,9 @@ extension LocalStore {
             && FileManager.default.fileExists(atPath: Library.support.appendingPathComponent("TiMem/sessions/reading.sqlite3").path)
         let hits: [OriginalVectors.Hit]
         do {
-            hits = try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [], limit: count)
+            hits = try await RelatedSearch.hits(within: relatedBudget) { [vectors, allowed] in
+                try await vectors.context(topic, allowed: allowed, readings: readings, excluded: [], limit: count)
+            }
         } catch is LocalFailure {
             try Task.checkCancellation()
             return try page()

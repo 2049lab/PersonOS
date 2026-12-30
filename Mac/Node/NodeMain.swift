@@ -27,17 +27,20 @@ import Foundation
 
       Switch    personos-node new-profile  Start with an empty Node folder and a separate Keychain entry
       Pair      personos-node pair         Use ~/.config/personos/node.json
-      Quick     personos-node pair <host> codex claude
+      Quick     personos-node pair <host> [codex claude]   Omit agents for a quiet pairing
       Approve   personos-node accept       Read a two-minute request from stdin
       Inspect   personos-node status       Show sources and delivery totals
       Check     personos-node doctor       Check local installation and permissions
+      Link      personos-node doctor --link [--json]  Verify this pairing without sending content
       Preview   personos-node preview      Count configured files without uploading
       Sources   personos-node source enable|disable <agent>
       History   personos-node history <agent> all|new
       Folders   personos-node folder add <path> [--exclude <pattern>] [--yes]
                 personos-node folder list | enable|disable|remove <id>
       Mirror    personos-node connection enable|disable hi|redoc|wechat
-      Devices   personos-node devices [read|files|connections <id> on|off]
+      Clips     personos-node clips enable [--include-history]  New manual browser clips by default
+                personos-node clips disable | status [--json]
+      Devices   personos-node devices [read|files|connections|clips <id> on|off]
       Read      personos-node library [search|get|open|save|verify]
       Settings  personos-node host <host> | name <display-name>
       Send      personos-node sync         Run one incremental pass
@@ -62,7 +65,15 @@ import Foundation
                 try NodeReport.read().show(NodeReport.Role.load(), json: argv.count == 2)
                 return
             }
+            if argv == ["clips", "status"] || argv == ["clips", "status", "--json"] {
+                try NodeReport.read().showClips(json: argv.count == 3)
+                return
+            }
             if argv == ["doctor"] { try doctor(); return }
+            if argv == ["doctor", "--link"] || argv == ["doctor", "--link", "--json"] {
+                try await NodeLinkCheck.run(json: argv.last == "--json")
+                return
+            }
             if argv == ["check-access"] {
                 let state = try paired()
                 let role = try NodeReport.Role.load()
@@ -127,7 +138,7 @@ import Foundation
             else {
                 let quick = argv[0] == "setup"
                 let start = quick ? 3 : 2
-                guard argv.count > start else { throw LinkFailure("Supply a host and at least one source.") }
+                guard argv.count >= start else { throw LinkFailure("Supply a host and, for setup, an interval.") }
                 let selected = argv.dropFirst(start)
                 let ids = selected.map { $0.hasSuffix("=new") ? String($0.dropLast(4)) : $0 }
                 var history: [String: NodeHistory] = [:]

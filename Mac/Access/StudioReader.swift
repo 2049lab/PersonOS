@@ -21,9 +21,12 @@ struct StudioReader: View {
         studio.unlocked ? (studio.config.upstream?.id ?? studio.config.owner) : nil
     }
     private var scopes: [(String, String)] {
-        memory ? [("thread","主线"),("day","每日"),("matter","事项"),("person","人物"),("goal","目标"),("memory","手动记忆")]
-            : [("all","全部原件"),("session","AI 会话"),("note","手记"),("web","剪藏"),("library","连接器"),("knowledge","知识卡")]
+        memory ? [("thread", "主线"), ("day", "每日"), ("matter", "事项"), ("person", "人物"),
+                  ("goal", "目标"), ("memory", "手动记忆"), ("knowledge", "知识卡")]
+            : [("all", "原件"), ("session", "AI 会话"), ("note", "手记"), ("web", "剪藏"),
+               ("file", "文件"), ("audio", "录音"), ("media", "照片与视频"), ("library", "连接器"), ("knowledge", "知识卡")]
     }
+    private var scopeTitle: String { scopes.first { $0.0 == scope }?.1 ?? "原件" }
     private var title: String { studio.config.upstream?.name ?? studio.name }
 
     var body: some View {
@@ -33,9 +36,9 @@ struct StudioReader: View {
                     ForEach(scopes, id: \.0) { option in
                         Button(option.1) { scope = option.0; reload() }
                     }
-                } label: { Text(scopes.first { $0.0 == scope }?.1 ?? "原件") }.frame(width: 129)
+                } label: { Text(scopeTitle) }.frame(width: 129)
                 Image(systemName: "magnifyingglass").foregroundStyle(Color.hint)
-                TextField("搜索\(title)的资料", text: $query).focused($focused).textFieldStyle(.plain).onSubmit { reload() }
+                TextField("搜索主机上的\(scopeTitle)", text: $query).focused($focused).textFieldStyle(.plain).onSubmit { reload() }
                 if updating { ProgressView().controlSize(.small) }
                 POSIconButton(symbol: "arrow.clockwise", label: "刷新资料") { reload(reset: false) }
                 Rule().frame(width: 1, height: 18)
@@ -107,6 +110,9 @@ struct StudioReader: View {
                     Text(item.displayTitle).font(.posPage).fixedSize(horizontal: false, vertical: true)
                     Text(item.source + "  ·  " + Date(timeIntervalSince1970: item.created).formatted() + "  ·  摘录")
                         .font(.posControl).foregroundStyle(Color.hint)
+                    if scope == "media" {
+                        Text("仅显示标题、时间和备注。照片和视频原件保留在主机。").font(.posControl).foregroundStyle(Color.hint)
+                    }
                     Text(verbatim: item.text).font(.posBody).lineSpacing(5).textSelection(.enabled)
                 } else if !updating {
                     Text(term.isEmpty ? "暂无资料" : "没有匹配的资料").font(.posTitle)

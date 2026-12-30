@@ -286,16 +286,28 @@ actor LocalStore {
     private var mediaGeneration = UUID()
 
     /// Source preferences live in the durable database and do not need a refreshed search index.
-    func policyDB() throws -> SQL {
-        if let local { return local.db }
-        return try archive().db
-    }
+    func policyDB() throws -> SQL { try preparedArchive().db }
 
-    func archive() throws -> Archive {
-        if let local { try local.refresh(); return local }
-        let fresh = try Archive()
+    private func preparedArchive() throws -> Archive {
+        if let local { return local }
+        let fresh = try Archive(loadOriginals: false)
         local = fresh
         return fresh
+    }
+
+    nonisolated let startup = TimelineStartup()
+
+    func archive() throws -> Archive {
+        let library = try preparedArchive()
+        // Background work can build the previous revision before a window
+        // opens. Offer the current first page on any rebuild, never on cache hits.
+        var published = false
+        defer { if published { startup.finish() } }
+        try library.refresh { summaries in
+            published = true
+            self.startup.publish(summaries)
+        }
+        return library
     }
     func mediaDB(using library: Archive? = nil) throws -> SQL? {
         let file = Library.imported
@@ -561,9 +573,21 @@ actor LocalStore {
         return Set(rows.map { $0["id"] })
     }
     func sourcePermissions() throws -> [String: Bool] {
+        try Self.sourcePermissions(in: policyDB())
+    }
+
+    // A heartbeat must not queue behind a full rebuild of the transient search index.
+    @concurrent nonisolated func linkPermissions() async throws -> [String: Bool] {
+        guard FileManager.default.fileExists(atPath: Library.database.path) else {
+            return try await sourcePermissions()
+        }
+        return try Self.sourcePermissions(in: SQL(Library.database, readOnly: true, noFollow: true))
+    }
+
+    private static func sourcePermissions(in db: SQL) throws -> [String: Bool] {
         let keys = ["browser", "media", "agents", "files", "chat"]
         let placeholders = keys.map { _ in "?" }.joined(separator: ",")
-        let paused = try policyDB().run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
+        let paused = try db.run("SELECT key FROM policy WHERE value='off' AND key IN (\(placeholders))", keys)
         var active = Dictionary(uniqueKeysWithValues: keys.map { ($0, true) })
         for row in paused { active[row["key"]] = false }
         return active
@@ -781,6 +805,7 @@ final class PersonModel: ObservableObject {
             if oldValue.keys != timeline.keys { cachedItems = nil }
         }
     }
+    var loadingFirstWindow: Bool { fetching && timeline.version == nil }
     var timelineRecords: TimelineRecords { timeline.page(for: Dates.day(selected)) ?? .empty }
     private var cachedRows: (day: String, rows: [TimelineRow])?
     var expandedRows: [TimelineRow] {
@@ -844,6 +869,7 @@ final class PersonModel: ObservableObject {
             indexStarted = false
         }
         request?.cancel()
+        if timeline.version == nil { timeline = .empty }
         detailRefresh?.cancel()
         opening?.cancel()
         find?.cancel()
@@ -866,6 +892,7 @@ final class PersonModel: ObservableObject {
             return
         }
         request?.cancel()
+        if timeline.version == nil && !timeline.pages.isEmpty { timeline = .empty }
         pendingReload = false
         requestedFilter = filter
         refreshing = refresh || refreshing || timeline.center.isEmpty || timeline.index.filter != filter
@@ -875,29 +902,55 @@ final class PersonModel: ObservableObject {
         if refresh { emptyAnchor = day }
         let anchor = emptyAnchor
         request = Task {
+            let preview = observeStartup(filter: filter, month: month)
+            defer { preview?.cancel() }
             do {
                 try Task.checkCancellation()
                 var candidate = previous
                 repeat {
                     pendingReload = false
+                    let inputs = sessionVersion
                     candidate = try await SQL.retryRead {
                         try await local.timeline(around: day, filter: filter, sessions: sessionPreviews,
                                                  reusing: candidate, expanded: expandedDay, anchor: anchor,
                                                  sessionVersion: sessionVersion)
                     }
                     try Task.checkCancellation()
+                    // A refresh can arrive while reading. Publish each complete window
+                    // without waiting for a quiet period, unless previews were withdrawn.
+                    if pendingReload && inputs != sessionVersion { continue }
+                    let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
+                    if !timeline.sameContent(as: updated) { timeline = updated }
+                    if fetching { fetching = false }
+                    refreshing = false
                 } while pendingReload
-                let updated = anchor == emptyAnchor ? candidate : candidate.anchored(at: Dates.day(selected))
-                if !timeline.sameContent(as: updated) { timeline = updated }
-                refreshing = false
             } catch is CancellationError { return }
             catch {
                 guard !Task.isCancelled else { return }
+                if timeline.version == nil { timeline = .empty }
                 reportReadFailure(error)
             }
             activeRequest = nil
             if pendingReload { loadTimeline(refresh: true) }
             else if fetching { fetching = false }
+        }
+    }
+
+    private func observeStartup(filter: TimelineFilter, month: String) -> Task<Void, Never>? {
+        guard timeline.version == nil, filter == TimelineFilter(), month == String(Dates.day(Date()).prefix(7)) else {
+            return nil
+        }
+        return Task {
+            for await events in local.startup.$recent.values {
+                guard !Task.isCancelled, fetching, activeRequest == month, currentFilter == filter,
+                      timeline.version == nil, appLock == nil || canPresent else { return }
+                guard let events else { continue }
+                if events.isEmpty {
+                    if !timeline.pages.isEmpty { timeline = .empty }
+                } else if page == .timeline && timelineSource == nil {
+                    timeline = TimelineWindow(events)
+                }
+            }
         }
     }
 
@@ -1208,6 +1261,8 @@ final class PersonModel: ObservableObject {
     }
 
     func compose(_ prior: Capture? = nil) {
+        // The editor belongs to the local timeline. A host reader is read-only.
+        localAccess.studio.remoteView = false
         timelineSource = nil
         route(.timeline)
         endSearch()
@@ -1235,6 +1290,7 @@ final class PersonModel: ObservableObject {
         finding = false
     }
     func quickFind() {
+        localAccess.studio.remoteView = false
         route(.timeline)
         findFocus += 1
     }

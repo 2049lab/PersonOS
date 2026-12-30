@@ -21,7 +21,7 @@ if [[ "${1:-}" == --inbox ]]; then
 else
   python3 Hub/connectors/agent-sessions/build.py "$dest"
   mkdir -p "$dest/Resources/Kristal"
-  cp Mac/Kristal/{node_connections,story_sources}.py "$dest/Resources/Kristal/"
+  cp Mac/Kristal/{node_connections,story_sources,archive}.py "$dest/Resources/Kristal/"
 fi
 # Stage only the offline reader and its notices for the terminal.
 browser=$(mktemp -d "$PWD/.build/node-reader.XXXXXXXX")

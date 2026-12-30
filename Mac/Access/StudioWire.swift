@@ -34,6 +34,9 @@ struct StudioPeer: Codable, Identifiable, Sendable {
     var newSessionsOnly: Set<LocalAgent>?
     var acceptsConnections: Bool?
     var connectionApprovals: [String: String]?
+    // Independent approvals in each device's vault. Older pairings grant neither.
+    var acceptsClips: Bool?
+    var clipApproval: String?
 
     func call(_ request: StudioCall) async throws -> StudioReply {
         try await StudioWire.call(request, address: address, port: port, key: key)
@@ -48,12 +51,13 @@ enum StudioCall: Codable, Sendable {
     case upload(StudioTranscript)
     case folder(StudioFolderPacket)
     case connection(StudioConnectionPacket)
+    case clip(StudioClipPacket)
     case leave
 
     var timeout: TimeInterval {
         switch self {
         case .library(.search), .library(.item): 90
-        case .library(.block), .upload, .folder, .connection: 45
+        case .library(.block), .upload, .folder, .connection, .clip: 45
         default: 18
         }
     }
@@ -70,7 +74,13 @@ struct StudioReply: Codable, Sendable {
     var receipt: StudioReceipt?
     var acceptsFiles: Bool?
     var acceptsConnections: Bool?
+    var acceptsClips: Bool?
     var fileReceipt: StudioFolderReceipt?
+    var clipReceipt: StudioClipReceipt?
+    // Missing on older hosts. A status probe never authorizes a later request.
+    var readsLibrary: Bool?
+    var acceptsSessions: Bool?
+    var removed: Bool?
     var error: String?
 }
 

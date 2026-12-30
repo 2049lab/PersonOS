@@ -345,11 +345,12 @@ extension LocalStore {
     }
 
     func phonePage(scope: String, query: String, limit: Int, offset: Int, allowRefresh: Bool = true,
-                   literalOnly: Bool = false) async throws -> (title: String, items: [LinkedItem], oneTimeIDs: Set<String>) {
+                   literalOnly: Bool = false, relatedBudget: Duration? = nil) async throws
+        -> (title: String, items: [LinkedItem], oneTimeIDs: Set<String>) {
         let term = try searchTerm(query, limit: limit, offset: offset)
         if !literalOnly, let shared = ContextScope(rawValue: scope), let topic = AgentQuery.hybridTopic(term, in: shared) {
             let result = try await hybridCandidates(scope: shared, topic: topic, limit: limit, offset: offset,
-                                                    sharedOnly: true, phone: true)
+                                                    sharedOnly: true, phone: true, relatedBudget: relatedBudget)
             return (shared.title, result.items, result.oneTimeIDs)
         }
         let page = try await phoneProjection(scope: scope, term: term, limit: limit, offset: offset,

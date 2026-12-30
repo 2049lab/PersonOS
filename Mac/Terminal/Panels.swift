@@ -10,11 +10,12 @@ extension Presentation {
     private var nodeHealth: (String, Ink) {
         if state.running { return ("Checking for changes", .tint) }
         if !state.loaded { return (state.enabled ? "Service not loaded" : "Sync paused", .warning) }
-        if state.connected == false { return ("Host unreachable", .warning) }
+        if state.connected == false { return ("Transfer interrupted", .warning) }
         if state.failures > 0 || (state.lastExit ?? 0) != 0 { return ("Last scan needs attention", .warning) }
         if ui.sources.isEmpty { return ("No sources enabled", .faint) }
         if state.lastPass == nil { return ("Waiting for first scan", .tint) }
         if state.pending > 0 { return ("Waiting to send", .warning) }
+        if state.more { return ("Scan continues", .tint) }
         return ("All caught up", .ok)
     }
 
@@ -22,7 +23,8 @@ extension Presentation {
         var detail = "\(formatted(state.delivered)) confirmed"
         if state.pending > 0 {
             detail += "  ·  \(formatted(state.pending)) pending"
-        } else if state.loaded && state.lastPass != nil && !state.running && state.failures == 0 && state.connected != false {
+        } else if state.loaded && state.lastPass != nil && !state.running && state.failures == 0 && state.connected != false &&
+                    !state.more && (state.lastExit ?? 0) == 0 {
             detail += "  ·  Queue empty"
         }
         if state.failures > 0 {
@@ -34,7 +36,7 @@ extension Presentation {
     private var guidance: String? {
         if state.running { return nil }
         if !state.loaded { return "Open Sync to start the service." }
-        if state.connected == false { return "Check Tailscale and the inbox. Pending uploads will retry." }
+        if state.connected == false { return "Check the network and inbox permissions with personos doctor --link." }
         if state.failures > 0 || (state.lastExit ?? 0) != 0 { return "Open Sync to run diagnostics." }
         return nil
     }
@@ -62,16 +64,21 @@ extension Presentation {
         guard !sources.isEmpty else { line("None enabled", .faint); return }
         let capacity = max(1, room - (sources.count > room ? 1 : 0))
         for source in sources.prefix(capacity) {
-            let scope = source.isFolder ? "Folder" : source.isConnection ? "Local text" :
+            let scope = source.isClips ? (source.history ? "With history" : "New only") :
+                source.isFolder ? "Folder" : source.isConnection ? "Local text" :
                 source.history ? "All sessions" : "New only"
-            body.append(pair(source.label, scope))
+            let detail = source.rejected > 0 ? "\(source.rejected) errors" :
+                (source.transfer?.pending ?? 0) > 0 ? "\(source.transfer?.pending ?? 0) pending" :
+                source.transfer?.more == true ? "Scan continues" : scope
+            body.append(pair(source.label, detail))
         }
         if sources.count > capacity { line("+\(sources.count - capacity) more", .faint) }
     }
 
     mutating func overview() {
         let last = "Last scan  " + stamp(state.lastPass)
-        let result = state.connected == nil && state.failures == 0 && state.pending == 0 ? "No changes" : transfer
+        let result = state.lastPass != nil && state.connected == nil && state.failures == 0 && state.pending == 0 && !state.more
+            ? "No changes" : transfer
         let schedule = state.loaded ? "Every " + duration(state.interval) : "Off"
         if room < 12 || (width < 66 && room < 14) {
             body += panel("Sync status", columns: width, rows: room) { p in
@@ -123,7 +130,10 @@ extension Presentation {
         guard let item = ui.selected else { line("Esc clears the filter.", .faint); return }
         let history = item.history ? "Existing and new" : "New sessions only"
         if room >= 6 {
-            if item.isFolder {
+            if item.isClips {
+                field("Manual clips", item.history ? "With history" : "New only")
+                line("personos clips status", .faint)
+            } else if item.isFolder {
                 field("Folder", item.path)
                 field("Exclude", item.exclusions.isEmpty ? "None" : item.exclusions.joined(separator: ", "))
             } else if item.isConnection {
@@ -137,7 +147,15 @@ extension Presentation {
             if room >= 5 { line() }
         }
         func count(_ n: Int) -> String { state.lastPass == nil || !item.enabled ? "—" : formatted(n) }
-        let eligible = item.isConnection ? "Text snapshots" : "Eligible files"
+        let eligible = item.isClips ? "Manual clips" : item.isConnection ? "Text snapshots" : "Eligible files"
+        if let transfer = item.transfer, item.enabled {
+            let pending = transfer.pending.map(formatted) ?? "—"
+            let status = transfer.more ? "Scan continues" : "Skipped  " + count(item.skipped)
+            body.append(pair(eligible + "  " + count(item.eligible), "Sent  " + count(transfer.sent)))
+            body.append(pair("Pending  " + pending, "Errors  " + count(item.rejected)))
+            if room > 0 { body.append(pair("Staged  " + count(item.staged), status)) }
+            return
+        }
         if room < 4 {
             body.append(pair(eligible + "  " + count(item.eligible), "Staged  " + count(item.staged)))
             body.append(pair("Skipped  " + count(item.skipped), "Rejected  " + count(item.rejected)))
@@ -319,6 +337,7 @@ extension Presentation {
                     p.line()
                 }
                 if p.room >= 5 { p.field("Sessions", "Allowed") }
+                if p.room >= 5 { p.field("Browser clips", peer.allowClips == true ? "Allowed" : "Denied") }
                 if p.room >= 3 {
                     p.field("File uploads", peer.allowFiles ? "Allowed" : "Denied")
                     p.field("Connections", peer.allowConnections ? "Allowed" : "Denied")

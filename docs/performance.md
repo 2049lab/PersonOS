@@ -21,7 +21,9 @@ The table shows the median and range in milliseconds over four fresh processes f
 
 Some runs overlapped other local tests. In one back-to-back comparison the median repeat unlock rose from 41.94 to 54.95 ms. Repeat unlock varies with scheduling. The clearest gains are first load and unchanged refresh.
 
-The worker reuses item ordering within a single revision while fetching content through the SDK. A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the Studio upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
+The worker reuses item ordering within a single revision and scope. The browser cursor contains only browser document IDs. A filtered catalog uses Kristal's item-level read decision and must match the SDK's page and total before reuse. Each batch still goes through the SDK's authorization and audit. Runtimes that support omitting person attributions skip them in projection reads. Checking folder or browser collection policy does not build a search projection.
+
+A timeline window can reuse pages while the filter, local and external database changes, photo index, session previews and time zone match. Locking cancels obsolete reads. Hub discovery and opening the Studio upload queue run off the main actor. Each of the session and folder scanners accepts up to two sources at once and coalesces duplicate pending work per source.
 
 ## Hub and title bar search
 
@@ -58,6 +60,10 @@ The fixture puts four photos and one overlapping video in each minute. The Swift
 
 Search groups the visible rows without computing the timeline’s overlapping duration indicators. Only the latest grouping is retained. A result change clears it. Filters and column count are part of the cache key.
 
+## Timeline startup
+
+Run `Tests/run.sh --timeline-startup` with the local runtime. The fixture has 129 notes so a cold launch must deliver a first batch before completing the index. The home feed can display the newest authorized summaries while the rest of the temporary projection loads. Day and month totals wait for the complete window. A failed or superseded scan withdraws its preview. A new window can also preview the replacement scan after another process updates a previously loaded library. No preview persists on disk. The composer reads tag suggestions only while a tag is being entered.
+
 ## Archive
 
 After a source build, run the benchmark with the archive interpreter.
@@ -67,6 +73,6 @@ python="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/pyt
 "$python" -IB Tests/benchmark_archive.py --count 128 --repeats 15
 ```
 
-Each scan reads every note through the worker pipe and checks its ID. Startup and fixture creation are excluded. Previously each SDK page required a separate round trip and lease. The worker now returns up to four pages of 32 items in one reply. It stops at a page boundary once the top-level string values total at least 524,288 characters. Writers can acquire the archive between batches. A revision change invalidates a pending read.
+Each scan reads every note through the worker pipe and checks its ID. Startup and fixture creation are excluded. Previously each SDK page required a separate round trip and lease. The worker now returns up to four pages of 32 items in one reply. The initial and browser replies stop at a page boundary after 524,288 top-level string characters. A validated full-library cursor can read up to four pages per continuation, checking an 8 MiB projected-text budget and 250 ms time budget between pages. One SDK page can exceed either budget. Writers can acquire the archive between batches. A revision change invalidates a pending read.
 
 The first release contains only the optimized worker. To compare one page per call, copy `Mac/Kristal/archive.py` to a temporary directory, set `BATCH_PAGES = 1` in the copy and pass its path with `--worker`. No personal archive is used.

@@ -190,6 +190,11 @@ struct Capture: Codable, Sendable {
 struct ImportMark: Sendable {
     let digest: String
     let batch: String?
+    var clipVersion: Int? = nil
+
+    func mark(at version: Int) -> String {
+        clipVersion.map { "\($0):\(version):" + digest } ?? digest
+    }
 }
 
 final class Archive {
@@ -197,7 +202,7 @@ final class Archive {
     private let originals = KristalArchive()
     private(set) var revision: String?
     private let browserOnly: Bool
-    init(browserOnly: Bool = false) throws {
+    init(browserOnly: Bool = false, loadOriginals: Bool = true) throws {
         self.browserOnly = browserOnly
         try Library.prepare()
         db = try SQL(Library.database)
@@ -245,7 +250,7 @@ final class Archive {
             """)
         try db.run("CREATE TABLE IF NOT EXISTS journal_bin(item TEXT PRIMARY KEY, deleted TEXT NOT NULL, folder TEXT NOT NULL)")
         try migrate()
-        try refresh()
+        if loadOriginals { try refresh() }
     }
     func allowed(_ key: String) throws -> Bool {
         try db.run("SELECT value FROM policy WHERE key=?", [key]).first?["value"] != "off"
@@ -293,17 +298,23 @@ final class Archive {
         }
     }
 
-    func refresh() throws {
+    // Only a first screen can use a partial page. All other readers wait for the
+    // complete transaction. Withdraw the preview before a retry or a failed read.
+    func refresh(firstPage: (([Capture]) -> Void)? = nil) throws {
         guard try originals.currentRevision() != revision else { return }
-        do { revision = try rebuildIndex() }
-        catch is IndexRevisionChanged {
-            // Another process wrote between pages. Rollback kept the last complete projection.
-            try Task.checkCancellation()
-            revision = try rebuildIndex()
+        for attempt in 0...1 {
+            do {
+                revision = try rebuildIndex(firstPage)
+                return
+            } catch {
+                firstPage?([])
+                guard error is IndexRevisionChanged, attempt == 0 else { throw error }
+                try Task.checkCancellation()
+            }
         }
     }
 
-    private func rebuildIndex() throws -> String {
+    private func rebuildIndex(_ firstPage: (([Capture]) -> Void)?) throws -> String {
         try db.updateProjection {
             var readRevision: String?
             try db.run("DELETE FROM originals")
@@ -314,8 +325,16 @@ final class Archive {
                 readRevision = result.revision
                 for entry in result.rows { try index(entry) }
                 count += result.rows.count
+                if page == 1, result.more == true, let firstPage {
+                    // Reuse the same cleaned, path-checked summaries as the final feed.
+                    let summaries = try db.run("SELECT " + Self.summary + " FROM originals WHERE " +
+                        Self.eventTime + " IS NOT NULL ORDER BY " + Self.eventTime + " DESC,id DESC")
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
+                    firstPage(summaries.map(Self.decode))
+                }
                 if result.more != true {
                     guard result.total == count else { throw LocalFailure("原件索引不完整，请重试。") }
+                    guard try originals.currentRevision() == result.revision else { throw IndexRevisionChanged() }
                     return result.revision
                 }
                 guard let next = result.nextPage, next > page else { throw LocalFailure("原件分页异常，请重新安装 PersonOS。") }
@@ -369,6 +388,11 @@ final class Archive {
 
     static let tagPredicate = "id IN (SELECT item FROM original_tags WHERE folded=?)"
 
+    private static func tracksRemoval(_ id: String) -> Bool {
+        StudioClipPacket.isImport(id) || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-")
+            || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-")
+    }
+
     @discardableResult
     func save(_ c: Capture, channel: String, file: URL? = nil, image: Data? = nil,
               annotation: Bool = false, syncJournal: Bool = true, imported: ImportMark? = nil) throws -> Capture {
@@ -380,11 +404,11 @@ final class Archive {
         do {
             let result: ArchiveReply = try db.write {
                 if !annotation, channel != "manual", try !allowed(channel) { throw LocalFailure("该来源已暂停") }
-                if c.id.hasPrefix("folder-") || c.id.hasPrefix("connector-studio-") || c.id.hasPrefix("app-activity-") || c.id.hasPrefix("apple-planner-"), !annotation, try !allowed("restore:" + c.id) {
+                if Self.tracksRemoval(c.id), !annotation, try !allowed("restore:" + c.id) {
                     throw LocalFailure("该原件已移除。")
                 }
                 let old = try db.run("SELECT channel,url,title,version FROM originals WHERE id=?", [c.id]).first
-                if imported?.batch != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
+                if imported?.batch != nil || imported?.clipVersion != nil, old?["version"] != c.itemVersion.map({ String($0) }) {
                     throw LocalFailure("预览后资料有变化，请重新预览。")
                 }
                 if let old, old["channel"] != channel || old["url"] != c.url { throw LocalFailure("记录标识冲突") }
@@ -398,7 +422,7 @@ final class Archive {
                 try db.run("DELETE FROM originals WHERE id=?", [c.id])
                 try index(stored)
                 if let imported {
-                    try db.run("INSERT OR REPLACE INTO import_marks VALUES(?,?)", [c.id, imported.digest])
+                    try db.run("INSERT OR REPLACE INTO import_marks VALUES(?,?)", [c.id, imported.mark(at: stored.version)])
                     if let batch = imported.batch {
                         try db.run("INSERT INTO import_items VALUES(?,?)", [batch, c.id])
                         let field = old == nil ? "added" : "updated"
@@ -437,7 +461,7 @@ final class Archive {
         try refresh()
         let next: String? = try db.write {
             guard let old = try db.run("SELECT channel FROM originals WHERE id=?", [id]).first else { return revision }
-            if old["channel"] == "agents" || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-") || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") {
+            if old["channel"] == "agents" || Self.tracksRemoval(id) {
                 try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'off')", ["restore:" + id])
             }
             let result = try originals.call(.init(op: "remove", revision: revision, id: id, channel: old["channel"]))

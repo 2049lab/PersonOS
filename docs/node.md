@@ -25,13 +25,21 @@ Keep the entire output directory together at a stable path. Run `./personos` the
 
 Private network access alone cannot authorize a device. Pairing and changes to access may require the signed-in user's Terminal and login Keychain. A desktop host can also approve a session-only node by granting just conversation uploads. The standalone inbox can separately authorize read access. Model access and background memory generation are independent.
 
+### Check the path to the receiving Mac
+
+Run `personos pair host.example.ts.net` with no agent names to connect without enrolling any conversations. You can then enable just manual clips, a folder or an existing local connection. You can also leave all capture sources off and request library read access on the host.
+
+`personos doctor` checks local installation only. In a signed-in session, `personos doctor --link` or `personos doctor --link --json` asks the paired host for its current permissions without sending content. Older hosts can report unknown permissions. An allowed route does not imply content arrived. Use `personos status` to inspect the last pass, pending items and errors. A partial connector scan counts known retries and reports more pages separately. After a destination change, new reports hide counters for the old address until the next scan. Reports written before address tracking have no destination fingerprint.
+
+See the [cross-device behavior and test matrix](cross-device.md) for distinctions between local saves, uploads, host receipts and the views on each client.
+
 ### Prefer a config file?
 
 Save this as `~/.config/personos/node.json` on the collector.
 
 ```json
 {
-  "host": "studio.example.ts.net",
+  "host": "host.example.ts.net",
   "sources": ["codex", "claude"],
   "interval": "5m"
 }
@@ -39,7 +47,7 @@ Save this as `~/.config/personos/node.json` on the collector.
 
 Run `personos pair` on the collector and `personos accept` on the inbox. For this CLI flow run `personos start` on each Mac after the first pairing. An already enabled inbox temporarily stops and restores its listener when accepting additional devices or changing permissions.
 
-`personos pair studio.example.ts.net codex claude hermes=new` creates the file and pairs in one step. The optional JSON equivalent for the Hermes history choice is `"history": {"hermes": "new"}` with `hermes` included in `sources`. Settings contain no credentials. Editing JSON can narrow access. Use the dashboard or explicit commands to grant new sources, history, folders or connections.
+`personos pair host.example.ts.net codex claude hermes=new` creates the file and pairs in one step. The optional JSON equivalent for the Hermes history choice is `"history": {"hermes": "new"}` with `hermes` included in `sources`. Settings contain no credentials. Editing JSON can narrow access. Use the dashboard or explicit commands to grant new sources, history, folders or connections.
 
 ## Use the dashboard
 
@@ -66,11 +74,22 @@ The dashboard refreshes local state every 10 seconds, or every 2 seconds while a
 
 | Source | Content | Limits per scan |
 | --- | --- | --- |
+| Manual browser clips | Saved content, URL, notes, tags and archived attachment. | Up to 32 clips and 32 MiB per scan, at most 8 MiB per encoded clip. |
 | Agent sessions | User and assistant text plus session metadata. A verified prefix lets later requests carry only new turns. | Up to 256 requests and 32 MiB of encoded session JSON. Each complete conversation is limited to 8 MiB of text and 50,000 turns. |
 | Selected folders | Full originals of supported new or changed files in 2 MiB chunks. | Up to 256 files and 128 MiB of file content across folders. Each file is at most 64 MiB. |
 | Local connections | Approved text snapshots from existing local connections, such as WeChat, imported as documents. | Up to four pages and 8 MiB of encoded requests per connection. Each text body is at most 512 KiB. |
 
 The budgets are independent. `personos status --json` reports **sync.sentBytes** for attempted session requests only. Network traffic also includes framing, replies and probes. A history import can span many scans. These limits do not cap total archive size.
+
+### Manual browser clips
+
+Keep browser capture enabled on both Macs. Install the desktop app with its archive runtime on the collector or set up the developer runtime. Chrome and Dia save into the same local archive. The paired collector handles delivery.
+
+1. On the inbox run `personos devices`, then `personos devices clips <id> on` for the intended device.
+2. On the collector run `personos clips enable` to capture future manual saves only. To include earlier manual saves, use `personos clips enable --include-history` instead.
+3. Wait for a scan or run `personos sync`. Check `personos clips status --json` and search the inbox with `personos library search --scope web <words>`.
+
+Offline saves retry from the local archive. Automatic visits, bookmarks, chat subscriptions and WeRead imports are excluded. Local deletions do not delete inbox copies. Retries preserve inbox edits and deletions. Stop sending with `personos clips disable`, or revoke the grant with `personos devices clips <id> off` on the inbox. Library read access is separate.
 
 ### Agent sessions
 
@@ -109,7 +128,7 @@ personos connection enable wechat
 | `personos memory status` · `personos memory search` | On a primary Mac with [session memory](session-memory.md), inspect L1 and L2 progress or search cited readings locally. |
 | `personos doctor` | Check local configuration, installation and access. |
 | `personos preview` | Count candidate sessions or files locally. This is an inventory, not an estimate of transfer size. |
-| `personos name "Work Mac"` · `personos host studio.example.ts.net` | Change the local label or the address for the same paired host. |
+| `personos name "Work Mac"` · `personos host host.example.ts.net` | Change the local label or the address for the same paired host. |
 | `personos every 30m` | Set an interval of 5 minutes to 24 hours in whole minutes or hours. Reloading an enabled schedule can start a scan. |
 | `personos sync` | Ask the loaded login item to scan, including over SSH. Check the last scan time for completion. For a direct pass use `personos-node sync` in the signed-in terminal. |
 | `personos start` · `personos stop` | Apply a manually edited schedule or pause while preserving work. |

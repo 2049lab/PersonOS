@@ -98,16 +98,28 @@ extension LocalStore {
                     let b = ((rhs.at ?? 0) * 1000).rounded()
                     return lhs.role != rhs.role || lhs.text != rhs.text || a != b
                 }
-                if let split {
+                // Old document snapshots dropped every clock and could split a
+                // quoted speaker label. Repair only a verbatim replay or extension.
+                let restoreTimes = history.allSatisfy { $0.at == nil } && turns.contains { $0.at != nil }
+                    && (old.text == text || (history.count < turns.count && history.elementsEqual(
+                        turns.prefix(history.count), by: { $0.role == $1.role && $0.text == $1.text })))
+                if let split, !restoreTimes {
                     key = "studio-" + Library.hash(key + "/" + StudioTranscript.digest(turns.prefix(split + 1)))
                     continue
                 }
-                changed = turns.count > history.count
+                changed = restoreTimes || turns.count > history.count
+                if !changed, turns.count == history.count {
+                    let renamed = try old.title != packet.title && a.allowed("custom-title:" + key)
+                    let retimed = packet.started.map { start in
+                        old.occurred.map { ($0 * 1000).rounded() } != (start * 1000).rounded()
+                    } ?? false
+                    changed = renamed || retimed
+                }
             }
             if changed {
                 let entry = Capture(id: key, kind: "conversation", url: "", title: packet.title,
                                     text: text, source: packet.agent.name,
-                                    occurred: packet.started ?? turns.first?.at, turns: turns)
+                                    occurred: packet.started ?? old?.occurred ?? turns.first?.at, turns: turns)
                 try saveSession(entry)
             }
             try a.db.run("INSERT OR IGNORE INTO studio_origins VALUES(?,?,?)", [device.uuidString, source, key])

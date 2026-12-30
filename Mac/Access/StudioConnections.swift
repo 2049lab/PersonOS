@@ -23,12 +23,15 @@ struct StudioConnectionPacket: Codable, Sendable {
 }
 
 extension LocalStore {
-    func acceptConnection(_ packet: StudioConnectionPacket, from device: UUID) throws -> StudioFolderReceipt {
+    func acceptConnection(_ packet: StudioConnectionPacket, from device: UUID) throws -> StudioFolderReceipt? {
         try packet.validate()
         let a = try archive()
         let id = "connector-studio-" + Library.hash(device.uuidString + "/" + packet.source + "/" + packet.id)
-        guard try a.allowed("files"), try a.allowed("restore:" + id),
+        guard try a.allowed("files"),
               let source = StudioConnectionPacket.labels[packet.source] else { throw LinkFailure("Connector import paused.") }
+        // A retained tombstone applies to this document only. Report it separately
+        // so the sender can advance without pretending the update was stored.
+        guard try a.allowed("restore:" + id) else { return nil }
         let row = Capture(id: id, kind: "file", url: "", title: packet.title, text: packet.text,
                           source: source, occurred: packet.modified > 0 ? packet.modified : nil)
         let digest = packet.digest

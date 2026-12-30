@@ -13,6 +13,7 @@ import Foundation
       personos sync            Request a scan or run once when paused
       personos every 30m       Set the scan interval (5m to 24h)
       personos doctor          Check local configuration and permissions
+      personos doctor --link [--json]   Check the paired host and source permissions
       personos preview         Count candidates without uploading
       personos memory status   Check L1 statistics and L2 readings on the primary Mac
       personos memory l1 | l2  Read the current AI report or cited readings
@@ -31,12 +32,15 @@ import Foundation
       personos folder add <path> [--exclude <glob>] [--yes]
       personos folder list | enable|disable|remove <id>
       personos connection enable|disable hi|redoc|wechat
-      personos devices [read|files|connections <id> on|off]
+      personos clips enable [--include-history]   New manual browser clips by default
+      personos clips disable | status [--json]
+      personos devices [read|files|connections|clips <id> on|off]
       personos host <host> | name <display-name>
 
     Agents   \(NodeSettings.agentsInOrder.joined(separator: " · "))
 
       personos pair            Use ~/.config/personos/node.json
+      personos pair <host>     Pair without collecting agent sessions
       personos accept          Read a private request from stdin
       personos start | stop    Enable at login or pause this service
       personos serve           Run a Tailscale inbox in the foreground

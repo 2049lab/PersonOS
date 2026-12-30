@@ -2,17 +2,23 @@
 
 [Headless node quickstart](node.md) · macOS 26 预览版
 
-一台 Mac 保管资料库。其他 Mac 可以只采集，也可以在 PersonOS 里搜索主机资料、申请摘录。采集端不需要 LLM、公司网络或整库副本。
+选择一台 Mac 作为个人主机，保管资料库。角色由配对配置决定，任何符合要求的 Mac 都可作为主机。其他 Mac 可以只采集，也可以在 PersonOS 里搜索主机资料、申请摘录。采集端不需要 LLM、公司网络或整库副本。
 
 | 场景 | 安装 | 工作方式 |
 | --- | --- | --- |
 | 采集会话、选定目录和已有连接的文字 | `personos-node` 和随附的解析器 | 登录后按间隔检查文件，有变化才发送。每轮结束即退出 |
-| 接收节点上传 | Studio 上的 `personos-node serve` 和归档运行时 | 只绑定本机 Tailscale IPv4，写入该用户的 PersonOS / Kristal 原件库。无需触控 ID，FileVault 可选 |
+| 接收节点上传 | 个人主机上的 `personos-node serve` 和归档运行时 | 只绑定本机 Tailscale IPv4，写入该用户的 PersonOS / Kristal 原件库。无需触控 ID，FileVault 可选 |
 | 浏览和搜索资料、管理设备 | PersonOS 桌面 App | 在「授权 → AI 与设备 → 个人主机」设置。允许同一台设备既采集又浏览 |
 
-独立接收进程和桌面 App 使用同一个用户的默认原件库、不同的配对凭据。独立接收进程默认只接收入库。主机可以为每台设备单独开启只读资料库。手机管理、后台推演和桌面授权独立管理。可以先安装接收进程，随后在 Studio 上通过桌面 App 打开同一份资料。每个采集来源只需在一处启用。
+独立接收进程和桌面 App 使用同一个用户的默认原件库、不同的配对凭据。独立接收进程默认只接收入库。主机可以为每台设备单独开启只读资料库。手机管理、后台推演和桌面授权独立管理。可以先安装接收进程，随后在个人主机上通过桌面 App 打开同一份资料。每个采集来源只需在一处启用。
 
 主机还可以单独安装 [AI 会话的增量加工](session-memory.md)。它在原件入库后自动更新分日统计和带原文引用的摘要。采集节点无需配置模型。
+
+## 跨设备核对
+
+[各类资料的去向和跨端验收](cross-device.md)列出本机保存、等待上传、主机已收和异机可读的区别。只想浏览或上传剪藏，可用 `personos pair host.example.ts.net`，不选任何 AI 会话。
+
+在采集端运行 `personos doctor --link` 可核对当前配对与主机允许的范围，不传正文。普通 `personos doctor` 只检查本机。主机允许接收不代表已有回执，最近一轮结果用 `personos status` 查看。连接器分页尚未结束时，待发只统计已知需重试的记录。更换地址后新版报告会隐藏旧地址的计数，旧版报告无法识别目标。
 
 ## 在任意 Mac 读取资料
 
@@ -25,6 +31,16 @@
 - `personos library verify <id>` 流式校验整份附件，输出字节数和 SHA-256，不落地。
 
 主机通过仅绑定本机的加密连接复用常驻服务的查询表，连接凭据仅存于登录钥匙串，每次启动都会更换。服务停止时主机仍可直接读取本机资料库。节点使用配对的专网连接。搜索只返回当前页可见摘录。原件按 ID 读取，附件按需分块传输，逐次核验授权、来源开关、仅本机标记和原件版本。网络中断时仅有限重试当前块；授权撤销或版本变化立即停止，重新打开可取最新版本。没有整库同步、静默回退到旧库或后台下载。撤权阻止后续访问，无法收回已经读到或主动导出的内容。离线时已有导出仍可打开。独立接收服务与桌面 App 分开运行，锁定 App 不会暂停独立服务。可用设备读取开关撤权，或在主机执行 `personos stop` 暂停独立服务。照片图库、记忆和其他派生视图沿用主机已有的可见摘录边界，不开放任意磁盘路径。
+
+## 把浏览器剪藏送回个人主机
+
+扩展通过本机连接器把手动剪藏先保存到本机。采集节点按配对配置把所选剪藏送到个人主机。两端都要支持剪藏传输，并开启本机浏览器来源。采集端还需安装带归档运行时的 PersonOS 桌面 App 或配置开发运行时。
+
+1. 在主机执行 `personos devices`，核对设备后执行 `personos devices clips <id> on`。
+2. 在采集端执行 `personos clips enable`。默认只传此后新建的手动剪藏，涵盖同一资料库下的 Dia 和 Chrome。确需历史剪藏时用 `personos clips enable --include-history`。
+3. 等待下一轮同步，或执行 `personos sync`。用 `personos clips status --json` 查看回执和待发数量。在主机使用 `personos library search --scope web 关键词` 核对。
+
+节点离线时保留本机原件，恢复连接后重试。自动访问记录、自动书签、自动对话和微信读书采集不在范围内。节点删除不会删除主机副本，重试不会覆盖主机已编辑或删除的剪藏。采集端用 `personos clips disable` 停发，主机用 `personos devices clips <id> off` 撤权。读取权限单独控制。
 
 ## 轻量节点
 
@@ -44,7 +60,7 @@
 
 ```json
 {
-  "host": "studio.example.ts.net",
+  "host": "host.example.ts.net",
   "sources": ["codex", "claude"],
   "interval": "5m"
 }
@@ -79,11 +95,12 @@
 
 | 来源 | 发到接收端 | 限制 |
 | --- | --- | --- |
+| 手动网页剪藏 | 标题、网址、内容、批注和归档附件等 | 编码后每条最多 8 MiB，每轮最多 32 条、合计 32 MiB |
 | 代码会话 | 本地解析的用户和助手文字、会话标识、标题和时间等。已确认前缀匹配时只传新增发言 | 每轮最多 256 份，合计最多 32 MiB 会话 JSON。单份完整会话最多 8 MiB 文字、50,000 条发言 |
 | 选定文件夹 | 支持格式的新增或修改文件，按 2 MiB 分块传完整原件 | 单文件最多 64 MiB。全部目录每轮合计最多 256 个文件、128 MiB 原件 |
 | 已有本地连接 | 微信等已有连接中获准并已同步到本机的文字记录，按文档入库 | 单条正文最多 512 KiB。每个连接每轮最多 4 页、8 MiB 请求正文 |
 
-三类额度分别计算。大批历史会分轮处理，没有整个资料库的累计流量上限。`personos status --json` 中的 `sync.sentBytes` 只计本轮尝试发送的会话 JSON，不含回执、握手、文件或连接器。面板中的候选文件数也不等于会话数。
+四类额度分别计算。大批历史会分轮处理，没有整个资料库的累计流量上限。`personos status --json` 中的 `sync.sentBytes` 只计本轮尝试发送的会话 JSON，不含回执、握手、文件或连接器。面板中的候选文件数也不等于会话数。
 
 **会话。** 支持 Codex、Claude Code、DeepSeek Harness、Hermes、OpenClaw、OpenCode、Gemini CLI、Kimi CLI，对应 `codex`、`claude`、`dsh`、`hermes`、`openclaw`、`opencode`、`gemini`、`kimi`。Gemini CLI 读取 `~/.gemini/tmp` 各项目的会话文件。Kimi CLI 仅从 `~/.kimi/sessions` 与 `~/.kimi-code/sessions` 读取主会话日志。Hermes 和 OpenCode 分别读取默认路径 `~/.hermes/state.db` 和 `~/.local/share/opencode/opencode.db`。全部历史包括已归档的 Codex 会话。仅新会话会记住当时已有的会话，以后续写旧会话也跳过，已入队的内容仍保留。暂停来源同时暂停该来源的重试。
 
@@ -94,7 +111,7 @@ personos preview
 personos source disable hermes
 ```
 
-先设范围再启用。用 `personos history hermes all` 可补历史。也可在首次配对时执行 `personos pair studio.example.ts.net codex claude hermes=new`。直接改 JSON 不能越过已保存的授权范围。
+先设范围再启用。用 `personos history hermes all` 可补历史。也可在首次配对时执行 `personos pair host.example.ts.net codex claude hermes=new`。直接改 JSON 不能越过已保存的授权范围。
 
 **文件和连接器。** 这两类接收权限按设备分别授权，默认关闭。在接收端用 `personos devices` 查设备 ID，再按需执行 `personos devices files <id> on` 或 `personos devices connections <id> on`。改成 `off` 可撤销。然后在采集端选择目录或连接。
 

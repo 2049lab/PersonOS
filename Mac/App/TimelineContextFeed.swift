@@ -26,12 +26,13 @@ import SwiftUI
     }
 
     func observe(_ owner: PersonModel) async {
+        guard !Task.isCancelled else { return }
         clear()
         let token = generation, initial = owner.revision
         func allowed() -> Bool {
             !Task.isCancelled && token == generation && initial == owner.revision && owner.canPresent &&
-                (owner.page == .timeline || owner.page == .memory) &&
-                !(owner.localAccess.studio.remoteView && owner.localAccess.studio.browsing)
+                (owner.page == .memory || (owner.page == .timeline && owner.timelineSource != nil)) &&
+                !(owner.localAccess.studio.remoteView && (owner.localAccess.studio.browsing || owner.localAccess.studio.config.hosting))
         }
         var expiration = Date.distantPast
         while allowed() {
@@ -71,60 +72,28 @@ struct TimelineContextFeed: View {
 
     var body: some View {
         let date = owner.selected
-        let span = Dates.cal.dateInterval(of: .day, for: date)
-        let sources = owner.category == .all && !owner.liveOnly ? context.series : []
-        let active = sources.first { $0.kind == .connector(owner.timelineSource ?? "") }
+        let active = owner.timelineSource.flatMap { source in
+            context.series.first { $0.kind == .connector(source) }
+        }
         HStack(alignment: .top, spacing: POS.posSpace20) {
-            VStack(alignment: .leading, spacing: POS.posSpace8) {
-                if !sources.isEmpty, let span {
-                    HStack(spacing: POS.posSpace4) {
-                        Text(date, format: .dateTime.locale(Locale(identifier: "zh_CN")).month().day())
-                            .font(.posTime).foregroundStyle(Color.muted)
-                        choice(nil, title: "本机", count: owner.timeline.index.dayCounts[Dates.day(date), default: 0],
-                               selected: active == nil)
-                        ForEach(sources.indices, id: \.self) { i in
-                            let row = sources[i]
-                            choice(row.kind.title, title: row.kind.title, count: row.count(in: span),
-                                   selected: active?.kind == row.kind)
-                        }
-                        Spacer(minLength: 0)
-                    }.padding(.horizontal, POS.posSpace4)
-                }
-                if owner.timelineSource != nil && context.revision.isEmpty {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let active {
-                    ConnectorDay(owner: owner, source: active.kind.title, date: date, revision: context.revision)
-                        .id(active.kind.title + Dates.day(date) + context.revision)
-                } else {
-                    TimelineFeed(m: owner)
-                }
-            }.frame(maxWidth: .infinity)
+            if owner.timelineSource != nil && context.revision.isEmpty {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let active {
+                ConnectorDay(owner: owner, source: active.kind.title, date: date, revision: context.revision)
+                    .id(active.kind.title + Dates.day(date) + context.revision)
+            } else {
+                TimelineFeed(m: owner)
+            }
             TimelineDirectory(m: owner, date: date, records: owner.timelineRecords,
-                              counts: owner.timeline.index.dayCounts, source: active, revision: context.revision)
+                              counts: owner.timeline.index.dayCounts, source: active, revision: context.revision,
+                              loading: active == nil && owner.loadingFirstWindow)
                 .equatable()
         }
-        .onChange(of: context.revision) {
+        .onChange(of: context.revision, initial: true) {
             if !context.revision.isEmpty && owner.timelineSource != nil && active == nil {
-                owner.timelineSource = nil
+                owner.returnToTimelineList()
             }
         }
-    }
-
-    private func choice(_ source: String?, title: String, count: Int, selected: Bool) -> some View {
-        Button {
-            guard !selected else { return }
-            owner.stopFollowing()
-            owner.timelineSource = source
-            if source == nil { owner.choose(owner.selected, expand: owner.expandedDay == Dates.day(owner.selected)) }
-        } label: {
-            HStack(spacing: 5) {
-                Text(title).font(.posControl.weight(selected ? .semibold : .regular))
-                Text(count.formatted()).font(.posTime).foregroundStyle(selected ? Color.iris : Color.muted)
-            }.padding(.horizontal, 10).frame(height: 26)
-                .foregroundStyle(selected ? Color.iris : POS.posTextSecond)
-                .background(selected ? POS.posSurfacePaper : .clear, in: Capsule())
-                .contentShape(Capsule())
-        }.buttonStyle(.plain)
     }
 }
 

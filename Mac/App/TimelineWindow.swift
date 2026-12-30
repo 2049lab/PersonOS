@@ -1,4 +1,22 @@
 import Foundation
+import Combine
+
+/// A cold archive can already be loading when the window opens. Replay only
+/// the current batch, never a previous launch, an old generation or full bodies.
+@MainActor final class TimelineStartup {
+    nonisolated init() {}
+    // nil ends the replay. An empty array explicitly withdraws a failed batch.
+    @Published private(set) var recent: [Event]?
+
+    nonisolated func finish() {
+        DispatchQueue.main.async { self.recent = nil }
+    }
+
+    nonisolated func publish(_ summaries: [Capture]) {
+        let events = summaries.map(Event.init).filter(\.dated).sorted(by: Event.newest)
+        DispatchQueue.main.async { self.recent = events }
+    }
+}
 
 struct TimelineFilter: Equatable, Sendable {
     var category: Category = .all

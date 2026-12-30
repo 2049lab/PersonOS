@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import SQLite3
@@ -23,6 +24,7 @@ struct DashboardSnapshot: Equatable {
     var failures = 0
     var lastPass: Date?
     var connected: Bool?
+    var more = false
     var sources: [Source] = []
     typealias Peer = NodePeerInfo
     typealias Record = NodeScanRecord
@@ -38,6 +40,7 @@ struct DashboardSnapshot: Equatable {
         var staged = 0
         var skipped = 0
         var rejected = 0
+        var transfer: Transfer?
         var enabled = true
         var discovered = true
         var history = true
@@ -52,6 +55,12 @@ struct DashboardSnapshot: Equatable {
         var devices: Int
     }
 
+    struct Transfer: Decodable, Equatable {
+        var sent: Int
+        var pending: Int?
+        var more: Bool
+    }
+
     private struct Report: Decodable {
         struct Counts: Decodable {
             var eligible, staged, skipped, rejected: Int
@@ -62,6 +71,8 @@ struct DashboardSnapshot: Equatable {
         var sentBytes: Int?
         var sources: [String: Counts]
         var folders: [String: Counts]?
+        var transfers: [String: Transfer]?
+        var hostHash: String?
     }
 
     static func load(refreshJob: Bool = false) -> Self {
@@ -194,14 +205,23 @@ struct DashboardSnapshot: Equatable {
                                   discovered: FileManager.default.fileExists(atPath: folder.path),
                                   isFolder: true, path: folder.path, exclusions: folder.exclude))
         }
+        if let scope = config.clips {
+            sources.append(Source(id: "clips", history: scope == .all))
+        }
         guard FileManager.default.fileExists(atPath: status.path) else { return }
         guard let bytes = Self.read(status), let report = try? JSONDecoder().decode(Report.self, from: bytes),
               [report.delivered, report.pending, report.failures].allSatisfy(Self.valid),
+              (report.transfers ?? [:]).values.allSatisfy({ Self.valid($0.sent) && Self.valid($0.pending ?? 0) }),
               (Array(report.sources.values) + Array((report.folders ?? [:]).values)).allSatisfy({ [$0.eligible, $0.staged, $0.skipped, $0.rejected].allSatisfy(Self.valid) }),
               (0...253402300799).contains(report.lastPass?.timeIntervalSince1970 ?? 0) else {
             issue = "Cannot read the last capture report."
             return
         }
+        if let expected = report.hostHash {
+            let hash = SHA256.hash(data: Data(config.host.utf8)).map { String(format: "%02x", $0) }.joined()
+            guard expected == hash else { return }
+        }
+        more = report.transfers?.values.contains(where: \.more) == true
         delivered = report.delivered
         sentBytes = report.sentBytes.flatMap { Self.valid($0) ? $0 : nil }
         pending = report.pending
@@ -215,6 +235,7 @@ struct DashboardSnapshot: Equatable {
             sources[index].staged = c.staged
             sources[index].skipped = c.skipped
             sources[index].rejected = c.rejected
+            sources[index].transfer = report.transfers?[id]
         }
     }
 }

@@ -1,5 +1,8 @@
 import Foundation
 import Darwin
+#if PERSONOS_NODE
+import Security
+#endif
 
 /// A request is complete only after Kristal has read back the saved Item.
 /// The browser host and the app run the same adapter with their own private pipes.
@@ -39,9 +42,35 @@ enum WorkerRuntime {
         if FileManager.default.fileExists(atPath: runtimes.path) {
             return runtimes.appendingPathComponent("Archive/bin/python3.11")
         }
-        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+        let developer = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
             "Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python")
+        #if PERSONOS_NODE
+        // The lightweight collector ships the worker script without CPython.
+        // Release desktops keep their interpreter inside the signed application.
+        let fm = FileManager.default
+        if script.lastPathComponent == "archive.py", !fm.isExecutableFile(atPath: developer.path),
+           ProcessInfo.processInfo.environment["PERSONOS_HOME"] == nil {
+            for root in [fm.homeDirectoryForCurrentUser, URL(fileURLWithPath: "/")] {
+                let url = root.appendingPathComponent("Applications/PersonOS.app")
+                if let runtime = installedArchive(at: url) { return runtime }
+            }
+        }
+        #endif
+        return developer
     }
+
+    #if PERSONOS_NODE
+    static func installedArchive(at url: URL) -> URL? {
+        var code: SecStaticCode?
+        guard let bundle = Bundle(url: url), bundle.bundleIdentifier == "com.personos.local",
+              let runtime = bundle.resourceURL?.appendingPathComponent("Runtime/Archive/bin/python3.11"),
+              runtime.resolvingSymlinksInPath().path == runtime.standardizedFileURL.path,
+              FileManager.default.isExecutableFile(atPath: runtime.path),
+              SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess else { return nil }
+        return runtime
+    }
+    #endif
 }
 
 struct IndexRevisionChanged: LocalizedError {
@@ -101,18 +130,41 @@ final class KristalJSONPipe {
 
     deinit { disconnect() }
 
-    private func connect() throws -> Process {
-        if let worker, worker.isRunning { return worker }
-        disconnect()
+    private func workerScript() throws -> URL {
+        #if PERSONOS_NODE
+        if name == "archive" {
+            // A terminal can launch through PATH or a symlink. Select only
+            // the regular file shipped next to this executable.
+            guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else {
+                throw LocalFailure("Cannot locate the PersonOS Node installation.")
+            }
+            let url = executable.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/archive.py")
+            var info = stat()
+            guard url.resolvingSymlinksInPath().path == url.path, lstat(url.path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFREG else {
+                throw LocalFailure("Reinstall PersonOS Node with its archive worker.")
+            }
+            return url
+        }
+        #endif
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         let resources = executable.deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Resources/Kristal")
         let bundled = executable.deletingLastPathComponent().appendingPathComponent("Resources/Kristal/\(name).py")
-        let script = Bundle.main.url(forResource: name, withExtension: "py", subdirectory: "Kristal")
+        return Bundle.main.url(forResource: name, withExtension: "py", subdirectory: "Kristal")
             ?? (FileManager.default.fileExists(atPath: bundled.path) ? bundled : resources.appendingPathComponent("\(name).py"))
+    }
+
+    private func connect() throws -> Process {
+        if let worker, worker.isRunning { return worker }
+        disconnect()
+        let script = try workerScript()
         let runtime = WorkerRuntime.python(for: script)
         guard FileManager.default.isExecutableFile(atPath: runtime.path),
               FileManager.default.isReadableFile(atPath: script.path) else {
+            #if PERSONOS_NODE
+            if name == "archive" { throw LocalFailure("Install the PersonOS desktop archive runtime on this Mac.") }
+            #endif
             throw LocalFailure("找不到 Kristal 本机原件组件，请重新安装 PersonOS。")
         }
         let p = Process(), request = Pipe(), reply = Pipe()

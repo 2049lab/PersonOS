@@ -10,6 +10,15 @@ fi
 mkdir -p .build
 run=$(mktemp -d "$PWD/.build/smoke.XXXXXXXX")
 trap 'if [[ "$run" == "$PWD"/.build/smoke.???????? ]]; then /usr/bin/find "$run" -depth -delete; fi' EXIT
+if [[ "${1:-}" == --cross-device ]]; then
+    bash Tests/cross-device.sh "${2:-}"
+    exit
+fi
+if [[ "${1:-}" == --studio-clips ]]; then
+    bash Tests/studio-clips.sh "${2:-}"
+    bash Tests/node-clips.sh "${2:-}"
+    exit
+fi
 if [[ "${1:-}" == --media ]]; then
     xcrun swiftc -swift-version 5 -O -parse-as-library Mac/App/OriginalTime.swift Mac/App/MediaThumbnail.swift \
         Tests/MediaPerformanceCheck.swift -o "$run/media-check"
@@ -96,11 +105,13 @@ if [[ "${1:-}" == --opencode-backfill ]]; then entry=Tests/OpenCodeBackfillCheck
 if [[ "${1:-}" == --collector-extensions ]]; then entry=Tests/CollectorExtensions.swift; fi
 if [[ "${1:-}" == --web-article ]]; then entry=Tests/WebArticleCheck.swift; fi
 if [[ "${1:-}" == --studio ]]; then entry=Tests/StudioCheck.swift; fi
+if [[ "${1:-}" == --studio-desktop ]]; then entry=Tests/StudioDesktopCheck.swift; fi
 if [[ "${1:-}" == --library-read ]]; then entry=Tests/StudioLibraryCheck.swift; fi
 if [[ "${1:-}" == --node-folders ]]; then entry=Tests/NodeFolderCheck.swift; fi
 if [[ "${1:-}" == --trust ]]; then entry=Tests/TrustCheck.swift; fi
 if [[ "${1:-}" == --tags ]]; then entry=Tests/TagChanges.swift; fi
 if [[ "${1:-}" == --tabs ]]; then entry=Tests/TabHitTests.swift; fi
+if [[ "${1:-}" == --timeline-startup ]]; then entry=Tests/TimelineStartupCheck.swift; fi
 if [[ "${1:-}" == --imports ]]; then entry=Tests/ImportCenterCheck.swift; fi
 sources=("${hub_sources[@]}" Mac/Shared/*.swift Mac/Insights/*.swift Mac/Access/*.swift Link/*.swift Cloud/*.swift AppleSync/*.swift Widgets/WidgetBridge.swift "$entry")
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi

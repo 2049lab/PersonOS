@@ -89,6 +89,7 @@ struct MonthCalendar: View {
     let selected: Date
     let activity: [String: Int]
     var source: TimelineSeries? = nil
+    var loading = false
     @State private var browsedMonth: Date?
     @State private var picking = false
     @Namespace private var selection
@@ -190,7 +191,7 @@ struct MonthCalendar: View {
                 }
                 Spacer(minLength: 0)
                 let total = tiles.reduce(0) { $0 + ($1?.count ?? 0) }
-                Text("全月 \(total.formatted()) 条").font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
+                Text(loading ? "正在读取…" : "全月 \(total.formatted()) 条").font(.posTime).foregroundStyle(Color.hint).lineLimit(1)
                     .minimumScaleFactor(0.85)
             }.frame(height: POS.posSizeButton)
         }
@@ -207,7 +208,7 @@ struct MonthCalendar: View {
         let today = Dates.cal.isDateInToday(date)
         let active = key == activeDay
         let shape = RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous)
-        let caption = "\(key)，\(count) 条记录"
+        let caption = loading ? key : "\(key)，\(count) 条记录"
         return Button { choose(date) } label: {
             Text(String(Dates.cal.component(.day, from: date)))
                 .font(.posBody.monospacedDigit())

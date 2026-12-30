@@ -210,7 +210,8 @@ struct Timeline: View {
     }
 
     private var toolbar: some View {
-        POSPageHeader(SectionID.timeline.rawValue, actions: {
+        let source = m.showingSearch ? nil : m.timelineSource
+        return POSPageHeader(source ?? SectionID.timeline.rawValue, actions: {
             if !m.showingSearch, m.timelineSource != nil || m.expandedDay != nil {
                 Button { m.returnToTimelineList() } label: {
                     Label(m.timelineSource == nil ? "收起当天" : "返回列表", systemImage: "chevron.left")

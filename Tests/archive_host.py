@@ -22,8 +22,13 @@ def messages(home, *requests):
     for req in requests:
         data = json.dumps(dict(v=1, **req)).encode()
         packaged += struct.pack('<I', len(data)) + data
-    result = subprocess.run([HOST, ORIGIN], input=bytes(packaged), check=True, capture_output=True,
-                            env=dict(os.environ, PERSONOS_HOME=str(home)), timeout=25)
+    # A large reply can fill stdout while macOS blocks the test writer on
+    # the next request. Preload the frames so replies can drain immediately.
+    with tempfile.TemporaryFile() as stream:
+        stream.write(packaged)
+        stream.seek(0)
+        result = subprocess.run([HOST, ORIGIN], stdin=stream, check=True, capture_output=True,
+                                env=dict(os.environ, PERSONOS_HOME=str(home)), timeout=25)
     remaining = result.stdout
     replies = []
     for _ in requests:
