@@ -56,13 +56,18 @@ import FoundationModels
                           query.plugin == nil, query.authentication == nil,
                           ["eval-all", "eval-first", "eval-deny"].contains(query.purpose),
                           let topic = AgentQuery.hybridTopic(query.query, in: .all) else { throw LinkFailure() }
-                    let preview = try await store.hybridCandidates(scope: .all, topic: topic, limit: query.limit)
+                    let context = query.context ?? AgentContext()
+                    func page() async throws -> AgentCandidates {
+                        try await store.hybridCandidates(scope: .all, topic: topic, limit: query.limit, context: context)
+                            .bounded(to: context.maxChars, topic: topic)
+                    }
+                    let preview = try await page()
                     if query.purpose == "eval-deny" {
                         socket.answer(id, AgentAnswer(status: .denied))
                         return
                     }
                     let items = Array(preview.items.prefix(query.purpose == "eval-first" ? 1 : query.limit))
-                    let current = try await store.hybridCandidates(scope: .all, topic: topic, limit: query.limit)
+                    let current = try await page()
                     guard current.items == preview.items, current.references == preview.references else {
                         throw LinkFailure("Unstable fixture")
                     }
@@ -70,7 +75,8 @@ import FoundationModels
                         query: topic, scope: query.scope, device: "Mac", outcome: "已允许",
                         created: Date().timeIntervalSince1970, titles: items.map(\.displayTitle),
                         candidates: preview.items.count, canReview: !items.isEmpty)
-                    try AccessHistory.record(event, items: items, references: preview.references)
+                    try AccessHistory.record(event, items: items, references: preview.references,
+                                             excerptLimits: preview.excerptLimits)
                     for (position, item) in items.enumerated() {
                         guard try await store.reviewExcerpt(receipt: id, position: position) == item else {
                             throw LinkFailure("Receipt did not reproduce the excerpt")

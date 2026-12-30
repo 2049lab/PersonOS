@@ -39,6 +39,7 @@ def swift_sources():
                  "Mac/Shared/StoreUpgrade", "Mac/Shared/LibraryUpgrade", "Mac/Shared/ArchiveHealth", "Mac/Shared/KristalArchive",
                  "Mac/App/RetrievalOptions", "Mac/App/KristalSearchPipe", "Mac/Access/AgentHandoff", "Mac/Access/AgentSocket"):
         yield source(path)
+    yield source("Link/LinkedMac", "enum LinkWire {", "    private static let queue =") + "}"
     yield source("Link/LinkedMac", "struct LinkedItem:", "struct LinkedRequest:")
     yield source("Link/LinkedMac", "struct LinkedAudit:", "/// A two-minute request")
     yield source("Link/LinkedMac", "struct LinkFailure:", "/// Do not pay")
@@ -82,7 +83,7 @@ def swift_sources():
     yield source("Mac/Access/ContextReader", "    func linkedOriginals(", "    private func memoryEntries") + "}"
     yield "extension LocalStore {\n" + source("Mac/Access/ContextReader", "    func logDeviceAccess(", "private extension MemoryEntry")
     yield source("Mac/Access/AgentRetrieval", stop="    static func personalHost(") + "}"
-    yield source("Mac/Access/AgentRetrieval", "extension LocalStore {")
+    yield source("Mac/Access/AgentRetrieval", "enum AgentShortlist {")
     yield source("Mac/Access/AccessHistory", "enum AccessHistory {", "private struct AuditSearch:")
     yield (HERE / "TestHost.swift").read_text()
 
@@ -92,7 +93,9 @@ def build(folder):
     bundle.write_text("\n".join(swift_sources()))
     exe = folder / "host"
     env = dict(PATH="/usr/bin:/bin", HOME=str(folder), TMPDIR=str(folder))
-    subprocess.run(["/usr/bin/swiftc", "-j", "2", "-parse-as-library", "-swift-version", "5",
+    if os.environ.get("DEVELOPER_DIR"):
+        env["DEVELOPER_DIR"] = os.environ["DEVELOPER_DIR"]
+    subprocess.run(["/usr/bin/xcrun", "--sdk", "macosx", "swiftc", "-j", "2", "-parse-as-library", "-swift-version", "5",
                     "-target", platform.machine() + "-apple-macosx26.0", "-module-cache-path",
                     str(folder / "modules"), str(bundle), "-o", str(exe)], check=True, cwd=folder, env=env)
     resources = folder / "Resources"

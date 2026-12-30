@@ -106,7 +106,7 @@ PY="$HOME/Library/Application Support/PersonOS/Runtime/kristal-0.2.3/bin/python"
 
 ## 比较限制
 
-引擎由产品自动选择，查看 `runtime.engine`。安装可选扩展的 `PassageMemory` 和公开环境的 `LiteralMemory` 即使包版本相同，中文能力也可能不同。只在运行时和题库指纹一致时比较改动。这里没有编码器，也没有 L2 阅读。未覆盖照片识别、语音转写、真实消息导入、桌面最终排序、自动关系推理、答案生成、实际引用和 Agent 交付。
+桌面和 Agent 使用随包的 Kristal 适配器与独立安装的 TiMem，版本见 `runtime`。只在运行时和题库指纹一致时比较改动。这里没有编码器，也没有 L2 阅读。未覆盖照片识别、语音转写、真实消息导入、桌面最终排序、自动关系推理、答案生成、实际引用和 Agent 交付。
 
 ## Agent 消费侧
 
