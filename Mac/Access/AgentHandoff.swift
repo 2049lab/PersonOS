@@ -30,6 +30,25 @@ struct AgentHandoff {
 
     private func header(_ agent: LocalAgent) -> String { "#handoff/\(agent.id)/\(project)" }
 
+    /// A disconnect or removal may race an archive read or a contended audit
+    /// write. Check the durable policy once more before releasing any text.
+    static func stillShared(_ items: [LinkedItem]) -> Bool {
+        guard !items.isEmpty else { return true }
+        var sources = Set<String>(), keys = ["agents"]
+        for item in items {
+            guard let writer = writers.first(where: { $0.name == item.source }) else { return false }
+            sources.insert(writer.key)
+            keys += ["restore:" + item.id, "local-journal:" + item.id]
+        }
+        keys += sources
+        let marks = Array(repeating: "?", count: keys.count).joined(separator: ",")
+        guard let policy = try? SQL(Library.database, readOnly: true).run(
+            "SELECT key,value FROM policy WHERE key IN (\(marks))", keys
+        ) else { return false }
+        return !policy.contains { $0["value"] == "off" }
+            && sources.isSubset(of: policy.filter { $0["value"] == "on" }.map { $0["key"] })
+    }
+
     /// A copied response cannot become a new handoff when imported by another
     /// client. Only the original speaker's explicitly marked, dated turn counts.
     private func latest(_ turns: [SessionTurn], writer: LocalAgent, row: DBRow) -> LinkedItem? {
@@ -58,7 +77,8 @@ struct AgentHandoff {
         guard (1...20).contains(limit) else { throw LinkFailure() }
         let revision = archive.revision
         // The client label is only a negative filter. It never confers a right.
-        let writers = Self.writers.filter { $0.name != client && $0.id != client }
+        let name = client.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let writers = Self.writers.filter { $0.name.lowercased() != name && $0.id != name }
         var clauses = [String](), parameters = [String]()
         for writer in writers {
             clauses.append("""

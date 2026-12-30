@@ -407,6 +407,10 @@ import LocalAuthentication
         if result == .approved {
             if ticket.expires <= Date() { result = .expired }
             else if !accepts(ticket.query.plugin) || !sessionActive() { result = .denied }
+            else if AgentHandoff.reserved(ticket.query.query),
+                    personalHost.config.upstream?.mcp == true || !AgentHandoff.stillShared(items) {
+                result = .denied
+            }
             else if let plugin = ticket.automaticPlugin,
                     !permitsAutomaticRead(ticket, by: plugin) || verifiedApplication(for: ticket) != plugin {
                 result = .denied
