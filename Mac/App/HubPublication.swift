@@ -51,7 +51,7 @@ extension HubEntry {
         if isLocal { return (String(localized: "本地安装"), nil) }
         guard source.isDefault else { return (String(localized: "外部市场 · \(source.marketTitle)"), nil) }
         if isPersonalContribution {
-            return (contributor.map { "@" + $0 } ?? String(localized: "个人贡献"), .official(package.id))
+            return (contributor.map { "@" + $0 } ?? "", .official(package.id))
         }
         if isOfficial { return (String(localized: "官方"), .official(package.id)) }
         guard source.address == HubPublisherLinks.hub.absoluteString, publisherUnknown == false,
@@ -107,16 +107,6 @@ struct HubOfficialTag: View {
     }
 }
 
-struct HubContributorTag: View {
-    var body: some View {
-        Text(String(localized: "个人贡献")).font(.posMeta.weight(.medium))
-            .foregroundStyle(Color.hint)
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Color.soft, in: RoundedRectangle(cornerRadius: 5))
-            .fixedSize().help(String(localized: "由个人维护，PersonOS Hub 收录"))
-    }
-}
-
 struct HubCodeLink: View {
     let url: URL
 
@@ -144,14 +134,13 @@ struct HubSourceFacts: View {
                 HubFact(String(localized: "版本"), item.installedVersion ?? item.package.version)
             }
             if publisher.links != nil {
-                if !item.isOfficial {
+                if !item.isOfficial && !publisher.label.isEmpty {
                     HubFact(item.isPersonalContribution ? String(localized: "贡献者") : String(localized: "发布者"),
                             publisher.label)
                 }
                 if installed, let links = publisher.links {
                     HStack(spacing: POS.posSpace12) {
                         if item.isOfficial { HubOfficialTag() }
-                        else if item.isPersonalContribution { HubContributorTag() }
                         HubCodeLink(url: links.code)
                     }
                 }

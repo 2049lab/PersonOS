@@ -448,8 +448,6 @@ extension ConnectorGallery {
                             Text(item.cardName).font(.posTitle)
                             if item.isOfficial && item.codeSections(in: hub.entries).allSatisfy(\.isOfficial) {
                                 HubOfficialTag()
-                            } else if item.isPersonalContribution {
-                                HubContributorTag()
                             } else if item.listing != nil && item.publisher().links != nil {
                                 Text(verbatim: item.publisher().label).font(.posMeta).foregroundStyle(Color.muted)
                             }

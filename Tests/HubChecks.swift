@@ -98,7 +98,8 @@ enum HubChecks {
                              "WeFlow lost community attribution or native settings")
         weflow.contributor = nil
         try LocalSmoke.check(weflow.isPersonalContribution && !weflow.isOfficial &&
-                             weflow.publisher().label == String(localized: "个人贡献"), "Legacy WeFlow attribution")
+                             weflow.publisher().label.isEmpty && weflow.publisher().links != nil,
+                             "Legacy WeFlow must keep its source link without a placeholder byline")
         weflow.contributor = "example"
         try LocalSmoke.check(weflow.isPersonalContribution && !weflow.isOfficial &&
                              weflow.publisher().label == "@example", "WeFlow contributor handle")

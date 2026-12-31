@@ -238,7 +238,6 @@ struct HubReviewView: View {
                     HStack(spacing: POS.posSpace8) {
                         Text(verbatim: item.displayName).font(.posSection)
                         if item.isOfficial { HubOfficialTag() }
-                        else if item.isPersonalContribution { HubContributorTag() }
                     }
                     Text(verbatim: item.marketVersion).monospacedDigit().foregroundStyle(Color.hint)
                 }
