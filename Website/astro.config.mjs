@@ -8,6 +8,8 @@ export default defineConfig({
   site: 'https://2049lab.github.io',
   base: '/PersonOS',
   trailingSlash: 'always',
+  // WebKit can abort speculative requests on GitHub Pages as navigation starts.
+  prefetch: false,
   devToolbar: { enabled: false },
   integrations: [
     starlight({

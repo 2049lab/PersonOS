@@ -24,6 +24,8 @@ To recover a deleted note, click the trash icon at the top of the timeline. In *
 
 ## Write from another app
 
-While PersonOS is running, press <kbd>⌥ Space</kbd> to open the quick panel. Save with <kbd>⌘ Return</kbd>. If the panel doesn’t open, check that PersonOS is running and review the shortcut in **设置 → 快捷键 → 全局记录与搜索**.
+In Mac Preview 4, press <kbd>⌥ Space</kbd> to open the quick panel and <kbd>⌘ Return</kbd> to save your note. If the panel doesn’t open, check that PersonOS is running and review the shortcut in **设置 → 快捷键 → 全局记录与搜索**.
+
+If the panel opens in search mode, go to **Settings → General → Quick Panel** and turn on **Show Quick Note in the Quick Panel**. You can also press <kbd>⌘ N</kbd> in the main window to write a note.
 
 You can also [import earlier sightings](../import/) and [search them alongside your notes](../search/).
