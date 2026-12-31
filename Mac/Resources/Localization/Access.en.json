@@ -177,8 +177,7 @@
   "同时发送标题、来源、时间、类型和标识。": "Also sends the title, source, time, type and ID.",
   "含标题、来源、时间、类型和标识。同一凭据按相同条件可重读这些摘录，新增或变化的内容除外。锁定即失效。": "Includes the title, source, time, type and ID. Rereading requires the same credential and request. New or changed items are excluded. Locking ends access.",
   "告知无结果": "Report No Matches",
-  "允许这 1 条": "Allow This Item",
-  "允许所选": "Allow Selected",
+  "授权方式": "Authorize with",
   "未完成授权。请重试或拒绝。": "Access wasn’t granted. Try again or choose Deny.",
   "%@  ·  正文 %@ 字": "%@  ·  Characters · %@",
   "%@  ·  已选 %@ 条": "%@  ·  Selected · %@",
@@ -255,5 +254,9 @@
   "请在接收端打开支持逐次审批的 PersonOS。": "On the receiving Mac, open a version of PersonOS that supports per-request review.",
   "授权详情": "Access details",
   "PersonOS 请求授权": "PersonOS Authorization",
-  "使用触控 ID 验证": "Verify with Touch ID"
+  "使用触控 ID 验证": "Verify with Touch ID",
+  "勾选后使用触控 ID": "Select items to use Touch ID",
+  "重试触控 ID": "Retry Touch ID",
+  "请在悬浮窗中处理云端读取申请。": "Review this cloud request in the approval window.",
+  "等待审批": "Awaiting review"
 }

@@ -61,6 +61,10 @@ enum CloudRevocation: Identifiable {
     private var initialLoad: Task<Void, Never>?
     private var authentication: LAContext?
     private var byID: [String: CloudRecord] = [:]
+    #if os(macOS)
+    @Published private(set) var approvalPanel: UUID?
+    @Published private(set) var selection: ApprovalSelection?
+    #endif
     var pending: CloudReadRequest? { requests.first }
     var pendingChanged: ((CloudReadRequest?) -> Void)?
     var signedIn: Bool { account != nil }
@@ -101,6 +105,10 @@ enum CloudRevocation: Identifiable {
         poll = nil
         authentication?.invalidate()
         authentication = nil
+        #if os(macOS)
+        selection = nil
+        approvalPanel = nil
+        #endif
         busy = false
         loaded = false
         pushStatus = nil
@@ -136,6 +144,13 @@ enum CloudRevocation: Identifiable {
     }
 
     private func replaceRequests(_ list: [CloudReadRequest]) {
+        #if os(macOS)
+        // A delta can replace a record without changing the pending request at all.
+        if let selection, !list.contains(selection.request) ||
+            selection.records != selection.request.recordIds.compactMap(record) {
+            clearSelection(selection.owner)
+        }
+        #endif
         guard list != requests else { return }
         let previous = pending
         requests = list
@@ -301,6 +316,9 @@ enum CloudRevocation: Identifiable {
 
     private func perform(_ action: (CloudAccount, Int) async throws -> Void) async -> Bool {
         guard active, let account, !busy else { return false }
+        #if os(macOS)
+        if authentication != nil, let selection { clearSelection(selection.owner) }
+        #endif
         busy = true
         message = nil
         let current = generation
@@ -427,11 +445,77 @@ enum CloudRevocation: Identifiable {
         }
     }
 
-    private func authenticate(count: Int) async throws {
-        let context = LAContext()
+    #if os(macOS)
+    /// One selection across both surfaces. The floating panel takes precedence over a sheet.
+    struct ApprovalSelection: Hashable, CustomStringConvertible {
+        let owner: UUID
+        let request: CloudReadRequest
+        let selected: Set<String>
+        let records: [CloudRecord]
+        // Equality includes the full snapshot. A new gesture always gets a fresh identity,
+        // even when the user returns to the same set of records.
+        private let nonce = UUID()
+        func hash(into hasher: inout Hasher) { hasher.combine(nonce) }
+        var description: String { nonce.uuidString }
+    }
+
+    func presentApprovalPanel(_ owner: UUID) {
+        if let selection, selection.owner != owner { clearSelection(selection.owner) }
+        approvalPanel = owner
+    }
+
+    func leaveApproval(_ owner: UUID) {
+        clearSelection(owner)
+        if approvalPanel == owner { approvalPanel = nil }
+    }
+
+    func clearSelection(_ owner: UUID) {
+        guard selection?.owner == owner else { return }
+        authentication?.invalidate()
+        authentication = nil
+        selection = nil
+    }
+
+    func toggle(_ row: CloudRecord, for request: CloudReadRequest, owner: UUID) {
+        guard active, signedIn, !busy, approvalPanel == nil || approvalPanel == owner,
+              requests.contains(request), request.recordIds.contains(row.id), record(row.id) == row,
+              row.level < 2 || enrolled else { return }
+        var ids = Set<String>()
+        if let selection {
+            if selection.owner == owner, selection.request == request { ids = selection.selected }
+            clearSelection(selection.owner)
+        }
+        if !ids.insert(row.id).inserted { ids.remove(row.id) }
+        guard !ids.isEmpty else { return }
+        selection = ApprovalSelection(owner: owner, request: request, selected: ids,
+                                      records: request.recordIds.compactMap(record))
+    }
+
+    func approve(_ snapshot: ApprovalSelection, context: LAContext, visible: () -> Bool) async throws {
+        @MainActor func validate() throws {
+            guard active, signedIn, !Task.isCancelled, visible(), selection == snapshot,
+                  requests.contains(snapshot.request),
+                  snapshot.records == snapshot.request.recordIds.compactMap(record) else {
+                throw CancellationError()
+            }
+        }
+        try validate()
+        guard !busy, authentication == nil else { throw CancellationError() }
+        // Leave polling, refusal and changes of selection available while awaiting the finger.
+        try await authenticate(count: snapshot.selected.count, context: context)
+        try validate()
+        guard await submit(snapshot.request, selected: snapshot.selected, validate: validate) else {
+            throw CloudFailure.cancelled
+        }
+    }
+    #endif
+
+    private func authenticate(count: Int, context: LAContext) async throws {
         authentication = context
         defer {
+            #if !os(macOS)
             context.invalidate()
+            #endif
             if context === authentication { authentication = nil }
         }
         #if os(macOS)
@@ -448,11 +532,24 @@ enum CloudRevocation: Identifiable {
         guard (try? await context.evaluatePolicy(policy, localizedReason: reason)) == true else {
             throw CloudFailure.cancelled
         }
+        #if os(macOS)
+        guard authentication === context else { throw CancellationError() }
+        #endif
     }
 
     func decide(_ request: CloudReadRequest, selected: Set<String>) async -> Bool {
+        #if os(macOS)
+        // Granting access on Mac always requires an active embedded Touch ID result.
+        guard selected.isEmpty else { return false }
+        if let selection, selection.request == request { clearSelection(selection.owner) }
+        #endif
+        return await submit(request, selected: selected, validate: {})
+    }
+
+    private func submit(_ request: CloudReadRequest, selected: Set<String>, validate: () throws -> Void) async -> Bool {
         await perform { account, current in
             @MainActor func ensureCurrent() throws {
+                try validate()
                 guard generation == current, requests.contains(request),
                       selected.isSubset(of: request.recordIds), !Task.isCancelled else {
                     throw CloudFailure.input(String(localized: "申请已失效，请刷新。"))
@@ -466,8 +563,10 @@ enum CloudRevocation: Identifiable {
             if !ids.isEmpty {
                 let sensitive = chosen.contains { $0.level >= 2 }
                 if sensitive && account.device == nil { throw CloudFailure.input(String(localized: "请先在「访问管理」登记此设备。")) }
-                try await authenticate(count: ids.count)
+                #if !os(macOS)
+                try await authenticate(count: ids.count, context: LAContext())
                 try ensureCurrent()
+                #endif
                 if sensitive, let device = account.device {
                     proof = try await device.approval(account, request: request, ids: ids)
                 }

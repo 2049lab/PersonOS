@@ -5,7 +5,7 @@ import SwiftUI
 /// to ask a question, and never reuse a previous request's selection or preview.
 @MainActor final class AccessPanel {
     private enum Stage: Equatable {
-        case locked(String), preparing(String), review(String), cloud(String)
+        case locked(String), preparing(String), review(String), cloud(CloudReadRequest)
     }
     private(set) var window: NSPanel?
     private var current: Stage?
@@ -30,7 +30,7 @@ import SwiftUI
             if unlocked, let ticket = access.first, ticket.id == attention.id {
                 present(.review(ticket.id)) { maximum in
                     AgentApprovalView(access: access, ticket: ticket, pid: access.process ?? 0,
-                                      maximumHeight: maximum)
+                                      maximumHeight: maximum, interactive: true)
                 }
             } else {
                 let locked = !unlocked || !access.sessionActive()
@@ -41,9 +41,9 @@ import SwiftUI
                 }
             }
         } else if unlocked, let cloud, let request = cloud.pending, deferredCloudID != request.id {
-            present(.cloud(request.id)) { [weak self] maximum in
+            present(.cloud(request)) { [weak self] maximum in
                 CloudApprovalView(cloud: cloud, request: request, postpone: {
-                    guard !cloud.busy, self?.current == .cloud(request.id) else { return }
+                    guard !cloud.busy, self?.current == .cloud(request) else { return }
                     self?.deferredCloudID = request.id
                     self?.conceal()
                 }, maximumHeight: maximum)
@@ -71,6 +71,7 @@ import SwiftUI
         panel.titlebarAppearsTransparent = true
         panel.titlebarSeparatorStyle = .none
         panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.canHide = false

@@ -596,9 +596,18 @@ import LocalAuthentication
         return result == status
     }
 
-    private func confirm(_ reason: String, id: String? = nil) async throws {
+    private func confirm(_ reason: String, id: String? = nil,
+                         fingerprint: ApprovalFingerprint? = nil) async throws {
+        // A changed selection replaces only the sensor for this same ticket.
+        if let fingerprint {
+            guard fingerprint.isVisible else { throw CancellationError() }
+            if let id, promptID == id {
+                prompt?.invalidate()
+                prompt = nil
+            }
+        }
         guard prompt == nil, sessionActive(), enabled else { throw LinkFailure(String(localized: "请解锁后重试。")) }
-        let context = LAContext()
+        let context = fingerprint?.context ?? LAContext()
         context.localizedFallbackTitle = ""
         context.touchIDAuthenticationAllowableReuseDuration = 0
         promptID = id
@@ -607,7 +616,8 @@ import LocalAuthentication
             if prompt === context { promptID = nil; prompt = nil }
             context.invalidate()
         }
-        guard try await authenticate(context, reason), prompt === context, sessionActive(), enabled
+        guard try await authenticate(context, reason), prompt === context, sessionActive(), enabled,
+              !Task.isCancelled, fingerprint?.isVisible != false
             else { throw LinkFailure(String(localized: "未授权。")) }
     }
 
@@ -649,11 +659,12 @@ import LocalAuthentication
         catch { issue = String(localized: "授权已撤销，未能写入撤销记录。"); reportFailure(issue) }
     }
 
-    func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0) async throws {
+    func respond(id: String, allowed: Set<String>, reportEmpty: Bool = false, duration: Int = 0,
+                 fingerprint: ApprovalFingerprint? = nil, selectionIsCurrent: () -> Bool = { true }) async throws {
         guard let ticket = tickets.first, ticket.id == id, !ticket.authenticating,
               !ticket.deciding, valid(ticket) else { throw LinkFailure(String(localized: "申请已结束。")) }
         defer {
-            ticket.authenticating = false
+            if fingerprint == nil { ticket.authenticating = false }
             // A cancelled biometric prompt never renews an expired decision.
             if !ticket.deciding { _ = valid(ticket) }
         }
@@ -670,8 +681,11 @@ import LocalAuthentication
                       canRepeat(id, selected: allowed) else { throw LinkFailure(String(localized: "本次申请仅支持单次授权。")) }
                 reason = String(localized: "允许 \(identity) 在 \(period.title) 内按相同请求重复读取选中的 \(count) 条摘录")
             }
-            ticket.authenticating = true
-            try await confirm(reason, id: id)
+            // A visible fingerprint is still waiting for the owner's decision.
+            // Keep the review deadline, rejection and paired phone live until touch.
+            ticket.authenticating = fingerprint == nil
+            try await confirm(reason, id: id, fingerprint: fingerprint)
+            guard valid(ticket), selectionIsCurrent() else { throw CancellationError() }
         }
         try await decide(id: id, allowed: allowed, device: "Mac", reportEmpty: reportEmpty, duration: duration)
     }

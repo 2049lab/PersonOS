@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
 import SwiftUI
 
 /// Keep the controls visible while long lists and expanded excerpts scroll.
@@ -42,21 +44,82 @@ struct ApprovalSurface: View {
     }
 }
 
-struct ApprovalAction: View {
-    @Environment(\.isEnabled) private var enabled
+/// Each displayed selection owns one system control, one policy evaluation and
+/// one context. A late reply from a detached view can never approve a new scope.
+@MainActor final class ApprovalFingerprint: ObservableObject {
+    let context = LAContext()
+    let view: LAAuthenticationView
+    private var cancelled = false
+
+    init() {
+        context.localizedFallbackTitle = ""
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        view = LAAuthenticationView(context: context, controlSize: .small)
+    }
+
+    var isVisible: Bool {
+        !cancelled && !Task.isCancelled && view.window?.isVisible == true &&
+            !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty
+    }
+
+    func cancel() {
+        cancelled = true
+        context.invalidate()
+    }
+}
+
+struct ApprovalTouchID: View {
     let title: String
-    let action: () -> Void
+    let authenticate: @MainActor (ApprovalFingerprint) async throws -> Void
+    @State private var failed = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(verbatim: title).fontWeight(.semibold)
-                Image(systemName: "touchid").font(.system(size: 23, weight: .light))
-                    .foregroundStyle(enabled ? Color.pink : Color.secondary)
+        HStack(spacing: 10) {
+            if failed {
+                Button(String(localized: "重试触控 ID")) { failed = false }
+                    .accessibilityIdentifier("approval-retry")
+            } else {
+                Text(verbatim: title)
+                Text(String(localized: "触控 ID")).fontWeight(.semibold)
+                LiveSensor(authenticate: authenticate, failed: $failed)
             }
         }
-        .accessibilityIdentifier("approval-allow")
+        .font(.system(size: 15))
+        .accessibilityElement(children: .contain)
         .accessibilityHint(String(localized: "使用触控 ID 验证"))
+    }
+
+    private struct Sensor: NSViewRepresentable {
+        let fingerprint: ApprovalFingerprint
+
+        func makeNSView(context: Context) -> LAAuthenticationView { fingerprint.view }
+        func updateNSView(_ view: LAAuthenticationView, context: Context) {}
+    }
+
+    private struct LiveSensor: View {
+        let authenticate: @MainActor (ApprovalFingerprint) async throws -> Void
+        @Binding var failed: Bool
+        @StateObject private var fingerprint = ApprovalFingerprint()
+
+        var body: some View {
+            Sensor(fingerprint: fingerprint)
+                .fixedSize()
+                .accessibilityIdentifier("approval-touch-id")
+                .onDisappear { fingerprint.cancel() }
+                .task { @MainActor in
+                    // SwiftUI measures the panel before AppKit brings it onscreen.
+                    // Never start a system-wide Touch ID prompt while unattached.
+                    do {
+                        for _ in 0..<60 where !fingerprint.isVisible {
+                            try await Task.sleep(for: .milliseconds(16))
+                        }
+                        guard fingerprint.isVisible else { throw CancellationError() }
+                        try await authenticate(fingerprint)
+                    } catch {
+                        if !Task.isCancelled { failed = true }
+                    }
+                }
+        }
     }
 }
 

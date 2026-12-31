@@ -1,4 +1,6 @@
 import AppKit
+import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
 import SwiftUI
 
 @main @MainActor enum AccessCheck {
@@ -372,15 +374,15 @@ import SwiftUI
         try db.run("""
             CREATE TABLE timeline_media (
                 id TEXT PRIMARY KEY, kind TEXT, local_time TEXT, path TEXT,
-                live_path TEXT, width INTEGER, height INTEGER, duration_ms INTEGER)
+                live_path TEXT, width INTEGER, height INTEGER, duration_ms INTEGER, sha256 TEXT)
             """)
         for (id, kind, day) in [("hidden", "photo", 3), ("film", "video", 2), ("still", "photo", 1)] {
-            try db.run("INSERT INTO timeline_media VALUES(?,?,?,?,'',240,160,2500)",
-                       [id, kind, "2024-03-0\(day)T12:00:00", "private-gallery/\(id).sample"])
+            try db.run("INSERT INTO timeline_media VALUES(?,?,?,?,'',240,160,2500,?)",
+                       [id, kind, "2024-03-0\(day)T12:00:00", "private-gallery/\(id).sample", Library.hash(id)])
         }
         let archive = try Archive()
         try archive.db.run("INSERT INTO media_edits VALUES('hidden','Cedar','Restricted',1)")
-        try archive.db.run("INSERT INTO media_edits VALUES('still','Cedar','At the lake',0)")
+        try archive.db.run("INSERT INTO media_edits VALUES('still','Cedar','琥珀航标',0)")
         let page = try await mac.list(scope: "media")
         try verify(page.map(\.id) == ["media-film", "media-still"] && page.map(\.kind) == ["video", "photo"])
         try verify(page[0].durationSeconds == 2.5 && page[1].durationSeconds == nil)
@@ -747,6 +749,8 @@ import SwiftUI
         try await editorCheck()
         access.stop()
         try await batchInteraction()
+        try await singleInteraction()
+        try await originalInteraction()
         try await pluginCheck(preferences)
         try await automaticReadCheck(preferences)
         try await handoffCheck(preferences)
@@ -902,14 +906,57 @@ import SwiftUI
         print("PASS automatic reads stay out of manual reviews and failed final checks leave no approval or proofs")
     }
 
-    /// Deliver clicks to a private offscreen SwiftUI hierarchy only. This uses synthetic data,
-    /// a stubbed Touch ID callback and the real CLI transport and ID verification.
+    /// Keep the system view and its context, but never evaluate a real biometric policy.
+    /// A cancelled attempt can still reply late, independently of a newer attempt.
+    @MainActor private final class Fingerprint {
+        private var requests = [LAContext]()
+        private var mounted = [Int: Int]()
+        private var pending = [Int: CheckedContinuation<Bool, Never>]()
+        var count: Int { requests.count }
+
+        func authenticate(_ context: LAContext, _ reason: String) async -> Bool {
+            func containsSensor(_ view: NSView) -> Bool {
+                if let sensor = view as? LAAuthenticationView {
+                    return sensor.context === context && !sensor.isHiddenOrHasHiddenAncestor && !sensor.bounds.isEmpty
+                }
+                return view.subviews.contains(where: containsSensor)
+            }
+            requests.append(context)
+            let attempt = count
+            for panel in NSApp.windows.compactMap({ $0 as? NSPanel }) where panel.isVisible {
+                if let content = panel.contentView, containsSensor(content) { mounted[attempt] = panel.windowNumber }
+            }
+            return await withCheckedContinuation { pending[attempt] = $0 }
+        }
+
+        func expect(_ attempt: Int, in panel: NSPanel, line: Int = #line) async throws {
+            try await AccessCheck.wait({ self.count >= attempt }, line: line)
+            try AccessCheck.verify(count == attempt && mounted[attempt] == panel.windowNumber &&
+                pending[attempt] != nil && !requests.dropLast().contains(where: { $0 === requests.last }), line: line)
+        }
+
+        func pass(_ attempt: Int, line: Int = #line) async throws {
+            guard let reply = pending.removeValue(forKey: attempt) else {
+                throw LocalFailure("Missing fingerprint attempt at line \(line)")
+            }
+            reply.resume(returning: true)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+
+        func cancelAll() {
+            for reply in pending.values { reply.resume(returning: false) }
+            pending.removeAll()
+        }
+    }
+
+    /// Deliver clicks to a private offscreen SwiftUI hierarchy with a real CLI request.
     private static func batchInteraction() async throws {
         let suite = "BatchApproval." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
-        var prompts = 0
-        let access = LocalAccess(preferences: prefs, lifetime: 12, authenticate: { _, _ in prompts += 1; return true })
+        let touch = Fingerprint()
+        defer { touch.cancelAll() }
+        let access = LocalAccess(preferences: prefs, lifetime: 12, authenticate: touch.authenticate)
         access.sessionActive = { true }
         access.start()
         defer { access.stop() }
@@ -917,41 +964,138 @@ import SwiftUI
         try await wait { access.first != nil }
         guard let ticket = access.first, ticket.items.count >= 2,
               ApprovalBatch.group(ticket.items).count == 1 else { throw LocalFailure("Missing batch") }
-        let window = try await reviewPanel(access, ticket)
+        let window = try await reviewPanel(access, ticket, interactive: true)
         defer { window.orderOut(nil) }
-        try snapshot(window, "approval-batch-closed")
-        try await click(.details, in: window)
         try snapshot(window, "approval-batch-details")
-        try await click(.allow, in: window) // No selection yet.
-        try verify(prompts == 0 && access.first?.id == ticket.id)
+        try verify(touch.count == 0 && access.first?.id == ticket.id)
         try await click(.batch, in: window)
+        try await touch.expect(1, in: window)
         try await click(.expand, in: window)
         try snapshot(window, "approval-batch-open")
-        try verify(prompts == 0 && access.first?.id == ticket.id)
+        try verify(touch.count == 1 && access.first?.id == ticket.id)
         try await click(.item, in: window) // Exclude just the first item.
+        try await touch.expect(2, in: window)
         try snapshot(window, "approval-batch-selected")
-        try verify(prompts == 0 && access.first?.id == ticket.id)
-        try await click(.allow, in: window)
+        try await touch.pass(1) // A result for the entire batch cannot release the new selection.
+        try verify(touch.count == 2 && access.first?.id == ticket.id && caller.0.isRunning && access.revision == 0)
+        try await touch.pass(2)
         try await answer(caller, status: .approved, ids: ticket.items.dropFirst().map(\.id))
-        try verify(prompts == 1 && !NSApp.isActive && access.grants.isEmpty)
-        print("PASS offscreen clicks open details, select batch, exclude one and deliver exactly the rest once")
+        try verify(touch.count == 2 && access.revision == 1 && !NSApp.isActive && access.grants.isEmpty)
+        print("PASS batch starts unselected, changing the selection requires a fresh fingerprint and sends only the remainder")
+    }
+
+    private static func singleInteraction() async throws {
+        let tag = "#灯船" + UUID().uuidString
+        let note = try await LocalStore.shared.save("海湾入口 " + tag, file: nil)
+        let touch = Fingerprint()
+        let suite = "TouchIDApproval." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let access = LocalAccess(preferences: prefs, lifetime: 12, reviewDuration: 4, authenticate: touch.authenticate)
+        let panel = AccessPanel()
+        access.sessionActive = { true }
+        access.start()
+        try verify(access.enabled && access.issue.isEmpty)
+        defer { panel.reset(); access.stop(); touch.cancelAll() }
+        let first = try client(query: tag)
+        try await wait { access.first != nil || !first.0.isRunning }
+        if !first.0.isRunning {
+            let data = try first.1.fileHandleForReading.readToEnd() ?? Data()
+            let status = try JSONDecoder().decode(AgentAnswer.self, from: data).status
+            throw LocalFailure("Single item fixture closed before review: " + status.rawValue)
+        }
+        let second = try client(query: tag)
+        try await wait { access.pending.count == 2 }
+        let tickets = access.pending
+        try verify(tickets.allSatisfy { $0.preselectedSingle && $0.items.map(\.id) == [note.id] })
+        // Neither a static rendering of the current row nor a live secondary row may start Touch ID.
+        let rendered = try await reviewPanel(access, tickets[0])
+        let queued = try await reviewPanel(access, tickets[1], interactive: true)
+        rendered.orderOut(nil)
+        queued.orderOut(nil)
+        try verify(touch.count == 0)
+        panel.show(access, nil, unlocked: true) {}
+        guard let original = panel.window else { throw LocalFailure("Missing first panel") }
+        try await touch.expect(1, in: original)
+        first.0.terminate()
+        try await wait { access.first?.id == tickets[1].id }
+        panel.show(access, nil, unlocked: true) {}
+        guard let next = panel.window else { throw LocalFailure("Missing next panel") }
+        try await touch.expect(2, in: next)
+        try await touch.pass(1)
+        try verify(!original.isVisible && access.first?.id == tickets[1].id && second.0.isRunning)
+        try await touch.pass(2)
+        try await answer(second, status: .approved, ids: [note.id])
+        panel.reset()
+        try verify(access.revision == 2)
+
+        let empty = try client(query: "#不存在" + UUID().uuidString)
+        try await wait { access.first != nil }
+        guard let noMatch = access.first, noMatch.items.isEmpty else { throw LocalFailure("Expected no matches") }
+        panel.show(access, nil, unlocked: true) {}
+        guard let report = panel.window else { throw LocalFailure("Missing empty report") }
+        try await touch.expect(3, in: report)
+        try await touch.pass(3)
+        try await answer(empty, status: .approved)
+        try verify(try AccessHistory.recent().first { $0.id == noMatch.id }?.outcome == "已告知无结果")
+        panel.reset()
+
+        let expired = try client(query: tag)
+        try await wait { access.first != nil }
+        panel.show(access, nil, unlocked: true) {}
+        guard let deadline = panel.window else { throw LocalFailure("Missing expiring panel") }
+        try await touch.expect(4, in: deadline)
+        try await answer(expired, status: .expired) // Waiting for a finger cannot extend the review deadline.
+        try await touch.pass(4)
+        try verify(access.first == nil && access.revision == 4 && touch.count == 4)
+        print("PASS only the visible head request can authenticate, stale callbacks cannot approve a successor or renew a deadline")
+    }
+
+    private static func originalInteraction() async throws {
+        // A private note on the synthetic photo in checkPhoneMedia is a one-time source, even as a single hit.
+        let touch = Fingerprint()
+        let suite = "TouchIDApproval." + UUID().uuidString
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let access = LocalAccess(preferences: prefs, lifetime: 15, authenticate: touch.authenticate)
+        access.sessionActive = { true }
+        access.start()
+        try verify(access.enabled && access.issue.isEmpty)
+        defer { access.stop(); touch.cancelAll() }
+        let caller = try client(query: "琥珀航标")
+        try await wait { access.first != nil }
+        guard let ticket = access.first, ticket.items.count == 1, let item = ticket.items.first,
+              item.localSourceTitle != nil, item.kind == "photo" else { throw LocalFailure("Missing photo original") }
+        try verify(!ticket.preselectedSingle && ApprovalSelection().contents(for: ticket).isEmpty && access.pending.isEmpty)
+        let window = try await reviewPanel(access, ticket, interactive: true)
+        defer { window.orderOut(nil) }
+        try snapshot(window, "approval-original")
+        try verify(touch.count == 0)
+        try await click(.sourceItem, in: window)
+        try await touch.expect(1, in: window)
+        try await touch.pass(1)
+        try await answer(caller, status: .approved, ids: [item.id])
+        try verify(touch.count == 1 && access.revision == 1 && access.grants.isEmpty)
+        print("PASS a single photo original needs explicit selection before the fingerprint prompt")
     }
 
     private struct ReviewSnapshot: View {
         let access: LocalAccess
         let ticket: LinkedRequest
+        var interactive = false
 
         var body: some View {
-            AgentApprovalView(access: access, ticket: ticket, pid: 231)
+            AgentApprovalView(access: access, ticket: ticket, pid: 231, interactive: interactive)
                 .frame(width: 420).fixedSize(horizontal: false, vertical: true)
                 .preferredColorScheme(.light)
         }
     }
 
-    private static func reviewPanel(_ access: LocalAccess, _ ticket: LinkedRequest) async throws -> NSPanel {
+    private static func reviewPanel(_ access: LocalAccess, _ ticket: LinkedRequest,
+                                    interactive: Bool = false) async throws -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(x: -9000, y: -9000, width: 420, height: 600),
                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        let host = NSHostingView(rootView: ReviewSnapshot(access: access, ticket: ticket)
+        let host = NSHostingView(rootView: ReviewSnapshot(access: access, ticket: ticket, interactive: interactive)
             .environment(\.locale, Locale(identifier: "zh_CN"))
             .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { [weak panel] height in
                 panel?.setContentSize(NSSize(width: 420, height: min(600, height)))
@@ -967,7 +1111,7 @@ import SwiftUI
     // AppKit does not always vend SwiftUI accessibility children offscreen.
     // Keep hit points together, measured from the top except for the pinned footer.
     private enum ApprovalControl: String {
-        case details, batch, expand, item, preview, allow
+        case details, batch, expand, item, sourceItem, preview, deny
 
         var point: NSPoint {
             switch self {
@@ -975,27 +1119,32 @@ import SwiftUI
             case .batch: NSPoint(x: 52, y: 375)
             case .expand: NSPoint(x: 353, y: 375)
             case .item: NSPoint(x: 72, y: 435)
+            case .sourceItem: NSPoint(x: 52, y: 370)
             case .preview: NSPoint(x: 345, y: 370)
-            case .allow: NSPoint(x: 330, y: -40)
+            case .deny: NSPoint(x: 52, y: -40)
             }
         }
     }
 
-    private static func click(_ control: ApprovalControl, in window: NSPanel) async throws {
+    private static func click(_ control: ApprovalControl, in window: NSPanel, line: Int = #line) async throws {
         func locate(_ object: Any, depth: Int) -> NSPoint? {
             guard depth < 16, let element = object as? NSAccessibilityProtocol else { return nil }
-            if element.accessibilityIdentifier() == "approval-" + control.rawValue {
+            if element.accessibilityIdentifier() == "approval-" + (control == .sourceItem ? "item" : control.rawValue) {
                 let frame = window.convertFromScreen(element.accessibilityFrame())
-                if !frame.isEmpty { return NSPoint(x: frame.midX, y: frame.midY) }
+                let center = NSPoint(x: frame.midX, y: frame.midY)
+                if !frame.isEmpty, window.contentView?.frame.contains(center) == true { return center }
             }
             for child in element.accessibilityChildren() ?? [] {
                 if let result = locate(child, depth: depth + 1) { return result }
             }
             return nil
         }
+        window.contentView?.layoutSubtreeIfNeeded()
         let y = control.point.y
         let point = locate(window, depth: 0) ?? NSPoint(x: control.point.x, y: y < 0 ? -y : window.frame.height - y)
-        try verify(window.contentView?.frame.contains(point) == true && !NSApp.isActive)
+        guard window.contentView?.frame.contains(point) == true, !NSApp.isActive else {
+            throw LocalFailure("Cannot click \(control) at line \(line): point=\(point) frame=\(window.frame) active=\(NSApp.isActive)")
+        }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -1037,8 +1186,10 @@ import SwiftUI
         selection.toggle(groups[0].ids)
         selection.toggle(groups[0].ids)
         try verify(selection.ids.isEmpty && selection.period == nil)
-        let access = LocalAccess()
-        let single = try await reviewPanel(access, one)
+        let touch = Fingerprint()
+        defer { touch.cancelAll() }
+        let access = LocalAccess(authenticate: touch.authenticate)
+        let single = try await reviewPanel(access, one, interactive: true)
         defer { single.orderOut(nil) }
         try snapshot(single, "approval-single")
         try await click(.details, in: single)
@@ -1046,17 +1197,19 @@ import SwiftUI
         try await click(.preview, in: single)
         try snapshot(single, "approval-single-preview")
         for (request, name) in [(many, "approval-groups"), (none, "approval-empty")] {
-            let window = try await reviewPanel(access, request)
+            let window = try await reviewPanel(access, request, interactive: true)
             defer { window.orderOut(nil) }
-            try snapshot(window, name)
+            let expanded = !request.items.isEmpty
+            try snapshot(window, name + (expanded ? "-details" : ""))
             try await click(.details, in: window)
-            try snapshot(window, name + "-details")
+            try snapshot(window, name + (expanded ? "" : "-details"))
         }
         try await capture(HStack(alignment: .top, spacing: 16) {
             ReviewSnapshot(access: access, ticket: one)
             ReviewSnapshot(access: access, ticket: many)
             ReviewSnapshot(access: access, ticket: none)
         }.frame(height: 372, alignment: .top).padding(16).background(Color(po: 0xE4EAF2)), "approval-compare")
+        try verify(touch.count == 0)
         print("PASS source and type batches, selective removal, default single-use and no cross-batch selection")
     }
 
@@ -1803,8 +1956,14 @@ import SwiftUI
 
     static func pluginCheck(_ preferences: UserDefaults) async throws {
         let local = LocalStore.shared
-        var confirmations = 0
-        let access = LocalAccess(preferences: preferences, lifetime: 8, authenticate: { _, _ in confirmations += 1; return true })
+        let touch = Fingerprint()
+        defer { touch.cancelAll() }
+        var interactive = false, confirmations = 0
+        let access = LocalAccess(preferences: preferences, lifetime: 8, authenticate: { context, reason in
+            confirmations += 1
+            if interactive { return await touch.authenticate(context, reason) }
+            return true
+        })
         access.sessionActive = { true }
         access.start()
         defer { access.stop() }
@@ -1852,6 +2011,12 @@ import SwiftUI
         try plugin.call("context_read", query)
         try await wait { access.first != nil }
         try verify(access.first?.items.map(\.id) == [entry.id])
+        do {
+            try await access.respond(id: access.first!.id, allowed: [entry.id], duration: 60)
+            throw LocalFailure("Unsigned grant")
+        } catch is LinkFailure {}
+        try verify(access.grants.isEmpty && confirmations == 0)
+        interactive = true
         let approval = AccessPanel()
         defer { approval.reset() }
         access.changed = { [weak access, weak approval] in
@@ -1860,27 +2025,40 @@ import SwiftUI
         approval.show(access, nil, unlocked: true) {}
         guard let panel = approval.window else { throw LocalFailure("No review window") }
         try verifyPanel(panel)
+        try await touch.expect(1, in: panel)
         try verify(panel.frame.width == 420 && panel.frame.height <= 600)
         try snapshot(panel, "approval-live-single")
+        let collapsed = panel.frame.height
+        try await click(.details, in: panel)
+        try verify(panel.frame.height > collapsed && panel.frame.height <= 600)
+        try snapshot(panel, "approval-live-details")
+        try await click(.details, in: panel)
+        try verify(abs(panel.frame.height - collapsed) < 2 && touch.count == 1)
         approval.conceal()
+        try await touch.pass(1)
         try verify(!panel.isVisible && access.first?.items.map(\.id) == [entry.id])
         approval.show(access, nil, unlocked: true) {}
-        try verify(approval.window?.isVisible == true && confirmations == 0)
-        do {
-            try await access.respond(id: access.first!.id, allowed: [entry.id], duration: 60)
-            throw LocalFailure("Unsigned grant")
-        } catch is LinkFailure {}
-        try verify(access.grants.isEmpty && confirmations == 0)
-        try await access.respond(id: access.first!.id, allowed: [])
-        try await plugin.expect("denied")
+        guard let reopened = approval.window else { throw LocalFailure("No reopened approval") }
+        try await touch.expect(2, in: reopened)
+        try await click(.deny, in: reopened)
         try await wait { approval.window == nil }
+        try await plugin.expect("denied")
+        try await touch.pass(2)
+        try verify(access.first == nil && access.revision == 1)
         try plugin.call("context_read", query)
         try await wait { access.first != nil && approval.window?.isVisible == true }
-        try await phone.decide(id: access.first!.id, allowed: [entry.id])
+        guard let phonePanel = approval.window, let request = access.first else { throw LinkFailure() }
+        try await touch.expect(3, in: phonePanel)
+        try await phone.decide(id: request.id, allowed: [entry.id])
         try await plugin.expect("approved", excerpt: "周六开放")
         try await wait { approval.window == nil }
+        try await touch.pass(3)
+        try verify(access.first == nil && access.revision == 2 && confirmations == 3)
+        let receipts = try AccessHistory.recent().filter { $0.id == request.id }
+        try verify(receipts.count == 1 && receipts[0].device == "iPhone")
         access.changed = {}
-        print("PASS private review is concealed without approval and closes after Mac or phone decisions")
+        interactive = false
+        print("PASS details remain usable while waiting, and hiding, rejecting or deciding on iPhone invalidates the Mac prompt")
         try verify(access.grants.isEmpty)
         // A second host has to make its own request, even after an iPhone-approved read.
         let claude = try Plugin(.claude)

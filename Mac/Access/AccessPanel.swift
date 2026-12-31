@@ -113,11 +113,14 @@ struct AgentApprovalView: View {
     let ticket: LinkedRequest
     let pid: Int32
     var maximumHeight: CGFloat = 600
+    var interactive = false
     @State private var selection = ApprovalSelection()
     @State private var openBatches = Set<ApprovalBatch.Key>()
     @State private var expanded = Set<String>()
-    @State private var details = false
+    @State private var disclosureOpen: Bool?
+    private var details: Bool { disclosureOpen ?? (interactive && !single && !ticket.items.isEmpty) }
     @State private var checking = false
+    @State private var delivering = false
     @State private var issue = ""
     private var secondaryInk: Color { .secondary }
     private var accentInk: Color { .accentColor }
@@ -151,11 +154,11 @@ struct AgentApprovalView: View {
             }.padding(.horizontal, 16)
         } footer: {
             footer
-        }.disabled(checking)
+        }.disabled(checking || delivering)
     }
 
     private var disclosure: some View {
-        Button { details.toggle() } label: {
+        Button { disclosureOpen = !details } label: {
             HStack(spacing: 10) {
                 Image(systemName: details ? "chevron.down" : "chevron.right")
                     .font(.system(size: 11, weight: .bold)).frame(width: 12).foregroundStyle(.secondary)
@@ -170,7 +173,7 @@ struct AgentApprovalView: View {
                     }
                 }
                 Spacer(minLength: 2)
-                if checking {
+                if checking || delivering {
                     Text(String(localized: "正在核对")).font(.posControl).foregroundStyle(.secondary)
                 } else {
                     TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -362,38 +365,60 @@ struct AgentApprovalView: View {
                 }
             }
             HStack(spacing: 10) {
-                Button(String(localized: "拒绝")) { decide([]) }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
+                if interactive {
+                    Button(String(localized: "拒绝")) { deny() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("approval-deny")
+                }
+                Spacer(minLength: 4)
                 if checking {
                     ProgressView().controlSize(.small)
-                } else if !details {
-                    Button(String(localized: "查看申请")) { details = true }
-                        .buttonStyle(.borderedProminent).accessibilityIdentifier("approval-review")
-                } else {
-                    ApprovalAction(title: approveTitle) {
-                        decide(Set(sending.map(\.id)), reportEmpty: ticket.items.isEmpty)
+                } else if !interactive {
+                    Text(String(localized: "等待审批")).foregroundStyle(.secondary)
+                } else if !sending.isEmpty || ticket.items.isEmpty {
+                    let scope = authorization
+                    ApprovalTouchID(title: approveTitle) { fingerprint in
+                        guard scope == authorization else { throw CancellationError() }
+                        defer { delivering = false }
+                        try await access.respond(id: ticket.id, allowed: scope.ids, reportEmpty: ticket.items.isEmpty,
+                                                 duration: scope.minutes, fingerprint: fingerprint) {
+                            guard scope == authorization, !checking else { return false }
+                            delivering = true
+                            return true
+                        }
                     }
-                    .disabled(sending.isEmpty && !ticket.items.isEmpty)
+                    .id(scope)
+                } else {
+                    Text(String(localized: "勾选后使用触控 ID")).foregroundStyle(.secondary)
                 }
             }.controlSize(.large)
         }
     }
 
+    private struct Authorization: Hashable {
+        let id: String
+        let ids: Set<String>
+        let minutes: Int
+    }
+
+    private var authorization: Authorization {
+        Authorization(id: ticket.id, ids: Set(sending.map(\.id)), minutes: period?.rawValue ?? 0)
+    }
+
     private var approveTitle: String {
         if ticket.items.isEmpty { return String(localized: "告知无结果") }
         if let period { return String(localized: "允许重读 \(period.title)") }
-        if single { return String(localized: "允许这 1 条") }
-        return sending.isEmpty ? String(localized: "允许所选") : String(localized: "允许 \(sending.count.formatted()) 条")
+        if single { return String(localized: "授权方式") }
+        return String(localized: "允许 \(sending.count.formatted()) 条")
     }
 
-    private func decide(_ ids: Set<String>, reportEmpty: Bool = false) {
+    private func deny() {
+        guard interactive, !checking, !delivering else { return }
         checking = true
-        let minutes = ids.isEmpty ? 0 : period?.rawValue ?? 0
         Task {
             defer { checking = false }
             do {
-                try await access.respond(id: ticket.id, allowed: ids, reportEmpty: reportEmpty, duration: minutes)
+                try await access.respond(id: ticket.id, allowed: [])
             } catch { issue = String(localized: "未完成授权。请重试或拒绝。") }
         }
     }
