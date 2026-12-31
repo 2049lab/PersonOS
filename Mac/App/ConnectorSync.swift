@@ -93,7 +93,7 @@ struct AgentIntervalRow: View {
     @ObservedObject var sync: AgentSync
 
     var body: some View {
-        POSFormRow(title: String(localized: "所有 Agent 的复查间隔"), icon: "timer") {
+        POSFormRow(title: String(localized: "内置 Agent 的复查间隔"), icon: "timer") {
             Menu {
                 ForEach(AgentSync.intervals, id: \.self) { value in
                     Button(String(localized: "每 \(value.formatted()) 分钟")) { sync.setInterval(value) }

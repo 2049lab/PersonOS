@@ -55,6 +55,10 @@ extension HubEntry {
         let saved = sender ? String(localized: "邮件主题、发件人和收件时间") : String(localized: "邮件主题和收件时间")
         let example = sender ? "周五评审改到下午 · 林晓 · 09:42" : "周五评审改到下午 · 09:42"
         if package.id == "gmail", let disclosure = displayDisclosure, offersMailFields {
+            if isOfficial || managementOnly, (installedVersion ?? package.version).compare("0.3.0", options: .numeric) != .orderedAscending {
+                let fields = sender ? String(localized: "邮件主题、发件人、收件时间和原邮件链接") : String(localized: "邮件主题、收件时间和原邮件链接")
+                return HubDisclosure(reads: disclosure.reads, saves: fields, example: example + " · " + String(localized: "打开原邮件"))
+            }
             return HubDisclosure(reads: disclosure.reads, saves: saved, example: example)
         }
         guard package.id == "zoho-office" || snapshotUsesGraph else { return displayDisclosure }

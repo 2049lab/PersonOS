@@ -62,7 +62,7 @@ struct SampleCapture: View {
   ) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        record.stamp(agent: .codex, hideIcon: record == .clip && layer.toward(.agents) > 0)
+        record.stamp(agent: .agent(.codex), hideIcon: record == .clip && layer.toward(.agents) > 0)
         Spacer()
         Text(record.date + "  " + record.clock).font(.posTime).foregroundStyle(Color.muted)
       }

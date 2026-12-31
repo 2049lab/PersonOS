@@ -15,14 +15,18 @@ enum HubChecks {
         try CollectorScopes.check(hub.entries)
         try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
-        try LocalSmoke.check(tour.cloud?.package.id == "gmail", "Early welcome screen missed the Hub directory")
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
-        guard let gmail = tour.cloud?.bookmarkKey else { throw LocalFailure("Missing Gmail bookmark key") }
-        hub.toggleBookmark(gmail)
-        try LocalSmoke.check(hub.isBookmarked(gmail) && hub.bookmarkedEntries.map(\.package.id) == ["gmail"],
+        let network = hub.entries.filter { $0.snapshotProfile && $0.package.permissions.contains("network") }
+        try LocalSmoke.check(hub.entries.count == 28 && network.count == 3 &&
+                             Set(network.compactMap(\.browserLogin)) == [.trello, .lichess, .mastodon] &&
+                             Set(tour.catalog.entries) == Set(network), "Unexpected account setup in the public catalog")
+        guard tour.cloud?.browserLogin == .trello, let bookmark = tour.cloud?.bookmarkKey
+        else { throw LocalFailure("Missing Trello bookmark key") }
+        hub.toggleBookmark(bookmark)
+        try LocalSmoke.check(hub.isBookmarked(bookmark) && hub.bookmarkedEntries.map(\.package.id) == ["trello"],
                              "The saved list should resolve only this public plugin")
-        hub.toggleBookmark(gmail)
-        try LocalSmoke.check(!hub.isBookmarked(gmail) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
+        hub.toggleBookmark(bookmark)
+        try LocalSmoke.check(!hub.isBookmarked(bookmark) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
         try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil },
@@ -34,13 +38,27 @@ enum HubChecks {
                                  HubBrowser(installedOnly: true).listing(hub.entries, query: term).isEmpty,
                                  "Retired hardware preview in market search: " + term)
         }
+        let editors: Set<String> = ["cursor", "trae", "copilot"]
+        try LocalSmoke.check(Set(home.agentPackages.map(\.package.id)) == editors &&
+                             home.visible(home.agentPackages).isEmpty, "Lost or duplicated editor integrations")
+        let assistantCount = LocalAgent.allCases.count + editors.count
+        try LocalSmoke.check(tour.catalog.agents.count == assistantCount &&
+                             Set(tour.catalog.agents.map(\.id)).count == assistantCount,
+                             "The walkthrough must offer all session sources exactly once")
+        let queries = [String(localized: "Agent 会话"), "Codex", "DSH", "Cursor", "TRAE", "Copilot"]
+        let matches = queries.map { HubBrowser().listing(hub.entries, query: $0) }
+        for result in [home, installed] + matches {
+            let cards = result.cards(in: .assistant, order: .featured)
+            guard case .agentSessions = cards.first, cards.count == 1,
+                  cards.first?.name == String(localized: "Agent 会话") else {
+                throw LocalFailure("Agent search must lead to one shared session page")
+            }
+        }
         let examples: [HubCategory: Set<String>] = [
-            .messages: ["weflow", "gmail", "slack-live", "discord-live", "googlechat"],
-            .organize: ["vnote", "apple-planner", "googlecalendar", "googleclassroom", "todoist"],
-            .reading: ["audiobookshelf", "wanikani", "browser", "googledocs", "microsoft-365", "notion", "raindrop"],
-            .imports: ["calendar-exports", "note-exports", "mail-exports", "telegram", "slack", "chatgpt", "strava"],
-            .work: ["github", "git-activity", "clockify", "linear", "jira"],
-            .life: ["gadgetbridge", "apple-health", "splitwise"], .automation: ["task-feed", "local-folder", "app-activity"]
+            .messages: ["weflow", "mastodon"], .organize: ["apple-planner", "things", "trello"],
+            .reading: ["apple-notes", "browser", "obsidian", "logseq", "zotero-local", "bear", "calibre"],
+            .imports: ["calendar-exports", "note-exports", "mail-exports", "file-import"],
+            .work: ["git-activity"], .life: ["lichess", "apple-health"], .automation: ["local-folder", "app-activity"]
         ]
         for (category, expected) in examples {
             let group = HubBrowser(category: category).listing(hub.entries, query: "")
@@ -61,51 +79,7 @@ enum HubChecks {
                                  cards.filter { $0.name == planner.displayName }.count == 1,
                                  "Native calendar collector duplicated, routed as an import or unavailable")
         }
-        let work = home.cards(in: .work, order: .featured)
-        try LocalSmoke.check(work.filter { $0.name == "GitHub" }.count == 1 &&
-                             work.filter { $0.name == "GitLab" }.count == 1 &&
-                             !work.contains { ["Git", "Git Activity", "GitHub Notifications"].contains($0.name) },
-                             "Code host cards must not repeat the shared repository reader or GitHub notices")
-        for family in [CodeCollector.github, .gitlab, .bitbucket] {
-            guard let host = hub.entries.first(where: { $0.codeCollector == family }),
-                  let local = hub.entries.first(where: { $0.codeCollector == .local }) else {
-                throw LocalFailure("Missing host " + family.title)
-            }
-            let channels = host.codeSections(in: hub.entries)
-            try LocalSmoke.check(channels.compactMap(\.codeCollector) == family.sections &&
-                                 channels.last?.id == local.id && channels.last?.snapshotUsesRepositories == true &&
-                                 HubBrowser(selectedID: host.id).isShowing(local, in: hub.entries),
-                                 "Local repository scope must be shared without sharing service tokens")
-        }
-        for (query, label) in [("GitHub", "GitHub"), ("GitHub Notifications", "GitHub"),
-                               ("GitLab", "GitLab"), ("本地仓库", "Git"), ("Git Activity", "Git")] {
-            let hits = HubBrowser().listing(hub.entries, query: query).cards(in: .work, order: .name)
-            try LocalSmoke.check(hits.map(\.name) == [label], "Unexpected code search for " + query)
-        }
-        if let local = hub.entries.first(where: { $0.codeCollector == .local }),
-           let notices = hub.entries.first(where: { $0.codeCollector == .notices }) {
-            func copy(_ item: HubEntry, source: HubSource, updating: Bool) -> HubEntry {
-                HubEntry(id: source.id + "/" + item.package.id, package: item.package, source: source,
-                         installed: true, bundled: false, canInstall: updating, updateAvailable: updating,
-                         reason: "", digest: item.digest, isLocal: false, installedDigest: item.digest,
-                         installedVersion: item.package.version, installedExtensions: nil, active: true, status: "")
-            }
-            let selected = [notices, local].map { copy($0, source: $0.source, updating: false) }
-            let mine = HubBrowser(installedOnly: true).listing(selected, query: "")
-            try LocalSmoke.check(Set(mine.cards(in: .work, order: .name).map(\.name)) == ["Git", "GitHub"],
-                                 "Independent installed packages must remain manageable")
-            let update = copy(notices, source: notices.source, updating: true)
-            let newer = HubBrowser().listing(hub.entries.map { $0.id == update.id ? update : $0 }, query: "")
-            try LocalSmoke.check(newer.visible(newer.updates).contains { $0.id == notices.id } &&
-                                 !newer.cards(in: .work, order: .featured).contains { $0.name == "GitHub" },
-                                 "A pending notification update should appear exactly once")
-            let source = HubSource(id: "extra", name: "Extra", address: "", isDefault: false, issue: "")
-            let foreign = copy(local, source: source, updating: false)
-            try LocalSmoke.check(foreign.codeCollector == nil &&
-                                 !notices.codeSections(in: hub.entries + [foreign]).contains(foreign),
-                                 "Same-name third-party package joined a default market group")
-        }
-        print("PASS code hosts, independent Git grants, focused search and source boundaries")
+        try checkCodeCollectors(hub.entries)
         let localGit = hub.entries.filter { $0.snapshotUsesRepositories }
         try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
                              localGit.allSatisfy { !$0.needsExport && !$0.snapshotUsesFile && $0.matchesMarket("本地仓库") },
@@ -116,18 +90,24 @@ enum HubChecks {
             try LocalSmoke.check(!hub.entries.contains { $0.native == .browser && $0.matchesMarket(term) },
                                  "Retired reading watcher returned in browser search")
         }
-        let secondary: Set<String> = ["googlemeet", "box-live", "dropbox-live"]
-        let featured = home.groups.values.joined()
-        try LocalSmoke.check(!featured.contains { secondary.contains($0.package.id) || $0.needsExport },
-                             "Metadata-only or file-import sources returned to recommendations")
+        guard var weflow = home.groups[.messages]?.first(where: { $0.package.id == "weflow" }) else {
+            throw LocalFailure("Missing WeFlow community integration")
+        }
+        try LocalSmoke.check(weflow.isPersonalContribution && !weflow.isOfficial && weflow.bundled &&
+                             weflow.native == .wechat && weflow.publisher().links?.code == HubPublisherLinks.official("weflow").code,
+                             "WeFlow lost community attribution or native settings")
+        weflow.contributor = nil
+        try LocalSmoke.check(weflow.isPersonalContribution && !weflow.isOfficial &&
+                             weflow.publisher().label == String(localized: "个人贡献"), "Legacy WeFlow attribution")
+        weflow.contributor = "example"
+        try LocalSmoke.check(weflow.isPersonalContribution && !weflow.isOfficial &&
+                             weflow.publisher().label == "@example", "WeFlow contributor handle")
+        weflow.publisherUnknown = true
+        try LocalSmoke.check(!weflow.isPersonalContribution && !weflow.isOfficial && weflow.publisher().links == nil,
+                             "Unknown package claimed WeFlow attribution")
         let complete = HubBrowser().listing(hub.entries, query: "", forCategoryMenu: true)
         try LocalSmoke.check(complete.categories.contains(.imports) && !home.categories.contains(.imports),
                              "File imports must stay reachable from the category menu")
-        for id in secondary {
-            let hits = HubBrowser().listing(hub.entries, query: id)
-            try LocalSmoke.check(hits.groups.values.joined().contains { $0.package.id == id },
-                                 "Metadata source missing from explicit search: " + id)
-        }
         let automatic = HubBrowser().listing(hub.entries, query: "账号直连").groups.values.flatMap { $0 }
         try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile },
                              "File-only history cannot qualify as an account sync")
@@ -172,10 +152,16 @@ enum HubChecks {
         try await verifyRevocation(entry, grant: grant)
         await hub.remove(entry)
         try LocalSmoke.check(hub.entries.contains { $0.id == profile.id && !$0.installed }, "Uninstall")
-        guard let task = hub.entries.first(where: { $0.package.id == "task-feed" }) else {
-            throw LocalFailure("Missing scheduled job collector")
+        // Developers can still install a scheduled feed without advertising it in the market.
+        let manifest = URL(fileURLWithPath: "Hub/connectors/task-feed/connector.json")
+        guard let package = await hub.local(manifest), package.isLocal, package.canInstall, package.folderProfile
+        else { throw LocalFailure("Missing local scheduled job collector " + hub.issue) }
+        await hub.install(package)
+        guard let task = hub.entries.first(where: { $0.id == package.id && $0.installed }),
+              HubBrowser(installedOnly: true).listing(hub.entries, query: "task-feed")
+                  .groups.values.joined().contains(where: { $0.id == task.id }) else {
+            throw LocalFailure("A local task feed must remain manageable " + hub.issue)
         }
-        await hub.install(task)
         let feed = folder.appendingPathComponent("tasks.posfeed")
         let batch = #"[{"source":"calendar","account":"sample","id":"one","title":"Meet","text":"Garden","timestamp":"2026-05-01T08:00:00Z"}]"#
         try Data(batch.utf8).write(to: feed)
@@ -202,9 +188,9 @@ enum HubChecks {
         try await snapshotFeeds(hub, root: fixtures.appendingPathComponent("feeds"), scratch: folder)
         try await CollectorScopes.checkVault(hub, fixtures: fixtures, scratch: folder)
         try await CollectorScopes.checkHook(hub, fixtures: fixtures)
-        let zip = try fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)
-            .first { $0.lastPathComponent.hasPrefix("telegram-") }
-        guard let zip, let preview = await hub.local(zip), preview.snapshotProfile, preview.canInstall
+        // Keep the old chat export worker exercisable without advertising it in the market.
+        let telegram = URL(fileURLWithPath: "Hub/connectors/telegram/connector.json")
+        guard let preview = await hub.local(telegram), preview.isLocal, preview.snapshotProfile, preview.canInstall
         else { throw LocalFailure("Missing snapshot preview " + hub.issue) }
         await hub.install(preview)
         guard let worker = hub.entries.first(where: { $0.id == preview.id && $0.installed && !$0.active })
@@ -237,6 +223,35 @@ enum HubChecks {
         await hub.remove(worker)
         print("PASS  Snapshot package, explicit consent, local export, edit, replay, tamper and revoke")
         print("PASS  Offline Hub, install, consent, scheduled import, task updates, scope and disconnect")
+    }
+
+    private static func checkCodeCollectors(_ entries: [HubEntry]) throws {
+        guard let local = entries.first(where: { $0.codeCollector == .local }) else {
+            throw LocalFailure("Missing local repository reader")
+        }
+        let hosts = try [CodeCollector.github, .notices, .gitlab, .bitbucket].map {
+            try CollectorScopes.legacy($0.rawValue, source: local.source)
+        }
+        let mixed = entries + hosts
+        for query in ["", "本地仓库", "Git Activity"] {
+            let work = HubBrowser().listing(mixed, query: query).cards(in: .work, order: .name)
+            try LocalSmoke.check(work.map(\.name) == ["Git"], "Only local version control belongs in discovery")
+        }
+        let installed = HubBrowser(installedOnly: true).listing(mixed, query: "")
+        try LocalSmoke.check(installed.cards(in: .work, order: .name).map(\.name) == ["Bitbucket", "GitHub", "GitLab"],
+                             "Existing repository accounts must stay manageable without duplicate GitHub notices")
+        for host in hosts {
+            guard let family = host.codeCollector else { throw LocalFailure("Missing legacy repository family") }
+            let channels = host.codeSections(in: mixed)
+            try LocalSmoke.check(channels.compactMap(\.codeCollector) == family.sections &&
+                                 channels.last?.id == local.id && HubBrowser(selectedID: host.id).isShowing(local, in: mixed),
+                                 "A legacy account lost access to the shared repository picker")
+            try LocalSmoke.check(host.supportsGitLabInstance == (family == .gitlab), "GitLab server picker changed scope")
+        }
+        let source = HubSource(id: "extra", name: "Extra", address: "", isDefault: false, issue: "")
+        let foreign = try CollectorScopes.legacy("github", source: source)
+        try LocalSmoke.check(foreign.codeCollector == nil, "Third-party package joined the default code group")
+        print("PASS  local repositories, retained accounts and independent GitLab settings")
     }
 
     /// Match the Hub inventory to outputs from the packaged workers, then use the real importer twice.
@@ -332,7 +347,7 @@ enum HubChecks {
              "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nWater the seedlings.\n")
         ]
         let official = hub.entries.filter { $0.source.isDefault && $0.folderProfile }.map { $0.package.id }
-        let covered = Set(samples.map { $0.slug } + ["note-exports", "task-feed"])
+        let covered = Set(samples.map { $0.slug } + ["note-exports"])
         try LocalSmoke.check(Set(official) == covered, "Missing or stale Hub file profile samples")
         for sample in samples {
             guard let profile = hub.entries.first(where: { $0.package.id == sample.slug && $0.canInstall })
@@ -540,6 +555,12 @@ enum HubPublicationChecks {
                              item.bookmarkKey == "reading:2049lab/personos-hub/connectors/reading" &&
                              item.bookmarkKey != communityKey,
                              "The official bookmark must remain separate from an independent release with the same ID")
+        var retired = item
+        retired.unlisted = true
+        let mine = HubBrowser(installedOnly: true).listing([retired], query: "读书划线")
+        try LocalSmoke.check(!retired.isOfficial && !WelcomeCatalog.supports(retired) &&
+                             HubBrowser().listing([retired], query: "读书划线").isEmpty &&
+                             mine.updates == [retired], "An unlisted receipt is only accessible from Installed")
         let official = "https://github.com/2049lab/personos-hub"
         try LocalSmoke.check(item.publisher().links?.code.absoluteString == official + "/tree/main/connectors/reading" &&
                              item.publisher().links?.history.absoluteString == official + "/commits/main/connectors/reading" &&

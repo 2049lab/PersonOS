@@ -19,7 +19,8 @@ import zipfile
 
 RESOURCES = Path(__file__).resolve().parent
 sys.path.insert(0, str(RESOURCES))
-from hub_catalog import manifest_digest, payload, unique_object, validate, validate_disclosure, validate_listing
+from hub_catalog import (BUNDLED_CONTRIBUTORS, OFFICIAL_COLLECTORS, OFFICIAL_UNLISTED, manifest_digest,
+                         payload, unique_object, validate, validate_disclosure, validate_listing)
 
 PUBLIC = "https://github.com/2049lab/personos-hub"
 LOCAL = dict(id="local", isDefault=False, name="本地安装", address="", issue="")
@@ -302,6 +303,13 @@ def origin(listing):
     return listing["publisher"], listing["repository"], listing["directory"]
 
 
+def registered(slug, listing):
+    # A missing publisher record in an old feed cannot turn a community ID into an official one.
+    if listing is None:
+        return slug in OFFICIAL_COLLECTORS
+    return slug not in OFFICIAL_COLLECTORS and slug not in OFFICIAL_UNLISTED
+
+
 def cached_publication(container, row, seed, *, receipt=False):
     """Old caches and receipts recorded no upstream. Recover only known identities."""
     key = "listing" if receipt else "listings"
@@ -361,6 +369,8 @@ class Market:
                     (key not in self.seed or (self.seed[key].get("runtime") and version(val) > version(self.seed[key])))
                 }
             for slug, row in rows.items():
+                if slug != row.get("id"):
+                    continue
                 from_feed = feed["packages"].get(slug) == row
                 preview = feed.get("disclosures", {}).get(slug) if from_feed else None
                 listing, unknown = None, False
@@ -369,6 +379,12 @@ class Market:
                         listing, unknown = cached_publication(feed, row, self.seed)
                     else:
                         listing = self.seed.listings.get(slug)
+                    if not registered(slug, listing):
+                        # An invalid replacement must not hide the trusted offline release.
+                        if slug not in self.seed or not registered(slug, self.seed.listings.get(slug)):
+                            continue
+                        row, preview = self.seed[slug], self.seed.disclosures.get(slug)
+                        listing, unknown = self.seed.listings.get(slug), False
                 entry = self.entry(src, row, preview, listing, unknown)
                 if entry["installed"]:
                     shown.add(slug)
@@ -378,7 +394,9 @@ class Market:
                 row = receipt["package"]
                 listing, unknown = self.installed_publication(receipt)
                 entry = self.entry(receipt["source"], row, receipt.get("disclosure"), listing, unknown)
-                if listing and "listings" in self.feeds[0]:
+                if receipt["source"]["isDefault"] and not registered(slug, listing):
+                    entry["unlisted"] = True
+                if entry.get("unlisted") or (listing and "listings" in self.feeds[0]):
                     entry["publicationIssue"] = "默认市场已不再收录此插件。已安装的副本可在这里卸载。"
                 yield entry
 
@@ -393,7 +411,7 @@ class Market:
         digest = manifest_digest(row)
         current = self.installed.get(slug)
         same = bool(current and current["source"]["id"] == src["id"])
-        seed = self.seed.get(slug)
+        seed = self.seed.get(slug) if registered(slug, self.seed.listings.get(slug)) else None
         bundled = bool(seed and ("runtime" not in seed or slug == "weflow"))
         # Existing independent installations stay on their chosen source even if the
         # same ID is later accepted into the default market. Native slots stay reserved.
@@ -439,7 +457,11 @@ class Market:
             listing, unknown = previous, unverified
         if row == seed and not publication_issue:
             preview = self.seed.disclosures.get(slug, preview)
+        contributor = None
+        if src["isDefault"] and bundled and row == seed and not listing and not publication_issue and not unknown:
+            contributor = BUNDLED_CONTRIBUTORS.get(slug)
         return dict(id=src["id"] + "/" + slug, package=row, source=src, installed=same,
+                    contributor=contributor,
                     bundled=bundled and (src["isDefault"] or same), canInstall=not reason,
                     updateAvailable=same and not reason, reason=reason, digest=digest,
                     listing=listing, listingDigest=sha(encoded(listing)) if listing else None,
@@ -451,6 +473,20 @@ class Market:
                     installedVersion=current["package"]["version"] if same else None,
                     installedExtensions=current["package"]["runtime"].get("extensions") if same else None,
                     isLocal=src == LOCAL, active=False, status="", disclosure=preview)
+
+    def install_files(self, entry, paths):
+        # These archives replace the download only. Installation and grants remain separate.
+        row, src = entry["package"], entry["source"]
+        slug = row["id"]
+        if (src["isDefault"] and slug in {"cursor", "trae", "copilot"} and row == self.seed.get(slug)
+                and not entry["listing"] and not entry["publisherUnknown"] and slug not in self.seed.listings):
+            archive = RESOURCES / "AgentPackages" / f"{slug}-{row['version']}.zip"
+            if archive.exists():
+                manifest, files = local(archive)
+                if manifest != row:
+                    raise Issue("文件校验失败，请重新获取插件。")
+                return files
+        return remote(src, paths)
 
     def run(self, req):
         op = req["op"]
@@ -504,7 +540,7 @@ class Market:
             raise Issue(entry["reason"])
         paths = row["runtime"].get("files", {})
         if paths and not entry["isLocal"]:
-            files = remote(entry["source"], paths)
+            files = self.install_files(entry, paths)
         verify(row, files)
         digest = entry["digest"]
         if files:

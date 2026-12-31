@@ -26,6 +26,11 @@ struct HubEntry: Decodable, Hashable, Sendable, Identifiable {
     var publicationIssue: String?
     var installedPermissions: [String]?
     var installedDisclosure: HubDisclosure?
+    var contributor: String?
+    var unlisted: Bool?
+
+    // Existing grants remain valid, but these receipts are only reachable in Installed.
+    var managementOnly: Bool { unlisted == true }
 }
 
 private struct HubReply: Decodable, Sendable {

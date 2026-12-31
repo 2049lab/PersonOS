@@ -83,7 +83,14 @@ class Resources(unittest.TestCase):
             r'case \("([^"]+)", "([^"]+)", "([^"]+)"\):\s+'
             r'reads = String\(localized: "([^"]+)"\)\s+saves = String\(localized: "([^"]+)"\)', scope
         )
-        self.assertEqual(len(bindings), len(collectors))
+        # Installed copies still need the original permission text after delisting.
+        catalog_spec = importlib.util.spec_from_file_location("catalog", ROOT / "Hub/scripts/catalog.py")
+        catalog = importlib.util.module_from_spec(catalog_spec)
+        catalog_spec.loader.exec_module(catalog)
+        self.assertFalse(collectors & catalog.OFFICIAL_UNLISTED)
+        for package in catalog.OFFICIAL_UNLISTED:
+            disclosures[package] = mac.load(ROOT / "Hub/connectors" / package / "disclosure.json")
+        self.assertCountEqual([binding[0] for binding in bindings], disclosures.keys())
         for package, reads, saves, reads_key, saves_key in bindings:
             expected = disclosures[package]
             self.assertEqual((reads, saves), (expected["reads"], expected["saves"]))

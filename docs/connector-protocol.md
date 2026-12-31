@@ -8,7 +8,9 @@ PersonOS builds connectors from the [PersonOS Hub](https://github.com/2049lab/pe
 
 ## Community publishers
 
-The default market distinguishes official packages from community releases through the optional [listings map](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#community-listings). It serves the reviewed files directly. The client validates the listing against the exact mirrored manifest and carries its digest through installation confirmation. Only the default source can present this attribution. Local archives and independently added markets retain their own source labels.
+The **Official** badge identifies releases from the PersonOS team. WeFlow is a personal contribution bundled with the Mac app. **View Source** opens the [reviewed Hub copy](https://github.com/2049lab/personos-hub/tree/main/connectors/weflow).
+
+For independently published packages, the default market uses the [listings map](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#community-listings). One public release repository can host several collectors, each with its own ID and distribution permission. The client validates each listing against the exact mirrored manifest and carries its digest through installation confirmation. Local archives and independently added markets retain their own source labels.
 
 The market menu can prefill the GitHub publication form with an explicitly entered public repository, collector ID, version and optional directory. GitHub handles the final submission. Users can search by publisher and inspect the pinned source, releases, feedback link, permissions and record preview before installation. For updates, the confirmation sheet highlights added permissions and shows the previous scope in details.
 
@@ -39,15 +41,14 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 
 | Source package | Current trigger |
 | --- | --- |
-| Agent sessions | End-of-turn notification, explicit import and periodic reconciliation |
+| [Agent sessions](#agent-sessions) | Per-source sync, authorized editor hooks or a selected session directory |
 | Apple Health | Foreground reconciliation with HealthKit anchors while enabled |
 | Browser | A clip action, an authorized bookmark event or a supported page observer |
 | File import | A user confirms a selected input |
 | Local folder | File events and a periodic reconciliation scan |
 | WeFlow | Confirmed export import or periodic sync with an authorized local client |
 | Direct account connections | Poll every 15 minutes while the app runs, within the approved scope and each service’s limits |
-| Export profiles | Check the selected file or folder every minute for changed exports |
-| Task feed | Check a selected folder for records produced by an independently authorized job |
+| Export profiles | Check the selected folder every minute for changed exports |
 
 Combine `index.json.connectors` with the optional `index.json.scoped` array for the full list. Mac builds before 22 read the first array only. A package ID must occur at most once across the two arrays. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.
 
@@ -86,27 +87,32 @@ The [runtime contract](https://github.com/2049lab/personos-hub/blob/main/docs/fo
 
 The host stores source metadata, versioned payloads, install receipts and folder grants under the local library's `Hub/` directory. It confirms a package digest on installation, checks the file map and verifies worker bytes again at launch. Installing a package grants no data access. Replacing or uninstalling stops the old connection. A new version needs a fresh grant. Saved records remain available after disconnect.
 
-Agent sessions use the local reader and a per-agent switch. The [task feed](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed) provides an alternative for scheduled producers. A job retains its own authorization, writes complete batches to a dedicated local folder and can be stopped separately. The Mac checks a folder once per minute while running. It ignores hidden files, subdirectories and links. The host replays files on restart using stable record identities. Manually removing an output file never implies a deletion request.
+The import center processes a batch after the user confirms it. The six export folder profiles check the selected folder every minute for calendar, contact, email, note, table or transcript files. They skip hidden files, links and subdirectories. New records require another export from the source.
 
-The market lists manual file imports separately from services that poll an account. The default Mac gallery leaves file imports and three limited activity feeds (Google Meet, Dropbox and Box) out of recommendations. Search or choose a category to find them. Installed packages and available updates remain accessible. Granting access to a file does not connect an account. See [the review of the previous catalog](https://github.com/2049lab/personos-hub/blob/main/docs/coverage.zh-CN.md).
+Scheduled Python snapshot workers use the fixed `collect.py` [protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user’s permissions and write records to a temporary directory. Workers receive only the credentials needed for the authorized job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
 
-Scheduled Python workers use the fixed `collect.py` [snapshot protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#scheduled-snapshot-workers). They receive one JSON request over standard input, run with the current user's permissions, and write records into a temporary directory. The Mac checks file and directory jobs every minute. Directory jobs re-read nested changes even when the parent timestamp is unchanged. Most account jobs run every 15 minutes. Zhihu requires billing acknowledgement and persists the last attempt across launches to limit calls to one per 24 hours. Secrets are held in the Mac Keychain and supplied only to the selected worker during an authorized run. An install never starts a job. Stopping collection revokes the local grant. Revoke provider-side permissions separately.
+### Removed from the default market
+
+The current default catalog contains 28 packages, including the import center and six export folder profiles. The 105 removed packages no longer appear in default market discovery or search, even with a cached catalog. Existing installations remain under **Installed** for management or removal. Saved records stay in the library. Stop any separately scheduled jobs at their source.
+
+### Agent sessions
+
+Setup and **Connectors → Agent Chats** share one availability check. Discovery grants no access, installs no plugins and imports no messages. Authorize each source separately.
+
+- **Built-in readers** can import history and new conversations from Codex, Claude Code, DeepSeek Harness, Hermes, OpenClaw, OpenCode, Gemini CLI and Kimi CLI. The Codex and Claude Code plugins are optional.
+- **Optional Hub packages** require installation and a separate grant. Cursor and TRAE China capture new turns only. GitHub Copilot reads the selected CLI session directory or a single VS Code workspace’s `chatSessions` directory. Detection checks for local configuration or candidate files. It does not establish that any conversation is readable.
 
 ### Selecting a scope
 
-Build 22 recognizes the four [scoped worker contracts](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#connection-forms-in-mac-build-22). The host binds each directory grant to the selected folder identity. Local app and signed-in CLI workers receive the user's chosen scope or identity. Account workers receive their own token and account label or resource ID. Check the package guide for time windows, paging limits and required external software.
+The host binds each directory grant to the selected folder. Local app connectors use the chosen folder, project or tag. Git Activity reads local repositories using the selected author addresses. No remote hosting account is required.
 
 Cursor and TRAE ask for a separate opt-in before installing editor hooks. New prompt and visible reply pairs can be queued while PersonOS is closed. Stop or remove the collector to unregister the receiver. Retained originals and completed local events remain on disk. Updating a managed hook removes its previous registration and requires a new authorization.
 
 Mac build 23 accepts one to five comma-separated addresses for Git Activity 0.2 and later. Matching uses the exact author email and each address keeps its original identity. Older packages retain a single-address form.
 
-For Memos, Audiobookshelf, linkding and Home Assistant the Mac asks for an HTTPS instance. Use the exact base address including any path prefix. Changing it clears the token. For linkding supply a stable account label and for Home Assistant specify the permitted entity IDs. Build 22 takes the combined value in the account field. See the [instance contract](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#instance-connections).
-
 ### Account credentials
 
-The default connection form accepts a service token. GitLab 0.3.0 supports one HTTPS instance per connection. Changing the instance clears the token, and each instance has a separate record namespace. First-party adapters can require additional fields such as an authorized channel, file, board or A1 range. Workers receive only their own grant. Microsoft device authorization uses a user-configured public client and requests read access for selected feeds. The host retains the account pin and renewable credential in Keychain and sends a short-lived Graph access token to the installed worker. A personal Microsoft account cannot use the Teams or Planner feeds.
-
-Dropbox, Box, Zoom and Webex workers use a private pipe for OAuth rotation. A provider may replace its refresh token before returning any data. The Mac saves one bounded replacement to the matching Keychain item independently of the later collection result. Stopping mid-refresh or losing Keychain access can require reconnecting. A rotated credential is never imported as a record.
+The default market supports browser authorization for Trello, Mastodon.social and Lichess. After browser approval, the user confirms collection on the Mac. Only then does the host store credentials in Keychain and start the job. The Mac checks for new records every 15 minutes while running. A successful login alone does not establish read access to the requested data.
 
 ### Connection preview and local policies
 
@@ -114,6 +120,4 @@ Build 24 reads optional [collection previews](https://github.com/2049lab/persono
 
 A custom [record policy](https://github.com/2049lab/personos-hub/blob/main/docs/customize.md) runs as part of the installed worker before import. Local variants are installed as ordinary single-collector ZIPs. The manifest pins all original and custom code. Connection permissions, validation, stable IDs and the grant lifecycle also apply to customized packages.
 
-New connections to official mail services save the subject and arrival time by default. Selecting the sender also saves the From field. The selected fields are part of the grant. Local policy packages receive the original metadata feed and choose their own output.
-
-For mail workers that implement the [progress protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#mail-progress-for-mac-build-24-and-later), the host commits progress to the current grant after all accepted records have been written. A failed run replays from the prior checkpoint. Empty batches can advance, including batches where a user policy dropped every record. Disconnecting or replacing the grant discards its checkpoint.
+For legacy mail workers that implement the [progress protocol](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#mail-progress-for-mac-build-24-and-later), the host commits progress to the current grant after all accepted records have been written. A failed run replays from the prior checkpoint. Empty batches can advance, including batches where a user policy dropped every record. Disconnecting or replacing the grant discards its checkpoint.

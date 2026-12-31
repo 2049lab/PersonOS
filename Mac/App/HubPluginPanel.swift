@@ -55,6 +55,7 @@ struct HubPluginPanel<Actions: View>: View {
                 HStack(spacing: POS.posSpace8) {
                     Text(verbatim: item.displayName).font(.posPage).accessibilityAddTraits(.isHeader)
                     if item.isOfficial { HubOfficialTag() }
+                    else if item.isPersonalContribution { HubContributorTag() }
                 }
                 Text(verbatim: item.summary).font(.posReading).foregroundStyle(Color.hint)
                     .fixedSize(horizontal: false, vertical: true)

@@ -3,11 +3,13 @@ import SwiftUI
 struct AgentSetupView: View {
   @ObservedObject var m: PersonModel
   @ObservedObject var sync: AgentSync
+  @ObservedObject private var hub = HubStore.shared
   @State private var story: WelcomeStory
   @Environment(\.accessibilityReduceMotion) private var reduce
   private var stage: AgentSetupStage { story.separateInstall ? .welcome : (m.setupStage ?? .welcome) }
   @State private var selection = Set<LocalAgent>()
   @State private var settings: Connector?
+  @State private var packageSettings: HubEntry?
   @State private var installPlugins = false
   @State private var saving = false
   @State private var addedSource = false
@@ -26,25 +28,43 @@ struct AgentSetupView: View {
     }
   }
 
-  private var agents: [LocalAgent] {
-    LocalAgent.allCases.filter { stage != .result || sync.connected.contains($0) }
+  private func connected(_ source: WelcomeSource) -> Bool {
+    switch source {
+    case .agent(let agent): sync.connected.contains(agent)
+    case .package(let item): item.active
+    }
+  }
+  private func detected(_ source: WelcomeSource) -> Bool {
+    switch source {
+    case .agent(let agent): sync.available(agent)
+    case .package(let item): sync.available(packageID: item.package.id)
+    }
+  }
+  private var sources: [WelcomeSource] { WelcomeSource.agents(in: hub.entries) }
+  private var connectedCount: Int { sources.filter(connected).count }
+  private var agents: [WelcomeSource] {
+    let all = sources
+    if stage == .result { return all.filter(connected) }
+    if busy { return all }
+    // Keep detected sources above the fold, including those with a separate grant.
+    func found(_ source: WelcomeSource) -> Bool { connected(source) || detected(source) }
+    return all.filter(found) + all.filter { !found($0) }
   }
   private var busy: Bool { sync.scanning && stage == .select }
   private var noSources: Bool {
-    stage == .select && !busy && sync.connected.isEmpty
-      && sync.discoveries.count == LocalAgent.allCases.count && !agents.contains { sync.available($0) }
+    stage == .select && !busy && connectedCount == 0
+      && sync.discoveries.count == LocalAgent.allCases.count && !sources.contains(where: detected)
   }
   private var connecting: Bool { stage == .result && !sync.configuring.isEmpty }
   private var title: String {
     if busy { return String(localized: "正在查找本机的 Agent…") }
     if noSources { return String(localized: "未找到可连接的 Agent") }
     if connecting { return String(localized: "正在连接 Agent…") }
-    if stage == .result { return String(localized: "已连接 \(sync.connected.count.formatted()) 个来源") }
+    if stage == .result { return String(localized: "已连接 \(connectedCount.formatted()) 个来源") }
     return String(localized: "连接你的 Agent")
   }
   private var caption: String {
-    if busy { return "\(sync.discoveries.count) / \(LocalAgent.allCases.count)" }
-    if sync.paused { return String(localized: "同步已暂停") }
+    if sync.paused && !sync.connected.isEmpty { return String(localized: "同步已暂停") }
     if stage == .result {
       let remaining = sync.progress.values.reduce(0) { $0 + $1.pending }
       if remaining > 0 { return String(localized: "\(remaining.formatted()) 份记录待导入") }
@@ -53,14 +73,18 @@ struct AgentSetupView: View {
       return ""
     }
     if noSources { return String(localized: "你可以先写手记，之后在「连接器」中添加来源。") }
-    return String(localized: "选择要保存的对话来源。历史和新增对话都会同步到这台 Mac。")
+    return String(localized: "选择要同步的对话。需要插件的来源会单独请求授权。")
   }
 
   private var choices: some View {
-    VStack(spacing: 0) {
-      ForEach(agents) { agent in
-        if agent != agents.first { Rule().padding(.leading, stage == .select && !noSources ? 94 : 68) }
-        row(agent)
+    let items = agents
+    return VStack(spacing: 0) {
+      ForEach(items) { source in
+        if source != items.first { Rule().padding(.leading, stage == .select && !noSources ? 94 : 68) }
+        switch source {
+        case .agent(let agent): row(agent)
+        case .package(let item): packageRow(item)
+        }
       }
     }.padding(.vertical, POS.posSpace4)
   }
@@ -147,13 +171,19 @@ struct AgentSetupView: View {
     }
     .padding(.horizontal, 38).padding(.vertical, 28)
     .overlay {
-      if stage == .result && addedSource && !connecting && sync.issue.isEmpty && !sync.connected.isEmpty {
+      if stage == .result && addedSource && !connecting && sync.issue.isEmpty && connectedCount > 0 {
         SetupShot(duration: PaperBurst.duration) { PaperBurst(time: $0) }.allowsHitTesting(false)
       }
     }
     .onChange(of: selection) { _, _ in installPlugins = false }
+    .sheet(item: $packageSettings) { item in
+      WelcomeHubSettings(id: item.id).preferredColorScheme(.light)
+    }
     .task(id: stage) {
-      if stage == .select { await sync.discover() }
+      if stage == .select {
+        hub.start()
+        await sync.discover()
+      }
     }
   }
 
@@ -161,7 +191,7 @@ struct AgentSetupView: View {
     selection.contains { AgentPlugin.supports($0) && !sync.connected.contains($0) }
   }
   private var connectTitle: String {
-    if selection.isEmpty { return sync.connected.isEmpty ? String(localized: "连接") : String(localized: "完成") }
+    if selection.isEmpty { return connectedCount == 0 ? String(localized: "连接") : String(localized: "完成") }
     return offersPlugins && installPlugins ? String(localized: "安装插件并同步") : String(localized: "连接并同步")
   }
   private func finish(_ target: SectionID) {
@@ -196,20 +226,43 @@ struct AgentSetupView: View {
           saving = true
           Task {
             let toConnect = selection.subtracting(sync.connected)
-            await sync.connect(toConnect, installPlugins: installPlugins)
+            if !toConnect.isEmpty { await sync.connect(toConnect, installPlugins: installPlugins) }
             installPlugins = false
             saving = false
             guard m.canPresent, m.setupStage == .select else { return }
             selection.subtract(sync.connected)
-            if !sync.connected.isEmpty && sync.issue.isEmpty {
+            if connectedCount > 0 && (toConnect.isEmpty || sync.issue.isEmpty) {
               addedSource = !toConnect.isDisjoint(with: sync.connected)
               m.setupStage = .result
             }
           }
         }.buttonStyle(SetupButtonStyle(kind: .primary))
-          .disabled(saving || busy || (selection.isEmpty && sync.connected.isEmpty) || sync.paused)
+          .disabled(saving || busy || (selection.isEmpty ? connectedCount == 0 : sync.paused))
       }
     }
+  }
+
+  private func packageRow(_ item: HubEntry) -> some View {
+    let found = sync.available(packageID: item.package.id)
+    let status = item.active ? String(localized: "已连接")
+      : !found ? String(localized: "未发现")
+      : item.supportsAgentHook ? String(localized: "已找到本机配置") : String(localized: "已找到会话文件")
+    return Button { packageSettings = item } label: {
+      HStack(spacing: 14) {
+        item.marketIcon(size: 38).opacity(item.active || found ? 1 : 0.6)
+          .padding(.leading, stage == .select && !item.active && !noSources ? 30 : 0)
+        VStack(alignment: .leading, spacing: 5) {
+          Text(item.displayName).font(.posReading)
+          Text(busy ? String(localized: "正在查找") : status).font(.posMeta).foregroundStyle(Color.muted)
+        }
+        Spacer(minLength: 0)
+        Text(item.active ? String(localized: "管理") : String(localized: "连接设置"))
+          .font(.posMeta).foregroundStyle(Color.iris)
+      }
+      .padding(.horizontal, 16).frame(height: 58).contentShape(Rectangle())
+    }
+    .disabled(busy || saving || hub.busy)
+    .padding(.horizontal, POS.posSpace4)
   }
 
   private func row(_ agent: LocalAgent) -> some View {

@@ -83,7 +83,7 @@ struct ConnectorDetail: View {
 
     private var permissionTitle: String? {
         switch item {
-        case .agent: String(localized: "允许访问本机 AI 会话（所有 Agent）")
+        case .agent: String(localized: "允许内置 Agent 同步本机会话")
         case .browser: Library.separateInstall ? nil : String(localized: "允许浏览器扩展访问剪藏")
         default: nil
         }

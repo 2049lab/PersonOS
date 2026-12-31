@@ -196,12 +196,12 @@ enum HubCatalogLabels {
         case ("gitlab", "分配给我的议题、我发起的合并请求、指定我评审的合并请求，在所选站点各取最近更新的 100 项", "标题、类型、我的角色、状态、更新时间和合并时间"):
             reads = String(localized: "分配给我的议题、我发起的合并请求、指定我评审的合并请求，在所选站点各取最近更新的 100 项")
             saves = String(localized: "标题、类型、我的角色、状态、更新时间和合并时间")
-        case ("gmail", "收件箱近 7 天的邮件和后续新邮件", "主题和收件时间，可选发件人"):
+        case ("gmail", "收件箱近 7 天的邮件和后续新邮件", "主题、收件时间和原邮件链接，可选发件人"):
             reads = String(localized: "收件箱近 7 天的邮件和后续新邮件")
-            saves = String(localized: "主题和收件时间，可选发件人")
-        case ("googlecalendar", "主日历中正在进行和未来 14 天的日程，含重复和全天日程", "日程标题、开始时间或全天日期"):
+            saves = String(localized: "主题、收件时间和原邮件链接，可选发件人")
+        case ("googlecalendar", "主日历中正在进行和未来 14 天的日程，含重复和全天日程", "日程标题、起止时间或全天日期范围"):
             reads = String(localized: "主日历中正在进行和未来 14 天的日程，含重复和全天日程")
-            saves = String(localized: "日程标题、开始时间或全天日期")
+            saves = String(localized: "日程标题、起止时间或全天日期范围")
         case ("googlechat", "所选聊天空间最近 50 条消息中的文字消息", "消息正文、发送时间，以及接口提供的发送者显示名（如有）"):
             reads = String(localized: "所选聊天空间最近 50 条消息中的文字消息")
             saves = String(localized: "消息正文、发送时间，以及接口提供的发送者显示名（如有）")

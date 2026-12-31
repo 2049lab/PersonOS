@@ -90,11 +90,6 @@ enum HubLabels {
 }
 
 extension HubEntry {
-    /// These feeds describe a file or a meeting space, without its contents or evidence of attendance.
-    var limitedMetadata: Bool {
-        source.isDefault && listing == nil && ["googlemeet", "box-live", "dropbox-live"].contains(package.id)
-    }
-
     var folderProfile: Bool { package.runtime?.type == "file-profile-v1" }
 
     var optionalSource: WorkerSource? {
@@ -276,10 +271,10 @@ enum HubCategory: String, CaseIterable {
     /// Put recognizable services first in the two-row preview, then show every remaining entry.
     var preview: [String] {
         switch self {
-        case .messages: ["weflow", "gmail", "slack-live", "discord-live"]
-        case .organize: ["apple-planner", "googlecalendar", "todoist", "trello"]
-        case .reading: ["notion", "microsoft-365", "browser", "readwise"]
-        case .work: ["github", "gitlab", "linear", "toggl"]
+        case .messages: ["weflow", "mastodon"]
+        case .organize: ["apple-planner", "things", "trello"]
+        case .reading: ["apple-notes", "obsidian", "browser", "bear"]
+        case .work: ["git-activity"]
         default: []
         }
     }
@@ -313,7 +308,12 @@ struct HubBrowser {
         var list = HubListing()
         if includeHost {
             if includes(.assistant) {
-                list.agents = Connector.Filter.agents.items(matching: matchesTitle(.assistant) ? "" : search)
+                let allAgents = matchesTitle(.assistant) || HubDestination.agents.name.localizedCaseInsensitiveContains(search)
+                list.agents = Connector.Filter.agents.items(matching: allAgents ? "" : search)
+                // A precise assistant lookup takes precedence over loose aliases such as "Gemini" + "clipper".
+                if !installedOnly && !search.isEmpty && list.agents.contains(where: {
+                    $0.name.localizedCaseInsensitiveCompare(search) == .orderedSame
+                }) { return list }
             }
             // A native connection remains manageable after its marketplace is removed.
             let represented = Set(entries.filter { $0.bundled || $0.installed }.compactMap(\.native))
@@ -325,6 +325,7 @@ struct HubBrowser {
 
         let installed = Set(entries.filter(\.installed).map { $0.package.id })
         for item in entries where item.listed {
+            if item.managementOnly && !installedOnly { continue }
             if item.source.isDefault && item.package.id == "agent-sessions" { continue }
             if installedOnly {
                 guard item.installed || (item.bundled && !installed.contains(item.package.id)) else { continue }
@@ -332,11 +333,16 @@ struct HubBrowser {
                 guard item.source.id == sourceID else { continue }
             } else if !item.source.isDefault { continue }
             // Keep updates reachable even when the package is no longer a featured source.
-            if discovery && item.source.isDefault && !item.isUpdate && (item.needsExport || item.limitedMetadata) {
+            if discovery && item.source.isDefault && !item.isUpdate && item.needsExport {
                 continue
             }
             let group = HubCategory.category(for: item)
             guard includes(group), matchesTitle(group) || item.matchesMarket(search) else { continue }
+            if AgentSessionPackage.accepts(item) {
+                // Preserve receipts, update counts and individual search hits behind one card.
+                list.agentPackages.append(item)
+                list.folded.insert(item.id)
+            }
             if item.isUpdate { list.updates.append(item) }
             else if !item.installed && !item.bundled && !item.canInstall { list.unavailable.append(item) }
             else { list.groups[group, default: []].append(item) }
@@ -351,12 +357,13 @@ struct HubBrowser {
 }
 
 enum HubCard: Identifiable {
-    case package(HubEntry), connector(Connector)
+    case package(HubEntry), connector(Connector), agentSessions
 
     var id: String {
         switch self {
         case .package(let item): "package:" + item.id
         case .connector(let item): "connector:" + item.name
+        case .agentSessions: "agent-sessions"
         }
     }
 
@@ -364,6 +371,7 @@ enum HubCard: Identifiable {
         switch self {
         case .package(let item): item.cardName
         case .connector(let item): item.name
+        case .agentSessions: HubDestination.agents.name
         }
     }
 }
@@ -380,10 +388,12 @@ struct HubListing {
     var unavailable = [HubEntry]()
     var standalone = [Connector]()
     var agents = [Connector]()
+    var agentPackages = [HubEntry]()
+    var hasAgentSessions: Bool { !agents.isEmpty || !agentPackages.isEmpty }
 
     var categories: [HubCategory] {
         var present = Set(groups.keys)
-        if !agents.isEmpty { present.insert(.assistant) }
+        if hasAgentSessions { present.insert(.assistant) }
         present.formUnion(standalone.map { HubCategory.category(for: $0) })
         present.formUnion((updates + unavailable).map { HubCategory.category(for: $0) })
         return HubCategory.allCases.filter { present.contains($0) }
@@ -391,7 +401,7 @@ struct HubListing {
 
     func cards(in group: HubCategory, order: HubOrder) -> [HubCard] {
         var cards = standalone.filter { HubCategory.category(for: $0) == group }.map(HubCard.connector)
-        if group == .assistant { cards += agents.map(HubCard.connector) }
+        if group == .assistant && hasAgentSessions { cards.append(.agentSessions) }
         let priority = group.preview
         let packages = visible(groups[group] ?? []).sorted { lhs, rhs in
             (priority.firstIndex(of: lhs.package.id) ?? priority.count) <
@@ -438,6 +448,8 @@ extension ConnectorGallery {
                             Text(item.cardName).font(.posTitle)
                             if item.isOfficial && item.codeSections(in: hub.entries).allSatisfy(\.isOfficial) {
                                 HubOfficialTag()
+                            } else if item.isPersonalContribution {
+                                HubContributorTag()
                             } else if item.listing != nil && item.publisher().links != nil {
                                 Text(verbatim: item.publisher().label).font(.posMeta).foregroundStyle(Color.muted)
                             }
@@ -526,7 +538,7 @@ extension ConnectorGallery {
         }
     }
 
-    func apply(_ change: HubReview) {
+    func apply(_ change: HubReview, afterInstall: ((HubEntry) -> Void)? = nil) {
         Task {
             switch change {
             case .install(let entry, _):
@@ -538,6 +550,9 @@ extension ConnectorGallery {
                         query = ""
                     }
                     if !market.isShowing(entry, in: hub.entries) { market.selectedID = entry.id }
+                    if !entry.installed, let installed = hub.entries.first(where: {
+                        $0.id == entry.id && $0.installed && $0.installedDigest == entry.digest
+                    }) { afterInstall?(installed) }
                 }
             case .remove(let entry):
                 await hub.remove(entry)

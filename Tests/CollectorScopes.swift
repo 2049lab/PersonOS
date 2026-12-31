@@ -4,14 +4,13 @@ enum CollectorScopes {
     static func check(_ entries: [HubEntry]) throws {
         let official = entries.filter { $0.source.isDefault && !$0.isLocal }
         let groups: [(SnapshotScope, Set<String>)] = [
-            (.account, ["audiobookshelf", "dida", "ticktick", "siyuan", "joplin", "anki", "yuque", "linkding", "memos", "home-assistant", "simpread"]),
+            (.standard, ["trello", "mastodon", "lichess", "git-activity"]),
             (.local, ["apple-notes", "things", "bear"]),
-            (.session, ["feishu", "tencent-meeting", "dingtalk", "wecom"]),
-            (.directory, ["vnote", "gadgetbridge", "obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre", "koreader"])
+            (.directory, ["obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre"])
         ]
         for (scope, ids) in groups {
             let matches = official.filter { ids.contains($0.package.id) }
-            try LocalSmoke.check(!matches.isEmpty, "No official collector exercised the \(scope) scope")
+            try LocalSmoke.check(matches.count == ids.count, "Missing collectors for the \(scope) scope")
             for entry in matches {
                 let name = entry.package.id
                 try LocalSmoke.check(entry.snapshotProfile && entry.scope == scope,
@@ -22,32 +21,50 @@ enum CollectorScopes {
                                      "GitLab server field exposed to " + name)
             }
         }
-        guard let gitlab = official.first(where: { $0.package.id == "gitlab" }),
-              let github = official.first(where: { $0.package.id == "github" }) else {
-            throw LocalFailure("Missing GitLab or GitHub in the official catalog")
-        }
-        try LocalSmoke.check(gitlab.supportsGitLabInstance && !github.supportsGitLabInstance,
-                             "Self-managed GitLab must not change the GitHub connection form")
-        try LocalSmoke.check(github.scope == .standard && !github.snapshotUsesDirectory,
-                             "A standard service must not request folder access")
         try LocalSmoke.check(official.allSatisfy { $0.disclosure != nil && !$0.collectionCadence.isEmpty },
                              "Every official collector needs a preview")
-        for entry in official where ["gmail", "zoho-office", "microsoft-365"].contains(entry.package.id) {
-            let concise = entry.selectedDisclosure(["mail"], includeSender: false)
-            try LocalSmoke.check(concise?.saves.contains("发件人") == false && concise?.example.contains("林晓") == false
-                                 && entry.mailOptions(selected: true, includeSender: false)["mailFields"] == "subject"
-                                 && entry.mailOptions(selected: false, includeSender: false).isEmpty,
-                                 "Subject-only and non-mail selections must stay separate")
+        guard let source = official.first?.source else { throw LocalFailure("Missing default Hub") }
+        for (slug, scope) in [("joplin", SnapshotScope.account), ("feishu", .session)] {
+            let entry = try legacy(slug, source: source)
+            try LocalSmoke.check(entry.scope == scope && entry.browserLogin == nil &&
+                                 !WelcomeCatalog.supports(entry), "Legacy account changed scope: " + slug)
         }
-        for entry in official where ["zoho-office", "microsoft-365"].contains(entry.package.id) {
+        try checkMailOptions(legacy("gmail", source: source))
+        try checkServers()
+        try checkDirectory()
+    }
+
+    /// Model a receipt left behind by a previous catalog. Never register or run these workers.
+    static func legacy(_ slug: String, source: HubSource) throws -> HubEntry {
+        let root = URL(fileURLWithPath: "Hub/connectors").appendingPathComponent(slug)
+        let decoder = JSONDecoder()
+        let package = try decoder.decode(HubPackage.self, from: Data(contentsOf: root.appendingPathComponent("connector.json")))
+        let disclosure = try decoder.decode(HubDisclosure.self, from: Data(contentsOf: root.appendingPathComponent("disclosure.json")))
+        return HubEntry(id: source.id + "/" + slug, package: package, source: source,
+                        installed: true, bundled: false, canInstall: false, updateAvailable: false,
+                        reason: "", digest: "fixture", isLocal: false, installedDigest: "fixture",
+                        installedVersion: package.version, installedExtensions: nil, active: false, status: "",
+                        disclosure: disclosure, publisherUnknown: false, unlisted: source.isDefault)
+    }
+
+    static func checkMailOptions(_ entry: HubEntry) throws {
+        let concise = entry.selectedDisclosure(["mail"], includeSender: false)
+        try LocalSmoke.check(concise?.saves.contains("发件人") == false && concise?.example.contains("林晓") == false
+                             && entry.mailOptions(selected: true, includeSender: false)["mailFields"] == "subject"
+                             && entry.mailOptions(selected: false, includeSender: false).isEmpty,
+                             "Subject-only and non-mail selections must stay separate")
+        if entry.package.id == "gmail" {
+            let complete = entry.selectedDisclosure(["mail"])
+            try LocalSmoke.check(concise?.saves.contains("原邮件链接") == true &&
+                                 complete?.saves.contains("原邮件链接") == true && complete?.saves.contains("发件人") == true,
+                                 "Gmail links must not depend on sharing the sender")
+        } else {
             let mail = entry.selectedDisclosure(["mail"])
             let notes = entry.selectedDisclosure(["notes"])
             try LocalSmoke.check(mail?.reads.contains("7 天") == true && mail?.saves.contains("发件人") == true
                                  && mail?.saves.contains("正文") == false && notes?.saves.contains("邮件") == false,
                                  "Preview must follow the selected feeds")
         }
-        try checkServers()
-        try checkDirectory()
     }
 
     private static func reject(_ reason: String, _ operation: () throws -> Void) throws {

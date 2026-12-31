@@ -80,7 +80,12 @@ enum HubMailProgressChecks {
         }
         for (slug, helper, test) in [("gmail", false, "legacy"), ("other", true, "legacy"),
                                      ("zoho-office", true, "calendar"), ("microsoft-365", true, "calendar")] {
-            let item = try setup(slug, helper: helper)
+            var item = try setup(slug, helper: helper)
+            if test == "calendar" {
+                // Existing multi-feed installations still support per-feed mail privacy options.
+                item.disclosure = HubDisclosure(reads: "Mailbox", saves: "Subject", example: "Fixture")
+                try CollectorScopes.checkMailOptions(item)
+            }
             try Data(test.utf8).write(to: mode)
             let report = try await connect(item, feeds: "calendar").scan(item)
             try LocalSmoke.check(!report.moreMail && report.checked == 0, "Unexpected mail feed for \(slug)")

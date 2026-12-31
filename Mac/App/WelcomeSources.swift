@@ -17,16 +17,77 @@ struct SetupLink: View {
   }
 }
 
+/// Preview and setup share the same sources, without treating a Hub grant as
+/// permission to read a native agent's conversation directory.
+enum WelcomeSource: Hashable, Identifiable {
+  case agent(LocalAgent), package(HubEntry)
+
+  var id: String {
+    switch self {
+    case .agent(let agent): agent.key
+    case .package(let item): item.id
+    }
+  }
+
+  var name: String {
+    switch self {
+    case .agent(let agent): agent.name
+    case .package(let item): item.displayName
+    }
+  }
+
+  @ViewBuilder func icon(size: CGFloat) -> some View {
+    switch self {
+    case .agent(let agent): Connector.agent(agent).icon(size: size)
+    case .package(let item): item.marketIcon(size: size)
+    }
+  }
+
+  static func supportsSession(_ item: HubEntry) -> Bool {
+    !item.managementOnly && AgentSessionPackage.accepts(item) && (item.installed || item.canInstall)
+  }
+
+  static func agents(in entries: [HubEntry]) -> [Self] {
+    let packages = entries.filter(supportsSession)
+    return LocalAgent.allCases.map(Self.agent) + AgentSessionPackage.allCases.compactMap { source in
+      packages.first { $0.package.id == source.id }.map(Self.package)
+    }
+  }
+}
+
 struct WelcomeAgents: View {
-  static let pitch = 752.0 / Double(LocalAgent.allCases.count)
-  static func column(_ index: Int) -> Double {
-    (Double(index) - Double(LocalAgent.allCases.count - 1) / 2) * pitch
+  static func column(_ index: Int, count: Int) -> Double {
+    (Double(index) - Double(count - 1) / 2) * (752.0 / Double(count))
   }
 
   let layer: WelcomeFrame.Layer
-  @Binding var selected: LocalAgent
+  let agents: [WelcomeSource]
+  @Binding var selected: WelcomeSource
   let discover: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
+
+  private var instructions: String {
+    switch selected {
+    case .agent(let agent):
+      AgentPlugin.supports(agent) ? String(localized: "可以只同步对话，也可以同时安装 PersonOS 插件。")
+        : String(localized: "勾选后，直接从本机读取会话记录，无需安装插件。")
+    case .package(let item):
+      item.supportsAgentHook ? String(localized: "安装插件并授权后，只记录新对话。")
+        : String(localized: "安装插件后，选择一个本机会话目录。")
+    }
+  }
+
+  private func label(_ source: WelcomeSource) -> String {
+    switch source {
+    case .agent(.claude): "Claude"
+    case .agent(.dsh): "DSH"
+    case .agent(.gemini): "Gemini"
+    case .agent(.kimi): "Kimi"
+    case .package(let item) where item.package.id == "copilot": "Copilot"
+    case .package(let item) where item.package.id == "trae": "TRAE"
+    default: source.name
+    }
+  }
 
   var body: some View {
     let launch = layer.toward(.opening)
@@ -34,21 +95,22 @@ struct WelcomeAgents: View {
     let next: WelcomePaper? = layer.other == .capture ? .clip : layer.other == .local ? .folder : nil
     VStack(spacing: 18) {
       HStack(spacing: 8) {
-        ForEach(Array(LocalAgent.allCases.enumerated()), id: \.element) { index, agent in
+        ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
           let active = agent == selected
-          let delay = Double(index) * 0.19 / Double(LocalAgent.allCases.count - 1)
+          let x = Self.column(index, count: agents.count)
+          let delay = Double(index) * 0.19 / Double(agents.count - 1)
           let rise = (1 - max(launch, layer.toward(.capture))).cue(0.18 + delay, 0.8 + delay)
           let slide = layer.toward(.local).cue(delay, 0.7 + delay)
           let show = active && launch > 0 ? (1 - launch).cue(0.04, 0.24) : rise
           Button { selected = agent } label: {
             VStack(spacing: 8) {
-              Connector.agent(agent).icon(size: 44)
+              agent.icon(size: 44)
                 .shadow(color: .ink.opacity(0.07), radius: 5, y: 3)
-              Text(agent == .dsh ? "DSH" : agent.name).font(.posControl.weight(active ? .medium : .regular))
-                .lineLimit(1).minimumScaleFactor(0.92)
+              Text(label(agent)).font(.posControl.weight(active ? .medium : .regular))
+                .lineLimit(1).minimumScaleFactor(0.82)
                 .foregroundStyle(active ? Color.iris : Color.hint)
             }
-            .frame(width: Self.pitch - 8, height: 91)
+            .frame(width: 752 / Double(agents.count) - 8, height: 91)
             .background(.white.opacity(active ? 0.86 : 0), in: RoundedRectangle(cornerRadius: 18))
             .contentShape(Rectangle())
           }
@@ -56,7 +118,7 @@ struct WelcomeAgents: View {
           .accessibilityLabel(agent.name)
           .accessibilityAddTraits(active ? .isSelected : [])
           .scaleEffect(1 - 0.25 * slide)
-          .offset(x: -(1 - rise) * Self.column(index) * 0.7 - slide * (Self.column(index) + 247),
+          .offset(x: -(1 - rise) * x * 0.7 - slide * (x + 247),
                   y: (1 - rise) * 48 + slide * (Double(index) * 36 + 32))
           .opacity(show * (1 - slide))
         }
@@ -69,8 +131,7 @@ struct WelcomeAgents: View {
               .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
               .foregroundStyle(Color.hint)
           } else {
-            Text(AgentPlugin.supports(selected) ? String(localized: "可以只同步对话，也可以同时安装 PersonOS 插件。")
-                 : String(localized: "勾选后，直接从本机读取会话记录，无需安装插件。"))
+            Text(instructions)
               .font(.posReading).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
               .foregroundStyle(Color.hint)
             SetupLink(title: String(localized: "查找本机 Agent"), action: discover)
@@ -79,7 +140,7 @@ struct WelcomeAgents: View {
         Color.line.frame(width: 1, height: 132)
         VStack(alignment: .leading, spacing: 12) {
           HStack {
-            Connector.agent(selected).icon(size: 26)
+            selected.icon(size: 26)
               .opacity(next != nil && layer.away > 0 ? 0 : 1)
             Text(String(localized: "会话存档示例"))
             Spacer()
@@ -208,20 +269,23 @@ struct WelcomeLocal: View {
 /// Freeze the official account directory for the tour so badges keep their slots
 /// during transitions. Settings look up the live package again before any action.
 struct WelcomeCatalog {
+  let agents: [WelcomeSource]
   let entries: [HubEntry]
-  let featured: [HubEntry]
+  private static let providers: [HubBrowserLogin] = [.trello, .lichess, .mastodon]
+  static let pitch = 168.0
 
   static func supports(_ item: HubEntry) -> Bool {
-    item.source.isDefault && item.snapshotProfile && !item.limitedMetadata && !item.snapshotUsesFile
-      && item.package.permissions.contains("network") && (item.installed || item.canInstall)
+    !item.managementOnly && (item.installed || item.canInstall) && item.browserLogin != nil
   }
 
   init(entries: [HubEntry]) {
+    agents = WelcomeSource.agents(in: entries)
     let available = entries.filter(Self.supports)
-    self.entries = available
-    let preferred = ["gmail", "notion", "todoist", "readwise", "github", "googlecalendar"]
-    let primary = preferred.compactMap { id in available.first { $0.package.id == id } }
-    featured = primary + available.filter { !preferred.contains($0.package.id) }.prefix(6 - primary.count)
+    self.entries = Self.providers.compactMap { provider in available.first { $0.browserLogin == provider } }
+  }
+
+  func column(_ index: Int) -> Double {
+    (Double(index) - Double(entries.count - 1) / 2) * Self.pitch
   }
 }
 
@@ -229,14 +293,8 @@ struct WelcomeCloud: View {
   let layer: WelcomeFrame.Layer
   let catalog: WelcomeCatalog
   @Binding var selected: HubEntry?
-  @State private var browsing = false
   @State private var settings: HubEntry?
   @Environment(\.accessibilityReduceMotion) private var reduce
-
-  private var choices: [HubEntry] {
-    guard let selected, !catalog.featured.contains(selected) else { return catalog.featured }
-    return Array(catalog.featured.dropLast()) + [selected]
-  }
 
   var body: some View {
     let launch = layer.toward(.opening)
@@ -244,9 +302,10 @@ struct WelcomeCloud: View {
     let next: WelcomePaper? = layer.other == .local ? .folder : nil
     let close = layer.toward(.timeline).cue(0.01, 0.68)
     VStack(spacing: 16) {
-      HStack(spacing: 6) {
-        ForEach(Array(choices.enumerated()), id: \.element) { i, app in
+      HStack(spacing: 0) {
+        ForEach(Array(catalog.entries.enumerated()), id: \.element.id) { i, app in
           let start = Double(i) * 0.045
+          let x = catalog.column(i)
           let active = selected == app
           let enter = (1 - max(launch, layer.toward(.local))).cue(0.13 + start, 0.74 + start)
           let reveal = active && launch > 0 ? (1 - launch).cue(0.04, 0.24) : enter
@@ -258,10 +317,10 @@ struct WelcomeCloud: View {
                 .lineLimit(1).font(.posControl.weight(active ? .medium : .regular))
                 .foregroundStyle(active ? Color.iris : Color.hint)
               Capsule().fill(active ? Color.iris : .clear).frame(width: 17, height: 3)
-            }.frame(width: 110).contentShape(Rectangle())
+            }.frame(width: WelcomeCatalog.pitch).contentShape(Rectangle())
           }.buttonStyle(SetupButtonStyle(kind: .plain)).accessibilityAddTraits(active ? .isSelected : [])
             .scaleEffect(0.68 + 0.32 * reveal - 0.24 * close).opacity(reveal * (1 - close))
-            .offset(x: (2.5 - Double(i)) * 72 * (1 - reveal) + close * (4.6 - Double(i)) * 95,
+            .offset(x: -x * 0.62 * (1 - reveal) + close * (236 - x),
                     y: 36 * (1 - reveal) - 26 * close)
         }
       }
@@ -275,12 +334,6 @@ struct WelcomeCloud: View {
         Text(String(localized: "暂时无法加载应用目录。你仍然可以连接本机来源。")).font(.posReading)
       }
     }.animation(reduce ? nil : .smooth(duration: 0.3), value: selected)
-      .sheet(isPresented: $browsing) {
-        WelcomeCloudPicker(entries: catalog.entries) { app in
-          if let app { selected = app }
-          browsing = false
-        }.preferredColorScheme(.light)
-      }
       .sheet(item: $settings) { app in
         WelcomeHubSettings(id: app.id).preferredColorScheme(.light)
       }
@@ -299,8 +352,8 @@ struct WelcomeCloud: View {
             .fixedSize(horizontal: false, vertical: true)
         }.frame(width: 284, alignment: .leading)
         VStack(alignment: .leading, spacing: 12) {
-          Label(example(app) == nil ? String(localized: "同步方式") : String(localized: "旅行示例"), systemImage: "eye").font(.posControl).foregroundStyle(Color.iris)
-          Text(example(app) ?? app.snapshotMethod).font(.system(size: 15, weight: .medium)).lineSpacing(4)
+          Text(String(localized: "记录示例")).font(.posControl).foregroundStyle(Color.hint)
+          Text(example(app)).font(.system(size: 15, weight: .medium)).lineSpacing(4)
             .fixedSize(horizontal: false, vertical: true)
         }.padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
           .frame(height: 94).background(Color.lavender.opacity(0.64), in: RoundedRectangle(cornerRadius: 15))
@@ -310,78 +363,24 @@ struct WelcomeCloud: View {
       HStack {
         SetupLink(title: String(localized: "打开 \(app.displayName) 设置")) { settings = app }
         Spacer()
-        Button { browsing = true } label: {
-          HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-            Text(String(localized: "搜索全部 \(catalog.entries.count.formatted()) 个云应用"))
-          }.font(.posControl).foregroundStyle(Color.hint).frame(minHeight: 28)
-        }.help(String(localized: "搜索应用和可同步的内容"))
+        Text(app.collectionCadence).font(.posControl).foregroundStyle(Color.hint)
       }
     }
     .padding(.horizontal, 25).frame(width: 672, height: 191)
   }
 
-  private func example(_ app: HubEntry) -> String? {
-    switch app.package.id {
-    case "gmail": String(localized: "预订确认 · 海边民宿，周六入住")
-    case "notion": String(localized: "周末出游清单 · 灯塔步行路线")
-    case "todoist": String(localized: "出发前给相机充电")
-    case "readwise": String(localized: "《海边手记》里的划线")
-    case "github": String(localized: "修复导出行程时的日期错误")
-    case "googlecalendar": String(localized: "周六 16:30　东门集合")
-    default: nil
+  private func example(_ app: HubEntry) -> String {
+    switch app.browserLogin {
+    case .trello: String(localized: "给相机充电 · 周五到期 · 待完成")
+    case .lichess: String(localized: "晚间练习 · 双重攻击 · 难度 1450")
+    case .mastodon: String(localized: "18:30 · 和爸妈在灯塔旁看了日落。")
+    case nil: app.snapshotSummary
     }
-  }
-}
-
-/// Search the shipped directory offline, without opening a login or reading account data.
-private struct WelcomeCloudPicker: View {
-  let entries: [HubEntry]
-  let select: (HubEntry?) -> Void
-  @State private var query = ""
-  @FocusState private var focused: Bool
-
-  var body: some View {
-    let matches = entries.filter {
-      $0.matchesMarket(query) || HubCategory.category(for: $0).title.localizedCaseInsensitiveContains(query)
-    }
-    VStack(spacing: 14) {
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
-        TextField(String(localized: "搜索应用、类别或可同步的内容"), text: $query)
-          .textFieldStyle(.plain).focused($focused)
-          .onSubmit { if let first = matches.first { select(first) } }
-        Button(String(localized: "取消")) { select(nil) }.keyboardShortcut(.cancelAction).foregroundStyle(Color.iris)
-      }.font(.posReading).frame(height: 30)
-      Rule()
-      ScrollView {
-        LazyVStack(spacing: 4) {
-          ForEach(matches) { app in
-            Button { select(app) } label: {
-              HStack(spacing: 12) {
-                app.marketIcon(size: 34)
-                Text(app.displayName).font(.posReading)
-                Spacer()
-                Text(app.snapshotSummary).font(.posControl).foregroundStyle(Color.hint).lineLimit(1)
-                Image(systemName: "chevron.right").font(.posMeta).foregroundStyle(Color.muted)
-              }.padding(.horizontal, 6).frame(height: 48).contentShape(Rectangle())
-            }.buttonStyle(SetupButtonStyle(kind: .plain))
-          }
-        }
-      }
-      .id(query)
-      .overlay {
-        if matches.isEmpty { Text(String(localized: "没有匹配的应用，试试「邮件」或「文档」。")).foregroundStyle(Color.hint) }
-      }
-    }
-    .onAppear { focused = true }
-    .padding(22).frame(width: 508, height: 410)
-    .background(.white).foregroundStyle(Color.ink).buttonStyle(.plain)
   }
 }
 
 /// Browsing and opening the sheet never install a package or grant access.
-private struct WelcomeHubSettings: View {
+struct WelcomeHubSettings: View {
   let id: String
   @ObservedObject private var hub = HubStore.shared
   @Environment(\.dismiss) private var dismiss
@@ -389,7 +388,9 @@ private struct WelcomeHubSettings: View {
   @State private var issue = ""
 
   var body: some View {
-    let item = hub.entries.first { $0.id == id && WelcomeCatalog.supports($0) }
+    let item = hub.entries.first {
+      $0.id == id && (WelcomeCatalog.supports($0) || WelcomeSource.supportsSession($0))
+    }
     VStack(alignment: .leading, spacing: POS.posSpace20) {
       HStack(spacing: POS.posSpace12) {
         if let item { item.marketIcon(size: POS.posSizeHeader) }
@@ -398,11 +399,15 @@ private struct WelcomeHubSettings: View {
         POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if let item {
-        Text(item.snapshotSummary + "。" + item.snapshotMethod)
-          .font(.posReading).foregroundStyle(Color.hint).lineSpacing(3)
-          .fixedSize(horizontal: false, vertical: true)
+        if item.browserLogin != nil {
+          HubCollectionPreview(item: item, showsExample: false, browserGrant: true)
+        } else {
+          Text(item.snapshotSummary + "。" + item.snapshotMethod)
+            .font(.posReading).foregroundStyle(Color.hint).lineSpacing(3)
+            .fixedSize(horizontal: false, vertical: true)
+        }
         if !item.installed {
-          Text(String(localized: "安装后，需另行连接账号并允许采集。")).font(.posControl).foregroundStyle(Color.hint)
+          Text(String(localized: "安装后需另行授权才会开始采集。")).font(.posControl).foregroundStyle(Color.hint)
         }
         if !issue.isEmpty {
           Text(issue).font(.posControl).foregroundStyle(POS.posTextWarning)

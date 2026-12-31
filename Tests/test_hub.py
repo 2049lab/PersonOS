@@ -80,6 +80,110 @@ class MarketTest(unittest.TestCase):
         result = self.call("remove", newer)
         self.assertEqual(result, public)
 
+    def test_only_bundled_weflow_gets_the_reviewed_contributor(self):
+        market = self.hub.Market(self.store)
+        release = self.find(self.call("list"), "weflow")
+        self.assertTrue(release["bundled"] and release["contributor"])
+        self.assertEqual(release["contributor"], self.hub.BUNDLED_CONTRIBUTORS["weflow"])
+        row, source = release["package"], release["source"]
+        self.assertIsNone(market.entry(self.hub.LOCAL, row)["contributor"])
+        self.assertIsNone(market.entry(source, dict(row, version="9.0.0"))["contributor"])
+        self.assertIsNone(market.entry(source, row, unknown=True)["contributor"])
+
+    def test_unlisted_official_packages_stay_manageable_but_cannot_be_reinstalled(self):
+        old = json.loads((ROOT / "Hub/connectors/task-feed/connector.json").read_bytes())
+        source = self.hub.source(self.hub.PUBLIC)
+        stale = dict(id=source["id"] + "/task-feed", digest=self.hub.manifest_digest(old))
+        # Simulate both an older bundled catalog and a newer cached release.
+        seed = self.base / "hub-index.json"
+        manifest = "connectors/task-feed/connector.json"
+        seed.write_text(json.dumps(dict(format=1, connectors=[dict(old, manifest=manifest)])))
+        newer = dict(old, version="9.0.0", manifest=manifest)
+        self.assertEqual(self.refresh(dict(format=1, connectors=[newer]))["entries"], [])
+        self.call("install", stale, ok=False)
+        self.assertFalse((self.store / "installed/task-feed.json").exists())
+
+        receipt = self.store / "installed/task-feed.json"
+        grant = self.store / "grants" / (self.hub.sha(stale["id"].encode()) + ".json")
+        self.hub.atomic(receipt, self.hub.encoded(dict(source=source, package=old, digest=stale["digest"])))
+        self.hub.atomic(grant, b"legacy permission")
+        saved = receipt.read_bytes()
+        item, = self.call("list")["entries"]
+        self.assertTrue(item["installed"] and item["unlisted"])
+        self.assertEqual(item["package"], old)
+        self.assertFalse(item["canInstall"] or item["updateAvailable"])
+        self.call("install", item, ok=False)
+        self.assertEqual(receipt.read_bytes(), saved)
+        self.assertEqual(grant.read_bytes(), b"legacy permission")
+        self.assertEqual(self.call("remove", item)["entries"], [])
+        self.assertFalse(receipt.exists() or grant.exists())
+
+    def test_retirement_is_limited_to_the_default_catalog(self):
+        self.package["id"] = "monday"
+        self.publish()
+        added = self.call("add", address=str(self.repo))
+        item = self.find(added, "monday")
+        self.assertFalse(item["source"]["isDefault"] or item.get("unlisted"))
+        self.assertTrue(self.find(self.call("install", item), "monday")["installed"])
+        self.call("remove", item)
+
+    def test_offline_editors_install_verified_payloads_without_starting_collectors(self):
+        subprocess.run(["bash", "Scripts/prepare-market.sh", self.base], cwd=ROOT, check=True)
+        market = self.hub.Market(self.store)
+        with patch.object(self.hub, "remote", side_effect=AssertionError("unnecessary download")):
+            for slug in ("cursor", "trae", "copilot"):
+                item = self.find(self.call("list"), slug)
+                self.assertTrue(item["canInstall"] and not item["bundled"])
+                market.run(dict(op="install", id=item["id"], digest=item["digest"]))
+                root = self.store / "packages" / slug / item["digest"]
+                for path, digest in item["package"]["runtime"]["files"].items():
+                    self.assertEqual(self.hub.sha((root / Path(path).name).read_bytes()), digest)
+                self.assertTrue(self.find(self.call("list"), slug)["installed"])
+                self.assertFalse((self.store / "grants").exists())
+
+    def test_editor_archives_only_supply_the_exact_official_release(self):
+        subprocess.run(["bash", "Scripts/prepare-market.sh", self.base], cwd=ROOT, check=True)
+        market = self.hub.Market(self.store)
+        item = self.find(self.call("list"), "cursor")
+        row = item["package"]
+        paths = row["runtime"]["files"]
+        archive = self.base / "AgentPackages" / f"cursor-{row['version']}.zip"
+        with patch.object(self.hub, "remote", return_value={}) as fetch:
+            for other in (dict(item, source=self.hub.source(str(self.repo))),
+                          dict(item, package=dict(row, name="Changed")),
+                          dict(item, listing={"publisher": "Other"}), dict(item, publisherUnknown=True)):
+                market.install_files(other, paths)
+                fetch.assert_called_once_with(other["source"], paths)
+                fetch.reset_mock()
+            with ZipFile(archive) as source:
+                original = {key: source.read(key) for key in source.namelist()}
+            for changes in ({"connector.json": self.hub.encoded(dict(row, name="Changed"))},
+                            {next(iter(paths)): b"changed"}):
+                with ZipFile(archive, "w") as target:
+                    for name, content in (original | changes).items():
+                        target.writestr(name, content)
+                with self.assertRaises(self.hub.Issue):
+                    market.run(dict(op="install", id=item["id"], digest=item["digest"]))
+                self.assertFalse((self.store / "installed").exists())
+            fetch.assert_not_called()
+
+    def test_unregistered_default_package_requires_a_valid_community_listing(self):
+        doc = self.community_index()
+        del doc["listings"]
+        result = self.refresh(doc)
+        self.assertNotIn("sample", {e["package"]["id"] for e in result["entries"]})
+        source = self.hub.source(self.hub.PUBLIC)
+        self.call("install", id=source["id"] + "/sample", digest=self.hub.manifest_digest(self.package), ok=False)
+        self.assertTrue(self.find(self.refresh(self.community_index()), "sample")["canInstall"])
+
+    def test_community_metadata_cannot_replace_or_restore_an_official_id(self):
+        public = self.call("list")
+        for slug in ("cursor", "task-feed"):
+            with self.subTest(slug=slug):
+                self.package.update(id=slug, version="9.0.0")
+                doc = self.community_index()
+                self.assertEqual(self.refresh(doc)["entries"], public["entries"])
+
     def test_background_checks_only_catalogs_and_keeps_last_good_data(self):
         initial = self.call("add", address=str(self.repo))
         self.call("install", self.find(initial, "sample"))
@@ -240,12 +344,13 @@ class MarketTest(unittest.TestCase):
     def community_index(self, **fields):
         self.publish()
         doc = json.loads((self.repo / "index.json").read_bytes())
-        doc["disclosures"] = {"sample": dict(reads="Calendar", saves="Event titles", example="Garden club")}
+        slug = self.package["id"]
+        doc["disclosures"] = {slug: dict(reads="Calendar", saves="Event titles", example="Garden club")}
         package = json.dumps(self.package, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         listing = dict(publisher="Garden-Team", repository="https://github.com/Garden-Team/collectors",
                        directory="packages/agenda", revision="1" * 40, version=self.package["version"],
                        digest=hashlib.sha256(package.encode()).hexdigest())
-        doc["listings"] = {"sample": listing | fields}
+        doc["listings"] = {slug: listing | fields}
         return doc
 
     def refresh(self, doc):
@@ -337,9 +442,14 @@ class MarketTest(unittest.TestCase):
                 self.assertEqual(item["digest"], old["digest"])
                 self.call("install", item, ok=False)
         removed = self.call("remove", item)
-        official_item = self.find(removed, "sample")
-        self.assertIsNone(official_item.get("listing"))
-        self.call("install", official_item)
+        self.assertNotIn("sample", {e["package"]["id"] for e in removed["entries"]})
+        # An older client could have installed this package before registration was required.
+        receipt = dict(source=old["source"], package=self.package, listing=None,
+                       digest=self.hub.manifest_digest(self.package))
+        self.hub.atomic(self.store / "installed/sample.json", self.hub.encoded(receipt))
+        legacy = self.find(self.call("list"), "sample")
+        self.assertTrue(legacy["installed"] and legacy["unlisted"])
+        self.assertFalse(legacy["canInstall"])
         self.package["version"] = "0.3.0"
         item = self.find(self.refresh(self.community_index()), "sample")
         self.assertTrue(item["publicationIssue"])
@@ -401,7 +511,7 @@ class MarketTest(unittest.TestCase):
 
     def test_stale_or_corrupt_listing_cache_cannot_confer_official_status(self):
         doc = self.community_index()
-        self.refresh(doc)
+        item = self.find(self.refresh(doc), "sample")
         cache = self.store / "sources.json"
         for listings in (None, {"sample": doc["listings"]["sample"] | {"revision": "HEAD"}},
                          {"sample": None}):
@@ -412,10 +522,7 @@ class MarketTest(unittest.TestCase):
                 else:
                     feeds[0]["listings"] = listings
                 cache.write_text(json.dumps(feeds))
-                item = self.find(self.call("list"), "sample")
-                self.assertTrue(item["publisherUnknown"])
-                self.assertFalse(item["canInstall"])
-                self.assertIsNone(item.get("listing"))
+                self.assertNotIn("sample", {e["package"]["id"] for e in self.call("list")["entries"]})
                 self.call("install", item, ok=False)
         item = self.find(self.refresh(doc), "sample")
         self.assertTrue(item["canInstall"])

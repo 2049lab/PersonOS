@@ -82,12 +82,17 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     check_javascript(home, env)
     listing = worker("hub.py", [home / "Hub"], dict(op="list"))
     assert not listing["issue"] and len(listing["sources"]) == 1 and listing["sources"][0]["isDefault"]
-    assert all(row["package"]["id"] not in ("hi", "redoc", "cloud-apps") for row in listing["entries"])
-    feed = next(row for row in listing["entries"] if row["package"]["id"] == "task-feed")
-    for action in ("install", "remove"):
-        receipt = worker("hub.py", [home / "Hub"], dict(op=action, id=feed["id"], digest=feed["digest"]))
-        assert not receipt["issue"]
-        assert next(x["installed"] for x in receipt["entries"] if x["id"] == feed["id"]) == (action == "install")
+    packages = {row["package"]["id"]: row for row in listing["entries"]}
+    assert not {"hi", "redoc", "cloud-apps", "task-feed", "gmail", "googlecalendar"} & packages.keys()
+    for slug in ("mail-exports", "cursor", "trae", "copilot"):
+        feed = packages[slug]
+        if slug != "mail-exports":
+            assert (scripts / "AgentPackages" / f"{slug}-{feed['package']['version']}.zip").is_file()
+        for action in ("install", "remove"):
+            receipt = worker("hub.py", [home / "Hub"], dict(op=action, id=feed["id"], digest=feed["digest"]))
+            assert not receipt["issue"]
+            assert next(x["installed"] for x in receipt["entries"] if x["id"] == feed["id"]) == (action == "install")
+            assert not (home / "Hub/grants").exists()
     print("PASS  Offline Hub and collector installation in relocated distribution")
     archive = home / ".kristal"
     note = dict(id="preview", kind="journal", url="", title="旅行", text="周六去看海。",

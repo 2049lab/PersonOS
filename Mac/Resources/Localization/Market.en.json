@@ -189,9 +189,9 @@
   "仓库、主题、类型、通知原因、已读状态和更新时间": "Repository, subject, type, notification reason, read status and update time",
   "分配给我的议题、我发起的合并请求、指定我评审的合并请求，在所选站点各取最近更新的 100 项": "The 100 most recently updated items in each category on the selected instance. Issues assigned to me, merge requests I opened and merge requests assigned to me for review.",
   "标题、类型、我的角色、状态、更新时间和合并时间": "Title, type, my role, status, update time and merge time",
-  "主题和收件时间，可选发件人": "Subject, time received and optionally the sender",
+  "主题、收件时间和原邮件链接，可选发件人": "Subject, time received, link to the original email and optionally the sender",
   "主日历中正在进行和未来 14 天的日程，含重复和全天日程": "Ongoing events and events in the next 14 days on the main calendar, including recurring and all-day events",
-  "日程标题、开始时间或全天日期": "Event title and start time or all-day date",
+  "日程标题、起止时间或全天日期范围": "Event title, start and end times or all-day dates",
   "所选聊天空间最近 50 条消息中的文字消息": "Text messages among the latest 50 messages in the selected space",
   "消息正文、发送时间，以及接口提供的发送者显示名（如有）": "Message, sending time and sender display name if provided by the API",
   "从所选课程最近更新的 50 份作业里筛出已发布的作业": "Published assignments among the 50 most recently updated in the selected course",
@@ -595,5 +595,8 @@
   "更新插件": "Update Plugin",
   "权限": "Permissions",
   "调用本机应用": "Use local apps",
-  "通过本机 Google Workspace CLI 联网读取": "Access the network through the local Google Workspace CLI"
+  "通过本机 Google Workspace CLI 联网读取": "Access the network through the local Google Workspace CLI",
+  "个人贡献": "Personal contribution",
+  "由个人维护，PersonOS Hub 收录": "Independently maintained and listed in PersonOS Hub",
+  "贡献者": "Contributor"
 }

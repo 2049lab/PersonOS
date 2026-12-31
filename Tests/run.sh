@@ -155,7 +155,7 @@ esac
 if [[ "$entry" == Tests/NodeFolderCheck.swift ]]; then sources+=(Mac/Node/NodePreferences.swift Mac/Node/NodeFolders.swift); fi
 if [[ "$entry" == Tests/LocalSmoke.swift ]]; then
     sources+=(Tests/InsightCheck.swift Tests/ChronologyCheck.swift Tests/PersonalContextCheck.swift Tests/HubChecks.swift Tests/HubMailProgressChecks.swift Tests/CollectorScopes.swift Tests/SyncBusyCheck.swift)
-    python3 -IB Hub/scripts/package.py --output "$run/fixtures" weflow telegram obsidian cursor
+    python3 -IB Hub/scripts/package.py --output "$run/fixtures" weflow obsidian cursor
     "$runtime/kristal-0.2.3/bin/python" -IB Hub/tests/test_worker_contract.py --feeds "$run/fixtures/feeds"
 fi
 if [[ "$entry" == Tests/LocalSmoke.swift && -f "$run/Resources/Kristal/hi_sync.py" ]]; then

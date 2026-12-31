@@ -1,6 +1,6 @@
 # WeFlow
 
-在 PersonOS 的「连接器 → 应用 → 沟通」打开 WeFlow。搜索「微信」也能找到。
+在 PersonOS 的「连接器」搜索「微信」，打开 WeFlow。这个连接器由个人贡献，经 PersonOS Hub 审核后随 Mac 客户端提供。点「查看源码」可核对 [Hub 收录的副本](https://github.com/2049lab/personos-hub/tree/main/connectors/weflow)。
 
 ## 导入本机记录
 

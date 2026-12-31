@@ -877,10 +877,10 @@ enum LocalSmoke {
         try check(Set(catalog) == Set(connections), "One-time imports, hardware or shortcuts in connector catalog")
         try check(LocalAgent.allCases.allSatisfy { catalog.contains(.agent($0)) }, "Missing local Agent")
         let imports = ImportChoice.general + ImportChoice.conversations + ImportChoice.documents
-        // The scheduled task feed is gated by a Hub install and a dedicated folder grant.
+        // The developer feed is only available to explicitly authorized collectors.
         try check(imports.count == Set(imports).count && ImportFormat.allCases.allSatisfy {
             imports.contains(.format($0)) == ($0 != .taskFeed)
-        }, "Duplicated, missing or market-only import choices")
+        }, "Duplicated, missing or collector-only import choices")
         try check(SectionID(storedTitle: "智能硬件") == .sources && SectionID(rawValue: "智能硬件") == nil,
                   "Legacy hardware navigation must fall back to sources")
         let native = HubBrowser().listing([], query: "")

@@ -16,6 +16,8 @@ struct ConnectorGallery: View {
     @State private var selected: Connector?
     @ObservedObject var hub = HubStore.shared
     @State var market = HubBrowser()
+    @State private var showingAgents = false
+    @State private var sessionSetup: HubEntry?
     @State private var targetingMarket = false
     @State private var publishing = false
     @State var health = MacHealthStore.Summary()
@@ -25,11 +27,11 @@ struct ConnectorGallery: View {
 
     private var marketActive: Bool {
         appearsActive && m.setupStage == nil && !m.showImport && m.requestedConnector == nil &&
-            selected == nil && !market.managing && !publishing && market.review == nil
+            selected == nil && sessionSetup == nil && !market.managing && !publishing && market.review == nil
     }
 
     private var showingAllUpdates: Bool {
-        market.installedOnly && market.selectedID == nil && market.category == nil && query.isEmpty
+        market.installedOnly && !showingAgents && market.selectedID == nil && market.category == nil && query.isEmpty
     }
 
     private func openUpdates() {
@@ -43,6 +45,7 @@ struct ConnectorGallery: View {
         market.category = category
         market.installedOnly = installed
         market.selectedID = nil
+        showingAgents = false
         query = search
         market.position.scrollTo(edge: .top)
     }
@@ -55,33 +58,38 @@ struct ConnectorGallery: View {
 
     var body: some View {
         let current = market.selection(in: hub.entries)
+        let inDirectory = current == nil && !showingAgents
         ZStack(alignment: .top) {
             // Retain the native scroll view so Back restores even a manually scrolled list.
             VStack(spacing: 0) {
                 header.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace28)
                 controls.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace12)
-                if current == nil { notices }
+                if inDirectory { notices }
                 if permissions.isEmpty {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     directory
                 }
             }
-            .opacity(current == nil ? 1 : 0)
-            .disabled(current != nil)
-            .allowsHitTesting(current == nil)
-            .accessibilityHidden(current != nil)
-            if let current {
+            .opacity(inDirectory ? 1 : 0)
+            .disabled(!inDirectory)
+            .allowsHitTesting(inDirectory)
+            .accessibilityHidden(!inDirectory)
+            if !inDirectory {
                 VStack(spacing: 0) {
                     backButton
                     notices
-                    if let family = current.codeCollector {
-                        codeDetail(current, family: family)
+                    if let current {
+                        if let family = current.codeCollector {
+                            codeDetail(current, family: family)
+                        } else {
+                            detail(current)
+                        }
                     } else {
-                        detail(current)
+                        agentSessionList
                     }
                 }
-                .id(current.id)
+                .id(current?.id)
             }
         }
         .frame(maxWidth: 1100)
@@ -108,12 +116,13 @@ struct ConnectorGallery: View {
             if selection != nil { searching = false; market.hovered = nil }
         }
         .onChange(of: m.connectorFindFocus) { _, _ in
-            guard market.review == nil, selected == nil, !market.managing, !publishing else { return }
+            guard market.review == nil, selected == nil, sessionSetup == nil, !market.managing, !publishing else { return }
             market.selectedID = nil
+            showingAgents = false
             searching = true
         }
         .onChange(of: query) { _, value in
-            if !value.isEmpty { market.selectedID = nil }
+            if !value.isEmpty { market.selectedID = nil; showingAgents = false }
             market.position.scrollTo(edge: .top)
         }
         .onChange(of: marketSources.map(\.id)) { _, ids in
@@ -145,8 +154,16 @@ struct ConnectorGallery: View {
         .sheet(item: $market.review) { change in
             HubReviewView(change: change) {
                 market.review = nil
-                apply(change)
+                apply(change) { installed in
+                    guard showingAgents, m.page == .sources, market.review == nil,
+                          AgentSessionPackage.accepts(installed), market.selectedID == installed.id else { return }
+                    market.selectedID = nil
+                    sessionSetup = installed
+                }
             }.preferredColorScheme(.light)
+        }
+        .sheet(item: $sessionSetup) { entry in
+            SnapshotSetup(item: entry, hub: hub).preferredColorScheme(.light)
         }
         .sheet(item: $selected) { item in
             if item == .folder {
@@ -159,7 +176,10 @@ struct ConnectorGallery: View {
     }
 
     private var backButton: some View {
-        Button { market.selectedID = nil } label: {
+        Button {
+            if market.selection(in: hub.entries) == nil { showingAgents = false }
+            market.selectedID = nil
+        } label: {
             HStack(spacing: POS.posSpace8) {
                 Image(systemName: "chevron.backward").font(.posControl.weight(.semibold))
                 Text(String(localized: "返回列表")).font(.posReading)
@@ -189,7 +209,10 @@ struct ConnectorGallery: View {
 
     func open(_ destination: HubDestination) {
         switch destination {
-        case .agents: browse(.assistant, installed: market.installedOnly)
+        case .agents:
+            searching = false
+            market.selectedID = nil
+            showingAgents = true
         case .fileImport: m.showImport = true
         case .settings(let item):
             guard Connector.all.contains(item) else { return }
@@ -399,7 +422,7 @@ struct ConnectorGallery: View {
                     if !list.updates.isEmpty { updatesGroup(list) }
                     ForEach(list.categories, id: \.self) { group in
                         let cards = list.cards(in: group, order: market.order)
-                        if !cards.isEmpty { categorySection(group, cards: cards) }
+                        if !cards.isEmpty { categorySection(group, cards: cards, list: list) }
                     }
                     marketGroup(String(localized: "暂不可用"), list.visible(list.unavailable))
                 }
@@ -413,20 +436,20 @@ struct ConnectorGallery: View {
     }
 
     private func updatesGroup(_ list: HubListing) -> some View {
-        let releases = marketActive && market.selectedID == nil && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
+        let releases = marketActive && market.selectedID == nil && !showingAgents && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
         return marketGroup(String(localized: "可更新"), list.visible(list.updates))
             .onScrollVisibilityChange(threshold: 0.01) { updatesVisible = $0 }
             .onDisappear { updatesVisible = false }
             .task(id: releases) {
                 guard !releases.isEmpty else { return }
                 await Task.yield()
-                guard !Task.isCancelled, marketActive, market.selectedID == nil, updatesVisible else { return }
+                guard !Task.isCancelled, marketActive, market.selectedID == nil, !showingAgents, updatesVisible else { return }
                 if showingAllUpdates { hub.markUpdatesSeen() }
                 else { hub.markUpdatesSeen(in: list.updates) }
             }
     }
 
-    private func categorySection(_ group: HubCategory, cards: [HubCard]) -> some View {
+    private func categorySection(_ group: HubCategory, cards: [HubCard], list: HubListing) -> some View {
         let preview = market.category == nil && !market.installedOnly && market.order == .featured &&
             query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && cards.count > 4
         return section(group.title, category: group, total: preview ? cards.count : nil) {
@@ -434,6 +457,7 @@ struct ConnectorGallery: View {
                 switch card {
                 case .package(let item): marketTile(item)
                 case .connector(let item): tile(item)
+                case .agentSessions: agentSessionsTile(list)
                 }
             }
         }
@@ -477,6 +501,93 @@ struct ConnectorGallery: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private func agentSessionsTile(_ list: HubListing) -> some View {
+        let connected = sync.connected.count + list.agentPackages.filter(\.active).count
+        let names = list.agents.map(\.name) + list.agentPackages.map(\.displayName)
+        let caption = if !query.isEmpty && names.count <= 3 {
+            names.joined(separator: HubLabels.separator)
+        } else if connected > 0 {
+            String(localized: "已连接 \(connected.formatted()) 个来源")
+        } else {
+            String(localized: "保存本机编程助手的对话")
+        }
+        return Button { open(.agents) } label: {
+            HStack(spacing: POS.posSpace12) {
+                HubDestination.agents.icon(size: POS.posSizeTile)
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    Text(HubDestination.agents.name).font(.posTitle)
+                    Text(caption).font(.posControl).foregroundStyle(Color.muted)
+                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if list.agentPackages.contains(where: \.isUpdate) {
+                    Text(String(localized: "可更新")).font(.posControl).foregroundStyle(Color.iris)
+                }
+                Image(systemName: "chevron.right").foregroundStyle(Color.hint)
+                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge)
+            }
+            .padding(.horizontal, POS.posSpace8)
+            .frame(minHeight: POS.posSizeEntry).contentShape(Rectangle())
+        }.buttonStyle(ConnectorTileStyle())
+    }
+
+    /// The directory groups assistants, but each row still opens its own consent and management UI.
+    private var agentSessionList: some View {
+        let packages = hub.entries.filter { AgentSessionPackage.accepts($0) && ($0.installed || !$0.managementOnly) }
+        let native = LocalAgent.allCases.map { HubCard.connector(.agent($0)) }
+        let rows = (native + packages.map(HubCard.package)).sorted { agentPriority($0) < agentPriority($1) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: POS.posSpace16) {
+                HStack(spacing: POS.posSpace12) {
+                    HubDestination.agents.icon(size: POS.posSpace48)
+                    VStack(alignment: .leading, spacing: POS.posSpace4) {
+                        Text(HubDestination.agents.name).font(.posPage).accessibilityAddTraits(.isHeader)
+                        Text(String(localized: "保存本机编程助手的对话")).font(.posReading).foregroundStyle(Color.hint)
+                    }
+                    Spacer()
+                    if sync.scanning {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(String(localized: "重新查找")) { Task { await sync.discover() } }
+                            .buttonStyle(POSChoice())
+                    }
+                }.frame(height: POS.posSpace48).padding(.horizontal, POS.posSpace8)
+                VStack(spacing: POS.posSpace4) {
+                    ForEach(rows) { row in
+                        switch row {
+                        case .connector(let item): tile(item)
+                        case .package(let entry): editorTile(entry)
+                        case .agentSessions: EmptyView()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, POS.posSpace24)
+            .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .task {
+            if sync.discoveries.count < LocalAgent.allCases.count { await sync.discover() }
+        }
+    }
+
+    private func agentPriority(_ row: HubCard) -> Int {
+        let found: Bool
+        let linked: Bool
+        let match: Bool
+        switch row {
+        case .connector(.agent(let agent)):
+            found = sync.available(agent)
+            linked = sync.connected.contains(agent)
+            match = Connector.agent(agent).matches(query)
+        case .package(let item):
+            found = sync.available(packageID: item.package.id)
+            linked = item.installed
+            match = item.matchesMarket(query)
+        default: return 4
+        }
+        let rank = found ? 0 : linked ? 1 : 2
+        return match ? rank : rank + 3
+    }
+
     private func tile(_ item: Connector) -> some View {
         let active = item.enabled(permissions)
         let summary = summary(item, active: active)
@@ -489,11 +600,39 @@ struct ConnectorGallery: View {
         else if item == .hi { !hi.connected && hi.source.worker != nil }
         else if item == .redoc { !redoc.connected && redoc.source.worker != nil }
         else { item == .wechat && !wechat.connected && !WeChatImport.available }
-        return Button { cloud.clearIssue(); selected = item } label: {
+        return connectionTile(name: item.name, summary: summary, canConnect: canConnect) {
+            item.icon(size: POS.posSizeTile)
+        } action: {
+            cloud.clearIssue()
+            selected = item
+        }
+    }
+
+    private func editorTile(_ entry: HubEntry) -> some View {
+        let found = sync.available(packageID: entry.package.id)
+        let canAdd = found && !entry.installed && entry.canInstall
+        let status: String
+        if entry.isUpdate { status = String(localized: "可更新至 \(entry.package.version)") }
+        else if entry.active { status = entry.status.isEmpty ? String(localized: "正在同步") : entry.status }
+        else if entry.installed { status = String(localized: "已安装") }
+        else if sync.scanning { status = String(localized: "正在查找") }
+        else if !found { status = String(localized: "未在本机发现") }
+        else { status = entry.supportsAgentHook ? String(localized: "已找到本机配置") : String(localized: "已找到会话文件") }
+        return connectionTile(name: entry.cardName, summary: (status, nil), canConnect: canAdd) {
+            HubBadge(item: entry, size: POS.posSizeTile)
+        } action: {
+            if canAdd { market.review = .install(entry) }
+            else { market.selectedID = entry.id }
+        }.disabled(hub.busy)
+    }
+
+    private func connectionTile<Icon: View>(name: String, summary: (caption: String, dot: Color?), canConnect: Bool,
+                                            @ViewBuilder icon: () -> Icon, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: POS.posSpace12) {
-                item.icon(size: POS.posSizeTile)
+                icon()
                 VStack(alignment: .leading, spacing: POS.posSpace4) {
-                    Text(item.name).font(.posTitle).minimumScaleFactor(0.94)
+                    Text(name).font(.posTitle).minimumScaleFactor(0.94)
                     HStack(spacing: 6) {
                         if let tint = summary.dot {
                             Circle().fill(tint).frame(width: 6, height: 6)
@@ -511,7 +650,7 @@ struct ConnectorGallery: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ConnectorTileStyle())
-        .accessibilityLabel(item.name).accessibilityValue(summary.caption)
+        .accessibilityLabel(name).accessibilityValue(summary.caption)
     }
 
     func summary(_ item: Connector, active: Bool) -> (caption: String, dot: Color?) {

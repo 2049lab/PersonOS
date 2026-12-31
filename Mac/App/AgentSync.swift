@@ -95,6 +95,7 @@ final class AgentSync: ObservableObject {
   }
 
   @Published var discoveries = [LocalAgent: LocalAgent.Discovery]()
+  @Published private(set) var packageDiscoveries = Set<String>()
   @Published var connected = Set<LocalAgent>()
   @Published var progress = [LocalAgent: AgentProgress]()
   @Published var plugins = [LocalAgent: AgentPlugin.State]()
@@ -187,6 +188,10 @@ final class AgentSync: ObservableObject {
     discoveries[agent].map { $0.present && !$0.unreadable } ?? false
   }
 
+  func available(packageID: String) -> Bool {
+    packageDiscoveries.contains(packageID)
+  }
+
   func lastSuccess(_ agent: LocalAgent) -> Date? {
     UserDefaults.standard.object(forKey: agent.key + ".lastSuccess") as? Date
   }
@@ -222,7 +227,15 @@ final class AgentSync: ObservableObject {
     scanning = true
     defer { scanning = false }
     discoveries = [:]
+    packageDiscoveries = []
     issue = ""
+    if !Library.separateInstall {
+      let found = await Task.detached(priority: .userInitiated) { [home] in
+        AgentSessionPackage.detected(home: home)
+      }.value
+      guard !Task.isCancelled else { return }
+      packageDiscoveries = found
+    }
     for agent in LocalAgent.allCases {
       if Task.isCancelled { return }
       let result = await Task.detached(priority: .userInitiated) { [home] in

@@ -240,7 +240,6 @@
   "插件输出无效。": "The plug-in returned invalid data.",
   "搜索会话、发送人或正文": "Search chats, senders or message text",
   "支持小米手环 1–6 标准版。请将 Gadgetbridge.db 自动同步到以 Gadgetbridge- 和 12 位设备地址命名的目录，再选中它。": "Supports standard Mi Band models 1–6. Set Gadgetbridge.db to sync automatically to a folder named Gadgetbridge- followed by the 12-character device address, then select the folder.",
-  "同步收件箱的邮件主题和时间": "Sync inbox subjects and receipt times",
   "收件箱最近的邮件": "Recent inbox mail",
   "收件箱近 7 天的邮件和后续新邮件": "Inbox messages from the past 7 days and new messages as they arrive",
   "收件箱邮件": "Inbox mail",
@@ -469,5 +468,10 @@
   "频道名称": "Channel name",
   "默认日历过去 7 天到未来 14 天的日程": "Default calendar events from 7 days ago to 14 days ahead",
   "默认每 5 分钟，支持对话结束时同步": "Every 5 minutes by default, with optional sync after each conversation",
-  "，": ", "
+  "，": ", ",
+  "同步邮件主题、收件时间和原邮件链接": "Sync email subjects, receipt times and links to the original messages",
+  "打开原邮件": "Open original email",
+  "邮件主题、发件人、收件时间和原邮件链接": "Subject, sender, time received and link to the original email",
+  "邮件主题、收件时间和原邮件链接": "Subject, time received and link to the original email",
+  "选择会话目录": "Choose a session folder"
 }

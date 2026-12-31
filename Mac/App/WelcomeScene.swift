@@ -18,7 +18,7 @@ struct WelcomeScene: View {
       case .capture:
         SampleCapture(layer: layer, guide: story.guide, perform: perform).offset(y: -44)
       case .agents:
-        WelcomeAgents(layer: layer, selected: $story.agent) { perform(.agents) }.offset(y: -44)
+        WelcomeAgents(layer: layer, agents: story.catalog.agents, selected: $story.agent) { perform(.agents) }.offset(y: -44)
       case .local:
         WelcomeLocal(layer: layer, selected: $story.local) { perform(.configure($0)) }.offset(y: -44)
       case .cloud:
@@ -64,38 +64,29 @@ private struct SourceFlow: View {
   let layer: WelcomeFrame.Layer
   @Binding var story: WelcomeStory
   private var time: TimeInterval { layer.time }
-  private typealias Tile = (item: HubCard, x: Double, y: Double, size: Double)
+  private typealias Tile = (item: WelcomeSource, x: Double, y: Double, size: Double)
   private var sources: [Tile] {
     guard !story.separateInstall else { return [] }
     var tiles: [Tile] = [
-      (.connector(.agent(.claude)), -196, -112, 64), (.connector(.agent(.codex)), 252, -53, 80)
+      (.agent(.claude), -196, -112, 64), (.agent(.codex), 252, -53, 80)
     ]
     let positions: [(Double, Double, Double)] = [
-      (-213, 43, 55), (-300, -38, 68), (298, 71, 58),
-      (147, -116, 54), (-132, 123, 48), (156, 113, 64)
+      (-300, -38, 68), (-127, 116, 58), (280, 74, 64)
     ]
-    for (app, position) in zip(story.catalog.featured, positions) {
+    for (app, position) in zip(story.catalog.entries, positions) {
       tiles.append((.package(app), position.0, position.1, position.2))
     }
     return tiles
   }
 
-  @ViewBuilder private func icon(_ item: HubCard, size: CGFloat) -> some View {
+  private func show(_ item: WelcomeSource) {
     switch item {
-    case .connector(let source): source.icon(size: size)
-    case .package(let entry): entry.marketIcon(size: size)
-    }
-  }
-
-  private func show(_ item: HubCard) {
-    switch item {
-    case .connector(.agent(let agent)):
-      story.agent = agent
+    case .agent:
+      story.agent = item
       story.chapter = .agents
     case .package(let app):
       story.cloud = app
       story.chapter = .cloud
-    default: break
     }
   }
 
@@ -152,7 +143,7 @@ private struct SourceFlow: View {
     let x = source.x * reveal + glide * (landing?.x ?? 0)
     let y = source.y * reveal + glide * (landing?.y ?? 0) - (flying ? 32 * sin(.pi * glide) : 0)
     return Button { show(source.item) } label: {
-      icon(source.item, size: source.size)
+      source.item.icon(size: source.size)
         .clipShape(RoundedRectangle(cornerRadius: source.size * 0.25, style: .continuous))
     }
     .buttonStyle(SetupButtonStyle(kind: .plain)).help(source.item.name)
@@ -164,19 +155,18 @@ private struct SourceFlow: View {
     .offset(x: x, y: y).zIndex(flying ? 2 : 0)
   }
 
-  private func destination(for item: HubCard) -> (x: Double, y: Double, size: Double)? {
-    if layer.other == .agents, case .connector(.agent(let agent)) = item, agent == story.agent,
-       let index = LocalAgent.allCases.firstIndex(of: agent) {
-      return (WelcomeAgents.column(index), -110, 44)
+  private func destination(for item: WelcomeSource) -> (x: Double, y: Double, size: Double)? {
+    if layer.other == .agents, item == story.agent, let index = story.catalog.agents.firstIndex(of: item) {
+      return (WelcomeAgents.column(index, count: story.catalog.agents.count), -110, 44)
     }
     if layer.other == .cloud, case .package(let app) = item, app == story.cloud,
-       let index = story.catalog.featured.firstIndex(of: app) {
-      return ((Double(index) - 2.5) * 116, -119, 48)
+       let index = story.catalog.entries.firstIndex(of: app) {
+      return (story.catalog.column(index), -119, 48)
     }
     return nil
   }
 
-  private func travelDistance(index: Int, item: HubCard) -> Double {
+  private func travelDistance(index: Int, item: WelcomeSource) -> Double {
     let start = 0.12 + Double(index % 4) * 0.11
     let spread = 1.04 * time.cue(start, start + 1.06) - 0.04 * time.cue(start + 1.06, start + 1.42)
     let delay = 0.035 * Double(index % 4)
@@ -237,9 +227,9 @@ enum SampleRecord {
     case .session: String(localized: "16:30 东门集合，沿海边木栈道步行。16:45 到达灯塔，拍照、等日落。")
     }
   }
-  @ViewBuilder func icon(agent: LocalAgent) -> some View {
+  @ViewBuilder func icon(agent: WelcomeSource) -> some View {
     if self == .session {
-      Connector.agent(agent).icon(size: 28)
+      agent.icon(size: 28)
     } else {
       Image(systemName: category.icon).font(.system(size: 14, weight: .medium))
         .foregroundStyle(category.marker).frame(width: 28, height: 28)
@@ -247,7 +237,7 @@ enum SampleRecord {
     }
   }
 
-  func stamp(agent: LocalAgent, hideIcon: Bool = false) -> some View {
+  func stamp(agent: WelcomeSource, hideIcon: Bool = false) -> some View {
     HStack(spacing: 8) {
       icon(agent: agent).opacity(hideIcon ? 0 : 1)
       Text(self == .session ? agent.name : category.title).font(.posReading)
@@ -260,7 +250,7 @@ enum SampleRecord {
 /// travel with the paper while the two text measures trade places.
 private struct RecordFace: View {
   let record: SampleRecord
-  let agent: LocalAgent
+  let agent: WelcomeSource
   let focus: Double
   var hideIcon = false
 
@@ -299,7 +289,7 @@ private struct RecordFace: View {
 
 private struct SampleTimeline: View {
   let layer: WelcomeFrame.Layer
-  let agent: LocalAgent
+  let agent: WelcomeSource
   let records: [SampleRecord]
   let selected: SampleRecord
   let open: (SampleRecord) -> Void
@@ -357,7 +347,7 @@ private struct SampleTimeline: View {
 
 private struct SampleMemory: View {
   let layer: WelcomeFrame.Layer
-  let agent: LocalAgent
+  let agent: WelcomeSource
   let records: [SampleRecord]
   @Binding var record: SampleRecord
   @Environment(\.accessibilityReduceMotion) private var reduce

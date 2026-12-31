@@ -24,6 +24,7 @@ import WebKit
         NSApplication.shared.setActivationPolicy(.prohibited)
         try await checkEmptySearch()
         try await checkSegments()
+        try checkAgentPackages()
         guard checkConnectorIcons(), try await checkConnectors() else { throw LocalFailure("Connector market") }
         try await checkTimeline()
         try await checkCalendar()
@@ -129,12 +130,62 @@ import WebKit
         return true
     }
 
+    private static func checkAgentPackages() throws {
+        let fm = FileManager.default
+        let home = Library.support.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: home) }
+        func folder(_ path: String) throws {
+            try fm.createDirectory(at: home.appendingPathComponent(path), withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+        }
+        func expect(_ ids: Set<String>) throws {
+            guard AgentSessionPackage.detected(home: home) == ids else {
+                throw LocalFailure("Unexpected editor detection, expected " + ids.sorted().joined(separator: ", "))
+            }
+        }
+
+        let session = ".copilot/session-state/" + UUID().uuidString
+        let events = home.appendingPathComponent(session + "/events.jsonl")
+        let chats = "Library/Application Support/Code/User/workspaceStorage/sample/chatSessions"
+        try folder(session)
+        try folder(chats)
+        try folder(".trae")
+        let cursor = home.appendingPathComponent(".cursor")
+        try fm.createSymbolicLink(at: cursor, withDestinationURL: home.appendingPathComponent(".trae"))
+        try Data().write(to: events)
+        try expect([])
+        try fm.removeItem(at: cursor)
+        try folder(".cursor")
+        try fm.setAttributes([.posixPermissions: 0o770], ofItemAtPath: cursor.path)
+        try expect([])
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cursor.path)
+        try folder(".trae-cn")
+        try expect(["cursor", "trae"])
+        try Data("{}".utf8).write(to: events)
+        try expect(["cursor", "trae", "copilot"])
+        try fm.removeItem(at: events)
+        let file = home.appendingPathComponent(chats + "/" + UUID().uuidString + ".jsonl")
+        try Data("{}".utf8).write(to: file)
+        try expect(["cursor", "trae"])
+        try folder(".vscode/extensions/github.copilot-chat-1.0.0")
+        try expect(["cursor", "trae", "copilot"])
+        try Data("{}".utf8).write(to: events)
+        let matches = AgentSessionPackage.copilotFolders(home: home).map(\.path)
+        let root = home.resolvingSymlinksInPath()
+        guard matches == [".copilot/session-state", chats].map({ root.appendingPathComponent($0).path }) else {
+            throw LocalFailure("Copilot must offer one grant per discovered session folder")
+        }
+        print("PASS  editor discovery from local directories and Copilot session metadata")
+    }
+
     @MainActor private static func checkConnectors() async throws -> Bool {
         let m = PersonModel()
         m.page = .sources
         let home = Library.support.appendingPathComponent("fixture")
         let dir = home.appendingPathComponent(LocalAgent.dsh.directory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
         let rect = NSRect(x: 0, y: 0, width: 1120, height: 760)
         let w = WorkspaceWindow(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView],
                                 backing: .buffered, defer: false)
@@ -178,7 +229,10 @@ import WebKit
             }
             try await Task.sleep(for: .milliseconds(450))
         }
-        guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
+        guard m.agents.available(.dsh), m.agents.available(packageID: "cursor"),
+              !m.agents.available(packageID: "trae"), m.agents.connected.isEmpty else {
+            print("Discovery failed"); return false
+        }
         // Only the directory owns the search field and filters. Browsing never starts collection.
         func screenshot(_ name: String, window: NSWindow? = nil) throws {
             guard let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
@@ -352,15 +406,15 @@ import WebKit
         try screenshot("market-Trello-return")
         let restored = try await focusSearch()
         guard restored.string == "Trello" else { throw LocalFailure("Back discarded the market query") }
-        // Gmail is discoverable globally but not within Trello's task category.
-        try await enterSearch("Gmail")
+        // Obsidian is discoverable globally but not within Trello's task category.
+        try await enterSearch("Obsidian")
         try await wait("Back discarded the category filter") { marketScrollTop(host) == nil }
         try await browse()
         try await click(w, x: railX, top: railY)
         w.setContentSize(rect.size)
         host.layoutSubtreeIfNeeded()
         print("PASS  compact Trello details and return to the filtered directory")
-        for service in ["GitHub", "GitLab"] {
+        for service in ["Git", "Obsidian"] {
             try await enterSearch(service)
             try screenshot("market-" + service + "-list")
             try await click(w, x: marketLeading + 74, top: firstRow)
@@ -369,7 +423,7 @@ import WebKit
                 throw LocalFailure("Opening a code host must not install a collector")
             }
             try checkDetailPage()
-            if service == "GitHub" {
+            if service == "Git" {
                 let back = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
                     context: nil, characters: "[", charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
@@ -487,6 +541,36 @@ import WebKit
         try screenshot("connectors")
         print("PASS  default market, switching, source removal, local installs, search and native settings")
         try await click(w, x: 356, top: firstRow)
+        try checkDetailPage()
+        try screenshot("market-agent-sessions")
+        guard try await m.local.activeAgents().isEmpty else { throw LocalFailure("Browsing enabled agent sync") }
+        let firstAssistant = marketHeader + POS.posSizeButton / 2 + POS.posSpace20 + POS.posSpace48
+        let assistantY = firstAssistant + POS.posSpace16 + POS.posSizeEntry / 2
+        try await click(w, x: 356, top: assistantY + POS.posSizeEntry + POS.posSpace4)
+        guard let editorReview = w.attachedSheet,
+              !hub.entries.contains(where: { $0.package.id == "cursor" && $0.installed }) else {
+            throw LocalFailure("A detected editor needs installation consent before setting up the hook")
+        }
+        try await click(editorReview, x: editorReview.contentView!.bounds.width - 52,
+                        top: editorReview.contentView!.bounds.height - 40)
+        try await wait("Editor did not continue to grant review") {
+            if !hub.issue.isEmpty { throw LocalFailure(hub.issue) }
+            return w.attachedSheet != nil && w.attachedSheet !== editorReview && !hub.busy
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        guard let grant = w.attachedSheet,
+              let cursor = hub.entries.first(where: { $0.package.id == "cursor" && $0.installed }),
+              !cursor.active, HubSnapshot.grant(cursor) == nil else {
+            throw LocalFailure("Editor installation started collection")
+        }
+        try screenshot("market-agent-consent", window: grant)
+        let cancelGrant = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: grant.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        if !grant.performKeyEquivalent(with: cancelGrant) { grant.sendEvent(cancelGrant) }
+        try await wait("Editor approval did not close") { w.attachedSheet == nil }
+        guard HubSnapshot.grant(cursor) == nil else { throw LocalFailure("Cancelling the editor granted access") }
+        try await click(w, x: 356, top: assistantY)
         guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
             print("Expected detail with no sync", w.attachedSheet != nil, w.contentView!.bounds); return false
         }
@@ -499,6 +583,7 @@ import WebKit
         }
         try await click(detail, x: 482, top: 46)
         guard w.attachedSheet == nil else { print("Failed to close detail"); return false }
+        try await backToMarket()
         let snapshotIDs = Set(hub.entries.filter(\.snapshotProfile).map(\.id))
         let snapshots = Set(homeList.groups.values.joined().filter(\.snapshotProfile).map(\.id))
         let assistants = HubBrowser(category: .assistant).listing(hub.entries, query: "")
@@ -508,13 +593,17 @@ import WebKit
               mail.groups.values.joined().contains(where: { $0.package.id == "mail-exports" })
         else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
-        let google = hub.entries.filter { $0.isOfficial && $0.snapshotUsesGoogle }
-        guard google.count == 11, google.allSatisfy({ HubGoogleLogin.supports($0.package.id) }),
+        let network = hub.entries.filter { $0.isOfficial && $0.package.permissions.contains("network") }
+        guard network.allSatisfy({ $0.browserLogin != nil }),
               Set(hub.entries.compactMap(\.browserLogin)) == [.trello, .lichess, .mastodon],
               SnapshotSetup.grantHelp.allSatisfy({ slug, link in
                   guard let url = URL(string: link.address), url.scheme == "https",
                         url.host != nil, url.user == nil, url.password == nil else { return false }
-                  return hub.entries.contains { $0.package.id == slug && $0.isOfficial && $0.snapshotProfile }
+                  if let item = hub.entries.first(where: { $0.package.id == slug }) {
+                      return item.isOfficial && item.snapshotProfile
+                  }
+                  // Previously installed workers can still point to their provider's setup page.
+                  return FileManager.default.fileExists(atPath: "Hub/connectors/\(slug)/connector.json")
               }) else { throw LocalFailure("Login provider or setup link disagrees with the market") }
         for item in hub.entries where item.snapshotProfile && !item.snapshotUsesGraph {
             let form = NSHostingView(rootView: SnapshotSetup(item: item, hub: hub))
@@ -525,12 +614,11 @@ import WebKit
         }
         print("PASS  bounded connection forms and trusted setup destinations for the complete catalog")
         let slack = HubBrowser().listing(hub.entries, query: "Slack")
-        guard slack.groups[.messages]?.contains(where: { $0.package.id == "slack-live" }) == true,
-              slack.groups[.imports]?.contains(where: { $0.package.id == "slack" }) == true,
-              let microsoft = hub.entries.first(where: { $0.snapshotUsesGraph })
-        else { print("Missing direct and file routes"); return false }
-        try await enterSearch("Slack")
-        try screenshot("market-slack")
+        let graphManifest = URL(fileURLWithPath: "Hub/connectors/microsoft-365/connector.json")
+        guard slack.groups[.messages]?.contains(where: { $0.package.id == "slack-live" }) != true,
+              slack.isEmpty,
+              let microsoft = await hub.local(graphManifest), microsoft.isLocal, microsoft.snapshotUsesGraph
+        else { print("Retired Slack reappeared or legacy Microsoft setup is missing"); return false }
         let graphView = NSHostingView(rootView: MicrosoftSetup(item: microsoft, hub: hub).preferredColorScheme(.light))
         let graph = NSWindow(contentRect: CGRect(origin: .zero, size: graphView.fittingSize),
                              styleMask: [.borderless], backing: .buffered, defer: false)
@@ -540,9 +628,10 @@ import WebKit
         guard graphView.fittingSize.height < 610 && HubSnapshot.grant(microsoft) == nil else {
             print("Microsoft setup was oversized or initiated a grant"); return false
         }
-        try await enterSearch("Clockify")
+        try await enterSearch("Things")
         try screenshot("market-apps")
         try await enterSearch("WeFlow")
+        try screenshot("market-weflow")
         try await openBundledSettings()
         guard let local = w.attachedSheet, m.cloud.busy == nil, m.cloud.managedApps.isEmpty, m.cloud.logins.isEmpty else {
             print("Local app tile failed or began authorization on open"); return false
@@ -560,7 +649,7 @@ import WebKit
         try screenshot("market-life")
         try await enterSearch("HealthKit")
         try await wait("Apple Health missing from its category") { marketScrollTop(host) != nil }
-        try await enterSearch("Gmail")
+        try await enterSearch("Obsidian")
         try await wait("Category menu did not filter the market") { marketScrollTop(host) == nil }
         guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
               try await m.local.activeAgents() == [.dsh] else { print("Browsing started a connection"); return false }

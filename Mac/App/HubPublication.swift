@@ -33,15 +33,26 @@ struct HubPublisherLinks {
 extension HubEntry {
     /// The default market also indexes community releases. Neither the package
     /// name nor a publisher-supplied identifier can grant this badge.
-    var isOfficial: Bool {
+    private var isHubRelease: Bool {
         source.isDefault && source.address == HubPublisherLinks.hub.absoluteString && !isLocal &&
-            publisherUnknown == false && publicationIssue == nil && listing == nil && installedListing == nil
+            !managementOnly && publisherUnknown == false && publicationIssue == nil &&
+            listing == nil && installedListing == nil
     }
+
+    // WeFlow predates author metadata. Older copies should never inherit the team badge.
+    var isPersonalContribution: Bool {
+        isHubRelease && (contributor != nil || package.id == "weflow")
+    }
+
+    var isOfficial: Bool { isHubRelease && !isPersonalContribution }
 
     /// Source identity comes from the host. A local copy cannot claim an upstream publisher.
     func publisher(useInstalled: Bool = false) -> (label: String, links: HubPublisherLinks?) {
         if isLocal { return (String(localized: "本地安装"), nil) }
         guard source.isDefault else { return (String(localized: "外部市场 · \(source.marketTitle)"), nil) }
+        if isPersonalContribution {
+            return (contributor.map { "@" + $0 } ?? String(localized: "个人贡献"), .official(package.id))
+        }
         if isOfficial { return (String(localized: "官方"), .official(package.id)) }
         guard source.address == HubPublisherLinks.hub.absoluteString, publisherUnknown == false,
               let release = useInstalled ? installedListing ?? listing : listing,
@@ -64,7 +75,7 @@ extension HubEntry {
     /// Bookmarks follow one publisher's package across releases. A local copy or a
     /// different upstream must never inherit the saved state of a matching ID.
     var bookmarkKey: String? {
-        guard source.isDefault, !isLocal, publicationIssue == nil, publisher().links != nil else { return nil }
+        guard source.isDefault, !isLocal, !managementOnly, publicationIssue == nil, publisher().links != nil else { return nil }
         let repository = listing?.repository ?? HubPublisherLinks.hub.absoluteString
         let ownerAndRepo = repository.split(separator: "/").suffix(2).joined(separator: "/").lowercased()
         let directory = listing?.directory ?? "connectors/\(package.id)"
@@ -96,6 +107,16 @@ struct HubOfficialTag: View {
     }
 }
 
+struct HubContributorTag: View {
+    var body: some View {
+        Text(String(localized: "个人贡献")).font(.posMeta.weight(.medium))
+            .foregroundStyle(Color.hint)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Color.soft, in: RoundedRectangle(cornerRadius: 5))
+            .fixedSize().help(String(localized: "由个人维护，PersonOS Hub 收录"))
+    }
+}
+
 struct HubCodeLink: View {
     let url: URL
 
@@ -124,11 +145,13 @@ struct HubSourceFacts: View {
             }
             if publisher.links != nil {
                 if !item.isOfficial {
-                    HubFact(String(localized: "发布者"), publisher.label)
+                    HubFact(item.isPersonalContribution ? String(localized: "贡献者") : String(localized: "发布者"),
+                            publisher.label)
                 }
                 if installed, let links = publisher.links {
                     HStack(spacing: POS.posSpace12) {
                         if item.isOfficial { HubOfficialTag() }
+                        else if item.isPersonalContribution { HubContributorTag() }
                         HubCodeLink(url: links.code)
                     }
                 }

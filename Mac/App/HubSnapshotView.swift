@@ -57,7 +57,7 @@ extension HubEntry {
         "linear": String(localized: "分配给我的工单"), "notion": String(localized: "共享给集成的页面摘要"),
         "todoist": String(localized: "跟进个人待办"), "trello": String(localized: "我参与的卡片"),
         "asana": String(localized: "分配给我的未完成任务"), "clickup": String(localized: "我的未完成任务"),
-        "gmail": String(localized: "同步收件箱的邮件主题和时间"), "googlecalendar": String(localized: "未来两周的主日历日程"),
+        "gmail": String(localized: "同步邮件主题、收件时间和原邮件链接"), "googlecalendar": String(localized: "未来两周的主日历日程"),
         "googledrive": String(localized: "账号可见文件的名称、链接和修改时间"), "googletasks": String(localized: "尚未完成的任务"),
         "googlecontacts": String(localized: "同步个人通讯录"), "telegram": String(localized: "导入桌面端导出的 JSON 对话"),
         "discord": String(localized: "读取 DiscordChatExporter 的聊天记录"), "slack": String(localized: "读取频道导出的每日 JSON"),
@@ -164,6 +164,7 @@ struct SnapshotSetup: View {
     @ObservedObject var hub: HubStore
     @Environment(\.dismiss) private var dismiss
     @State private var input: URL?
+    @State private var sessionFolders = [URL]()
     @State private var repositories = [URL]()
     @State private var account = ""
     @Environment(\.openURL) private var openURL
@@ -439,6 +440,16 @@ struct SnapshotSetup: View {
             .defaultFocus($headingFocused, true).controlSize(.large)
             .background(Color.white.onTapGesture { headingFocused = true })
             .onDisappear { joplinLogin?.cancel() }
+            .task(id: item.id) {
+                guard item.installed, AgentSessionPackage.accepts(item), slug == "copilot",
+                      !Library.separateInstall else { return }
+                let choices = await Task.detached(priority: .userInitiated) {
+                    AgentSessionPackage.copilotFolders(home: FileManager.default.homeDirectoryForCurrentUser)
+                }.value
+                guard !Task.isCancelled else { return }
+                sessionFolders = choices
+                if choices.count == 1 && input == nil { input = choices.first }
+            }
             .task(id: googleAttempt) {
                 guard usesGoogleLogin, item.installed else { return }
                 await verifyGoogle(signIn: googleAttempt > 0)
@@ -549,12 +560,37 @@ struct SnapshotSetup: View {
             .font(.posControl).foregroundStyle(Color.iris)
     }
 
+    private func copilotLabel(_ folder: URL) -> String {
+        switch folder.lastPathComponent {
+        case "session-state": "Copilot CLI"
+        case "chatSessions": "VS Code · " + folder.deletingLastPathComponent().lastPathComponent
+        default: folder.lastPathComponent
+        }
+    }
+
     @ViewBuilder private var form: some View {
         if item.snapshotUsesDirectory {
             if !item.supportsAgentHook {
-                HStack {
-                    Button(String(localized: "选择目录…"), action: chooseFile).buttonStyle(POSChoice())
-                    if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
+                if !sessionFolders.isEmpty {
+                    Menu {
+                        ForEach(sessionFolders, id: \.path) { folder in
+                            Button(copilotLabel(folder)) { input = folder; issue = "" }
+                        }
+                        Divider()
+                        Button(String(localized: "选择目录…"), action: chooseFile)
+                    } label: {
+                        Text(input.map(copilotLabel) ?? String(localized: "选择会话目录"))
+                    }
+                    if let input {
+                        Text(verbatim: (input.path as NSString).abbreviatingWithTildeInPath)
+                            .font(.posControl).foregroundStyle(Color.hint)
+                            .lineLimit(1).truncationMode(.middle).help(input.path)
+                    }
+                } else {
+                    HStack {
+                        Button(String(localized: "选择目录…"), action: chooseFile).buttonStyle(POSChoice())
+                        if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
+                    }
                 }
             }
         } else if item.scope == .local || item.scope == .session {

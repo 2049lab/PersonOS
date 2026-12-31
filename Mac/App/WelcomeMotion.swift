@@ -184,11 +184,11 @@ struct WelcomeBadge: View {
       flight(from: Slot(x: 49, y: -97, size: 28), to: agent, center: .init(x: 88, y: 4)) {
         SampleRecord.clip.icon(agent: story.agent)
       } destination: {
-        Connector.agent(story.agent).icon(size: 26)
+        story.agent.icon(size: 26)
       }
     case .agents:
       flight(from: agent, to: folder, center: .init(x: 50, y: 0)) {
-        Connector.agent(story.agent).icon(size: 26)
+        story.agent.icon(size: 26)
       } destination: {
         story.local.item.icon(size: 44)
       }

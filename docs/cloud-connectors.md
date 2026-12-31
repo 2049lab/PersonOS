@@ -1,31 +1,22 @@
 # 云账号和定时同步
 
-在「连接器」打开 [PersonOS Hub](local-mac.md#插件市场)，搜索「账号直连」找到可定时同步的采集器。安装后点「连接」，按[服务指南](https://github.com/2049lab/personos-hub/blob/main/README.zh-CN.md#账号直连)选择账号和范围。部分服务需要自己创建访问令牌或 OAuth 应用。安装插件不会自动授权。
-
-旧版云账号只提供管理和预览，不能新建，也不计入可用采集器。新采集器的触发方式和保存范围见[采集规范](connector-protocol.md)。
+默认市场的 Trello、Mastodon.social 和 Lichess 支持浏览器登录。旧版云账号只提供管理和预览。
 
 ## 账号授权
 
-只有点「连接」才开始登录。服务方确认授权后，PersonOS 核验账号。首次同步成功才能确认具体资料可读。服务方的授权范围可能大于插件实际保存的内容。
+在[插件市场](local-mac.md#插件市场)选择服务，安装后点「连接」。在浏览器中核对服务方请求的权限。返回 PersonOS，确认要保存的内容，再点「允许采集」。此时凭据才会存入本机钥匙串。应用运行期间默认每 15 分钟检查一次。
 
-| 插件 | 登录方式 | 采集范围与限制 |
-| --- | --- | --- |
-| Trello | 在浏览器登录 Atlassian 并授权 [Trello MCP](https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/) | 从已授权工作区查询本人参与的未归档卡片，最多 100 张。核对成员、活动和卡片详情，仅保留面板列出的字段。手动连接仍使用 API Key 和只读令牌。 |
-| Lichess | 在浏览器同意读取训练记录 | 申请 puzzle:read，仅保存最近 50 次解题的摘要。 |
-| Mastodon.social | 在浏览器确认本人账号 | 申请 profile 核验账号，读取公开原创帖时不附带令牌。只支持 mastodon.social。 |
-| Microsoft 365 | 选择范围后在浏览器输入设备码 | 需要支持公共客户端流的 Entra 应用。客户端持有续期令牌，插件使用短期访问令牌。 |
-| Google Workspace | 优先使用已配置的 Google Workspace CLI，必要时点「登录 Google」 | 重新登录会更改本机 CLI 的账号及授权范围，可能需要重新授权其他连接。核对主邮箱后，仍需为指定文件、空间或课程授予读取权限。 |
-| Joplin | 在本机 Web Clipper 确认，也可以粘贴令牌 | 需启用端口 41184。令牌本身可能允许写入，插件只读指定笔记本。 |
+| 服务 | 同步范围 |
+| --- | --- |
+| Trello | 通过 [Trello MCP](https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/) 在已授权工作区查询本人作为成员的未归档卡片，最多 100 张。 |
+| Mastodon.social | 核验本人账号后，从最近 40 条独立发帖中保存公开、无敏感标记和内容提示的原创文字帖。仅支持 mastodon.social。 |
+| Lichess | 读取最近 50 次战术练习，保存答题时间、对错、题目评分、战术主题和复习链接。 |
 
-浏览器登录的回调只在本机等待。若等待超时，回到面板重试。Trello、Lichess 和 Mastodon.social 在点击「允许采集」后才将凭据存入本机钥匙串。Google 登录由 CLI 管理。若已在浏览器批准后又取消采集，可在服务方的应用设置中撤销授权。
-
-## 已授权工具与定时任务
-
-普通程序可以直接写入 [`.posfeed` 文件](https://github.com/2049lab/personos-hub/tree/main/connectors/task-feed#中文指南)，由 Mac 上的「定时任务」采集器定期导入。脚本或应用自行完成上游账号的登录和授权，无需 Agent SDK。旧版云账号不会自动转换成后台采集权限。
-
-[Gmail 与 Google 日历示例](https://github.com/2049lab/personos-hub/blob/main/connectors/task-feed/google.md)使用已登录的命令行客户端。邮件仅包含主题、发件人和收件时间。日历仅包含主日历近期日程的标题与开始时间。各来源分别授权，用户自行设置外部任务的频率。
+首次同步成功才能确认具体资料可读。若登录超时，回到面板重试。若已在浏览器授权后又取消采集，可在服务方的应用设置中撤销授权。
 
 ## 管理与撤销
+
+[已移出默认市场的插件](connector-protocol.md#removed-from-the-default-market)仍可在「已安装」中管理或卸载，已有记录仍在本机。自行配置的外部作业需另行停用。
 
 在「连接器」选择「管理云账号」。存在已连接或待授权的账号、已保存的登录信息，或已安装 Sayver 采集器时会显示这一菜单。
 
@@ -36,7 +27,7 @@
 
 ## Sayver 授权
 
-[Sayver 持续同步](sayver-sync.md)使用独立的手机授权。安装采集器后，点「管理云账号 → Sayver 同步设置」选择同步范围。已有云账号的预览不会启动后台同步。撤销旧版云账号时，如需同时停止本机同步，请在同步设置中断开连接，并在手机端撤销对应授权。
+已单独安装 [Sayver 同步工具](sayver-sync.md)的用户，可在「管理云账号 → Sayver 同步设置」调整范围或断开同步。旧版云账号的预览和手机授权彼此独立。需要撤销手机授权时，请在手机端操作。
 
 ## 开发和验证
 

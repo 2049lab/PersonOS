@@ -55,6 +55,8 @@ import SwiftUI
         let changed = HubDisclosure(reads: custom, saves: disclosure.saves, example: custom)
         LocalizationProbe.require(HubCatalogLabels.scope(changed, for: "agent-sessions") == changed, "Updated disclosure changed")
 
+        checkGmail(english: english)
+
         // Rendering the pure walkthrough screen avoids WelcomeFilm's catalog startup task.
         _ = NSApplication.shared
         for separate in [false, true] {
@@ -90,5 +92,34 @@ import SwiftUI
             LocalizationProbe.require(story.chapter == .opening, "Moved before first chapter")
         }
         print("OK \(language): navigation, persisted names, grants, imports, errors, cloud and both walkthroughs")
+    }
+
+    private static func checkGmail(english: Bool) {
+        let base = URL(fileURLWithPath: "Hub/connectors/gmail")
+        let decoder = JSONDecoder()
+        guard let package = try? decoder.decode(HubPackage.self, from: Data(contentsOf: base.appendingPathComponent("connector.json"))),
+              let disclosure = try? decoder.decode(HubDisclosure.self, from: Data(contentsOf: base.appendingPathComponent("disclosure.json"))) else {
+            LocalizationProbe.fail("Missing Gmail fixture")
+        }
+        let source = HubSource(id: "catalog", name: "PersonOS Hub", address: HubPublisherLinks.hub.absoluteString, isDefault: true, issue: "")
+        let link = english ? "link to the original email" : "原邮件链接"
+        let sender = english ? "sender" : "发件人"
+        for version in ["0.2.0", package.version] {
+            let item = HubEntry(id: "catalog/gmail", package: package, source: source, installed: true, bundled: false,
+                                canInstall: false, updateAvailable: false, reason: "", digest: "test", isLocal: false,
+                                installedDigest: "test", installedVersion: version, installedExtensions: nil,
+                                active: false, status: "", disclosure: disclosure, publisherUnknown: false, unlisted: true)
+            LocalizationProbe.require(item.displayDisclosure?.saves.contains(link) == true, "Gmail directory link missing")
+            for include in [false, true] {
+                guard let scope = item.selectedDisclosure(["mail"], includeSender: include) else {
+                    LocalizationProbe.fail("Missing Gmail collection scope")
+                }
+                LocalizationProbe.verify(scope.saves, english: english)
+                LocalizationProbe.require(scope.saves.localizedCaseInsensitiveContains(sender) == include,
+                                          "Gmail sender choice not reflected")
+                LocalizationProbe.require(scope.saves.contains(link) == (version != "0.2.0"),
+                                          "Gmail link disclosure does not match the installed worker")
+            }
+        }
     }
 }

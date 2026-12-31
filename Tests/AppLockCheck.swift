@@ -280,13 +280,10 @@ import WebKit
             separate.chapter = page
             precondition(separate.chapter == .opening)
         }
-        precondition(walkthrough.local == .folder && walkthrough.cloud?.package.id == "gmail")
-        precondition(catalog.featured.map { $0.package.id } ==
-            ["gmail", "notion", "todoist", "readwise", "github", "googlecalendar"])
-        precondition(catalog.featured.allSatisfy { catalog.entries.contains($0) })
-        precondition(catalog.entries.contains { $0.package.id == "linear" && $0.matchesMarket("linear") })
-        precondition(catalog.entries.allSatisfy {
-            $0.source.isDefault && $0.snapshotProfile && !$0.needsExport && $0.package.permissions.contains("network") && ($0.installed || $0.canInstall)
+        precondition(walkthrough.local == .folder && walkthrough.cloud?.browserLogin == .trello)
+        precondition(catalog.entries.compactMap(\.browserLogin) == [.trello, .lichess, .mastodon])
+        precondition(catalog.entries.count == 3 && catalog.entries.allSatisfy {
+            $0.isOfficial && !$0.needsExport && !$0.managementOnly && ($0.installed || $0.canInstall)
         })
         desktop.showSetup()
         guard let welcome = desktop.setupPanel, let surface = welcome.contentView else {
@@ -333,23 +330,6 @@ import WebKit
             try await wait { guide.attachedSheet == nil }
             precondition(desktop.setupPanel === guide && model.setupStage == .welcome)
         }
-        func searchCloud() async throws {
-            try await clickGuide(641, 347, delay: 750)
-            try await wait { guide.attachedSheet?.firstResponder is NSTextView }
-            guard let sheet = guide.attachedSheet, let field = sheet.firstResponder as? NSTextView,
-                  let content = sheet.contentView else { throw LocalFailure("Missing cloud search") }
-            field.insertText("linear", replacementRange: NSRange(location: 0, length: 0))
-            try await Task.sleep(for: .milliseconds(300))
-            try await capture(content, name: "guide-cloud-search")
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                sheet.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 89, y: content.bounds.height - 105),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber,
-                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-            }
-            try await wait { guide.attachedSheet == nil }
-            try await Task.sleep(for: .milliseconds(400))
-            try await capture(preview, name: "guide-linear")
-        }
         let connected = model.cloud.connected
         let installed = HubStore.shared.entries.filter { $0.installed || $0.active }
         let permissions = try await model.local.sourcePermissions()
@@ -359,10 +339,9 @@ import WebKit
         try await clickGuide(516, 43, delay: 95)
         try await clickGuide(316, 43, delay: 1350)
         precondition(guide.attachedSheet == nil && model.setupStage == .welcome)
-        try await clickGuide(116, 198, delay: 1750) // Notion in the opening shot.
-        try await searchCloud()
-        try await clickGuide(151, 349, delay: 750)
-        try await closeConnector("guide-linear-settings")
+        try await clickGuide(116, 198, delay: 1750) // Trello in the opening shot.
+        try await clickGuide(153, 350, delay: 750)
+        try await closeConnector("guide-trello-settings")
         try await clickGuide(316, 43, delay: 1100)
         if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
             try await clickGuide(720, 501, delay: 180)
@@ -386,10 +365,13 @@ import WebKit
         try await clickGuide(170, 150)
         try await capture(preview, name: "guide-folder")
         try await clickGuide(720, 501, delay: 1700)
-        try await clickGuide(240, 133)
+        try await clickGuide(416, 133)
         try await capture(preview, name: "guide-cloud")
         try await clickGuide(153, 350, delay: 750)
-        try await closeConnector("guide-notion-settings")
+        try await closeConnector("guide-lichess-settings")
+        try await clickGuide(584, 133)
+        try await clickGuide(153, 350, delay: 750)
+        try await closeConnector("guide-mastodon-settings")
         let afterPreview = try await model.local.sourcePermissions()
         precondition(model.cloud.connected == connected && permissions == afterPreview)
         precondition(HubStore.shared.entries.filter { $0.installed || $0.active } == installed)

@@ -99,8 +99,8 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | 操作 | 数据去向 |
 | --- | --- |
 | 记录或导入 | 手记和导入的文件保存在[本地资料库](docs/context-store.md)。会话文件可以留在原处，通过只读索引查找。 |
-| 连接账号 | 在 [PersonOS Hub](docs/local-mac.md#插件市场) 搜索「账号直连」，安装后选择账号和授权范围。应用运行时默认每 15 分钟检查一次近期记录。「文件导入」只读取你提供的导出文件。 |
-| 连接本机 Agent | 开启同步后，会导入所选来源的历史和新增对话。首次设置时，可为 Codex 或 Claude Code 勾选「同时安装插件」。断开连接后停止导入。 |
+| 连接账号 | 在 [PersonOS Hub](docs/local-mac.md#插件市场) 选择 Trello、Mastodon.social 或 Lichess。在浏览器授权后，回到 PersonOS 确认采集范围。 |
+| 连接本机 Agent | 在「连接器 → [Agent 会话](docs/local-mac.md#本机-ai-会话)」查找本机应用，逐个授权。支持 8 个内置来源和 3 个按需安装的插件。Cursor 和 TRAE 只记录授权后的新对话。 |
 | 查找原件 | 在时间线按 **⌘ F**，按标题、正文、来源或标签搜索本机原件。可按类型筛选，按回车打开选中的记录。无需模型或 API Key。[搜索快捷键](docs/local-mac.md#记录与搜索) |
 | 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
 
@@ -141,7 +141,7 @@ open .build/PersonOS.app
 
 ## 项目导航
 
-- [会话记忆](docs/session-memory.md) · [Sayver 持续同步](docs/sayver-sync.md) · [云账号与定时同步](docs/cloud-connectors.md)
+- [会话记忆](docs/session-memory.md) · [账号授权](docs/cloud-connectors.md) · [导入资料](docs/import-center.md)
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [连接器规范](docs/connector-protocol.md) · [当前构建的连接器源码](Hub)
 - [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)
