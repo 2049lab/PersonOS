@@ -60,15 +60,28 @@ extension HubEntry {
         guard isUpdate, let installedDisclosure, let disclosure else { return false }
         return installedDisclosure.reads != disclosure.reads || installedDisclosure.saves != disclosure.saves
     }
+
+    /// Bookmarks follow one publisher's package across releases. A local copy or a
+    /// different upstream must never inherit the saved state of a matching ID.
+    var bookmarkKey: String? {
+        guard source.isDefault, !isLocal, publicationIssue == nil, publisher().links != nil else { return nil }
+        let repository = listing?.repository ?? HubPublisherLinks.hub.absoluteString
+        let ownerAndRepo = repository.split(separator: "/").suffix(2).joined(separator: "/").lowercased()
+        let directory = listing?.directory ?? "connectors/\(package.id)"
+        return "\(package.id):\(ownerAndRepo)" + (directory.isEmpty ? "" : "/" + directory)
+    }
 }
 
-extension HubEntry {
-    /// A private copy, missing publisher or revoked listing cannot inherit public reviews.
-    var ratingChannel: HubRatingChannel? {
-        guard source.isDefault, !isLocal, publicationIssue == nil, publisher().links != nil else { return nil }
-        return HubRatingChannel(slug: package.id,
-                                repository: listing?.repository ?? HubPublisherLinks.hub.absoluteString,
-                                directory: listing?.directory ?? "connectors/\(package.id)")
+struct HubBookmarkButton: View {
+    let key: String
+    @ObservedObject private var hub = HubStore.shared
+
+    var body: some View {
+        let saved = hub.isBookmarked(key)
+        POSIconButton(symbol: saved ? "bookmark.fill" : "bookmark",
+                      label: saved ? String(localized: "取消收藏") : String(localized: "收藏到这台 Mac")) {
+            hub.toggleBookmark(key)
+        }
     }
 }
 

@@ -10,14 +10,19 @@ struct HubPluginPanel<Actions: View>: View {
         ScrollView {
             VStack(alignment: .leading, spacing: POS.posSpace20) {
                 header
-                if let channel = item.ratingChannel {
-                    HubCommunitySection(channel: channel) { information }.id(channel)
-                } else {
-                    information
+                if let example = item.displayDisclosure?.example, !example.isEmpty {
+                    VStack(alignment: .leading, spacing: POS.posSpace8) {
+                        Text(String(localized: "记录示例")).font(.posControl).foregroundStyle(Color.hint)
+                        Text(verbatim: example).font(.posReading).lineSpacing(3).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(POS.posSpace20).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.soft, in: RoundedRectangle(cornerRadius: POS.posRadiusCard))
                 }
+                information
             }
-            .padding(.horizontal, 22).padding(.vertical, POS.posSpace24)
-            .frame(maxWidth: POS.posSizeColumn, alignment: .leading)
+            .padding(.horizontal, POS.posSpace32)
+            .padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
             .buttonStyle(.plain).font(.posReading).foregroundStyle(Color.ink).tint(Color.iris)
@@ -25,7 +30,6 @@ struct HubPluginPanel<Actions: View>: View {
 
     private var information: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
-            Text(verbatim: item.summary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             if let issue = item.displayPublicationIssue {
                 Text(issue).foregroundStyle(POS.posTextWarning)
             } else if !item.reason.isEmpty && !item.installed && !item.bundled {
@@ -33,21 +37,36 @@ struct HubPluginPanel<Actions: View>: View {
             }
             if !item.source.issue.isEmpty { Text(item.source.displayIssue).foregroundStyle(POS.posTextWarning) }
             HubAccessSummary(item: item)
-            HubFact(String(localized: "版本"), item.marketVersion)
+            Rule()
             if !item.isOfficial { HubSourceFacts(item: item) }
-            if let links = item.publisher().links { HubPluginLinks(links: links) }
+            HubFact(String(localized: "版本")) {
+                HStack(spacing: POS.posSpace20) {
+                    Text(verbatim: item.marketVersion).monospacedDigit()
+                    if let links = item.publisher().links { HubPluginLinks(links: links) }
+                }
+            }
         }
     }
 
     private var header: some View {
         let identity = HStack(spacing: POS.posSpace12) {
-            HubBadge(item: item, size: 48)
-            Text(verbatim: item.displayName).font(.posPage).accessibilityAddTraits(.isHeader)
-            if item.isOfficial { HubOfficialTag() }
+            HubBadge(item: item, size: POS.posSpace48)
+            VStack(alignment: .leading, spacing: POS.posSpace4) {
+                HStack(spacing: POS.posSpace8) {
+                    Text(verbatim: item.displayName).font(.posPage).accessibilityAddTraits(.isHeader)
+                    if item.isOfficial { HubOfficialTag() }
+                }
+                Text(verbatim: item.summary).font(.posReading).foregroundStyle(Color.hint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        let buttons = HStack(spacing: POS.posSpace12) {
+            if let key = item.bookmarkKey { HubBookmarkButton(key: key) }
+            actions()
         }
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: POS.posSpace16) { identity.fixedSize(); Spacer(minLength: 0); actions().fixedSize() }
-            VStack(alignment: .leading, spacing: POS.posSpace12) { identity; actions() }
+            HStack(spacing: POS.posSpace16) { identity; Spacer(minLength: 0); buttons.fixedSize() }
+            VStack(alignment: .leading, spacing: POS.posSpace12) { identity; buttons }
         }
     }
 }
@@ -79,7 +98,7 @@ struct HubAccessSummary: View {
                 HubFact(String(localized: "原先读取"), previous.reads)
                 HubFact(String(localized: "原先保存"), previous.saves)
             }
-            if let scope = item.displayDisclosure {
+            if let scope = reviewing ? item.displayDisclosure : item.connectionDisclosure {
                 HubFact(String(localized: "读取范围"), scope.reads)
                 HubFact(String(localized: "保存内容"), scope.saves)
             } else {
@@ -98,9 +117,6 @@ struct HubAccessSummary: View {
                 HubFact(String(localized: "文件格式"), formats.map { $0.uppercased() }.joined(separator: HubLabels.separator))
             }
             if !reviewing {
-                if let example = item.displayDisclosure?.example {
-                    HubFact(String(localized: "记录示例"), example)
-                }
                 if let folder = item.folder { HubFact(String(localized: "同步目录"), folder) }
                 if !item.status.isEmpty { HubFact(String(localized: "最近同步"), item.status) }
             }

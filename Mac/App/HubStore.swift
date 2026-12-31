@@ -49,18 +49,18 @@ private struct HubReply: Decodable, Sendable {
     private static let bookmarksKey = "PersonOS.Hub.Bookmarks.v1"
     @Published private var bookmarks = Set(UserDefaults.standard.stringArray(forKey: HubStore.bookmarksKey) ?? [])
 
-    func isBookmarked(_ channel: HubRatingChannel) -> Bool {
-        bookmarks.contains(channel.bookmarkKey)
+    func isBookmarked(_ key: String) -> Bool {
+        bookmarks.contains(key)
     }
 
     var bookmarkedEntries: [HubEntry] {
         guard !bookmarks.isEmpty else { return [] }
-        return entries.filter { $0.ratingChannel.map(isBookmarked) == true }
+        return entries.filter { $0.bookmarkKey.map(isBookmarked) == true }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 
-    func toggleBookmark(_ channel: HubRatingChannel) {
-        if bookmarks.remove(channel.bookmarkKey) == nil { bookmarks.insert(channel.bookmarkKey) }
+    func toggleBookmark(_ key: String) {
+        if bookmarks.remove(key) == nil { bookmarks.insert(key) }
         UserDefaults.standard.set(bookmarks.sorted(), forKey: Self.bookmarksKey)
     }
 

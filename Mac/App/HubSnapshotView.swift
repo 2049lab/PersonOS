@@ -136,12 +136,15 @@ struct HubSnapshotActions: View {
     @State private var stopping = false
 
     var body: some View {
-        Button(item.active ? String(localized: "停止采集") : String(localized: "连接…")) {
+        let connect = item.browserLogin != nil ? String(localized: "连接") : String(localized: "连接…")
+        Button(item.active ? String(localized: "停止采集") : connect) {
             if item.active { stopping = true } else { editing = true }
         }.buttonStyle(POSChoice(primary: !item.active && !item.isUpdate))
         .disabled(item.isUpdate && !item.active)
         .sheet(isPresented: $editing) {
-            if item.snapshotUsesGraph {
+            if let login = item.browserLogin {
+                HubBrowserSetup(item: item, hub: hub, authorize: login.authorize).preferredColorScheme(.light)
+            } else if item.snapshotUsesGraph {
                 MicrosoftSetup(item: item, hub: hub).preferredColorScheme(.light)
             } else {
                 SnapshotSetup(item: item, hub: hub).preferredColorScheme(.light)
@@ -156,13 +159,21 @@ struct HubSnapshotActions: View {
     }
 }
 
-private struct SnapshotSetup: View {
+struct SnapshotSetup: View {
     let item: HubEntry
     @ObservedObject var hub: HubStore
     @Environment(\.dismiss) private var dismiss
     @State private var input: URL?
     @State private var repositories = [URL]()
     @State private var account = ""
+    @Environment(\.openURL) private var openURL
+    @State private var googleBusy = false
+    @State private var googlePrompt = false
+    @State private var googleAttempt = 0
+    @State private var googleURL: URL?
+    @State private var googleProblem = ""
+    @State private var joplinLogin: Task<Void, Never>?
+    @State private var joplinManual = false
     @State private var channel = ""
     @State private var order = "dmy"
     @State private var token = ""
@@ -183,31 +194,8 @@ private struct SnapshotSetup: View {
     @State private var includeSender = false
     @State private var zohoUser = ""
     @State private var zohoFeeds: Set<String> = []
+    @FocusState private var headingFocused: Bool
     private let zohoChoices = [("mail", String(localized: "邮件")), ("calendar", String(localized: "日程")), ("tasks", String(localized: "任务")), ("notes", String(localized: "笔记"))]
-
-    // Keep credential destinations independent of catalog-provided metadata.
-    private static let grantHelp: [String: (title: String, address: String)] = [
-        "wanikani": (String(localized: "创建 WaniKani 令牌"), "https://www.wanikani.com/settings/personal_access_tokens"),
-        "github": (String(localized: "创建 GitHub 令牌"), "https://github.com/settings/personal-access-tokens/new"),
-        "githubnotifications": (String(localized: "创建通知令牌"), "https://github.com/settings/tokens/new"),
-        "gitlab": (String(localized: "创建 GitLab 令牌"), "https://gitlab.com/-/user_settings/personal_access_tokens"),
-        "instapaper": (String(localized: "注册 Instapaper 应用"), "https://www.instapaper.com/developers/applications/create"),
-        "zotero": (String(localized: "创建 Zotero 私钥"), "https://www.zotero.org/settings/keys/new"),
-        "karakeep": (String(localized: "创建 Karakeep 密钥"), "https://cloud.karakeep.com/settings/api-keys"),
-        "miniflux": (String(localized: "创建 Miniflux 密钥"), "https://reader.miniflux.app/keys/create"),
-        "devto": (String(localized: "打开 DEV 扩展设置"), "https://dev.to/settings/extensions"),
-        "wordpress": (String(localized: "注册 WordPress.com 应用"), "https://developer.wordpress.com/apps/new/"),
-        "mastodon": (String(localized: "打开 Mastodon 开发设置"), "https://mastodon.social/settings/applications"),
-        "listenbrainz": (String(localized: "获取 ListenBrainz 令牌"), "https://listenbrainz.org/settings/"),
-        "bangumi": (String(localized: "生成 Bangumi 令牌"), "https://next.bgm.tv/demo/access-token"),
-        "lichess": (String(localized: "创建 Lichess 令牌"), "https://lichess.org/account/oauth/token"),
-        "amazingmarvin": (String(localized: "打开 Marvin API 设置"), "https://app.amazingmarvin.com/pre?api"),
-        "beeminder": (String(localized: "打开 Beeminder 授权设置"), "https://www.beeminder.com/settings/account#account-permissions"),
-        "habitify": (String(localized: "打开 Habitify 网页版"), "https://app.habitify.me/"),
-        "hevy": (String(localized: "获取 Hevy 密钥"), "https://developers.hevy.com/api-key"),
-        "habitica": (String(localized: "打开 Habitica API 设置"), "https://habitica.com/user/settings/api"),
-        "rescuetime": (String(localized: "管理 RescueTime 密钥"), "https://www.rescuetime.com/rtx/settings/api/key_management")
-    ]
 
     private var accountHint: String? {
         if item.scope == .account { return item.scopedHint }
@@ -253,7 +241,19 @@ private struct SnapshotSetup: View {
         case "slack-live": String(localized: "已获频道授权的 Slack Token")
         case "wakatime", "wordpress": String(localized: "OAuth 访问令牌")
         case "habitica", "amazingmarvin": "API Token"
-        case "zotero", "hevy", "rescuetime", "devto", "habitify", "miniflux", "karakeep": "API Key"
+        case "zotero", "hevy", "rescuetime", "devto", "habitify", "miniflux", "karakeep", "audiobookshelf",
+             "calcom", "clockify", "fathom", "splitwise", "linear", "attio": "API Key"
+        case "githubnotifications": String(localized: "经典令牌（仅选 notifications）")
+        case "github": String(localized: "细粒度个人访问令牌")
+        case "linkhut": String(localized: "OAuth 访问令牌（posts:read）")
+        case "notion": String(localized: "内部连接密钥")
+        case "home-assistant": String(localized: "长期访问令牌")
+        case "pagerduty": "User Token REST API Key"
+        case "raindrop": "Test token"
+        case "siyuan": String(localized: "思源 API Token")
+        case "simpread": String(localized: "同步助手 → 服务 → API → Token")
+        case "ticktick": String(localized: "网页版设置 → 账户 → API Token")
+        case "dida": String(localized: "网页版设置 → 账户与安全 → API 口令")
         case "listenbrainz": "User Token"
         case "mastodon": String(localized: "mastodon.social 访问令牌")
         case "beeminder": String(localized: "个人授权令牌（auth_token）")
@@ -317,7 +317,7 @@ private struct SnapshotSetup: View {
         if accountHint != nil && clean(account).isEmpty { return false }
         if slug == "zoho-office" && (zohoFeeds.isEmpty || clean(zohoUser).isEmpty) { return false }
         if appKeys { return !clean(account).isEmpty && !clean(key).isEmpty && !clean(token).isEmpty }
-        if item.snapshotUsesGoogle { return clean(account).contains("@") }
+        if item.snapshotUsesGoogle { return !googleBusy && clean(account).contains("@") }
         if slug == "anki" && item.scope == .account { return true }
         return !clean(token).isEmpty && (slug != "trello" || !clean(key).isEmpty)
     }
@@ -402,15 +402,29 @@ private struct SnapshotSetup: View {
                 item.snapshotIcon(size: 38)
                 Text(String(localized: "连接 \(item.displayName)")).font(.system(size: 21, weight: .semibold))
             }
-            HubSheetContent(limit: 480) {
+            .focusable().focusEffectDisabled().focused($headingFocused)
+            .onTapGesture { headingFocused = true }
+            HubSheetContent(limit: 432) {
                 VStack(alignment: .leading, spacing: 16) {
                     if slug != "zoho-office" || !zohoFeeds.isEmpty {
                         HubCollectionPreview(item: item, feeds: slug == "zoho-office" ? zohoFeeds : ["mail"],
-                                             includeSender: includeSender)
+                                             includeSender: includeSender, showsExample: false)
+                            .onTapGesture { headingFocused = true }
                         if item.offersMailFields && (slug == "gmail" || zohoFeeds.contains("mail")) {
                             Toggle(String(localized: "同时保存发件人"), isOn: $includeSender).toggleStyle(.checkbox)
                         }
                         Rule()
+                    }
+                    if !item.snapshotUsesGoogle, let links = item.publisher().links {
+                        HStack(spacing: POS.posSpace16) {
+                            if item.isOfficial, !selfManaged, let help = Self.grantHelp[slug],
+                               let destination = URL(string: help.address) {
+                                Link(destination: destination) {
+                                    Label(help.title, systemImage: "arrow.up.right.square")
+                                }
+                            }
+                            Link(String(localized: "查看配置指南"), destination: links.code)
+                        }.font(.posControl).foregroundStyle(Color.iris)
                     }
                     form
                 }
@@ -418,11 +432,121 @@ private struct SnapshotSetup: View {
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: 10) {
                 Spacer()
-                Button(String(localized: "取消")) { dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "取消")) { joplinLogin?.cancel(); dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 Button(item.supportsAgentHook ? String(localized: "安装会话钩子并采集") : String(localized: "允许采集"), action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
             }
         }.interactiveDismissDisabled(hub.busy).padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
-            .textFieldStyle(.roundedBorder).controlSize(.large).background(Color.white)
+            .defaultFocus($headingFocused, true).controlSize(.large)
+            .background(Color.white.onTapGesture { headingFocused = true })
+            .onDisappear { joplinLogin?.cancel() }
+            .task(id: googleAttempt) {
+                guard usesGoogleLogin, item.installed else { return }
+                await verifyGoogle(signIn: googleAttempt > 0)
+            }
+            .alert(String(localized: "登录 Google？"), isPresented: $googlePrompt) {
+                Button(String(localized: "取消"), role: .cancel) {}
+                Button(String(localized: "登录 Google")) { googleAttempt += 1 }
+            } message: {
+                Text(String(localized: "登录会更新这台 Mac 上 Google Workspace CLI 的账号和权限，其他 Google 连接可能需要重新授权。"))
+            }
+    }
+
+    private var usesJoplinLogin: Bool {
+        item.isOfficial && slug == "joplin" && item.scope == .account
+    }
+
+    @ViewBuilder private var joplinAccount: some View {
+        if joplinManual {
+            SnapshotField(label: "Web Clipper Token", text: $token, secure: true)
+        } else if !token.isEmpty {
+            Label(String(localized: "已授权"), systemImage: "checkmark.circle").foregroundStyle(POS.posTextSuccess)
+        } else if joplinLogin != nil {
+            HStack(spacing: POS.posSpace12) {
+                ProgressView().controlSize(.small)
+                Text(String(localized: "请在 Joplin 中确认授权。"))
+            }
+        } else {
+            HStack(spacing: POS.posSpace16) {
+                Button(String(localized: "在 Joplin 中授权")) {
+                    guard joplinLogin == nil else { return }
+                    issue = ""
+                    joplinLogin = Task {
+                        defer { joplinLogin = nil }
+                        do {
+                            let result = try await HubJoplinLogin.authorize()
+                            try Task.checkCancellation()
+                            token = result
+                        } catch {
+                            if !Task.isCancelled {
+                                issue = (error as? URLError)?.code == .userCancelledAuthentication
+                                    ? String(localized: "你已取消授权。")
+                                    : String(localized: "请打开 Joplin，在设置中启用 Web Clipper 并确认端口为 41184。")
+                            }
+                        }
+                    }
+                }.buttonStyle(POSChoice())
+                Button(String(localized: "手动连接")) { joplinManual = true; issue = "" }
+                    .buttonStyle(.plain).foregroundStyle(Color.iris)
+            }
+        }
+    }
+
+    private var usesGoogleLogin: Bool {
+        item.isOfficial && item.snapshotUsesGoogle && HubGoogleLogin.supports(slug)
+    }
+
+    private func verifyGoogle(signIn: Bool) async {
+        googleBusy = true
+        googleProblem = ""
+        account = ""
+        defer { googleBusy = false; googleURL = nil }
+        do {
+            let verified = try await HubGoogleLogin.account(slug, signIn: signIn) { url in
+                guard !Task.isCancelled else { return }
+                googleURL = url
+                openURL(url)
+            }
+            try Task.checkCancellation()
+            account = verified
+            if signIn { NSApp.activate() }
+        } catch {
+            guard !Task.isCancelled else { return }
+            googleProblem = (error as? URLError)?.code == .fileDoesNotExist
+                ? String(localized: "请先安装并配置 Google Workspace CLI。")
+                : String(localized: "没有检测到可用账号。请检查 Google Workspace CLI 设置，或重新登录。")
+        }
+    }
+
+    @ViewBuilder private var googleAccount: some View {
+        if usesGoogleLogin {
+            HStack(spacing: POS.posSpace12) {
+                if googleBusy {
+                    ProgressView().controlSize(.small)
+                    if let googleURL {
+                        Button(String(localized: "打开浏览器")) { openURL(googleURL) }
+                            .buttonStyle(.plain).foregroundStyle(Color.iris)
+                    } else {
+                        Text(String(localized: "正在核对 Google 账号…")).foregroundStyle(Color.hint)
+                    }
+                } else {
+                    if !account.isEmpty {
+                        Text(verbatim: account).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                    }
+                    Button(account.isEmpty ? String(localized: "登录 Google") : String(localized: "切换 Google 账号")) {
+                        googlePrompt = true
+                    }.buttonStyle(POSChoice())
+                }
+            }
+            if !googleProblem.isEmpty {
+                Text(googleProblem).font(.posControl).foregroundStyle(Color.hint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            SnapshotField(label: String(localized: "Google 账号主邮箱"), text: $account)
+        }
+        Link(String(localized: "Google Workspace CLI 登录指南 ↗"), destination: URL(string: "https://github.com/googleworkspace/cli")!)
+            .font(.posControl).foregroundStyle(Color.iris)
     }
 
     @ViewBuilder private var form: some View {
@@ -434,18 +558,18 @@ private struct SnapshotSetup: View {
                 }
             }
         } else if item.scope == .local || item.scope == .session {
-            TextField(item.scopedHint ?? String(localized: "已授权范围"), text: $account)
+            SnapshotField(label: item.scopedHint ?? String(localized: "已授权范围"), text: $account)
         } else if item.snapshotUsesRepositories {
             RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
         } else if item.snapshotUsesCLIAccount {
-            TextField(String(localized: "本机命令行工具已登录的主邮箱"), text: $account)
+            SnapshotField(label: String(localized: "本机命令行工具已登录的主邮箱"), text: $account)
         } else if item.snapshotUsesFile {
             HStack {
                 Button(String(localized: "选择导出文件…"), action: chooseFile).buttonStyle(POSChoice())
                 if let input { Text(input.lastPathComponent).lineLimit(1).truncationMode(.middle).help(input.path) }
             }
-            TextField(String(localized: "账号代号（区分多个账号，可选）"), text: $account)
-            if needsChat { TextField(slug == "slack" ? String(localized: "频道名称") : String(localized: "会话名称"), text: $channel) }
+            SnapshotField(label: String(localized: "账号代号（区分多个账号，可选）"), text: $account)
+            if needsChat { SnapshotField(label: slug == "slack" ? String(localized: "频道名称") : String(localized: "会话名称"), text: $channel) }
             if slug == "whatsapp" {
                 Picker(String(localized: "日期顺序"), selection: $order) {
                     Text(String(localized: "日 / 月 / 年")).tag("dmy")
@@ -465,7 +589,7 @@ private struct SnapshotSetup: View {
                         token = ""
                     }
                 if selfManaged {
-                    TextField(String(localized: "实例根地址，例如 https://git.example.org"), text: $instance)
+                    SnapshotField(label: String(localized: "实例根地址，例如 https://git.example.org"), text: $instance)
                         .onChange(of: instance) { _, _ in token = "" }
                     if !clean(instance).isEmpty, (try? GitLabServer.normalized(clean(instance))) == nil {
                         Text(String(localized: "填写 HTTPS 根地址，可含端口和子路径。")).foregroundStyle(POS.posTextDanger)
@@ -477,7 +601,7 @@ private struct SnapshotSetup: View {
             }
             if appKeys {
                 if slug == "zoho-office" {
-                    TextField(String(localized: "美国数据中心 · 固定账号代号"), text: $zohoUser)
+                    SnapshotField(label: String(localized: "美国数据中心 · 固定账号代号"), text: $zohoUser)
                     HStack(spacing: 14) {
                         ForEach(zohoChoices, id: \.0) { value, title in
                             Toggle(title, isOn: Binding(get: { zohoFeeds.contains(value) }, set: { enabled in
@@ -486,37 +610,28 @@ private struct SnapshotSetup: View {
                         }
                     }
                 }
-                TextField(String(localized: "应用 ID（Client ID）"), text: $account)
-                SecureField(String(localized: "应用密钥（Client Secret）"), text: $key)
-                SecureField(String(localized: "可续期令牌（Refresh Token）"), text: $token)
+                SnapshotField(label: String(localized: "应用 ID（Client ID）"), text: $account)
+                SnapshotField(label: String(localized: "应用密钥（Client Secret）"), text: $key, secure: true)
+                SnapshotField(label: String(localized: "可续期令牌（Refresh Token）"), text: $token, secure: true)
             } else {
                 if usesServer {
-                    TextField(String(localized: "HTTPS 实例根地址，可含端口和子路径"), text: $server)
+                    SnapshotField(label: String(localized: "HTTPS 实例根地址，可含端口和子路径"), text: $server)
                         .onChange(of: server) { _, _ in token = "" }
                     if !clean(server).isEmpty, (try? GitLabServer.normalized(clean(server))) == nil {
                         Text(String(localized: "填写 HTTPS 实例根地址。")).foregroundStyle(POS.posTextDanger)
                     }
                 }
-                if let accountHint { TextField(accountHint, text: $account) }
-                if let resourceHint { TextField(resourceHint, text: $resource) }
-                if let rangeHint { TextField(rangeHint, text: $range) }
-                if channelAPI { TextField(String(localized: "已获授权的频道 ID"), text: $channel) }
+                if let accountHint { SnapshotField(label: accountHint, text: $account) }
+                if let resourceHint { SnapshotField(label: resourceHint, text: $resource) }
+                if let rangeHint { SnapshotField(label: rangeHint, text: $range) }
+                if channelAPI { SnapshotField(label: String(localized: "已获授权的频道 ID"), text: $channel) }
                 if item.snapshotUsesGoogle {
-                    TextField(String(localized: "Google 账号主邮箱"), text: $account)
-                    Link(String(localized: "Google Workspace CLI 登录指南 ↗"), destination: URL(string: "https://github.com/googleworkspace/cli")!)
+                    googleAccount
+                } else if usesJoplinLogin {
+                    joplinAccount
                 } else {
-                    if slug == "trello" { SecureField(String(localized: "Trello API 密钥"), text: $key) }
-                    SecureField(tokenHint, text: $token)
-                }
-            }
-        }
-        if !item.snapshotUsesGoogle, let links = item.publisher().links {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 18) {
-                    if let help = Self.grantHelp[slug], !selfManaged, let destination = URL(string: help.address) {
-                        Link(help.title, destination: destination)
-                    }
-                    Link(String(localized: "查看配置指南"), destination: links.code)
+                    if slug == "trello" { SnapshotField(label: String(localized: "Trello API 密钥"), text: $key, secure: true) }
+                    SnapshotField(label: tokenHint, text: $token, secure: true)
                 }
             }
         }

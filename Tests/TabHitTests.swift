@@ -143,11 +143,11 @@ import WebKit
                                 backing: .buffered, defer: false)
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent = true
-        let preferences = UserDefaults(suiteName: "ConnectorTests")!
+        let suite = "ConnectorTests." + UUID().uuidString
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
         preferences.set(false, forKey: "compactSidebar")
-        let offline = HubRatingFeed { _ in throw URLError(.notConnectedToInternet) }
-        let host = NSHostingView(rootView: POShell(m: m).defaultAppStorage(preferences)
-            .environment(\.hubRatingFeed, offline))
+        let host = NSHostingView(rootView: POShell(m: m).defaultAppStorage(preferences))
         host.sizingOptions = [.minSize]
         w.contentView = host
         w.setContentSize(rect.size)
@@ -182,7 +182,7 @@ import WebKit
             try await Task.sleep(for: .milliseconds(450))
         }
         guard m.agents.available(.dsh), m.agents.connected.isEmpty else { print("Discovery failed"); return false }
-        // The market shares the gallery's canvas and search. Browsing never starts collection.
+        // Only the directory owns the search field and filters. Browsing never starts collection.
         func screenshot(_ name: String, window: NSWindow? = nil) throws {
             guard let directory = ProcessInfo.processInfo.environment["POS_LIBRARY_SCREENSHOTS"],
                   let content = (window ?? w).contentView,
@@ -191,27 +191,61 @@ import WebKit
             try bitmap.representation(using: .png, properties: [:])?.write(
                 to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
         }
-        let tabStart = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
+        let railY = POS.posSizeTitlebar + POS.posSpace4 + POS.posSizeTile / 2
+        var marketLeading: CGFloat {
+            let sidebar = preferences.bool(forKey: "compactSidebar") ? POS.posSizeRail : POS.posSizeSidebar
+            return POS.posSpace12 + sidebar + POS.posSpace16 + POS.posSpace32
+        }
         let marketHeader = POS.posSizeTitlebar + POS.posSpace20 + POS.posSpace32 + POS.posSizeButton / 2
-        let marketTabs = marketHeader + POS.posSizeButton / 2 + POS.posSpace16 + POS.posSizeHeader / 2
-        let detailAction = NSPoint(x: tabStart + POS.posSizeColumn - 80,
-                                   y: marketTabs + POS.posSizeHeader / 2 + POS.posSpace24 + POS.posSpace48 / 2)
-        let categoryHeading = marketTabs + POS.posSizeHeader / 2 + POS.posSpace20 + POS.posSpace24 / 2
+        let marketTools = marketHeader + POS.posSizeButton / 2 + POS.posSpace16 + POS.posSizeHeader / 2
+        var marketTrailing: CGFloat { host.bounds.width - POS.posSpace20 - POS.posSpace32 }
+        var detailAction: NSPoint {
+            NSPoint(x: marketTrailing - POS.posSpace40,
+                    y: marketHeader + POS.posSizeButton / 2 + POS.posSpace20 + POS.posSpace48 / 2)
+        }
+        let categoryHeading = marketTools + POS.posSizeHeader / 2 + POS.posSpace20 + POS.posSpace24 / 2
         let firstRow = categoryHeading + POS.posSpace24 / 2 + POS.posSpace12 + POS.posSizeEntry / 2
         func browse(installed: Bool = false) async throws {
-            let offset: CGFloat = installed ? 1.5 : 0.5
-            try await click(w, x: tabStart + offset * Connector.Filter.width, top: marketTabs)
+            let center = (marketLeading + marketTrailing) / 2
+            let offset = Connector.Filter.width / 2
+            try await click(w, x: center + (installed ? offset : -offset), top: marketHeader)
+        }
+        func focusSearch() async throws -> NSTextView {
+            m.connectorFindFocus += 1
+            try await wait("Missing market search focus") {
+                guard let editor = w.firstResponder as? NSTextView else { return false }
+                let position = editor.convert(editor.bounds, to: nil)
+                return abs(host.bounds.height - position.midY - marketTools) < POS.posSizeHeader / 2
+            }
+            guard let editor = w.firstResponder as? NSTextView else { throw LocalFailure("Missing search editor") }
+            return editor
         }
         func enterSearch(_ value: String) async throws {
-            m.connectorFindFocus += 1
-            try await Task.sleep(for: .milliseconds(200))
-            guard let editor = w.firstResponder as? NSTextView else { throw LocalFailure("Missing search focus") }
+            let editor = try await focusSearch()
             editor.insertText(value, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             try await Task.sleep(for: .milliseconds(200))
         }
+        // The directory stays mounted behind the details to retain its scroll position.
+        func marketScrollTop(_ view: NSView) -> CGFloat? {
+            guard !view.isHidden, view.alphaValue > 0 else { return nil }
+            if let scroll = view as? NSScrollView, scroll.bounds.width > host.bounds.width / 2 {
+                return host.bounds.height - scroll.convert(scroll.bounds, to: nil).maxY
+            }
+            return view.subviews.compactMap { marketScrollTop($0) }.min()
+        }
+        func checkDetailPage() throws {
+            guard w.attachedSheet == nil, let top = marketScrollTop(host),
+                  abs(top - (marketHeader + POS.posSizeButton / 2)) < 1 else {
+                throw LocalFailure("Plugin details did not replace the directory controls")
+            }
+        }
+        func backToMarket() async throws {
+            try checkDetailPage()
+            try await click(w, x: marketLeading + 30, top: marketHeader)
+        }
         func openBundledSettings() async throws {
             try await click(w, x: 356, top: firstRow)
-            guard w.attachedSheet == nil else { throw LocalFailure("Bundled collector skipped its package details") }
+            try checkDetailPage()
             try await click(w, x: detailAction.x, top: detailAction.y)
         }
         func chooseMarketItem(_ title: String, category: Bool = false) async throws {
@@ -228,7 +262,7 @@ import WebKit
                 menu.performActionForItem(at: index)
             }
             defer { center.removeObserver(observer) }
-            try await click(w, x: category ? rect.width - 150 : tabStart + 42, top: category ? marketTabs : marketHeader)
+            try await click(w, x: category ? host.bounds.width - 150 : marketLeading + 42, top: category ? marketTools : marketHeader)
             guard selected.withLock({ $0 }) else { throw LocalFailure("Missing menu item " + title) }
         }
         // No extra tab click is required to reach the default market.
@@ -255,17 +289,103 @@ import WebKit
             w.setContentSize(rect.size)
             try await Task.sleep(for: .milliseconds(300))
         }
-        for host in ["GitHub", "GitLab"] {
-            try await enterSearch(host)
-            try screenshot("market-" + host + "-list")
-            try await click(w, x: tabStart + 74, top: firstRow)
-            try screenshot("market-" + host)
+        let railX = POS.posSpace12 + POS.posSizeRail / 2
+        let compactSize = NSSize(width: 1100, height: 730)
+        w.setContentSize(compactSize)
+        try await click(w, x: railX, top: railY)
+        guard preferences.bool(forKey: "compactSidebar") else { throw LocalFailure("Missing compact sidebar") }
+        try await enterSearch("Trello")
+        try await click(w, x: marketLeading + 44, top: categoryHeading)
+        try await click(w, x: marketLeading + 74, top: firstRow)
+        try screenshot("market-Trello")
+        guard host.bounds.size == compactSize else { throw LocalFailure("Trello expanded the window") }
+        guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
+            throw LocalFailure("Opening Trello triggered installation")
+        }
+        guard var trello = hub.entries.first(where: { $0.package.id == "trello" }),
+              trello.browserLogin == .trello, trello.connectionDisclosure?.reads != trello.displayDisclosure?.reads,
+              trello.connectionDisclosure?.saves == trello.displayDisclosure?.saves,
+              hub.entries.first(where: { $0.package.id == "lichess" })?.browserLogin == .lichess,
+              hub.entries.first(where: { $0.package.id == "mastodon" })?.browserLogin == .mastodon else {
+            throw LocalFailure("Official browser sign-in not available")
+        }
+        let challenge = "?response_type=code&code_challenge_method=S256&state=demo&code_challenge=fixture&redirect_uri=http%3A%2F%2F127.0.0.1%3A20000%2Fcallback"
+        let login = HubBrowserLogin.trello
+        guard let signIn = login.authorizationURL("https://auth.atlassian.com/authorize" + challenge),
+              login.authorizationURL("https://auth.atlassian.com.example.org/authorize" + challenge) == nil,
+              login.authorizationURL(signIn.absoluteString + "&state=duplicate") == nil,
+              login.authorizationURL(signIn.absoluteString.replacingOccurrences(of: "127.0.0.1", with: "example.org")) == nil,
+              HubBrowserLogin.lichess.authorizationURL(signIn.absoluteString) == nil else {
+            throw LocalFailure("Browser sign-in destination check failed")
+        }
+        trello.publisherUnknown = true
+        guard trello.browserLogin == nil else { throw LocalFailure("Unknown publisher launched sign-in") }
+        trello.publisherUnknown = false
+        var opened = [URL]()
+        var cancelled = false
+        let browser = HubBrowserSetup(item: trello, hub: hub) { show in
+            show(signIn)
+            defer { cancelled = true }
+            try await Task.sleep(for: .seconds(10))
+            throw LocalFailure("Pending login outlived sheet")
+        }.environment(\.openURL, OpenURLAction { url in opened.append(url); return .handled })
+        let browserView = NSHostingView(rootView: browser)
+        let loginPanel = NSWindow(contentRect: CGRect(origin: .zero, size: browserView.fittingSize),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+        loginPanel.contentView = browserView
+        loginPanel.setFrameOrigin(NSPoint(x: -9000, y: -9000))
+        loginPanel.orderBack(nil)
+        try await wait("Browser was not opened once") { opened == [signIn] }
+        try await Task.sleep(for: .milliseconds(180))
+        loginPanel.setContentSize(browserView.fittingSize)
+        try screenshot("market-Trello-login", window: loginPanel)
+        try await click(loginPanel, x: 46, top: browserView.bounds.height - 40)
+        try await wait("Manual login left a browser request running") { cancelled }
+        loginPanel.setContentSize(browserView.fittingSize)
+        loginPanel.layoutIfNeeded()
+        try screenshot("market-Trello-manual", window: loginPanel)
+        guard opened == [signIn], !(loginPanel.firstResponder is NSTextView), HubSnapshot.grant(trello) == nil else {
+            throw LocalFailure("Unexpected login, grant or password focus in manual setup")
+        }
+        loginPanel.orderOut(nil)
+        print("PASS  trusted browser login, cancel on manual switch, no default password focus")
+        try await backToMarket()
+        try screenshot("market-Trello-return")
+        let restored = try await focusSearch()
+        guard restored.string == "Trello" else { throw LocalFailure("Back discarded the market query") }
+        // Gmail is discoverable globally but not within Trello's task category.
+        try await enterSearch("Gmail")
+        try await wait("Back discarded the category filter") { marketScrollTop(host) == nil }
+        try await browse()
+        try await click(w, x: railX, top: railY)
+        w.setContentSize(rect.size)
+        host.layoutSubtreeIfNeeded()
+        print("PASS  compact Trello details and return to the filtered directory")
+        for service in ["GitHub", "GitLab"] {
+            try await enterSearch(service)
+            try screenshot("market-" + service + "-list")
+            try await click(w, x: marketLeading + 74, top: firstRow)
+            try screenshot("market-" + service)
             guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
                 throw LocalFailure("Opening a code host must not install a collector")
             }
-            try await browse()
+            try checkDetailPage()
+            if service == "GitHub" {
+                let back = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                    context: nil, characters: "[", charactersIgnoringModifiers: "[", isARepeat: false, keyCode: 33)!
+                if !w.performKeyEquivalent(with: back) { w.sendEvent(back) }
+                try await wait("Command-[ did not return to the directory") {
+                    guard let top = marketScrollTop(host) else { return false }
+                    return top > marketTools
+                }
+            }
+            // Desktop.search routes Command-F to connectorFindFocus on the sources page.
+            let editor = try await focusSearch()
+            guard editor.string == service else { throw LocalFailure("Lost the code host query") }
         }
-        try await click(w, x: tabStart + 44, top: categoryHeading)
+        try await browse()
+        try await click(w, x: marketLeading + 44, top: categoryHeading)
         try screenshot("market-category")
         try await browse()
         // A row's Install button opens review. Installing it still requires a separate folder grant.
@@ -281,6 +401,7 @@ import WebKit
             print("Unexpected package activation", HubStore.shared.issue); return false
         }
         try screenshot("market-installed")
+        try await backToMarket()
         try await chooseMarketItem("管理市场…")
         guard let manager = w.attachedSheet else { print("Source manager missing"); return false }
         try await Task.sleep(for: .milliseconds(300))
@@ -338,6 +459,7 @@ import WebKit
         guard w.attachedSheet == nil, HubSnapshot.grant(custom) == nil else {
             print("Cancelling setup did not leave the collector inactive"); return false
         }
+        try await backToMarket()
         try await chooseMarketItem("PersonOS Hub")
         await hub.removeSource(source)
         try await browse(installed: true)
@@ -348,6 +470,7 @@ import WebKit
             print("Removed market hid installed plugin"); return false
         }
         try screenshot("market-retained")
+        try await backToMarket()
         await hub.remove(custom)
         await hub.remove(installed)
         try await browse()
@@ -360,6 +483,7 @@ import WebKit
         }
         try await click(connection, x: 482, top: 46)
         guard w.attachedSheet == nil else { print("Browser settings did not close"); return false }
+        try await backToMarket()
         try await enterSearch("dsh")
         try screenshot("connectors")
         print("PASS  default market, switching, source removal, local installs, search and native settings")
@@ -387,6 +511,22 @@ import WebKit
               mail.groups.values.joined().contains(where: { $0.package.id == "mail-exports" })
         else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
+        let google = hub.entries.filter { $0.isOfficial && $0.snapshotUsesGoogle }
+        guard google.count == 11, google.allSatisfy({ HubGoogleLogin.supports($0.package.id) }),
+              Set(hub.entries.compactMap(\.browserLogin)) == [.trello, .lichess, .mastodon],
+              SnapshotSetup.grantHelp.allSatisfy({ slug, link in
+                  guard let url = URL(string: link.address), url.scheme == "https",
+                        url.host != nil, url.user == nil, url.password == nil else { return false }
+                  return hub.entries.contains { $0.package.id == slug && $0.isOfficial && $0.snapshotProfile }
+              }) else { throw LocalFailure("Login provider or setup link disagrees with the market") }
+        for item in hub.entries where item.snapshotProfile && !item.snapshotUsesGraph {
+            let form = NSHostingView(rootView: SnapshotSetup(item: item, hub: hub))
+            let size = form.fittingSize
+            guard size.width <= 500, size.height <= 610, HubSnapshot.grant(item) == nil else {
+                throw LocalFailure("Unexpected initial setup for \(item.package.id) at \(size)")
+            }
+        }
+        print("PASS  bounded connection forms and trusted setup destinations for the complete catalog")
         let slack = HubBrowser().listing(hub.entries, query: "Slack")
         guard slack.groups[.messages]?.contains(where: { $0.package.id == "slack-live" }) == true,
               slack.groups[.imports]?.contains(where: { $0.package.id == "slack" }) == true,
@@ -411,11 +551,12 @@ import WebKit
             print("Local app tile failed or began authorization on open"); return false
         }
         try await click(local, x: 482, top: 46)
+        try await backToMarket()
         try await enterSearch("浏览器剪藏")
         try await openBundledSettings()
         guard let browser = w.attachedSheet else { print("Browser search failed"); return false }
         try await click(browser, x: 482, top: 46)
-        let railY = POS.posSizeTitlebar + POS.posSpace4 + POS.posSizeTile / 2
+        try await backToMarket()
         let step = POS.posSizeTile + POS.posSpace8
         try await browse()
         try await chooseMarketItem("智能硬件", category: true)

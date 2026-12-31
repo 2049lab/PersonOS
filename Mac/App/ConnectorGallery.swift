@@ -54,36 +54,34 @@ struct ConnectorGallery: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, POS.posSpace32)
-                .padding(.top, POS.posSpace32)
-            controls
-                .padding(.horizontal, POS.posSpace32)
-                .padding(.top, POS.posSpace16)
-            if !cloud.issue.isEmpty && selected == nil {
-                Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
-                    .padding(.horizontal, POS.posSpace32)
+        let current = market.selection(in: hub.entries)
+        ZStack(alignment: .top) {
+            // Retain the native scroll view so Back restores even a manually scrolled list.
+            VStack(spacing: 0) {
+                header.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace28)
+                controls.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace12)
+                if current == nil { notices }
+                if permissions.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    directory
+                }
             }
-            if !hub.issue.isEmpty {
-                HStack {
-                    Text(hub.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
-                    Spacer()
-                    POSIconButton(symbol: "xmark", label: String(localized: "清除提示")) { hub.clearIssue() }
-                }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace8)
-            }
-            if let current = market.selection(in: hub.entries) {
-                Group {
+            .opacity(current == nil ? 1 : 0)
+            .disabled(current != nil)
+            .allowsHitTesting(current == nil)
+            .accessibilityHidden(current != nil)
+            if let current {
+                VStack(spacing: 0) {
+                    backButton
+                    notices
                     if let family = current.codeCollector {
                         codeDetail(current, family: family)
                     } else {
                         detail(current)
                     }
-                }.id(current.id).padding(.horizontal, 10)
-            } else if permissions.isEmpty {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                directory
+                }
+                .id(current.id)
             }
         }
         .frame(maxWidth: 1100)
@@ -106,7 +104,14 @@ struct ConnectorGallery: View {
             guard !Task.isCancelled, hub.updatesRequested, marketActive, !hub.busy else { return }
             openUpdates()
         }
-        .onChange(of: m.connectorFindFocus) { _, _ in searching = true }
+        .onChange(of: market.selectedID) { _, selection in
+            if selection != nil { searching = false; market.hovered = nil }
+        }
+        .onChange(of: m.connectorFindFocus) { _, _ in
+            guard market.review == nil, selected == nil, !market.managing, !publishing else { return }
+            market.selectedID = nil
+            searching = true
+        }
         .onChange(of: query) { _, value in
             if !value.isEmpty { market.selectedID = nil }
             market.position.scrollTo(edge: .top)
@@ -150,6 +155,35 @@ struct ConnectorGallery: View {
                 ConnectorDetail(item: item, m: m, sync: sync, permissions: $permissions, allow: allow)
                     .preferredColorScheme(.light)
             }
+        }
+    }
+
+    private var backButton: some View {
+        Button { market.selectedID = nil } label: {
+            HStack(spacing: POS.posSpace8) {
+                Image(systemName: "chevron.backward").font(.posControl.weight(.semibold))
+                Text(String(localized: "返回列表")).font(.posReading)
+            }
+            .frame(height: POS.posSizeButton)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.hint)
+        .keyboardShortcut("[", modifiers: .command)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace32)
+    }
+
+    @ViewBuilder private var notices: some View {
+        if !cloud.issue.isEmpty && selected == nil {
+            Text(cloud.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
+                .padding(.horizontal, POS.posSpace32)
+        }
+        if !hub.issue.isEmpty {
+            HStack {
+                Text(hub.issue).font(.posControl).foregroundStyle(POS.posTextWarning)
+                Spacer()
+                POSIconButton(symbol: "xmark", label: String(localized: "清除提示")) { hub.clearIssue() }
+            }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace8)
         }
     }
 
@@ -239,38 +273,33 @@ struct ConnectorGallery: View {
     }
 
     private var header: some View {
-        HStack(spacing: POS.posSpace12) {
-            marketMenu
-            Spacer(minLength: POS.posSpace8)
-            search
-            Menu {
-                Picker(String(localized: "排序"), selection: $market.order) {
-                    ForEach(HubOrder.allCases, id: \.self) { order in Text(order.title).tag(order) }
-                }.pickerStyle(.inline).labelsHidden()
-            } label: {
-                Image(systemName: market.order == .featured ? "line.3.horizontal.decrease" : "arrow.up.arrow.down")
-                    .font(.posSection).foregroundStyle(Color.hint)
-                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
-            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-                .accessibilityLabel(String(localized: "排序")).help(String(localized: "排序"))
-            if hub.busy || hub.checkingUpdates || sync.scanning {
-                ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
-            } else {
-                POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新插件市场")) {
-                    Task {
-                        if permissions["agents"] == true { await sync.discover() }
-                        await hub.refresh()
+        HStack(spacing: POS.posSpace16) {
+            marketMenu.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            POSSegments(labels: [String(localized: "发现"), String(localized: "已安装")], selected: market.installedOnly ? 1 : 0,
+                        width: Connector.Filter.width, capsule: true) { index in
+                browse(installed: index == 1)
+            }
+            .fixedSize()
+            HStack(spacing: POS.posSpace12) {
+                if hub.busy || hub.checkingUpdates || sync.scanning {
+                    ProgressView().controlSize(.small).frame(width: POS.posSizeBadge)
+                } else {
+                    POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新插件市场")) {
+                        Task {
+                            if permissions["agents"] == true { await sync.discover() }
+                            await hub.refresh()
+                        }
                     }
                 }
-            }
-            Button {
-                if let url = HubPicker.choose(.package) { inspect(url) }
-            } label: {
-                Text(String(localized: "本地安装")).font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white).padding(.horizontal, 15).frame(height: POS.posSizeButton)
-                    .background(Color.ink, in: Capsule()).contentShape(Capsule())
-            }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
-        }.frame(height: POS.posSizeButton)
+                Button {
+                    if let url = HubPicker.choose(.package) { inspect(url) }
+                } label: {
+                    Text(String(localized: "本地安装")).font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white).padding(.horizontal, 15).frame(height: POS.posSizeButton)
+                        .background(Color.ink, in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain).fixedSize().disabled(hub.busy)
+            }.frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+        }.posHeader()
     }
 
     private func chooseCategory(_ category: HubCategory?) {
@@ -303,10 +332,17 @@ struct ConnectorGallery: View {
 
     private var controls: some View {
         HStack(spacing: POS.posSpace12) {
-            POSSegments(labels: [String(localized: "发现"), String(localized: "已安装")], selected: market.installedOnly ? 1 : 0,
-                        width: Connector.Filter.width, capsule: true) { index in
-                browse(installed: index == 1)
-            }
+            search
+            Menu {
+                Picker(String(localized: "排序"), selection: $market.order) {
+                    ForEach(HubOrder.allCases, id: \.self) { order in Text(order.title).tag(order) }
+                }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                Image(systemName: market.order == .featured ? "line.3.horizontal.decrease" : "arrow.up.arrow.down")
+                    .font(.posSection).foregroundStyle(Color.hint)
+                    .frame(width: POS.posSizeBadge, height: POS.posSizeBadge).contentShape(Rectangle())
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+                .accessibilityLabel(String(localized: "排序")).help(String(localized: "排序"))
             if hub.availableUpdateCount > 0 && !showingAllUpdates {
                 Button(action: openUpdates) {
                     Text(String(localized: "\(hub.availableUpdateCount.formatted()) 个更新")).font(.posControl)
@@ -314,22 +350,16 @@ struct ConnectorGallery: View {
                 }.buttonStyle(.plain).fixedSize().help(String(localized: "查看全部市场的更新"))
             }
             Spacer(minLength: 0)
-            if market.selection(in: hub.entries) != nil {
-                Button { market.selectedID = nil } label: {
-                    Label(String(localized: "返回列表"), systemImage: "chevron.left").font(.posControl)
-                }.buttonStyle(.plain)
-            } else {
-                CloudAccountMenu(cloud: cloud)
-                categoryMenu
-                Divider().frame(height: POS.posSpace16)
-                Button { m.openSettings(.permissions) } label: {
-                    HStack(spacing: 5) {
-                        Text(SettingsPane.permissions.title)
-                        Image(systemName: "arrow.up.right").font(.caption)
-                    }.font(.posControl).foregroundStyle(Color.hint)
-                }
+            CloudAccountMenu(cloud: cloud)
+            categoryMenu
+            Divider().frame(height: POS.posSpace16)
+            Button { m.openSettings(.permissions) } label: {
+                HStack(spacing: 5) {
+                    Text(SettingsPane.permissions.title)
+                    Image(systemName: "arrow.up.right").font(.caption)
+                }.font(.posControl).foregroundStyle(Color.hint)
             }
-        }.lineLimit(1)
+        }.frame(height: POS.posSpace40).lineLimit(1)
     }
 
     private var placeholder: String {
@@ -383,14 +413,14 @@ struct ConnectorGallery: View {
     }
 
     private func updatesGroup(_ list: HubListing) -> some View {
-        let releases = marketActive && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
+        let releases = marketActive && market.selectedID == nil && updatesVisible ? HubUpdatePolicy.releases(in: list.updates) : [:]
         return marketGroup(String(localized: "可更新"), list.visible(list.updates))
             .onScrollVisibilityChange(threshold: 0.01) { updatesVisible = $0 }
             .onDisappear { updatesVisible = false }
             .task(id: releases) {
                 guard !releases.isEmpty else { return }
                 await Task.yield()
-                guard !Task.isCancelled, marketActive, updatesVisible else { return }
+                guard !Task.isCancelled, marketActive, market.selectedID == nil, updatesVisible else { return }
                 if showingAllUpdates { hub.markUpdatesSeen() }
                 else { hub.markUpdatesSeen(in: list.updates) }
             }

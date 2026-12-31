@@ -106,6 +106,7 @@ extension ConnectorGallery {
                             Text(entry.codeCollector?.section ?? entry.displayName)
                                 .font(.system(size: 16, weight: .medium)).fixedSize()
                             if entry.isOfficial { HubOfficialTag() }
+                            if let key = entry.bookmarkKey { HubBookmarkButton(key: key) }
                             actions(entry).disabled(hub.busy)
                         }
                         HubCollectionPreview(item: entry)
@@ -127,14 +128,9 @@ extension ConnectorGallery {
                                 if let links = entry.publisher().links { HubPluginLinks(links: links) }
                             }.padding(.top, 10)
                         }
-                        if let channel = entry.ratingChannel {
-                            DisclosureGroup(String(localized: "社区评价")) {
-                                HubCommunitySection(channel: channel) { EmptyView() }.id(channel).padding(.top, POS.posSpace12)
-                            }
-                        }
                     }
                 }
-            }.padding(.horizontal, 22).padding(.vertical, 20)
+            }.padding(.horizontal, POS.posSpace32).padding(.top, POS.posSpace20).padding(.bottom, POS.posSpace32)
         }.scrollBounceBehavior(.basedOnSize).buttonStyle(.plain).font(.system(size: 15))
     }
 }

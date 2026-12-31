@@ -112,6 +112,8 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
         assert not (scripts / name).exists(), f"Unexpected private worker in release: {name}"
     for name in ("wechat_sync.py", "wechat_reader.py"):
         assert (scripts / name).is_file(), f"Missing public worker in release: {name}"
+    for name in ("browser-login.mjs", "trello.mjs", "trello-cards.mjs"):
+        assert (resources / "Pico" / name).is_file(), f"Missing sign-in helper: {name}"
     apps = json.loads((resources / "CloudApps/catalog.json").read_text())
     assert apps and not any(".invalid" in row.get("direct", "") or row["slug"] == "sayver" for row in apps)
     assert not (scripts / "models.js").read_text().strip()

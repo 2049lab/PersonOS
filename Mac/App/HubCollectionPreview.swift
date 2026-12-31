@@ -41,6 +41,13 @@ extension HubEntry {
         }
     }
 
+    // MCP searches only workspaces approved in the browser. Manual setup uses the package's REST disclosure.
+    var connectionDisclosure: HubDisclosure? {
+        guard browserLogin == .trello, let scope = displayDisclosure else { return displayDisclosure }
+        return HubDisclosure(reads: String(localized: "授权范围内我参与的未归档卡片，最多 100 张"),
+                             saves: scope.saves, example: scope.example)
+    }
+
     /// The two suites let people choose individual feeds. Only describe the ones selected.
     func selectedDisclosure(_ feeds: Set<String>?, includeSender: Bool = true) -> HubDisclosure? {
         guard let feeds, !feeds.isEmpty, !hasRecordPolicy else { return displayDisclosure }
@@ -78,16 +85,20 @@ struct HubCollectionPreview: View {
     let item: HubEntry
     var feeds: Set<String>? = nil
     var includeSender = true
+    var showsExample = true
+    var browserGrant = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if let scope = item.selectedDisclosure(feeds, includeSender: includeSender) {
+            if let scope = browserGrant ? item.connectionDisclosure : item.selectedDisclosure(feeds, includeSender: includeSender) {
                 field(String(localized: "读取"), scope.reads)
                 field(String(localized: "保存"), scope.saves)
                 field(String(localized: "同步"), item.collectionCadence)
-                field(String(localized: "示例"), scope.example)
-                    .padding(.vertical, 11).padding(.horizontal, 12)
-                    .background(Color.soft, in: RoundedRectangle(cornerRadius: 10))
+                if showsExample {
+                    field(String(localized: "示例"), scope.example)
+                        .padding(.vertical, 11).padding(.horizontal, 12)
+                        .background(Color.soft, in: RoundedRectangle(cornerRadius: 10))
+                }
             } else {
                 field(String(localized: "读取"), item.summary)
                 if item.hasRecordPolicy {

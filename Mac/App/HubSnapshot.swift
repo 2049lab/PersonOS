@@ -206,6 +206,14 @@ struct HubSnapshot: Codable, Sendable {
                 return data
             }
             credentials = try JSONDecoder().decode([String: String].self, from: data)
+            if let session = credentials["trelloSession"] {
+                guard item.browserLogin == .trello else { throw LocalFailure(String(localized: "请先更新插件。")) }
+                try await HubBrowserLogin.syncTrello(session, output: output) { renewed in
+                    try replace(renewed)
+                    credentials = renewed
+                }
+                return nil
+            }
             if item.snapshotUsesGraph {
                 let renewed = try await GraphLogin().renew(credentials)
                 if let next = renewed.replacement { try replace(next) }

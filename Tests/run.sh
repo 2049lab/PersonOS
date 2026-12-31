@@ -25,6 +25,13 @@ if [[ "${1:-}" == --media ]]; then
 fi
 if [[ "${1:-}" == --cloud ]]; then
     PERSONOS_SAYVER_HOST=sayver.example.invalid Scripts/prepare-pico.sh "$run/Contents"
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/HubGoogleLogin.swift Tests/GoogleLoginCheck.swift -o "$run/google-login"
+    "$run/google-login"
+    xcrun swiftc -swift-version 5 -parse-as-library Mac/App/HubJoplinLogin.swift Tests/JoplinLoginCheck.swift -o "$run/joplin-login"
+    "$run/joplin-login"
+    "$run/Contents/Helpers/pico-node" Tests/TrelloCards.mjs
+    "$run/Contents/Helpers/pico-node" Tests/TrelloLogin.mjs "$run/Contents/Resources"
+    "$run/Contents/Helpers/pico-node" Tests/BrowserLogin.mjs "$run/Contents/Resources"
     "$run/Contents/Helpers/pico-node" Hub/connectors/cloud-apps/tests/CloudConnectors.mjs "$run/Contents/Resources"
     exit
 fi
