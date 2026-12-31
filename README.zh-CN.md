@@ -15,7 +15,7 @@
   <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">下载 Mac 应用与 Chrome 扩展</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">短片</a> &nbsp;·&nbsp;
   <a href="#从源码构建">从源码构建</a> &nbsp;·&nbsp;
-  <a href="CONTRIBUTING.md">参与贡献</a> &nbsp;·&nbsp;
+  <a href="#第一次贡献">参与贡献</a> &nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -102,6 +102,16 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
 
 应用锁只保护 PersonOS 界面。拥有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
+
+## 第一次贡献
+
+在 Linux 或 macOS 上用虚构数据就能开始。无需安装应用、登录账号或准备签名证书。
+
+| 想改什么 | 从哪里开始 |
+| --- | --- |
+| 客户端或宿主协议 | 用 Git 克隆 PersonOS，准备 Python 3.11+ 和 Node.js 22+，在仓库根目录运行 `python3.11 -IB Tests/checks.py`。[查看测试指南](CONTRIBUTING.md#test-your-change) |
+| 采集器 | 在 PersonOS Hub [创建示例](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md#first-collector)或[改进官方采集器](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md#your-first-change)。 |
+| 记忆或检索算法 | 到 TiMem 仓库[运行源码示例和测试](https://github.com/2049lab/timem#development)。 |
 
 ## 从源码构建
 

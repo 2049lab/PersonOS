@@ -15,7 +15,7 @@
   <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">Mac &amp; Chrome downloads</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">Film</a> &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
-  <a href="CONTRIBUTING.md">Contribute</a> &nbsp;·&nbsp;
+  <a href="#your-first-contribution">Contribute</a> &nbsp;·&nbsp;
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -98,6 +98,16 @@ Press **⌘ 2** to open **记忆 → 洞察**. PersonOS finds recurring topics o
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |
 
 Locking PersonOS protects the interface. Other processes with the same file permissions can still read the files. Use fictional data to try a new connector. [Security](SECURITY.md)
+
+## Your first contribution
+
+You can start on Linux or macOS with fictional data. No app, account or signing certificate is needed.
+
+| What you want to change | Where to start |
+| --- | --- |
+| App or host protocol | From a PersonOS Git checkout with Python 3.11+ and Node.js 22+, run `python3.11 -IB Tests/checks.py`. [Test your change](CONTRIBUTING.md#test-your-change) |
+| Collector | [Build a sample in PersonOS Hub](https://github.com/2049lab/personos-hub/blob/main/docs/develop.md#first-collector) or [fix an official collector](https://github.com/2049lab/personos-hub/blob/main/CONTRIBUTING.md#your-first-change). |
+| Memory or retrieval algorithms | [Run the TiMem source examples and tests](https://github.com/2049lab/timem#development). |
 
 ## Build from source
 
