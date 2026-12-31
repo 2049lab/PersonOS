@@ -1,13 +1,5 @@
 import SwiftUI
 
-private struct GoogleGrantLink: View {
-    var body: some View {
-        Link(destination: URL(string: "https://myaccount.google.com/connections")!) {
-            Label(String(localized: "管理 Google 授权"), systemImage: "arrow.up.right.square")
-        }.font(.posControl).foregroundStyle(Color.iris)
-    }
-}
-
 /// Only the preview step can submit the reviewed selection to the store.
 struct ConnectedPanel: View {
     let source: ConnectedSource
@@ -45,10 +37,7 @@ struct ConnectedPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: POS.posSpace16) {
             header
-            if store.needsCleanup(source) {
-                Text(store.status(source)).fixedSize(horizontal: false, vertical: true)
-                GoogleGrantLink()
-            } else if let choices, let preview {
+            if let choices, let preview {
                 ConnectedPanelPreview(batch: preview.batch, choices: choices.filter { preview.selection.ids.contains($0.id) },
                                       options: optionNames(preview.selection))
             } else if let choices {
@@ -64,20 +53,7 @@ struct ConnectedPanel: View {
                         .font(.posControl).foregroundStyle(Color.iris)
                 }
             }
-            if !store.needsCleanup(source) && operation == .load && store.canReopen(source) {
-                HStack(spacing: POS.posSpace12) {
-                    Text(String(localized: "请在浏览器中完成授权。")).font(.posControl).foregroundStyle(Color.hint)
-                    Spacer(minLength: 0)
-                    Button(String(localized: "取消")) { closePicker() }
-                        .buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                    Button(String(localized: "重新打开")) {
-                        failure = store.reopen(source) ? nil : ConnectedFailure(String(localized: "无法打开默认浏览器。请检查浏览器设置。"))
-                    }
-                        .buttonStyle(POSChoice(primary: true))
-                }
-            } else {
-                actions
-            }
+            actions
         }
         .padding(POS.posSpace24).frame(width: 540)
         .font(.posReading).background(Color.white).foregroundStyle(Color.ink).tint(Color.iris)
@@ -100,9 +76,7 @@ struct ConnectedPanel: View {
             source.icon(size: POS.posSpace40)
             VStack(alignment: .leading, spacing: POS.posSpace4) {
                 Text(source.name).font(.posPage).accessibilityAddTraits(.isHeader)
-                if store.needsCleanup(source) {
-                    Text(String(localized: "待清理本机授权")).foregroundStyle(POS.posTextWarning)
-                } else if preview != nil {
+                if preview != nil {
                     Text(String(localized: "同步预览")).foregroundStyle(Color.hint)
                 } else if choices != nil {
                     Text(String(localized: "选择同步范围")).foregroundStyle(Color.hint)
@@ -117,7 +91,7 @@ struct ConnectedPanel: View {
                 POSIconButton(symbol: "arrow.clockwise", label: String(localized: "刷新目录")) { run(.load) }
             }
             POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }
-                .keyboardShortcut(connected && choices == nil && operation != .load ? .cancelAction : nil)
+                .keyboardShortcut(connected && choices == nil ? .cancelAction : nil)
                 .disabled(writing)
         }
     }
@@ -140,7 +114,6 @@ struct ConnectedPanel: View {
                             .font(.posControl).foregroundStyle(Color.iris)
                     }
                 }
-                if source.google { GoogleGrantLink() }
             } else {
                 Text(String(localized: "授权后选择同步范围，预览并确认后才会保存记录。"))
                     .font(.posControl).foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
@@ -186,12 +159,7 @@ struct ConnectedPanel: View {
                     .disabled(busy)
             }
             Spacer(minLength: 0)
-            if store.needsCleanup(source) {
-                Button(String(localized: "关闭")) { dismiss() }
-                    .keyboardShortcut(.cancelAction).disabled(writing)
-                Button(String(localized: "重试清理")) { run(.disconnect) }
-                    .buttonStyle(POSChoice(primary: true)).disabled(busy)
-            } else if let review = preview {
+            if let review = preview {
                 Button(String(localized: "上一步")) { preview = nil; failure = nil }
                     .keyboardShortcut(.cancelAction).disabled(busy)
                 Button(String(localized: "确认同步")) { run(.connect) }
@@ -288,10 +256,6 @@ struct ConnectedPanel: View {
         selection.options.formIntersection(source.options.map(\.key))
         if !selection.ids.isSubset(of: ids) || selection.ids.count > source.limit {
             selection = ConnectedSelection()
-        }
-        if source == .drive || (source == .gmail && rows.count == 1)
-            || (source == .tasks && rows.count == 1 && previous.ids.isEmpty) {
-            selection.ids = ids.count <= source.limit ? ids : []
         }
         return selection
     }

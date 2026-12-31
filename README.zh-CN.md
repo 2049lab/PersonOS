@@ -105,7 +105,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | 查找原件 | 在时间线按 **⌘ F**，按标题、正文、来源或标签搜索本机原件。可按类型筛选，按回车打开选中的记录。无需模型或 API Key。[搜索快捷键](docs/local-mac.md#记录与搜索) |
 | 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
 
-默认构建不带账号凭据。[Google](docs/cloud-connectors.md) 只在配置了已注册的 Google 桌面 OAuth 客户端的版本中显示。GitHub 使用本机可信的 GitHub CLI（`gh`）中已登录的账号。1Password 私人链接只能在本机跳转到原项目，PersonOS 不读取保险库内容。
+默认构建不带账号凭据。[GitHub](docs/cloud-connectors.md#github) 使用本机可信的 GitHub CLI（`gh`）中已登录的账号。1Password 私人链接只能在本机跳转到原项目，PersonOS 不读取保险库内容。
 
 应用锁只保护 PersonOS 界面。拥有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
 

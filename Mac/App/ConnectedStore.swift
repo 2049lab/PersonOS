@@ -14,14 +14,11 @@ import Foundation
     @Published private var grants: [ConnectedSource: Grant] = [:]
     @Published private var messages: [ConnectedSource: String] = [:]
     @Published private var busy: Set<ConnectedSource> = []
-    @Published private var pendingRemoval = Set<ConnectedSource>()
-    @Published private var clearing = Set<ConnectedSource>()
     private var fixes: [ConnectedSource: URL] = [:]
-    private var authorizing = Set<ConnectedSource>()
     private var offered: [ConnectedSource: [ConnectedChoice]] = [:]
     private var reviewed: [ConnectedSource: ConnectedSelection] = [:]
-    private static let removalMarker = "remove-credentials"
     private var active = false
+    private var cleaningGoogle = false
     private var generation = 0
     private var scheduler: Task<Void, Never>?
     private let defaults: UserDefaults
@@ -30,12 +27,7 @@ import Foundation
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        GoogleBrowserPrompt.shared.onChanged = { [weak self] in self?.objectWillChange.send() }
         for source in ConnectedSource.allCases {
-            if source.google, defaults.string(forKey: key + source.id) == Self.removalMarker {
-                pendingRemoval.insert(source)
-                continue
-            }
             guard let data = defaults.data(forKey: key + source.id),
                   let grant = try? JSONDecoder().decode(Grant.self, from: data),
                   Self.valid(source, grant.scope, in: grant.choices) else { continue }
@@ -44,17 +36,12 @@ import Foundation
     }
 
     func settings(_ source: ConnectedSource) -> URL? { fixes[source] }
-    func canReopen(_ source: ConnectedSource) -> Bool { GoogleBrowserPrompt.shared.pending[source] != nil }
-    func reopen(_ source: ConnectedSource) -> Bool { GoogleBrowserPrompt.shared.reopen(source) }
-    // Keep the cleanup action reachable even in a build without OAuth configuration.
-    var linked: Set<ConnectedSource> { Set(grants.keys).union(pendingRemoval) }
+    var linked: Set<ConnectedSource> { Set(grants.keys) }
     func isConnected(_ source: ConnectedSource) -> Bool { grants[source] != nil }
-    func needsCleanup(_ source: ConnectedSource) -> Bool { pendingRemoval.contains(source) }
-    func isBusy(_ source: ConnectedSource) -> Bool { busy.contains(source) || clearing.contains(source) }
+    func isBusy(_ source: ConnectedSource) -> Bool { busy.contains(source) }
     func selection(_ source: ConnectedSource) -> ConnectedSelection { grants[source]?.scope ?? ConnectedSelection() }
     func selectedChoices(_ source: ConnectedSource) -> [ConnectedChoice] { grants[source]?.choices ?? [] }
     func status(_ source: ConnectedSource) -> String {
-        if needsCleanup(source) { return String(localized: "同步已停止，仍需移除这台 Mac 钥匙串中的 Google 授权。") }
         if let message = messages[source] { return message }
         guard let last = grants[source]?.checked else { return "" }
         return String(localized: "上次同步") + "  " + last.formatted(date: .abbreviated, time: .shortened)
@@ -65,7 +52,6 @@ import Foundation
         case .mail: ConnectedMail()
         case .contacts: ConnectedContacts()
         case .github: ConnectedGitHub()
-        default: ConnectedGoogleAPI(source: source)
         }
     }
 
@@ -87,9 +73,8 @@ import Foundation
         try check(session)
     }
 
-    private func begin(_ source: ConnectedSource, removing: Bool = false) throws -> Int {
+    private func begin(_ source: ConnectedSource) throws -> Int {
         try check(generation)
-        guard removing || !needsCleanup(source) else { throw ConnectedFailure(status(source)) }
         guard !isBusy(source) else { throw ConnectedFailure(String(localized: "正在同步")) }
         busy.insert(source)
         return generation
@@ -109,7 +94,6 @@ import Foundation
         reviewed[source] = nil
         do {
             try await prepare(session)
-            if source.google { authorizing.insert(source) }
             let choices = try await Self.reader(source).choices()
             try check(session)
             offered[source] = choices
@@ -120,30 +104,6 @@ import Foundation
     func closePicker(_ source: ConnectedSource) {
         offered[source] = nil
         reviewed[source] = nil
-        guard authorizing.remove(source) != nil, !isConnected(source) else { return }
-        // A cancelled first connection may already have written a token.
-        // Serialize deletion with the next grant, even while the picker task unwinds.
-        markForRemoval(source)
-        clearing.insert(source)
-        Task {
-            defer { clearing.remove(source) }
-            do { try await removeCredentials(source) }
-            catch { messages[source] = Self.explain(error).message }
-        }
-    }
-
-    private func markForRemoval(_ source: ConnectedSource) {
-        // Replace the entire grant before touching Keychain. On restart this single
-        // marker permits deletion, never a read or a new authorization.
-        defaults.set(Self.removalMarker, forKey: key + source.id)
-        pendingRemoval.insert(source)
-    }
-
-    private func removeCredentials(_ source: ConnectedSource) async throws {
-        do { try await Self.reader(source).disconnect() }
-        catch { throw ConnectedFailure(String(localized: "无法读写本机钥匙串，请解锁后重试。")) }
-        defaults.removeObject(forKey: key + source.id)
-        pendingRemoval.remove(source)
     }
 
     func preview(_ source: ConnectedSource, selection: ConnectedSelection) async throws -> ConnectedBatch {
@@ -175,19 +135,13 @@ import Foundation
     }
 
     func disconnect(_ source: ConnectedSource) async throws {
-        let session = try begin(source, removing: true)
+        _ = try begin(source)
         defer { busy.remove(source) }
-        if source.google { markForRemoval(source) }
-        else { defaults.removeObject(forKey: key + source.id) }
-        authorizing.remove(source)
+        defaults.removeObject(forKey: key + source.id)
         fixes[source] = nil
         grants[source] = nil
-        offered[source] = nil
-        reviewed[source] = nil
+        closePicker(source)
         messages[source] = nil
-        try check(session)
-        if source.google { try await removeCredentials(source) }
-        else { try await Self.reader(source).disconnect() }
     }
 
     func syncNow(_ source: ConnectedSource) async {
@@ -197,6 +151,32 @@ import Foundation
     func resume() {
         active = true
         schedule()
+        Task { await clearRetiredGoogle { try $0.remove() } }
+    }
+
+    /// Only confirmed grants or an interrupted disconnect authorize a local credential deletion.
+    /// Retain the old marker on failure so the next unlock can retry without restoring the scope.
+    func clearRetiredGoogle(_ remove: @escaping @Sendable (PAKeychain) throws -> Void) async {
+        guard !cleaningGoogle else { return }
+        cleaningGoogle = true
+        defer { cleaningGoogle = false }
+        let marker = "remove-credentials"
+        for id in ["google-calendar", "google-tasks", "google-contacts", "gmail", "google-drive"] {
+            let name = key + id
+            if let data = defaults.data(forKey: name) {
+                guard let grant = try? JSONDecoder().decode(Grant.self, from: data), grant.checked != nil,
+                      !grant.scope.ids.isEmpty, grant.scope.ids == Set(grant.choices.map(\.id)) else { continue }
+                defaults.set(marker, forKey: name)
+            }
+            guard defaults.string(forKey: name) == marker else { continue }
+            let account = Library.hash(Library.support.path + "/" + id)
+            let result = await Task.detached(priority: .utility) {
+                try remove(PAKeychain(account: account, service: "com.personos.local.google", label: "PersonOS · Google"))
+            }.result
+            if case .success = result, defaults.string(forKey: name) == marker {
+                defaults.removeObject(forKey: name)
+            }
+        }
     }
 
     func suspend() {
@@ -204,7 +184,8 @@ import Foundation
         generation += 1
         scheduler?.cancel()
         scheduler = nil
-        for source in Set(offered.keys).union(authorizing) { closePicker(source) }
+        offered.removeAll()
+        reviewed.removeAll()
         messages.removeAll()
     }
 

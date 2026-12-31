@@ -101,7 +101,7 @@ In **记忆** (Memory), choose **… → 主题洞察** (Topic insights). Person
 | Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |
 
-The default build includes no account credentials. [Google](docs/connector-protocol.md#optional-mac-integrations) appears only in builds configured with a registered Google desktop OAuth client. GitHub requires a trusted local GitHub CLI (`gh`) installation and uses its signed-in account. 1Password private links open items in the local app without reading vault contents.
+The default build includes no account credentials. [GitHub](docs/connector-protocol.md#optional-mac-integrations) uses the account signed in through a trusted local GitHub CLI (`gh`) installation. 1Password private links open items in the local app without reading vault contents.
 
 Locking PersonOS protects the interface. Other processes with the same file permissions can still read the files. Use fictional data to try a new connector. [Security](SECURITY.md)
 

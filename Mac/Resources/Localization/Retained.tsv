@@ -1307,13 +1307,9 @@ Mac/App/SourceEvidence.swift	protocol	static let labels = ["scene": "画面分�
 Mac/App/SourceEvidence.swift	protocol	"subtitle": "字幕", "description": "画面描述", "title": "标题", "note": "备注"]
 Mac/App/SourceEvidence.swift	protocol	let origin = (imported ? "微信导入" : "微信同步") + " · " + message.sender
 Mac/Insights/WorkspaceActions.swift	protocol	if let hit = item.searchMatch, hit.kind != "原文" { Text(hit.label).fixedSize() }
-Mac/App/ConnectedService.swift	search	case .gmail: "Gmail Mail 收件箱 电子邮件"
-Mac/App/ConnectedService.swift	search	case .people: "Contacts 通讯录 联系人"
-Mac/App/ConnectedService.swift	search	case .calendar: "Calendar 日历"
-Mac/App/ConnectedService.swift	search	case .tasks: "Tasks 任务"
-Mac/App/ConnectedService.swift	search	case .drive: "Drive Sheets Docs Slides 云端硬盘 表格 文档 幻灯片"
+Mac/App/ConnectedService.swift	search	case .mail: "Apple Mail 收件箱 电子邮件"
+Mac/App/ConnectedService.swift	search	case .contacts: "Apple Contacts 通讯录 联系人"
 Mac/App/ConnectedService.swift	search	case .github: "GitHub PR Pull Request Issue Review 议题 拉取请求 评审"
-Mac/App/ConnectedService.swift	search	let words = (google ? "Google 谷歌 " : "") + aliases + " " + name + " " + caption
 Mac/App/HubCatalogLabels.swift	disclosure	case ("apple-contacts", "所选来源、分组或单独选中的联系人", "姓名和组织，可分别选择电话和邮箱"):
 Mac/App/HubCatalogLabels.swift	disclosure	case ("apple-mail", "所选邮箱中最近 7 天的邮件和后续新邮件", "主题、收件时间、可用时的原邮件链接，可选发件人"):
 Mac/App/HubMarketView.swift	search	"apple-mail": "Apple Mail iCloud Gmail Exchange 收件箱 邮箱 电子邮件",

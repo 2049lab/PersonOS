@@ -1,5 +1,5 @@
 #!/bin/bash
-# Standalone fixtures, including a loopback-only OAuth callback. No Hub checkout required.
+# Standalone fixtures. No Hub checkout, accounts, or system permissions required.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
@@ -22,12 +22,8 @@ run_connected_check() {
         TMPDIR="$run/tmp/" TZ=UTC "$run/$name"
 }
 
-python3 -IB Tests/test_google_desktop.py
 shared=Mac/App/ConnectedSource.swift
 run_connected_check ConnectedContacts "$shared" Mac/App/ConnectedContacts.swift
 run_connected_check ConnectedMail "$shared" Mac/App/ConnectedMail{,Automation}.swift
 run_connected_check ConnectedGitHub "$shared" Mac/App/ConnectedGitHub{,CLI}.swift
-# The auth check uses an in-memory vault. The API check supplies its own auth actor.
-run_connected_check ConnectedGoogleAuth "$shared" Mac/App/ConnectedGoogleAuth{,Callback}.swift
-run_connected_check ConnectedGoogleAPI "$shared" Mac/App/ConnectedGoogleAPI{,Drive,Mail,Personal}.swift
 run_connected_check PrivateItemLinks Mac/App/PrivateItemLinks.swift

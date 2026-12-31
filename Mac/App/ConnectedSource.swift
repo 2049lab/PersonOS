@@ -3,14 +3,8 @@ import Foundation
 enum ConnectedSource: String, Codable, CaseIterable, Sendable, Identifiable {
     case mail = "apple-mail"
     case contacts = "apple-contacts"
-    case calendar = "google-calendar"
-    case tasks = "google-tasks"
-    case people = "google-contacts"
-    case gmail
-    case drive = "google-drive"
     case github
     var id: String { rawValue }
-    var google: Bool { [.calendar, .tasks, .people, .gmail, .drive].contains(self) }
 }
 
 struct ConnectedChoice: Identifiable, Hashable, Codable, Sendable {
@@ -70,9 +64,4 @@ struct ConnectedFailure: LocalizedError, Sendable {
 protocol ConnectedReader: Sendable {
     func choices() async throws -> [ConnectedChoice]
     func read(_ selection: ConnectedSelection, mode: ConnectedMode, cursor: String?) async throws -> ConnectedBatch
-    func disconnect() async throws
-}
-
-extension ConnectedReader {
-    func disconnect() async throws {}
 }

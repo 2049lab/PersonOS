@@ -77,22 +77,37 @@ enum ConnectedMailAutomation {
                 visit(account, id, group, []);
                 if (account.id() !== id) changed();
             }
-            return {choices};
+            return {choices, noAccount: accounts.length === 0};
+        }
+        // Compare the boundary with the actual top-level folder found through
+        // account.mailboxes(). Mail can report its container as missing.
+        function rootParent(box) {
+            try {
+                const parent = box.container();
+                return parent == null ? null : parent.name();
+            } catch (error) {
+                if (error.errorNumber === -1728) return null;
+                throw error;
+            }
         }
         function resolve(accounts, scope) {
-            let parent = unique(accounts.filter(a => a.id() === scope.account));
-            for (const name of scope.path) {
-                parent = unique(parent.mailboxes().filter(b => b.name() === name));
+            const account = unique(accounts.filter(a => a.id() === scope.account));
+            const root = unique(account.mailboxes().filter(b => b.name() === scope.path[0]));
+            const boundary = rootParent(root);
+            let box = root;
+            for (const name of scope.path.slice(1)) {
+                box = unique(box.mailboxes().filter(b => b.name() === name));
             }
-            if (parent.account().id() !== scope.account) changed();
-            return parent;
+            if (box.account().id() !== scope.account) changed();
+            return {box, boundary, scope};
         }
-        function verify(box, scope) {
+        function verify(box, {scope, boundary}) {
             if (box.account().id() !== scope.account) changed();
             for (let i = scope.path.length - 1; i >= 0; --i) {
                 if (box.name() !== scope.path[i]) changed();
                 if (i) box = box.container();
             }
+            if (rootParent(box) !== boundary) changed();
         }
         function compare(a, b) {
             return a.time - b.time || a.slot - b.slot || a.local - b.local;
@@ -103,35 +118,49 @@ enum ConnectedMailAutomation {
                 {dateReceived: {_greaterThan: new Date((request.start - 1) * 1000)}},
                 {dateReceived: {_lessThan: new Date((request.end + 1) * 1000)}}
             ]});
-            const ids = range.id();
-            if (!ids.length) return [];
-            const dates = range.dateReceived(), verifyIds = range.id();
-            if (ids.length !== dates.length || ids.length !== verifyIds.length) changed();
-            return ids.map((local, i) => {
-                const time = Math.floor(dates[i].getTime() / 1000);
-                if (!Number.isSafeInteger(local) || local <= 0 || local !== verifyIds[i] ||
+            function position(local, date, verified) {
+                const time = Math.floor(date.getTime() / 1000);
+                if (!Number.isSafeInteger(local) || local <= 0 || local !== verified ||
                     !Number.isFinite(time) || time < request.start || time > request.end) changed();
                 return {time, slot, local};
-            });
+            }
+            // Single matches can arrive as scalar Apple event descriptors.
+            const column = value => Array.isArray(value) ? value : [value];
+            let ids, dates, verifyIds;
+            try {
+                ids = column(range.id());
+                if (!ids.length) return [];
+                dates = column(range.dateReceived());
+                verifyIds = column(range.id());
+            } catch (error) {
+                // If projection is unsupported, enumerate only the same filtered
+                // specifier. Never retry a permissions error or scan the whole box.
+                const unsupported = error.errorNumber == null ? error instanceof TypeError
+                    : [-1700, -1708, -1728].includes(error.errorNumber);
+                if (typeof range !== "function" || !unsupported) throw error;
+                return column(range()).map(m => position(m.id(), m.dateReceived(), m.id()));
+            }
+            if (ids.length !== dates.length || ids.length !== verifyIds.length) changed();
+            return ids.map((id, i) => position(id, dates[i], verifyIds[i]));
         }
         function header(boxes, position) {
-            const scope = request.boxes[position.slot];
-            const message = boxes[position.slot].messages.byId(position.local);
-            verify(message.mailbox(), scope);
+            const selected = boxes[position.slot];
+            const message = selected.box.messages.byId(position.local);
+            verify(message.mailbox(), selected);
             if (message.id() !== position.local ||
                 Math.floor(message.dateReceived().getTime() / 1000) !== position.time) changed();
             if (message.deletedStatus() || message.junkMailStatus()) return null;
             const row = {position, messageID: message.messageId(), subject: (message.subject() || "").slice(0, 512)};
             if (request.sender) row.sender = (message.sender() || "").slice(0, 512);
             if (message.id() !== position.local) changed();
-            verify(message.mailbox(), scope);
+            verify(message.mailbox(), selected);
             return row;
         }
         function read(accounts) {
             const deadline = Date.now() + 18000;
             const boxes = request.boxes.map(scope => resolve(accounts, scope));
             const matches = [];
-            boxes.forEach((box, slot) => {
+            boxes.forEach(({box}, slot) => {
                 for (const row of positions(box, slot)) matches.push(row);
             });
             matches.sort(compare);
@@ -158,7 +187,7 @@ enum ConnectedMailAutomation {
                     break;
                 }
             }
-            boxes.forEach((box, slot) => verify(box, request.boxes[slot]));
+            boxes.forEach(selected => verify(selected.box, selected));
             return {headers, after};
         }
         try {

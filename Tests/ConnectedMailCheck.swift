@@ -19,10 +19,10 @@ import JavaScriptCore
         if (options.denied) throw {errorNumber: -1743};
         const now = 1814400000;
         function build(accountID, name) {
-            let roots, nested;
+            let roots, nested, wrongParent;
             const account = strict({
                 id: () => accountID, name: () => name, enabled: () => accountID !== "disabled",
-                mailboxes: () => accountID === "disabled" ? deny("disabled") : roots
+                mailboxes: () => accountID === "disabled" ? deny("disabled") : options.noBoxes ? [] : roots
             });
             function mailbox(title, parent, children, selected) {
                 const rows = [];
@@ -51,17 +51,28 @@ import JavaScriptCore
                         const start = filter._and[0].dateReceived._greaterThan;
                         const end = filter._and[1].dateReceived._lessThan;
                         if (!(start instanceof Date && end instanceof Date)) deny("filter");
-                        const hits = rows.filter(r => r.date > start && r.date < end);
+                        const hits = rows.filter(r => r.date > start && r.date < end &&
+                            (!options.single || r.id === 8) && !options.empty);
+                        if (options.noColumns || options.deniedColumns) {
+                            const range = () => {
+                                if (options.deniedColumns) deny("retry after denial");
+                                return hits.map(r => strict({id: () => r.id, dateReceived: () => r.date}));
+                            };
+                            range.id = () => { throw Object.assign(new TypeError(), {
+                                errorNumber: options.deniedColumns ? -1743 : -1708
+                            }); };
+                            return range;
+                        }
                         return strict({
-                            id: () => hits.map(r => r.id),
-                            dateReceived: () => hits.map(r => r.date)
+                            id: () => options.single ? hits[0].id : hits.map(r => r.id),
+                            dateReceived: () => options.single ? hits[0].date : hits.map(r => r.date)
                         });
                     },
                     byId: id => {
                         const row = rows.find(r => r.id === id);
                         if (!row || id === 1 && !options.bulk || id === 9 && !options.bulk) deny("date");
                         return strict({
-                            id: () => id, mailbox: () => options.moved ? roots[0] : box,
+                            id: () => id, mailbox: () => options.moved ? roots[0] : (wrongParent || box),
                             dateReceived: () => row.date, deletedStatus: () => row.deleted,
                             junkMailStatus: () => row.junk,
                             messageId: () => row.external,
@@ -71,18 +82,28 @@ import JavaScriptCore
                     }
                 });
                 const box = strict({
-                    name: () => title, account: () => account, container: () => parent,
+                    name: () => title, account: () => account, container: () => {
+                        if (!parent && options.missingRoot) throw {errorNumber: -1728};
+                        if (!parent && options.missingProxy) return strict({name: () => { throw {errorNumber: -1728}; }});
+                        return parent;
+                    },
                     mailboxes: () => children(), messages
                 });
                 return box;
             }
-            roots = [mailbox("Inbox", null, () => [nested], false)];
-            nested = mailbox(options.renamed ? "Renamed" : "Shared / Travel", roots[0], () => [], true);
+            roots = [mailbox("Inbox", options.accountRoot ? account : null, () => [nested], !!options.top)];
+            nested = mailbox(options.renamed ? "Renamed" : "Shared / Travel", roots[0], () => [], !options.top);
+            if (options.sameSuffix) {
+                const extra = mailbox("Unselected", null, () => [], false);
+                wrongParent = mailbox("Inbox", extra, () => [], false);
+                if (!options.top) wrongParent = mailbox("Shared / Travel", wrongParent, () => [], false);
+            }
             return account;
         }
         return strict({
             running: () => !options.closed,
             accounts: () => options.closed ? deny("wake") :
+                options.noAccounts ? [] : options.disabledOnly ? [build("disabled", "Off")] :
                 [build("work", "Work"), build("home", "Home"), build("disabled", "Off")]
         });
     }
@@ -97,12 +118,25 @@ import JavaScriptCore
             precondition(context.evaluateScript("forbidden").toString() == "")
             if flags["picker"] == true { precondition(context.evaluateScript("queries").toInt32() == 0) }
             if flags["preview"] == true { precondition(context.evaluateScript("reads").toInt32() <= 3) }
+            if flags["sameSuffix"] == true { precondition(context.evaluateScript("reads").toInt32() == 0) }
             if flags["sender"] != true { precondition(context.evaluateScript("senders").toInt32() == 0) }
             return Data(result!.toString().utf8)
         }
     }
 
     static func main() async throws {
+        for option in ["noAccounts", "disabledOnly", "noBoxes", "denied"] {
+            do {
+                _ = try await reader([option: true, "picker": true]).choices()
+                fatalError("An empty mailbox picker gave no recovery action")
+            } catch let failure as ConnectedFailure {
+                switch option {
+                case "denied": precondition(failure.settings == ConnectedMail.permission.settings)
+                case "noBoxes": precondition(failure.settings == nil)
+                default: precondition(failure.settings?.absoluteString.contains("Internet-Accounts") == true)
+                }
+            }
+        }
         let choices = try await reader(["picker": true]).choices()
         precondition(choices.count == 4 && Set(choices.map(\.id)).count == 4)
         let row = choices.first { $0.name == "Inbox › Shared / Travel" && $0.group == "Work" }!
@@ -111,6 +145,25 @@ import JavaScriptCore
         precondition(preview.cursor == nil && preview.records.count <= 3 && preview.records.first?.title == "Latest")
         let load = try await reader().read(scope, mode: .manual, cursor: nil)
         precondition(load.records.count == 4 && load.records.first?.title == "Boundary")
+        let single = try await reader(["single": true]).read(scope, mode: .manual, cursor: nil)
+        precondition(single.records.map(\.title) == ["Latest"])
+        let empty = try await reader(["empty": true]).read(scope, mode: .manual, cursor: nil)
+        precondition(empty.records.isEmpty)
+        let fallback = try await reader(["noColumns": true]).read(scope, mode: .manual, cursor: nil)
+        precondition(fallback.records.map(\.id) == load.records.map(\.id))
+        let inbox = choices.first { $0.name == "Inbox" && $0.group == "Work" }!
+        let top = ConnectedSelection(ids: [inbox.id])
+        for option in ["root", "missingRoot", "missingProxy", "accountRoot"] {
+            let scan = try await reader(["top": true, option: true]).read(top, mode: .manual, cursor: nil)
+            precondition(scan.records.map(\.id) == load.records.map(\.id))
+        }
+        for selection in [scope, top] {
+            do {
+                _ = try await reader(["sameSuffix": true, "top": selection == top])
+                    .read(selection, mode: .manual, cursor: nil)
+                fatalError("Accepted a mailbox under a different parent")
+            } catch is ConnectedFailure {}
+        }
         precondition(load.records.allSatisfy { $0.text == $0.title && !$0.title.isEmpty })
         let link = "message://%3Cmsg.8%2Bid%3D1%40mail.example.com%3E"
         precondition(load.records.filter { !$0.url.isEmpty }.map(\.url) == [link])
@@ -138,12 +191,12 @@ import JavaScriptCore
         precondition(senders.records.allSatisfy { $0.text.contains("Example Sender") })
         let closed = try await reader(["closed": true]).read(scope, mode: .background, cursor: progress)
         precondition(closed.records.isEmpty && closed.cursor == progress && closed.notice != nil)
-        for flag in ["moved", "renamed", "denied"] {
+        for flag in ["moved", "renamed", "denied", "deniedColumns"] {
             do {
                 _ = try await reader([flag: true]).read(scope, mode: .manual, cursor: nil)
                 fatalError("Opened a different mailbox")
             } catch let failure as ConnectedFailure {
-                precondition((failure.settings != nil) == (flag == "denied"))
+                precondition((failure.settings != nil) == flag.hasPrefix("denied"))
             }
         }
         for invalid in [ConnectedSelection(), ConnectedSelection(ids: ["truncated"]), withSender] {

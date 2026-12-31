@@ -125,8 +125,7 @@ The Mac app includes both readers. Hub supplies their manifests and field descri
 
 The default build ships without account credentials. The Mac checks availability separately from the Hub index.
 
-- **Google** appears only when the build has a configured Google desktop OAuth client. Select a service to authorize it in the browser. Each service has a separate grant. Drive requests permission to modify selected files, although PersonOS only reads them. Disconnect a service locally or review provider access under **Manage Google Access**.
-- **GitHub** appears only when a trusted GitHub CLI (`gh`) is available locally. It uses the CLI’s signed-in account to check up to eight selected repositories for the latest 100 issues and pull requests involving you, including review requests. Records include title, status, update time and a link.
+- **GitHub** appears when the Mac detects a trusted local GitHub CLI (`gh`) installation and a GitHub.com login in Keychain. It uses the CLI’s signed-in account to check up to eight selected repositories for the latest 100 issues and pull requests involving you, including review requests. Records include title, status, update time and a link.
 - **1Password** opens a private item link in the verified local app. The alias and link stay in this Mac’s Keychain. PersonOS does not read vault contents or add links to the archive.
 
 ### Legacy accounts

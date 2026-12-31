@@ -1,38 +1,19 @@
 import SwiftUI
 
 extension ConnectedSource {
-    var category: HubCategory {
-        switch self {
-        case .calendar, .tasks: .organize
-        case .drive: .reading
-        case .github: .work
-        default: .messages
-        }
-    }
+    var category: HubCategory { self == .github ? .work : .messages }
 
     var caption: String {
-        switch self {
-        case .gmail: String(localized: "同步邮件主题、收件时间和原邮件链接")
-        case .people: String(localized: "同步选中的联系人")
-        case .tasks: String(localized: "待办、截止日期和完成记录")
-        case .calendar: String(localized: "同步选定日历的日程")
-        case .drive: String(localized: "同步选中的文档、表格和幻灯片")
-        case .github: String(localized: "我参与的议题、拉取请求和评审")
-        default: summary
-        }
+        self == .github ? String(localized: "我参与的议题、拉取请求和评审") : summary
     }
 
     func matches(_ search: String) -> Bool {
         let aliases: String = switch self {
-        case .gmail: "Gmail Mail 收件箱 电子邮件"
-        case .people: "Contacts 通讯录 联系人"
-        case .calendar: "Calendar 日历"
-        case .tasks: "Tasks 任务"
-        case .drive: "Drive Sheets Docs Slides 云端硬盘 表格 文档 幻灯片"
+        case .mail: "Apple Mail 收件箱 电子邮件"
+        case .contacts: "Apple Contacts 通讯录 联系人"
         case .github: "GitHub PR Pull Request Issue Review 议题 拉取请求 评审"
-        default: ""
         }
-        let words = (google ? "Google 谷歌 " : "") + aliases + " " + name + " " + caption
+        let words = aliases + " " + name + " " + caption
         return search.split(whereSeparator: \.isWhitespace).allSatisfy { words.localizedCaseInsensitiveContains(String($0)) }
     }
 }
@@ -42,7 +23,7 @@ extension ConnectorGallery {
         guard startingSource == nil && connectionSheet == nil else { return }
         connectionFailure = nil
         initialChoices = nil
-        guard !connections.isConnected(source) && !connections.needsCleanup(source) else {
+        guard !connections.isConnected(source) else {
             connectionSheet = source
             return
         }
@@ -63,7 +44,7 @@ extension ConnectorGallery {
                 guard !Task.isCancelled else { return }
                 connections.closePicker(source)
                 let issue = error as? ConnectedFailure ?? ConnectedFailure(String(localized: "本次读取未完成，请稍后重试。"))
-                connectionFailure = (issue, source.google ? source : nil)
+                connectionFailure = (issue, source)
             }
         }
     }
@@ -84,23 +65,13 @@ extension ConnectorGallery {
                     if let settings = issue.settings {
                         Button(String(localized: "打开系统设置")) { NSWorkspace.shared.open(settings) }
                             .buttonStyle(POSChoice()).fixedSize()
-                    } else if let retry {
-                        Button(String(localized: "重试")) { startConnection(retry) }
-                            .buttonStyle(POSChoice(primary: true)).fixedSize()
-                            .disabled(connections.isBusy(retry))
                     }
+                    Button(String(localized: "重试")) { startConnection(retry) }
+                        .buttonStyle(POSChoice(primary: true)).fixedSize()
+                        .disabled(connections.isBusy(retry))
                 } else if let source = startingSource {
                     source.icon(size: 22)
-                    if connections.canReopen(source) {
-                        Text(String(localized: "在浏览器中完成 \(source.name) 的连接"))
-                        Button(String(localized: "重新打开")) {
-                            if !connections.reopen(source) {
-                                connectionFailure = (ConnectedFailure(String(localized: "无法打开默认浏览器。请检查浏览器设置。")), nil)
-                            }
-                        }.buttonStyle(POSChoice()).fixedSize()
-                    } else {
-                        Text(String(localized: "正在连接 \(source.name)…"))
-                    }
+                    Text(String(localized: "正在连接 \(source.name)…"))
                 }
                 POSIconButton(symbol: "xmark", label: String(localized: "取消")) { cancelConnection() }
             }.font(.posControl).padding(.vertical, 10).padding(.horizontal, 16)
@@ -111,7 +82,7 @@ extension ConnectorGallery {
     }
 
     func connectionAction(_ source: ConnectedSource, prominent: Bool = false) -> some View {
-        let manage = connections.isConnected(source) || connections.needsCleanup(source)
+        let manage = connections.isConnected(source)
         let waiting = startingSource == source
         return Button {
             if waiting { cancelConnection() } else { startConnection(source) }
@@ -150,11 +121,7 @@ extension ConnectorGallery {
                             Text(source.name).font(.posTitle)
                             HubOfficialTag()
                         }
-                        if connections.needsCleanup(source) {
-                            Text(String(localized: "待清理本机授权")).font(.posReading).foregroundStyle(POS.posTextWarning)
-                        } else {
-                            Text(source.caption).font(.posReading).foregroundStyle(Color.hint)
-                        }
+                        Text(source.caption).font(.posReading).foregroundStyle(Color.hint)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: POS.posSizeEntry).contentShape(Rectangle())
             }.buttonStyle(.plain).help(source.summary)

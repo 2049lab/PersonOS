@@ -322,9 +322,10 @@ struct HubBrowser {
         }
         var list = HubListing()
         if includeHost {
-            list.services = ConnectedSource.allCases.filter { service in
-                let available = service.google ? (ConnectedGoogleAuth.isConfigured || linked.contains(service)) : (service == .github && githubAvailable)
-                return available && (!installedOnly || linked.contains(service)) && includes(service.category) && (matchesTitle(service.category) || service.matches(search))
+            let service = ConnectedSource.github
+            if (githubAvailable || linked.contains(service)), !installedOnly || linked.contains(service),
+               includes(service.category), matchesTitle(service.category) || service.matches(search) {
+                list.services = [service]
             }
             if includes(.assistant) {
                 let allAgents = matchesTitle(.assistant) || HubDestination.agents.name.localizedCaseInsensitiveContains(search)

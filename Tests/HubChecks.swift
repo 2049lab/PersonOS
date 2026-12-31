@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import UserNotifications
 
 enum HubChecks {
@@ -21,16 +22,63 @@ enum HubChecks {
                                  matches[0].capture?.text == updated.text && matches[0].capture?.url == url,
                                  "Native archive failed to deduplicate, update or reopen " + source.id)
         }
+        try LocalSmoke.check(Set(ConnectedSource.allCases) == [.mail, .contacts, .github],
+                             "Retired direct account services must not be registered")
+        let linked = HubBrowser(installedOnly: true).listing(entries, query: "GitHub", linked: [.github])
+        try LocalSmoke.check(linked.services == [.github], "Keep existing GitHub connections manageable without the CLI")
         let repo = HubBrowser().listing(entries, query: "GitHub", githubAvailable: true)
         try LocalSmoke.check(repo.services.contains(.github), "Local service search missing GitHub")
-        if !ConnectedGoogleAuth.isConfigured {
-            try LocalSmoke.check(!HubBrowser().listing(entries, query: "").services.contains(where: \.google),
-                                 "Unconfigured OAuth must not appear as available")
-        }
+        let unavailable = HubBrowser().listing(entries, query: "GitHub", githubAvailable: false)
+        try LocalSmoke.check(!unavailable.services.contains(.github), "Unavailable GitHub service in search")
         print("PASS  native connection routing, archive writes, updates, replay and search")
     }
 
+    @MainActor private static func checkRetiredGoogle() async throws {
+        let suite = "PersonOS.test.retired." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { throw LocalFailure("Missing test defaults") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = Library.support.path
+        let prefix = "connections." + Library.hash(home) + "."
+        let sample = Data(#"{"scope":{"ids":["one"],"options":[]},"choices":[{"id":"one","name":"Example","group":"","detail":""}],"checked":1}"#.utf8)
+        let pending = "remove-credentials"
+        let other = "connections." + Library.hash(home + "/other") + ".gmail"
+        defaults.set(sample, forKey: other)
+        defaults.set(sample, forKey: prefix + "apple-mail")
+        defaults.set(Data("invalid".utf8), forKey: prefix + "google-drive")
+        let attempts = Mutex<[String]>([])
+        let gmail = Library.hash(home + "/gmail")
+        let erase: @Sendable (PAKeychain) throws -> Void = { vault in
+            let first = attempts.withLock { keys in
+                let first = !keys.contains(vault.account)
+                keys.append(vault.account)
+                return first
+            }
+            guard vault.service == "com.personos.local.google", !Thread.isMainThread else {
+                throw LocalFailure("Wrong credential scope or blocking credential removal")
+            }
+            if vault.account == gmail && first { throw LocalFailure("Locked fixture") }
+        }
+        let store = ConnectedStore(defaults: defaults)
+        await store.clearRetiredGoogle(erase)
+        try LocalSmoke.check(attempts.withLock { $0.isEmpty }, "Missing or malformed grants must not access Keychain")
+        defaults.set(sample, forKey: prefix + "gmail")
+        defaults.set(pending, forKey: prefix + "google-calendar")
+        await store.clearRetiredGoogle(erase)
+        try LocalSmoke.check(defaults.string(forKey: prefix + "gmail") == pending &&
+                             defaults.object(forKey: prefix + "google-calendar") == nil,
+                             "Retired grants must discard the scope and retry only failed credential deletions")
+        let restored = ConnectedStore(defaults: defaults)
+        await restored.clearRetiredGoogle(erase)
+        await restored.clearRetiredGoogle(erase)
+        let expected = [Library.hash(home + "/google-calendar"), gmail, gmail]
+        try LocalSmoke.check(attempts.withLock { $0.sorted() } == expected.sorted() && restored.linked == [.mail] &&
+                             defaults.object(forKey: prefix + "gmail") == nil && defaults.data(forKey: other) == sample &&
+                             defaults.data(forKey: prefix + "apple-mail") == sample,
+                             "Retired credential cleanup must be idempotent and isolated per library and service")
+    }
+
     @MainActor static func run() async throws {
+        try await checkRetiredGoogle()
         let hub = HubStore.shared
         guard let startup = hub.start() else { throw LocalFailure("Missing initial Hub load") }
         var tour = WelcomeStory()

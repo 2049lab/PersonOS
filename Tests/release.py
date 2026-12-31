@@ -2,6 +2,7 @@
 import json
 import os
 import mmap
+import plistlib
 from pathlib import Path
 import re
 import subprocess
@@ -46,6 +47,10 @@ def check_javascript(home, env):
 
 
 def check_bundle():
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    assert not {"PersonOSGoogleClientID", "PersonOSGoogleClientSecret"}.intersection(info), (
+        "Retired Google OAuth configuration found in the signed app"
+    )
     assert not (resources / "HardwareIcons").exists(), "Retired Hub preview icons in the app"
     assert {p.name for p in (resources / "Runtime").iterdir()} == {"Archive"}
     assert (scripts / "timem_kristal/production.py").is_file()

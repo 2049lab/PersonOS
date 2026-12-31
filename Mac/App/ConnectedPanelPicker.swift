@@ -46,7 +46,7 @@ struct ConnectedPanelPicker: View {
                     let count = selection.count.formatted() + " / " + min(limit, choices.count).formatted()
                     Text(String(localized: "已选 \(count)")).monospacedDigit()
                         .font(.posControl).foregroundStyle(Color.hint)
-                    if query.isEmpty && source != .contacts && source != .people && choices.count <= limit && !source.singleChoice {
+                    if query.isEmpty && source != .contacts && choices.count <= limit {
                         let all = selection.count == choices.count
                         Button(all ? String(localized: "取消全选") : String(localized: "全选")) {
                             selection = all ? [] : Set(choices.map(\.id))
@@ -91,18 +91,8 @@ struct ConnectedPanelPicker: View {
         .padding(.vertical, POS.posSpace8).frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         let selected = selection.contains(row.id)
-        if source.singleChoice {
-            Button { selection = [row.id] } label: {
-                HStack(spacing: POS.posSpace8) {
-                    Image(systemName: selected ? "circle.inset.filled" : "circle")
-                        .foregroundStyle(selected ? Color.iris : Color.hint).accessibilityHidden(true)
-                    label
-                }
-            }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-        } else {
-            Toggle(isOn: binding(row.id)) { label }.toggleStyle(.checkbox)
-                .disabled(selection.count >= limit && !selected)
-        }
+        Toggle(isOn: binding(row.id)) { label }.toggleStyle(.checkbox)
+            .disabled(selection.count >= limit && !selected)
     }
 
     private var search: some View {

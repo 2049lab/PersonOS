@@ -10,7 +10,7 @@ struct ConnectorGallery: View {
     @State var startingSource: ConnectedSource?
     @State var openingConnection: Task<Void, Never>?
     @State var initialChoices: [ConnectedChoice]?
-    @State var connectionFailure: (issue: ConnectedFailure, retry: ConnectedSource?)?
+    @State var connectionFailure: (issue: ConnectedFailure, retry: ConnectedSource)?
     @State var githubAvailable = false
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
@@ -349,7 +349,7 @@ struct ConnectorGallery: View {
     private var categoryMenu: some View {
         var all = market
         all.category = nil
-        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true, githubAvailable: githubAvailable || connections.isConnected(.github), linked: connections.linked).categories
+        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true, githubAvailable: githubAvailable, linked: connections.linked).categories
         let title = market.category?.title ?? String(localized: "全部分类")
         return Menu {
             Button(String(localized: "全部分类")) { chooseCategory(nil) }
@@ -430,7 +430,7 @@ struct ConnectorGallery: View {
     let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
     @ViewBuilder private var directory: some View {
-        let list = market.listing(hub.entries, query: query, githubAvailable: githubAvailable || connections.isConnected(.github), linked: connections.linked)
+        let list = market.listing(hub.entries, query: query, githubAvailable: githubAvailable, linked: connections.linked)
         if list.isEmpty {
             empty
         } else {

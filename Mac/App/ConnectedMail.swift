@@ -73,6 +73,7 @@ struct ConnectedMail: ConnectedReader {
 
     private struct Reply: Decodable {
         var choices: [Box]?
+        var noAccount: Bool?
         var headers: [Header]?
         var after: Position?
         var error: Int?
@@ -108,6 +109,14 @@ struct ConnectedMail: ConnectedReader {
         do { reply = try await execute(Request()) }
         catch is ConnectedMailAutomation.NotRunning { throw Self.unavailable }
         guard let boxes = reply.choices, boxes.count <= 4096 else { throw Self.unavailable }
+        if boxes.isEmpty {
+            if reply.noAccount == true {
+                throw ConnectedFailure(
+                    String(localized: "这台 Mac 上没有启用邮件的账户。请在「互联网账户」中添加账户或开启「邮件」，然后重试。"),
+                    settings: URL(string: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"))
+            }
+            throw ConnectedFailure(String(localized: "还没有可选的邮箱。请打开「邮件」，等收件箱加载后重试。"))
+        }
         var ids = Set<String>()
         return try boxes.map { box in
             let key = try box.scope.key
