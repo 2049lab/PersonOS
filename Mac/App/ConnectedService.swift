@@ -62,7 +62,8 @@ extension ConnectorGallery {
             } catch {
                 guard !Task.isCancelled else { return }
                 connections.closePicker(source)
-                connectionFailure = error as? ConnectedFailure ?? ConnectedFailure(String(localized: "本次读取未完成，请稍后重试。"))
+                let issue = error as? ConnectedFailure ?? ConnectedFailure(String(localized: "本次读取未完成，请稍后重试。"))
+                connectionFailure = (issue, source.google ? source : nil)
             }
         }
     }
@@ -78,11 +79,15 @@ extension ConnectorGallery {
     @ViewBuilder var connectionNotice: some View {
         if connectionFailure != nil || startingSource != nil {
             HStack(spacing: POS.posSpace12) {
-                if let issue = connectionFailure {
+                if let (issue, retry) = connectionFailure {
                     Text(issue.message).fixedSize(horizontal: false, vertical: true)
                     if let settings = issue.settings {
                         Button(String(localized: "打开系统设置")) { NSWorkspace.shared.open(settings) }
                             .buttonStyle(POSChoice()).fixedSize()
+                    } else if let retry {
+                        Button(String(localized: "重试")) { startConnection(retry) }
+                            .buttonStyle(POSChoice(primary: true)).fixedSize()
+                            .disabled(connections.isBusy(retry))
                     }
                 } else if let source = startingSource {
                     source.icon(size: 22)
@@ -90,7 +95,7 @@ extension ConnectorGallery {
                         Text(String(localized: "在浏览器中完成 \(source.name) 的连接"))
                         Button(String(localized: "重新打开")) {
                             if !connections.reopen(source) {
-                                connectionFailure = ConnectedFailure(String(localized: "无法打开默认浏览器。请检查浏览器设置。"))
+                                connectionFailure = (ConnectedFailure(String(localized: "无法打开默认浏览器。请检查浏览器设置。")), nil)
                             }
                         }.buttonStyle(POSChoice()).fixedSize()
                     } else {

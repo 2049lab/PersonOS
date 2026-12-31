@@ -166,6 +166,17 @@ actor ConnectedGoogleAuth {
         }
     }
 
+    static func missingPermission(_ source: ConnectedSource) -> String {
+        switch source {
+        case .tasks: String(localized: "未授权读取任务。请重试，在 Google 页面勾选「查看您的任务」。")
+        case .calendar: String(localized: "日历权限不完整。请重试，勾选查看日历列表和日程两项权限。")
+        case .people: String(localized: "未授权读取通讯录。请重试，勾选查看和下载联系人的权限。")
+        case .gmail: String(localized: "未授权读取邮件头。请重试，勾选查看邮件标签和标头的权限。")
+        case .drive: String(localized: "未授权访问所选文件。请重试，在 Google 云端硬盘选择文件并授权。")
+        default: String(localized: "请重新连接 Google 并允许所需权限。")
+        }
+    }
+
     private static func scopes(_ source: ConnectedSource) -> Set<String> {
         let base = "https://www.googleapis.com/auth/"
         let names: [String]
@@ -239,6 +250,12 @@ actor ConnectedGoogleAuth {
         let scopes = Self.scopes(source)
         let returned = token.scope.map {
             Set($0.split(separator: " ").map { $0 == "https://www.googleapis.com/auth/userinfo.email" ? "email" : String($0) })
+        }
+        // Google can complete sign-in even if the user skips a service checkbox.
+        // Only give consent guidance on an interactive attempt. Refresh errors must
+        // still be able to initiate a new consent when the user reconnects.
+        if ticket != nil, let returned, !scopes.subtracting(["email", "openid"]).isSubset(of: returned) {
+            throw ConnectedFailure(Self.missingPermission(source))
         }
         guard returned == scopes || (ticket == nil && returned == nil) else { throw URLError(.userAuthenticationRequired) }
         guard token.token_type.lowercased() == "bearer", (1...86400).contains(token.expires_in),

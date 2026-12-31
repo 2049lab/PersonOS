@@ -25,14 +25,15 @@ import Foundation
         var deny = false
         var stalled = false
         var wrongScope = false
+        var returnedScopes: String?
         var exchanges = 0
         var refreshes = 0
+        let stores = Dictionary(uniqueKeysWithValues: ConnectedSource.allCases.map { ($0, Memory()) })
 
         func auth(timeout: Duration = .seconds(4)) -> ConnectedGoogleAuth {
-            let stores = Dictionary(uniqueKeysWithValues: ConnectedSource.allCases.map { ($0, Memory()) })
             return ConnectedGoogleAuth(
                 configuration: .init(info: ["PersonOSGoogleClientID": "123-test.apps.googleusercontent.com"]),
-                vault: { stores[$0]! }, exchange: { await self.exchange($0) }, timeout: timeout,
+                vault: { [stores] in stores[$0]! }, exchange: { await self.exchange($0) }, timeout: timeout,
                 notice: { self.pending[$0] = $1 }, open: { self.open($0) }
             )
         }
@@ -69,6 +70,11 @@ import Foundation
                         precondition((reply as? HTTPURLResponse)?.statusCode == expected)
                         let page = String(decoding: body, as: UTF8.self)
                         precondition(!page.contains("sample") && !page.contains(key))
+                        if expected == 200 {
+                            let http = reply as! HTTPURLResponse
+                            precondition(http.mimeType == "text/html" && page.contains("history.replaceState"))
+                            precondition(http.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("script-src 'nonce-") == true)
+                        } else { precondition(page.isEmpty) }
                     } catch { preconditionFailure("Unexpected loopback error") }
                 }
                 await visit("/?state=other&code=sample", expected: 400)
@@ -107,7 +113,8 @@ import Foundation
                     body["refresh_token"] = "test-r1"
                 }
                 body["access_token"] = "test-access-\(exchanges)"
-                body["scope"] = wrongScope ? "openid" : scopes.replacingOccurrences(of: "email", with: "https://www.googleapis.com/auth/userinfo.email")
+                body["scope"] = returnedScopes ?? (wrongScope ? "openid" :
+                    scopes.replacingOccurrences(of: "email", with: "https://www.googleapis.com/auth/userinfo.email"))
                 body["expires_in"] = 3600
                 body["token_type"] = "Bearer"
             case "openidconnect.googleapis.com":
@@ -123,16 +130,53 @@ import Foundation
         }
     }
 
-    private static func rejected(cancelled: Bool = false, _ run: () async throws -> ConnectedGoogleAuth.Grant) async {
+    private static func rejected(cancelled: Bool = false, message: String? = nil,
+                                 _ run: () async throws -> ConnectedGoogleAuth.Grant) async {
         do {
             _ = try await run()
             preconditionFailure("Unexpected authorization")
-        } catch { precondition((error is CancellationError) == cancelled && (cancelled || error is ConnectedFailure)) }
+        } catch {
+            precondition((error is CancellationError) == cancelled && (cancelled || error is ConnectedFailure))
+            if let message { precondition((error as? ConnectedFailure)?.message == message) }
+        }
+    }
+
+    private static func checkPartialConsent() async throws {
+        // Google may return both email aliases when only the account was approved.
+        // Drive uses its existing Picker callback and requests drive.file alone.
+        let identity = "email https://www.googleapis.com/auth/userinfo.email openid"
+        for (source, partial) in [
+            (ConnectedSource.tasks, identity), (.people, identity), (.gmail, identity), (.drive, ""),
+            (.calendar, identity + " https://www.googleapis.com/auth/calendar.calendarlist.readonly"),
+            (.calendar, identity + " https://www.googleapis.com/auth/calendar.events.readonly")
+        ] {
+            let fixture = Fixture()
+            let auth = fixture.auth()
+            fixture.returnedScopes = partial
+            await rejected(message: ConnectedGoogleAuth.missingPermission(source)) {
+                try await auth.authorize(source)
+            }
+            precondition(fixture.stores[source]!.read() == nil && fixture.pending.isEmpty)
+            await rejected { try await auth.access(source) }
+            precondition(fixture.state.count == 1 && fixture.refreshes == 0)
+
+            fixture.returnedScopes = source == .tasks ? identity + " https://www.googleapis.com/auth/tasks.readonly" : nil
+            let grant = try await auth.authorize(source)
+            precondition(fixture.state.count == 2 && grant.accountID == fixture.user)
+            if source == .drive { precondition(grant.pickedFileIDs == ["first", "second"]) }
+            let cached = try await auth.access(source)
+            precondition(cached.accessToken == grant.accessToken && fixture.stores[source]!.read() != nil)
+
+            fixture.returnedScopes = partial
+            await rejected { try await auth.access(source, forceRefresh: true) }
+            precondition(fixture.refreshes == 1 && fixture.state.count == 2 && fixture.pending.isEmpty)
+        }
     }
 
     static func main() async throws {
         precondition(ConnectedGoogleAuth.Configuration(info: [:]) == nil)
         precondition(ConnectedGoogleAuth.Configuration(info: ["PersonOSGoogleClientID": "a.example.invalid"]) == nil)
+        try await checkPartialConsent()
         for (source, scopes) in [
             (ConnectedSource.calendar, ["calendar.calendarlist.readonly", "calendar.events.readonly"]),
             (.people, ["contacts.readonly"]), (.tasks, ["tasks.readonly"]), (.gmail, ["gmail.metadata"])

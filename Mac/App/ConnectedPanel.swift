@@ -289,7 +289,8 @@ struct ConnectedPanel: View {
         if !selection.ids.isSubset(of: ids) || selection.ids.count > source.limit {
             selection = ConnectedSelection()
         }
-        if source == .drive || (source == .gmail && rows.count == 1) {
+        if source == .drive || (source == .gmail && rows.count == 1)
+            || (source == .tasks && rows.count == 1 && previous.ids.isEmpty) {
             selection.ids = ids.count <= source.limit ? ids : []
         }
         return selection

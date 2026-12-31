@@ -98,14 +98,34 @@ import Network
                     self.parse(String(decoding: request[..<$0.lowerBound], as: UTF8.self), host: "127.0.0.1:\(port.rawValue)")
                 }
                 let status = result == nil ? "400 Bad Request" : "200 OK"
-                let body = result == nil ? "" : String(localized: "请返回 PersonOS 查看连接结果。")
-                let response = "HTTP/1.1 \(status)\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                let nonce = UUID().uuidString
+                let body = result == nil ? "" : Self.returnPage(nonce: nonce)
+                let response = "HTTP/1.1 \(status)\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\n"
+                    + "Content-Security-Policy: default-src 'none'; style-src 'nonce-\(nonce)'; script-src 'nonce-\(nonce)'; base-uri 'none'; frame-ancestors 'none'\r\n"
                     + "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
                     + "Content-Length: \(body.utf8.count)\r\n\r\n\(body)"
                 client.send(content: Data(response.utf8), completion: .contentProcessed { _ in client.cancel() })
                 if let result { self.finish(result) }
             }
         }
+    }
+
+    // The code exchange can still fail. Show a neutral return page and remove
+    // the one-time authorization parameters from the current history entry.
+    private static func returnPage(nonce: String) -> String {
+        let title = String(localized: "请返回 PersonOS 查看连接结果。")
+        let detail = String(localized: "可以关闭此标签页。")
+        return """
+        <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>PersonOS</title><script nonce="\(nonce)">history.replaceState(null, "", "/")</script>
+        <style nonce="\(nonce)">
+          :root{color-scheme:light dark;font:16px system-ui,sans-serif}
+          body{margin:0;min-height:100vh;display:grid;place-items:center;text-align:center}
+          main{padding:32px}h1{font-size:1.35rem;font-weight:600;margin:0 0 10px}
+          p{font-size:.95rem;opacity:.66;margin:0}
+        </style>
+        <main><h1>\(title)</h1><p>\(detail)</p></main>
+        """
     }
 
     private func parse(_ head: String, host: String) -> Result<Ticket, Error>? {

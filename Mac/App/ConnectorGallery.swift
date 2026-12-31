@@ -10,7 +10,7 @@ struct ConnectorGallery: View {
     @State var startingSource: ConnectedSource?
     @State var openingConnection: Task<Void, Never>?
     @State var initialChoices: [ConnectedChoice]?
-    @State var connectionFailure: ConnectedFailure?
+    @State var connectionFailure: (issue: ConnectedFailure, retry: ConnectedSource?)?
     @State var githubAvailable = false
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
