@@ -280,9 +280,9 @@ import WebKit
             separate.chapter = page
             precondition(separate.chapter == .opening)
         }
-        precondition(walkthrough.local == .folder && walkthrough.cloud?.browserLogin == .trello)
-        precondition(catalog.entries.compactMap(\.browserLogin) == [.trello, .lichess, .mastodon])
-        precondition(catalog.entries.count == 3 && catalog.entries.allSatisfy {
+        precondition(walkthrough.local == .folder && walkthrough.cloud?.browserLogin == .lichess)
+        precondition(catalog.entries.compactMap(\.browserLogin) == [.lichess, .mastodon])
+        precondition(catalog.entries.count == 2 && catalog.entries.allSatisfy {
             $0.isOfficial && !$0.needsExport && !$0.managementOnly && ($0.installed || $0.canInstall)
         })
         desktop.showSetup()
@@ -339,9 +339,9 @@ import WebKit
         try await clickGuide(516, 43, delay: 95)
         try await clickGuide(316, 43, delay: 1350)
         precondition(guide.attachedSheet == nil && model.setupStage == .welcome)
-        try await clickGuide(116, 198, delay: 1750) // Trello in the opening shot.
+        try await clickGuide(116, 198, delay: 1750) // Lichess in the opening shot.
         try await clickGuide(153, 350, delay: 750)
-        try await closeConnector("guide-trello-settings")
+        try await closeConnector("guide-opening-lichess-settings")
         try await clickGuide(316, 43, delay: 1100)
         if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
             try await clickGuide(720, 501, delay: 180)
@@ -365,11 +365,11 @@ import WebKit
         try await clickGuide(170, 150)
         try await capture(preview, name: "guide-folder")
         try await clickGuide(720, 501, delay: 1700)
-        try await clickGuide(416, 133)
+        try await clickGuide(332, 133)
         try await capture(preview, name: "guide-cloud")
         try await clickGuide(153, 350, delay: 750)
         try await closeConnector("guide-lichess-settings")
-        try await clickGuide(584, 133)
+        try await clickGuide(500, 133)
         try await clickGuide(153, 350, delay: 750)
         try await closeConnector("guide-mastodon-settings")
         let afterPreview = try await model.local.sourcePermissions()

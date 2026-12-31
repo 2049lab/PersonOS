@@ -136,7 +136,8 @@ struct HubSnapshotActions: View {
     @State private var stopping = false
 
     var body: some View {
-        let connect = item.browserLogin != nil ? String(localized: "连接") : String(localized: "连接…")
+        let connect = item.localPickerSource?.title ??
+            (item.browserLogin != nil ? String(localized: "连接") : String(localized: "连接…"))
         Button(item.active ? String(localized: "停止采集") : connect) {
             if item.active { stopping = true } else { editing = true }
         }.buttonStyle(POSChoice(primary: !item.active && !item.isUpdate))
@@ -296,7 +297,16 @@ struct SnapshotSetup: View {
         issue = ""
     }
 
+    var localPicker: LocalPickerSource? { item.localPickerSource }
+
+    private var usesBear: Bool { slug == "bear" && item.isOfficial && item.scope == .local }
+
+    private var bearAvailable: Bool {
+        FileManager.default.isExecutableFile(atPath: "/Applications/Bear.app/Contents/MacOS/bearcli")
+    }
+
     private var ready: Bool {
+        if usesBear { return bearAvailable && LocalBearTag.valid(clean(account)) }
         if item.scope == .session || item.scope == .local { return !clean(account).isEmpty }
         if item.snapshotUsesDirectory { return input != nil || item.supportsAgentHook }
         if selfManaged && (clean(instance).isEmpty || (try? GitLabServer.normalized(clean(instance))) == nil) { return false }
@@ -405,7 +415,7 @@ struct SnapshotSetup: View {
             }
             .focusable().focusEffectDisabled().focused($headingFocused)
             .onTapGesture { headingFocused = true }
-            HubSheetContent(limit: 432) {
+            HubSheetContent(limit: localPicker == nil ? 432 : 190) {
                 VStack(alignment: .leading, spacing: 16) {
                     if slug != "zoho-office" || !zohoFeeds.isEmpty {
                         HubCollectionPreview(item: item, feeds: slug == "zoho-office" ? zohoFeeds : ["mail"],
@@ -416,7 +426,7 @@ struct SnapshotSetup: View {
                         }
                         Rule()
                     }
-                    if !item.snapshotUsesGoogle, let links = item.publisher().links {
+                    if localPicker == nil, !item.snapshotUsesGoogle, let links = item.publisher().links {
                         HStack(spacing: POS.posSpace16) {
                             if item.isOfficial, !selfManaged, let help = Self.grantHelp[slug],
                                let destination = URL(string: help.address) {
@@ -427,8 +437,11 @@ struct SnapshotSetup: View {
                             Link(String(localized: "查看配置指南"), destination: links.code)
                         }.font(.posControl).foregroundStyle(Color.iris)
                     }
-                    form
+                    if localPicker == nil { form }
                 }
+            }
+            if let localPicker, item.installed {
+                HubLocalPicker(source: localPicker, selection: $account)
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: 10) {
@@ -593,10 +606,18 @@ struct SnapshotSetup: View {
                     }
                 }
             }
+        } else if usesBear && !bearAvailable {
+            Text(String(localized: "请先在「应用程序」中安装或更新 Bear，再重新连接。"))
+                .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
         } else if item.scope == .local || item.scope == .session {
             SnapshotField(label: item.scopedHint ?? String(localized: "已授权范围"), text: $account)
+            if usesBear && !account.isEmpty && !LocalBearTag.valid(clean(account)) {
+                Text(String(localized: "请输入一个标签，例如 #读书。标签不能包含空格或只有数字。"))
+                    .font(.posControl).foregroundStyle(POS.posTextDanger)
+            }
         } else if item.snapshotUsesRepositories {
-            RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors)
+            RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors,
+                             suggestAuthors: item.isOfficial && slug == "git-activity")
         } else if item.snapshotUsesCLIAccount {
             SnapshotField(label: String(localized: "本机命令行工具已登录的主邮箱"), text: $account)
         } else if item.snapshotUsesFile {

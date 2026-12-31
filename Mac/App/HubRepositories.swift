@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 /// Pin the folders the user selected. A replacement checkout at the same path
@@ -15,6 +16,58 @@ enum HubRepositories {
             return address.utf8.count <= 254 && parts.count == 2 && parts.allSatisfy { !$0.isEmpty }
                 && address.utf8.allSatisfy { (33...126).contains($0) && !"<>;".utf8.contains($0) }
         }
+    }
+
+    /// Only inspect literal user.email values. Git can load other files and run helpers.
+    private static func author(in url: URL) throws -> String? {
+        let fd = open(FolderFiles.diskURL(url).path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
+        if fd < 0 && errno == ENOENT { return nil }
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        let limit = 64 * 1024
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              info.st_size <= limit else { throw CocoaError(.fileReadCorruptFile) }
+        let data = try file.read(upToCount: limit + 1) ?? Data()
+        guard data.count == info.st_size, !data.contains(0), let config = String(data: data, encoding: .utf8)
+        else { throw CocoaError(.fileReadCorruptFile) }
+
+        var inUser = false
+        var email: String?
+        for raw in config.split(whereSeparator: \.isNewline) {
+            let line = raw.prefix { $0 != "#" && $0 != ";" }.trimmingCharacters(in: .whitespaces)
+            guard !line.hasSuffix("\\") else { throw CocoaError(.fileReadCorruptFile) }
+            if line.hasPrefix("[") {
+                inUser = line.lowercased() == "[user]"
+                continue
+            }
+            guard inUser, let split = line.firstIndex(of: "="),
+                  line[..<split].trimmingCharacters(in: .whitespaces).lowercased() == "email" else { continue }
+            var value = line[line.index(after: split)...].trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("\"") && value.hasSuffix("\"") { value = String(value.dropFirst().dropLast()) }
+            guard !value.contains("\""), !value.contains("\\"), validAuthors(value, multiple: false)
+            else { throw CocoaError(.fileReadCorruptFile) }
+            email = value
+        }
+        return email
+    }
+
+    @concurrent static func suggestedAuthors(_ folders: [URL], home: URL, multiple: Bool) async -> String? {
+        let paths = folders.map(\.path)
+        guard let grant = try? fingerprint(paths) else { return nil }
+        lazy var global = try? author(in: home.appendingPathComponent(".gitconfig"))
+        var seen = Set<String>(), addresses = [String]()
+        for folder in folders {
+            guard !Task.isCancelled else { return nil }
+            do {
+                guard let email = try author(in: folder.appendingPathComponent(".git/config")) ?? global else { return nil }
+                if seen.insert(email.lowercased()).inserted { addresses.append(email) }
+            } catch { return nil }
+        }
+        let value = addresses.joined(separator: ", ")
+        guard validAuthors(value, multiple: multiple), (try? fingerprint(paths)) == grant else { return nil }
+        return value
     }
 
     static func fingerprint(_ paths: [String]) throws -> String {
@@ -52,10 +105,15 @@ struct RepositoryPicker: View {
     @Binding var issue: String
     @Binding var email: String
     let multiple: Bool
+    var suggestAuthors = false
+    @State private var edited = false
+    @State private var suggestion = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            TextField(multiple ? String(localized: "本人 Git 提交邮箱，多个用英文逗号分隔（最多 5 个）") : String(localized: "本人 Git 提交邮箱"), text: $email)
+            SnapshotField(label: multiple ? String(localized: "本人 Git 提交邮箱，多个用英文逗号分隔（最多 5 个）")
+                                          : String(localized: "本人 Git 提交邮箱"),
+                          text: Binding(get: { email }, set: { edited = true; email = $0 }))
             if !email.isEmpty && !HubRepositories.validAuthors(email, multiple: multiple) {
                 Text(String(localized: "请核对邮箱格式并移除重复项。")).foregroundStyle(POS.posTextDanger)
             }
@@ -83,6 +141,18 @@ struct RepositoryPicker: View {
             }
             Text(String(localized: "邮箱和目录保存在本机钥匙串。提交标题可能包含敏感信息，请只选择允许留存的仓库。"))
                 .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
+        }
+        .task(id: folders) {
+            guard suggestAuthors, !edited, email == suggestion else { return }
+            email = ""
+            suggestion = ""
+            let selected = folders
+            guard !selected.isEmpty else { return }
+            let value = await HubRepositories.suggestedAuthors(selected, home: FileManager.default.homeDirectoryForCurrentUser,
+                                                              multiple: multiple)
+            guard let value, !Task.isCancelled, !edited, folders == selected, email.isEmpty else { return }
+            suggestion = value
+            email = value
         }
     }
 

@@ -10,6 +10,8 @@ enum HubChecks {
                              "Opening the market during unlock must join the same background load")
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
+        try LocalPickerCheck.run()
+        try await RepositoryAuthorsCheck.run()
         try HubPublicationChecks.run()
         try HubReminderChecks.run()
         try CollectorScopes.check(hub.entries)
@@ -17,13 +19,13 @@ enum HubChecks {
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
         let network = hub.entries.filter { $0.snapshotProfile && $0.package.permissions.contains("network") }
-        try LocalSmoke.check(hub.entries.count == 28 && network.count == 3 &&
-                             Set(network.compactMap(\.browserLogin)) == [.trello, .lichess, .mastodon] &&
+        try LocalSmoke.check(hub.entries.count == 27 && network.count == 2 &&
+                             Set(network.compactMap(\.browserLogin)) == [.lichess, .mastodon] &&
                              Set(tour.catalog.entries) == Set(network), "Unexpected account setup in the public catalog")
-        guard tour.cloud?.browserLogin == .trello, let bookmark = tour.cloud?.bookmarkKey
-        else { throw LocalFailure("Missing Trello bookmark key") }
+        guard tour.cloud?.browserLogin == .lichess, let bookmark = tour.cloud?.bookmarkKey
+        else { throw LocalFailure("Missing Lichess bookmark key") }
         hub.toggleBookmark(bookmark)
-        try LocalSmoke.check(hub.isBookmarked(bookmark) && hub.bookmarkedEntries.map(\.package.id) == ["trello"],
+        try LocalSmoke.check(hub.isBookmarked(bookmark) && hub.bookmarkedEntries.map(\.package.id) == ["lichess"],
                              "The saved list should resolve only this public plugin")
         hub.toggleBookmark(bookmark)
         try LocalSmoke.check(!hub.isBookmarked(bookmark) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
@@ -33,6 +35,14 @@ enum HubChecks {
                              "Every official collector should have a purpose")
         try LocalSmoke.check(installed.groups.values.joined().allSatisfy(\.bundled),
                              "Installed view leaked uninstalled collectors or previews")
+        var trello = try CollectorScopes.legacy("trello", source: hub.sources[0])
+        trello.publicationIssue = "No longer listed"
+        let retained = HubBrowser(installedOnly: true).listing([trello], query: "Trello")
+        try LocalSmoke.check(trello.managementOnly && trello.browserLogin == nil && trello.canSyncTrello &&
+                             !WelcomeCatalog.supports(trello) && trello.bookmarkKey == nil &&
+                             HubBrowser().listing([trello], query: "Trello").isEmpty &&
+                             retained.groups[.organize] == [trello],
+                             "Trello receipts must remain manageable without offering a new connection")
         for term in ["智能硬件", "Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo", "暂未开放"] {
             try LocalSmoke.check(HubBrowser().listing(hub.entries, query: term).isEmpty &&
                                  HubBrowser(installedOnly: true).listing(hub.entries, query: term).isEmpty,
@@ -55,7 +65,7 @@ enum HubChecks {
             }
         }
         let examples: [HubCategory: Set<String>] = [
-            .messages: ["weflow", "mastodon"], .organize: ["apple-planner", "things", "trello"],
+            .messages: ["weflow", "mastodon"], .organize: ["apple-planner", "things"],
             .reading: ["apple-notes", "browser", "obsidian", "logseq", "zotero-local", "bear", "calibre"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "file-import"],
             .work: ["git-activity"], .life: ["lichess", "apple-health"], .automation: ["local-folder", "app-activity"]

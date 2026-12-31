@@ -207,7 +207,7 @@ struct HubSnapshot: Codable, Sendable {
             }
             credentials = try JSONDecoder().decode([String: String].self, from: data)
             if let session = credentials["trelloSession"] {
-                guard item.browserLogin == .trello else { throw LocalFailure(String(localized: "请先更新插件。")) }
+                guard item.canSyncTrello else { throw LocalFailure(String(localized: "请先更新插件。")) }
                 try await HubBrowserLogin.syncTrello(session, output: output) { renewed in
                     try replace(renewed)
                     credentials = renewed
@@ -292,6 +292,9 @@ struct HubSnapshot: Codable, Sendable {
         }
         if let reply { try rotation.drain(reply, atEnd: true, save: save) }
         guard process.terminationStatus == 0 else {
+            if scope == .local && item.package.id == "bear" {
+                throw LocalFailure(String(localized: "请检查 Bear 是否可用，以及所选标签是否存在。"))
+            }
             if scope == .local { throw LocalFailure(String(localized: "请检查应用是否可用、所选范围和系统自动化权限。")) }
             if scope == .session { throw LocalFailure(String(localized: "请检查命令行工具、当前登录账号与读取权限。")) }
             if scope == .directory { throw LocalFailure(String(localized: "请检查资料目录和应用的会话记录设置。")) }

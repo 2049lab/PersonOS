@@ -271,11 +271,12 @@ struct WelcomeLocal: View {
 struct WelcomeCatalog {
   let agents: [WelcomeSource]
   let entries: [HubEntry]
-  private static let providers: [HubBrowserLogin] = [.trello, .lichess, .mastodon]
+  private static let providers: [HubBrowserLogin] = [.lichess, .mastodon]
   static let pitch = 168.0
 
   static func supports(_ item: HubEntry) -> Bool {
-    !item.managementOnly && (item.installed || item.canInstall) && item.browserLogin != nil
+    guard !item.managementOnly, item.installed || item.canInstall, let login = item.browserLogin else { return false }
+    return providers.contains(login)
   }
 
   init(entries: [HubEntry]) {
@@ -371,10 +372,9 @@ struct WelcomeCloud: View {
 
   private func example(_ app: HubEntry) -> String {
     switch app.browserLogin {
-    case .trello: String(localized: "给相机充电 · 周五到期 · 待完成")
     case .lichess: String(localized: "晚间练习 · 双重攻击 · 难度 1450")
     case .mastodon: String(localized: "18:30 · 和爸妈在灯塔旁看了日落。")
-    case nil: app.snapshotSummary
+    default: app.snapshotSummary
     }
   }
 }

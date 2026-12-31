@@ -347,36 +347,34 @@ import WebKit
         w.setContentSize(compactSize)
         try await click(w, x: railX, top: railY)
         guard preferences.bool(forKey: "compactSidebar") else { throw LocalFailure("Missing compact sidebar") }
-        try await enterSearch("Trello")
+        try await enterSearch("Lichess")
         try await click(w, x: marketLeading + 44, top: categoryHeading)
         try await click(w, x: marketLeading + 74, top: firstRow)
-        try screenshot("market-Trello")
-        guard host.bounds.size == compactSize else { throw LocalFailure("Trello expanded the window") }
+        try screenshot("market-Lichess")
+        guard host.bounds.size == compactSize else { throw LocalFailure("Lichess expanded the window") }
         guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
-            throw LocalFailure("Opening Trello triggered installation")
+            throw LocalFailure("Opening Lichess triggered installation")
         }
-        guard var trello = hub.entries.first(where: { $0.package.id == "trello" }),
-              trello.browserLogin == .trello, trello.connectionDisclosure?.reads != trello.displayDisclosure?.reads,
-              trello.connectionDisclosure?.saves == trello.displayDisclosure?.saves,
-              hub.entries.first(where: { $0.package.id == "lichess" })?.browserLogin == .lichess,
+        guard var lichess = hub.entries.first(where: { $0.package.id == "lichess" }),
+              lichess.browserLogin == .lichess, lichess.displayDisclosure != nil,
               hub.entries.first(where: { $0.package.id == "mastodon" })?.browserLogin == .mastodon else {
             throw LocalFailure("Official browser sign-in not available")
         }
         let challenge = "?response_type=code&code_challenge_method=S256&state=demo&code_challenge=fixture&redirect_uri=http%3A%2F%2F127.0.0.1%3A20000%2Fcallback"
-        let login = HubBrowserLogin.trello
-        guard let signIn = login.authorizationURL("https://auth.atlassian.com/authorize" + challenge),
-              login.authorizationURL("https://auth.atlassian.com.example.org/authorize" + challenge) == nil,
+        let login = HubBrowserLogin.lichess
+        guard let signIn = login.authorizationURL("https://lichess.org/oauth" + challenge),
+              login.authorizationURL("https://lichess.org.example.org/oauth" + challenge) == nil,
               login.authorizationURL(signIn.absoluteString + "&state=duplicate") == nil,
               login.authorizationURL(signIn.absoluteString.replacingOccurrences(of: "127.0.0.1", with: "example.org")) == nil,
-              HubBrowserLogin.lichess.authorizationURL(signIn.absoluteString) == nil else {
+              HubBrowserLogin.mastodon.authorizationURL(signIn.absoluteString) == nil else {
             throw LocalFailure("Browser sign-in destination check failed")
         }
-        trello.publisherUnknown = true
-        guard trello.browserLogin == nil else { throw LocalFailure("Unknown publisher launched sign-in") }
-        trello.publisherUnknown = false
+        lichess.publisherUnknown = true
+        guard lichess.browserLogin == nil else { throw LocalFailure("Unknown publisher launched sign-in") }
+        lichess.publisherUnknown = false
         var opened = [URL]()
         var cancelled = false
-        let browser = HubBrowserSetup(item: trello, hub: hub) { show in
+        let browser = HubBrowserSetup(item: lichess, hub: hub) { show in
             show(signIn)
             defer { cancelled = true }
             try await Task.sleep(for: .seconds(10))
@@ -391,29 +389,29 @@ import WebKit
         try await wait("Browser was not opened once") { opened == [signIn] }
         try await Task.sleep(for: .milliseconds(180))
         loginPanel.setContentSize(browserView.fittingSize)
-        try screenshot("market-Trello-login", window: loginPanel)
+        try screenshot("market-Lichess-login", window: loginPanel)
         try await click(loginPanel, x: 46, top: browserView.bounds.height - 40)
         try await wait("Manual login left a browser request running") { cancelled }
         loginPanel.setContentSize(browserView.fittingSize)
         loginPanel.layoutIfNeeded()
-        try screenshot("market-Trello-manual", window: loginPanel)
-        guard opened == [signIn], !(loginPanel.firstResponder is NSTextView), HubSnapshot.grant(trello) == nil else {
+        try screenshot("market-Lichess-manual", window: loginPanel)
+        guard opened == [signIn], !(loginPanel.firstResponder is NSTextView), HubSnapshot.grant(lichess) == nil else {
             throw LocalFailure("Unexpected login, grant or password focus in manual setup")
         }
         loginPanel.orderOut(nil)
         print("PASS  trusted browser login, cancel on manual switch, no default password focus")
         try await backToMarket()
-        try screenshot("market-Trello-return")
+        try screenshot("market-Lichess-return")
         let restored = try await focusSearch()
-        guard restored.string == "Trello" else { throw LocalFailure("Back discarded the market query") }
-        // Obsidian is discoverable globally but not within Trello's task category.
+        guard restored.string == "Lichess" else { throw LocalFailure("Back discarded the market query") }
+        // Obsidian is discoverable globally but not within the Lichess category.
         try await enterSearch("Obsidian")
         try await wait("Back discarded the category filter") { marketScrollTop(host) == nil }
         try await browse()
         try await click(w, x: railX, top: railY)
         w.setContentSize(rect.size)
         host.layoutSubtreeIfNeeded()
-        print("PASS  compact Trello details and return to the filtered directory")
+        print("PASS  compact Lichess details and return to the filtered directory")
         for service in ["Git", "Obsidian"] {
             try await enterSearch(service)
             try screenshot("market-" + service + "-list")
@@ -595,7 +593,7 @@ import WebKit
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
         let network = hub.entries.filter { $0.isOfficial && $0.package.permissions.contains("network") }
         guard network.allSatisfy({ $0.browserLogin != nil }),
-              Set(hub.entries.compactMap(\.browserLogin)) == [.trello, .lichess, .mastodon],
+              Set(hub.entries.compactMap(\.browserLogin)) == [.lichess, .mastodon],
               SnapshotSetup.grantHelp.allSatisfy({ slug, link in
                   guard let url = URL(string: link.address), url.scheme == "https",
                         url.host != nil, url.user == nil, url.password == nil else { return false }
@@ -605,8 +603,20 @@ import WebKit
                   // Previously installed workers can still point to their provider's setup page.
                   return FileManager.default.fileExists(atPath: "Hub/connectors/\(slug)/connector.json")
               }) else { throw LocalFailure("Login provider or setup link disagrees with the market") }
+        let pickers: [String: LocalPickerSource] = ["things": .things, "apple-notes": .notes]
         for item in hub.entries where item.snapshotProfile && !item.snapshotUsesGraph {
-            let form = NSHostingView(rootView: SnapshotSetup(item: item, hub: hub))
+            let setup = SnapshotSetup(item: item, hub: hub)
+            guard setup.localPicker == pickers[item.package.id] else {
+                throw LocalFailure("Unexpected local picker for \(item.package.id)")
+            }
+            if setup.localPicker != nil {
+                var unverified = item
+                unverified.publisherUnknown = true
+                guard SnapshotSetup(item: unverified, hub: hub).localPicker == nil else {
+                    throw LocalFailure("Unknown publisher enabled local app discovery")
+                }
+            }
+            let form = NSHostingView(rootView: setup)
             let size = form.fittingSize
             guard size.width <= 500, size.height <= 610, HubSnapshot.grant(item) == nil else {
                 throw LocalFailure("Unexpected initial setup for \(item.package.id) at \(size)")

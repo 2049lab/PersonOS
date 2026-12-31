@@ -71,7 +71,7 @@ private struct SourceFlow: View {
       (.agent(.claude), -196, -112, 64), (.agent(.codex), 252, -53, 80)
     ]
     let positions: [(Double, Double, Double)] = [
-      (-300, -38, 68), (-127, 116, 58), (280, 74, 64)
+      (-300, -38, 68), (280, 74, 64)
     ]
     for (app, position) in zip(story.catalog.entries, positions) {
       tiles.append((.package(app), position.0, position.1, position.2))

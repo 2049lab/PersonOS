@@ -8,7 +8,7 @@ PersonOS builds connectors from the [PersonOS Hub](https://github.com/2049lab/pe
 
 ## Community publishers
 
-The **Official** badge identifies releases from the PersonOS team. WeFlow is a personal contribution bundled with the Mac app. **View Source** opens the [reviewed Hub copy](https://github.com/2049lab/personos-hub/tree/main/connectors/weflow).
+The **Official** badge identifies releases from the PersonOS team. The WeFlow connector ships with the Mac app without the **Official** badge. **View Source** opens the [reviewed Hub copy](https://github.com/2049lab/personos-hub/tree/main/connectors/weflow).
 
 For independently published packages, the default market uses the [listings map](https://github.com/2049lab/personos-hub/blob/main/docs/format.md#community-listings). One public release repository can host several collectors, each with its own ID and distribution permission. The client validates each listing against the exact mirrored manifest and carries its digest through installation confirmation. Local archives and independently added markets retain their own source labels.
 
@@ -93,7 +93,7 @@ Scheduled Python snapshot workers use the fixed `collect.py` [protocol](https://
 
 ### Removed from the default market
 
-The current default catalog contains 28 packages, including the import center and six export folder profiles. The 105 removed packages no longer appear in default market discovery or search, even with a cached catalog. Existing installations remain under **Installed** for management or removal. Saved records stay in the library. Stop any separately scheduled jobs at their source.
+The current default catalog contains 27 packages, including the import center and six export folder profiles. The 106 removed packages no longer appear in default market discovery or search, even with a cached catalog. Existing installations remain under **Installed** for management or removal. Saved records stay in the library. Stop any separately scheduled jobs at their source.
 
 ### Agent sessions
 
@@ -104,7 +104,7 @@ Setup and **Connectors → Agent Chats** share one availability check. Discovery
 
 ### Selecting a scope
 
-The host binds each directory grant to the selected folder. Local app connectors use the chosen folder, project or tag. Git Activity reads local repositories using the selected author addresses. No remote hosting account is required.
+The host binds each directory grant to the selected folder. After macOS grants Automation access, the user selects one local Things project or one private Apple Notes folder from a list. No project link or ID is required. Collection stays within that selection and skips locked notes. Git Activity reads local repositories using the selected author addresses. No remote hosting account is required.
 
 Cursor and TRAE ask for a separate opt-in before installing editor hooks. New prompt and visible reply pairs can be queued while PersonOS is closed. Stop or remove the collector to unregister the receiver. Retained originals and completed local events remain on disk. Updating a managed hook removes its previous registration and requires a new authorization.
 
@@ -112,7 +112,7 @@ Mac build 23 accepts one to five comma-separated addresses for Git Activity 0.2 
 
 ### Account credentials
 
-The default market supports browser authorization for Trello, Mastodon.social and Lichess. After browser approval, the user confirms collection on the Mac. Only then does the host store credentials in Keychain and start the job. The Mac checks for new records every 15 minutes while running. A successful login alone does not establish read access to the requested data.
+The default market offers browser authorization only for Mastodon.social and Lichess. If read-only authorization fails, the Mac does not request write access as a fallback. After browser approval, the user confirms collection on the Mac. Only then does the host store credentials in Keychain and start the job. The Mac checks for new records every 15 minutes while running. A successful login alone does not establish read access to the requested data.
 
 ### Connection preview and local policies
 

@@ -272,7 +272,7 @@ enum HubCategory: String, CaseIterable {
     var preview: [String] {
         switch self {
         case .messages: ["weflow", "mastodon"]
-        case .organize: ["apple-planner", "things", "trello"]
+        case .organize: ["apple-planner", "things"]
         case .reading: ["apple-notes", "obsidian", "browser", "bear"]
         case .work: ["git-activity"]
         default: []
@@ -510,7 +510,7 @@ extension ConnectorGallery {
                 Button(String(localized: "卸载")) { market.review = .remove(item) }.foregroundStyle(POS.posTextDanger).font(.system(size: 15))
             }
             Spacer()
-            if item.installed && item.snapshotProfile {
+            if item.installed && item.snapshotProfile && (!item.managementOnly || item.active) {
                 HubSnapshotActions(item: item, hub: hub)
             } else if item.installed && item.folderProfile {
                 if item.active {

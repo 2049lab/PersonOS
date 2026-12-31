@@ -56,7 +56,12 @@ class MarketTest(unittest.TestCase):
         self.assertEqual(len(public["sources"]), 1)
         self.assertTrue(public["sources"][0]["isDefault"])
         self.assertTrue(self.find(public, "browser")["bundled"])
-        self.assertFalse(any(a["package"]["id"] == "cloud-apps" for a in public["entries"]))
+        ids = {row["package"]["id"] for row in public["entries"]}
+        self.assertEqual(ids, self.hub.OFFICIAL_COLLECTORS)
+        self.assertEqual(len(ids), 27)
+        self.assertEqual(len(self.hub.OFFICIAL_UNLISTED), 106)
+        self.assertTrue({"lichess", "mastodon"} <= ids)
+        self.assertFalse({"cloud-apps", "trello"} & ids)
         self.assertEqual(self.call("forget", source=public["sources"][0]["id"]), public)
         added = self.call("add", address=str(self.repo))
         source = added["sources"][1]["id"]
@@ -91,19 +96,24 @@ class MarketTest(unittest.TestCase):
         self.assertIsNone(market.entry(source, row, unknown=True)["contributor"])
 
     def test_unlisted_official_packages_stay_manageable_but_cannot_be_reinstalled(self):
-        old = json.loads((ROOT / "Hub/connectors/task-feed/connector.json").read_bytes())
+        for slug in ("task-feed", "trello"):
+            with self.subTest(slug=slug):
+                self.check_unlisted_receipt(slug)
+
+    def check_unlisted_receipt(self, slug):
+        manifest = f"connectors/{slug}/connector.json"
+        old = json.loads((ROOT / "Hub" / manifest).read_bytes())
         source = self.hub.source(self.hub.PUBLIC)
-        stale = dict(id=source["id"] + "/task-feed", digest=self.hub.manifest_digest(old))
+        stale = dict(id=f"{source['id']}/{slug}", digest=self.hub.manifest_digest(old))
         # Simulate both an older bundled catalog and a newer cached release.
         seed = self.base / "hub-index.json"
-        manifest = "connectors/task-feed/connector.json"
         seed.write_text(json.dumps(dict(format=1, connectors=[dict(old, manifest=manifest)])))
         newer = dict(old, version="9.0.0", manifest=manifest)
         self.assertEqual(self.refresh(dict(format=1, connectors=[newer]))["entries"], [])
         self.call("install", stale, ok=False)
-        self.assertFalse((self.store / "installed/task-feed.json").exists())
+        receipt = self.store / "installed" / f"{slug}.json"
+        self.assertFalse(receipt.exists())
 
-        receipt = self.store / "installed/task-feed.json"
         grant = self.store / "grants" / (self.hub.sha(stale["id"].encode()) + ".json")
         self.hub.atomic(receipt, self.hub.encoded(dict(source=source, package=old, digest=stale["digest"])))
         self.hub.atomic(grant, b"legacy permission")
@@ -178,7 +188,7 @@ class MarketTest(unittest.TestCase):
 
     def test_community_metadata_cannot_replace_or_restore_an_official_id(self):
         public = self.call("list")
-        for slug in ("cursor", "task-feed"):
+        for slug in ("cursor", "task-feed", "trello"):
             with self.subTest(slug=slug):
                 self.package.update(id=slug, version="9.0.0")
                 doc = self.community_index()

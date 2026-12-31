@@ -3,9 +3,17 @@ import Foundation
 extension HubEntry {
     /// A matching slug in a local package or another market cannot launch an authorization.
     var browserLogin: HubBrowserLogin? {
-        guard isOfficial, snapshotProfile, !hasRecordPolicy,
+        guard isOfficial, package.id != "trello", snapshotProfile, !hasRecordPolicy,
               Set(package.permissions) == ["network", "local-client"] else { return nil }
         return HubBrowserLogin(rawValue: package.id)
+    }
+
+    // Retired receipts can keep using an existing grant, never request another.
+    var canSyncTrello: Bool {
+        package.id == "trello" && managementOnly && installed && installedDigest == digest &&
+            source.isDefault && source.address == HubPublisherLinks.hub.absoluteString &&
+            !isLocal && publisherUnknown == false && listing == nil && installedListing == nil &&
+            snapshotProfile && !hasRecordPolicy && Set(package.permissions) == ["network", "local-client"]
     }
 }
 

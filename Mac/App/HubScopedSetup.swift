@@ -1,13 +1,18 @@
 import SwiftUI
 
 extension HubEntry {
+    var localPickerSource: LocalPickerSource? {
+        guard isOfficial, scope == .local, package.permissions == ["local-client"],
+              let files = package.runtime?.files, files["shared/macnotes/collect.py"] != nil,
+              files["connectors/\(package.id)/local_scope.py"] != nil else { return nil }
+        return LocalPickerSource(rawValue: package.id)
+    }
+
     var scopedHint: String? {
         switch package.id {
         case "memos", "audiobookshelf": nil
         case "linkding": String(localized: "固定账号代号，换账号时请更换代号")
         case "home-assistant": String(localized: "实体 ID，用英文逗号分隔（最多 8 个）")
-        case "apple-notes": String(localized: "唯一的文件夹名称或文件夹 ID")
-        case "things": String(localized: "Things 项目链接或项目 ID")
         case "bear": String(localized: "标签，如 #读书")
         case "feishu": String(localized: "当前飞书账号的 open_id")
         case "tencent-meeting": String(localized: "当前腾讯会议账号的 OpenId")
@@ -37,8 +42,8 @@ extension HubEntry {
             return String(localized: "允许后将合并配置到当前用户的 hooks.json，记录所有项目的新对话。关闭 PersonOS 后仍会暂存，停止采集会移除钩子。")
         case "copilot": return String(localized: "选择 ~/.copilot/session-state 或某个 VS Code 工作区的 chatSessions 目录。每分钟检查一次。")
         case "obsidian": return String(localized: "请选择包含 .obsidian 的库根目录，每分钟检查变化。")
-        case "apple-notes": return String(localized: "每 15 分钟通过系统自动化读取。使用文件夹 ID 可在更名后继续跟踪。")
-        case "things": return String(localized: "从 Things 复制项目链接。每 15 分钟通过系统自动化读取。")
+        case "apple-notes": return String(localized: "选择一个私人文件夹，每 15 分钟同步一次。")
+        case "things": return String(localized: "从这台 Mac 的 Things 中选择一个项目，每 15 分钟同步一次。")
         case "bear": return String(localized: "使用 Bear 2.8 或更新版本。每 15 分钟检查一次，标签不能有空格。")
         case "tencent-meeting": return String(localized: "先用 tmeet auth login 登录，再从 tmeet auth status 获取 OpenId。每 15 分钟同步。")
         case "feishu": return String(localized: "先用 lark-cli 授权本人的日历和任务。每 15 分钟核对身份并同步。")

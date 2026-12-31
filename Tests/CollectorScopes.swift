@@ -4,7 +4,7 @@ enum CollectorScopes {
     static func check(_ entries: [HubEntry]) throws {
         let official = entries.filter { $0.source.isDefault && !$0.isLocal }
         let groups: [(SnapshotScope, Set<String>)] = [
-            (.standard, ["trello", "mastodon", "lichess", "git-activity"]),
+            (.standard, ["mastodon", "lichess", "git-activity"]),
             (.local, ["apple-notes", "things", "bear"]),
             (.directory, ["obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre"])
         ]

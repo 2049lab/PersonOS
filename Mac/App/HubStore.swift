@@ -319,7 +319,7 @@ private struct HubReply: Decodable, Sendable {
 
     func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
-              !current.active, current.installed else {
+              !current.active, current.installed, !current.managementOnly else {
             issue = String(localized: "插件状态已变化，请重新打开连接设置。")
             return
         }

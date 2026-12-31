@@ -1,6 +1,6 @@
 # 云账号和定时同步
 
-默认市场的 Trello、Mastodon.social 和 Lichess 支持浏览器登录。旧版云账号只提供管理和预览。
+默认市场仅提供 Mastodon.social 和 Lichess 两项浏览器授权。旧版云账号只提供管理和预览。
 
 ## 账号授权
 
@@ -8,7 +8,6 @@
 
 | 服务 | 同步范围 |
 | --- | --- |
-| Trello | 通过 [Trello MCP](https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/) 在已授权工作区查询本人作为成员的未归档卡片，最多 100 张。 |
 | Mastodon.social | 核验本人账号后，从最近 40 条独立发帖中保存公开、无敏感标记和内容提示的原创文字帖。仅支持 mastodon.social。 |
 | Lichess | 读取最近 50 次战术练习，保存答题时间、对错、题目评分、战术主题和复习链接。 |
 

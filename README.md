@@ -95,7 +95,7 @@ In **记忆** (Memory), choose **… → 主题洞察** (Topic insights). Person
 | Action | What happens |
 | --- | --- |
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). You can also index session files in place without modifying them. |
-| Connect an account | Choose Trello, Mastodon.social or Lichess in [PersonOS Hub](docs/connector-protocol.md#mac-plugin-market). Sign in through your browser, then confirm what PersonOS can collect. |
+| Connect an account | Choose Mastodon.social or Lichess in [PersonOS Hub](docs/connector-protocol.md#mac-plugin-market). Sign in through your browser, then confirm what PersonOS can collect. |
 | Connect an agent | Open [Agent Chats](docs/connector-protocol.md#agent-sessions) to find local apps. Authorize sources individually. Eight readers are built in and three plugins are available on demand. Cursor and TRAE capture new turns only. |
 | Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |

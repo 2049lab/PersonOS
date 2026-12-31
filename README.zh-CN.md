@@ -99,7 +99,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | 操作 | 数据去向 |
 | --- | --- |
 | 记录或导入 | 手记和导入的文件保存在[本地资料库](docs/context-store.md)。会话文件可以留在原处，通过只读索引查找。 |
-| 连接账号 | 在 [PersonOS Hub](docs/local-mac.md#插件市场) 选择 Trello、Mastodon.social 或 Lichess。在浏览器授权后，回到 PersonOS 确认采集范围。 |
+| 连接账号 | 在 [PersonOS Hub](docs/local-mac.md#插件市场) 选择 Mastodon.social 或 Lichess。在浏览器授权后，回到 PersonOS 确认采集范围。 |
 | 连接本机 Agent | 在「连接器 → [Agent 会话](docs/local-mac.md#本机-ai-会话)」查找本机应用，逐个授权。支持 8 个内置来源和 3 个按需安装的插件。Cursor 和 TRAE 只记录授权后的新对话。 |
 | 查找原件 | 在时间线按 **⌘ F**，按标题、正文、来源或标签搜索本机原件。可按类型筛选，按回车打开选中的记录。无需模型或 API Key。[搜索快捷键](docs/local-mac.md#记录与搜索) |
 | 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
