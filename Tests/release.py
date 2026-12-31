@@ -83,8 +83,10 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     listing = worker("hub.py", [home / "Hub"], dict(op="list"))
     assert not listing["issue"] and len(listing["sources"]) == 1 and listing["sources"][0]["isDefault"]
     packages = {row["package"]["id"]: row for row in listing["entries"]}
-    assert len(packages) == 27 and {"lichess", "mastodon"} <= packages.keys()
-    assert not {"hi", "redoc", "cloud-apps", "task-feed", "gmail", "googlecalendar", "trello"} & packages.keys()
+    assert len(packages) == 24 and {"apple-notes", "things"} <= packages.keys()
+    assert not {"hi", "redoc", "cloud-apps", "task-feed", "gmail", "googlecalendar",
+                "trello", "bear", "lichess", "mastodon"} & packages.keys()
+    assert all("network" not in row["package"]["permissions"] for row in packages.values())
     for slug in ("mail-exports", "cursor", "trae", "copilot"):
         feed = packages[slug]
         if slug != "mail-exports":
@@ -120,7 +122,8 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     for name in ("wechat_sync.py", "wechat_reader.py"):
         assert (scripts / name).is_file(), f"Missing public worker in release: {name}"
     # Existing Trello grants still need their sync helpers after removal from the catalog.
-    for name in ("browser-login.mjs", "trello.mjs", "trello-cards.mjs"):
+    assert not (resources / "Pico/browser-login.mjs").exists(), "Retired sign-in helper found in bundle"
+    for name in ("trello.mjs", "trello-cards.mjs"):
         assert (resources / "Pico" / name).is_file(), f"Missing account helper: {name}"
     apps = json.loads((resources / "CloudApps/catalog.json").read_text())
     assert apps and not any(".invalid" in row.get("direct", "") or row["slug"] == "sayver" for row in apps)

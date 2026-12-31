@@ -347,71 +347,41 @@ import WebKit
         w.setContentSize(compactSize)
         try await click(w, x: railX, top: railY)
         guard preferences.bool(forKey: "compactSidebar") else { throw LocalFailure("Missing compact sidebar") }
-        try await enterSearch("Lichess")
+        try await enterSearch("Things")
         try await click(w, x: marketLeading + 44, top: categoryHeading)
         try await click(w, x: marketLeading + 74, top: firstRow)
-        try screenshot("market-Lichess")
-        guard host.bounds.size == compactSize else { throw LocalFailure("Lichess expanded the window") }
-        guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
-            throw LocalFailure("Opening Lichess triggered installation")
+        try screenshot("market-Things")
+        try checkDetailPage()
+        guard host.bounds.size == compactSize,
+              let things = hub.entries.first(where: { $0.package.id == "things" }),
+              things.isOfficial, things.canInstall, things.displayDisclosure != nil,
+              !hub.entries.contains(where: \.installed), HubSnapshot.grant(things) == nil else {
+            throw LocalFailure("Things details changed the window or started installation")
         }
-        guard var lichess = hub.entries.first(where: { $0.package.id == "lichess" }),
-              lichess.browserLogin == .lichess, lichess.displayDisclosure != nil,
-              hub.entries.first(where: { $0.package.id == "mastodon" })?.browserLogin == .mastodon else {
-            throw LocalFailure("Official browser sign-in not available")
+        // Review and cancel. Only an installed collector may ask Things for a project list.
+        try await click(w, x: detailAction.x, top: detailAction.y)
+        guard let pending = w.attachedSheet else { throw LocalFailure("Missing Things installation review") }
+        try screenshot("market-Things-review", window: pending)
+        let cancelInstall = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: pending.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        if !pending.performKeyEquivalent(with: cancelInstall) { pending.sendEvent(cancelInstall) }
+        try await wait("Things installation review did not close") { w.attachedSheet == nil }
+        guard !hub.busy, !hub.entries.contains(where: \.installed), HubSnapshot.grant(things) == nil else {
+            throw LocalFailure("Cancelling the review installed Things or granted access")
         }
-        let challenge = "?response_type=code&code_challenge_method=S256&state=demo&code_challenge=fixture&redirect_uri=http%3A%2F%2F127.0.0.1%3A20000%2Fcallback"
-        let login = HubBrowserLogin.lichess
-        guard let signIn = login.authorizationURL("https://lichess.org/oauth" + challenge),
-              login.authorizationURL("https://lichess.org.example.org/oauth" + challenge) == nil,
-              login.authorizationURL(signIn.absoluteString + "&state=duplicate") == nil,
-              login.authorizationURL(signIn.absoluteString.replacingOccurrences(of: "127.0.0.1", with: "example.org")) == nil,
-              HubBrowserLogin.mastodon.authorizationURL(signIn.absoluteString) == nil else {
-            throw LocalFailure("Browser sign-in destination check failed")
-        }
-        lichess.publisherUnknown = true
-        guard lichess.browserLogin == nil else { throw LocalFailure("Unknown publisher launched sign-in") }
-        lichess.publisherUnknown = false
-        var opened = [URL]()
-        var cancelled = false
-        let browser = HubBrowserSetup(item: lichess, hub: hub) { show in
-            show(signIn)
-            defer { cancelled = true }
-            try await Task.sleep(for: .seconds(10))
-            throw LocalFailure("Pending login outlived sheet")
-        }.environment(\.openURL, OpenURLAction { url in opened.append(url); return .handled })
-        let browserView = NSHostingView(rootView: browser)
-        let loginPanel = NSWindow(contentRect: CGRect(origin: .zero, size: browserView.fittingSize),
-                                  styleMask: [.borderless], backing: .buffered, defer: false)
-        loginPanel.contentView = browserView
-        loginPanel.setFrameOrigin(NSPoint(x: -9000, y: -9000))
-        loginPanel.orderBack(nil)
-        try await wait("Browser was not opened once") { opened == [signIn] }
-        try await Task.sleep(for: .milliseconds(180))
-        loginPanel.setContentSize(browserView.fittingSize)
-        try screenshot("market-Lichess-login", window: loginPanel)
-        try await click(loginPanel, x: 46, top: browserView.bounds.height - 40)
-        try await wait("Manual login left a browser request running") { cancelled }
-        loginPanel.setContentSize(browserView.fittingSize)
-        loginPanel.layoutIfNeeded()
-        try screenshot("market-Lichess-manual", window: loginPanel)
-        guard opened == [signIn], !(loginPanel.firstResponder is NSTextView), HubSnapshot.grant(lichess) == nil else {
-            throw LocalFailure("Unexpected login, grant or password focus in manual setup")
-        }
-        loginPanel.orderOut(nil)
-        print("PASS  trusted browser login, cancel on manual switch, no default password focus")
         try await backToMarket()
-        try screenshot("market-Lichess-return")
+        try screenshot("market-Things-return")
         let restored = try await focusSearch()
-        guard restored.string == "Lichess" else { throw LocalFailure("Back discarded the market query") }
-        // Obsidian is discoverable globally but not within the Lichess category.
+        guard restored.string == "Things" else { throw LocalFailure("Back discarded the market query") }
+        // Obsidian is discoverable globally but not in the organizer category.
         try await enterSearch("Obsidian")
         try await wait("Back discarded the category filter") { marketScrollTop(host) == nil }
         try await browse()
         try await click(w, x: railX, top: railY)
         w.setContentSize(rect.size)
         host.layoutSubtreeIfNeeded()
-        print("PASS  compact Lichess details and return to the filtered directory")
+        print("PASS  compact Things review, cancellation and return to the filtered directory")
         for service in ["Git", "Obsidian"] {
             try await enterSearch(service)
             try screenshot("market-" + service + "-list")
@@ -592,8 +562,7 @@ import WebKit
         else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
         let network = hub.entries.filter { $0.isOfficial && $0.package.permissions.contains("network") }
-        guard network.allSatisfy({ $0.browserLogin != nil }),
-              Set(hub.entries.compactMap(\.browserLogin)) == [.lichess, .mastodon],
+        guard network.isEmpty,
               SnapshotSetup.grantHelp.allSatisfy({ slug, link in
                   guard let url = URL(string: link.address), url.scheme == "https",
                         url.host != nil, url.user == nil, url.password == nil else { return false }
@@ -602,7 +571,7 @@ import WebKit
                   }
                   // Previously installed workers can still point to their provider's setup page.
                   return FileManager.default.fileExists(atPath: "Hub/connectors/\(slug)/connector.json")
-              }) else { throw LocalFailure("Login provider or setup link disagrees with the market") }
+              }) else { throw LocalFailure("Unexpected network permission or invalid legacy setup link") }
         let pickers: [String: LocalPickerSource] = ["things": .things, "apple-notes": .notes]
         for item in hub.entries where item.snapshotProfile && !item.snapshotUsesGraph {
             let setup = SnapshotSetup(item: item, hub: hub)
@@ -610,6 +579,7 @@ import WebKit
                 throw LocalFailure("Unexpected local picker for \(item.package.id)")
             }
             if setup.localPicker != nil {
+                guard !item.installed else { throw LocalFailure("Refusing to query a real local application") }
                 var unverified = item
                 unverified.publisherUnknown = true
                 guard SnapshotSetup(item: unverified, hub: hub).localPicker == nil else {

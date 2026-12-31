@@ -4,8 +4,8 @@ enum CollectorScopes {
     static func check(_ entries: [HubEntry]) throws {
         let official = entries.filter { $0.source.isDefault && !$0.isLocal }
         let groups: [(SnapshotScope, Set<String>)] = [
-            (.standard, ["mastodon", "lichess", "git-activity"]),
-            (.local, ["apple-notes", "things", "bear"]),
+            (.standard, ["git-activity"]),
+            (.local, ["apple-notes", "things"]),
             (.directory, ["obsidian", "trae", "cursor", "copilot", "zotero-local", "logseq", "calibre"])
         ]
         for (scope, ids) in groups {
@@ -26,8 +26,8 @@ enum CollectorScopes {
         guard let source = official.first?.source else { throw LocalFailure("Missing default Hub") }
         for (slug, scope) in [("joplin", SnapshotScope.account), ("feishu", .session)] {
             let entry = try legacy(slug, source: source)
-            try LocalSmoke.check(entry.scope == scope && entry.browserLogin == nil &&
-                                 !WelcomeCatalog.supports(entry), "Legacy account changed scope: " + slug)
+            try LocalSmoke.check(entry.scope == scope && entry.managementOnly && !entry.isOfficial,
+                                 "Legacy account changed scope: " + slug)
         }
         try checkMailOptions(legacy("gmail", source: source))
         try checkServers()
@@ -101,6 +101,22 @@ enum CollectorScopes {
         let folder = root.appendingPathComponent("Notes Library")
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
+        for slug in ["obsidian", "logseq", "calibre", "zotero-local"] {
+            try LocalSmoke.check(!HubDirectory.recognizes(folder, as: slug), "Accepted an unrelated folder for " + slug)
+        }
+        let marker = folder.appendingPathComponent(".obsidian")
+        try fm.createSymbolicLink(at: marker, withDestinationURL: root)
+        try LocalSmoke.check(!HubDirectory.recognizes(folder, as: "obsidian"), "Followed a linked library marker")
+        try fm.removeItem(at: marker)
+        for subdirectory in [".obsidian", "logseq", "pages"] {
+            try fm.createDirectory(at: folder.appendingPathComponent(subdirectory), withIntermediateDirectories: false)
+        }
+        for name in ["metadata.db", "zotero.sqlite"] {
+            try Data("library".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        for slug in ["obsidian", "logseq", "calibre", "zotero-local"] {
+            try LocalSmoke.check(HubDirectory.recognizes(folder, as: slug), "Missed library for " + slug)
+        }
         let grant = try HubDirectory.fingerprint(folder.path)
         let request = ["id": "obsidian", "input": folder.path, "output": root.path, "directoryGrant": grant]
         var job = request

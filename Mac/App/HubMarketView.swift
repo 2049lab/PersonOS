@@ -36,8 +36,9 @@ enum HubDestination {
 
     @ViewBuilder func icon(size: CGFloat) -> some View {
         switch self {
-        case .agents: AppIcon(logo: nil, symbol: "terminal", size: size)
-        case .fileImport: AppIcon(logo: nil, symbol: "square.and.arrow.down", tint: .indigo, size: size)
+        case .agents: AppIcon(logo: nil, symbol: "terminal", size: size, applications: ["com.apple.Terminal"])
+        case .fileImport: AppIcon(logo: nil, symbol: "square.and.arrow.down", tint: .indigo, size: size,
+                                  applications: ["com.apple.Preview"])
         case .settings(let item): item.icon(size: size)
         }
     }
@@ -56,9 +57,14 @@ enum HubLabels {
         "note-exports": "note.text", "table-exports": "tablecells", "transcript-exports": "captions.bubble",
         "task-feed": "clock.arrow.circlepath"
     ]
+    static let exportApps = [
+        "calendar-exports": "com.apple.iCal", "contact-exports": "com.apple.AddressBook",
+        "mail-exports": "com.apple.mail", "note-exports": "com.apple.Notes",
+        "table-exports": "com.apple.iWork.Numbers"
+    ]
     static let sources: [String: String] = [
         "scheduled_tasks": String(localized: "Agent 或脚本的任务结果"), "app-activity": String(localized: "本机前台应用"),
-        "apple-planner": String(localized: "Apple 日历与提醒事项"), "reminders": String(localized: "提醒事项"),
+        "apple-planner": Connector.applePlanner.name, "reminders": String(localized: "提醒事项"),
         "codex": "Codex", "claude": "Claude Code", "dsh": "DeepSeek Harness", "hermes": "Hermes",
         "gemini": "Gemini CLI", "kimi": "Kimi CLI",
         "openclaw": "OpenClaw", "chatgpt": "ChatGPT", "chrome": "Chrome", "dia": "Dia",
@@ -167,9 +173,11 @@ extension HubEntry {
 
     @ViewBuilder func marketIcon(size: CGFloat) -> some View {
         if snapshotProfile { snapshotIcon(size: size) }
-        else if let destination { destination.icon(size: size) }
+        else if let destination, isOfficial || isPersonalContribution || optionalSource != nil { destination.icon(size: size) }
         else if folderProfile {
-            AppIcon(logo: nil, symbol: HubLabels.icons[package.id] ?? "folder.badge.gearshape", tint: .iris, size: size)
+            let app = isOfficial ? HubLabels.exportApps[package.id] : nil
+            AppIcon(logo: nil, symbol: HubLabels.icons[package.id] ?? "folder.badge.gearshape",
+                    tint: .iris, size: size, applications: app.map { [$0] } ?? [])
         } else { AppIcon(logo: nil, symbol: "puzzlepiece.extension", size: size) }
     }
 
@@ -271,9 +279,9 @@ enum HubCategory: String, CaseIterable {
     /// Put recognizable services first in the two-row preview, then show every remaining entry.
     var preview: [String] {
         switch self {
-        case .messages: ["weflow", "mastodon"]
+        case .messages: ["weflow"]
         case .organize: ["apple-planner", "things"]
-        case .reading: ["apple-notes", "obsidian", "browser", "bear"]
+        case .reading: ["apple-notes", "obsidian", "browser", "logseq"]
         case .work: ["git-activity"]
         default: []
         }
@@ -565,6 +573,7 @@ extension ConnectorGallery {
 extension HubEntry {
     // Keep names searchable after language changes. Package names already index the English brands.
     private static let searchNames = [
+        "things": "Things 3 Things3", "zotero-local": "Zotero Local",
         "feishu": "飞书", "tencent-meeting": "腾讯会议", "apple-notes": "Apple 备忘录", "siyuan": "思源笔记",
         "dingtalk": "钉钉", "wecom": "企业微信", "git-activity": "Git 本地提交", "githubnotifications": "GitHub 通知",
         "googleclassroom": "Google 课堂", "googledocs": "Google 文档", "googlesheets": "Google 表格",
@@ -577,7 +586,8 @@ extension HubEntry {
     private static let titles: [String: String] = [
         "dida": String(localized: "滴答清单"), "yuque": String(localized: "语雀"), "zhihu": String(localized: "知乎"),
         "feishu": String(localized: "飞书"), "tencent-meeting": String(localized: "腾讯会议"),
-        "apple-notes": String(localized: "Apple 备忘录"), "siyuan": String(localized: "思源笔记"),
+        "apple-notes": String(localized: "备忘录"), "siyuan": String(localized: "思源笔记"),
+        "things": "Things", "zotero-local": "Zotero",
         "dingtalk": String(localized: "钉钉"), "wecom": String(localized: "企业微信"),
         "git-activity": String(localized: "Git 本地提交"), "githubnotifications": String(localized: "GitHub 通知"),
         "slack-live": "Slack", "discord-live": "Discord", "dropbox-live": "Dropbox", "box-live": "Box",
@@ -649,52 +659,7 @@ struct HubBadge: View {
     let item: HubEntry
     let size: CGFloat
 
-    private var mark: (String, Int) {
-        switch item.package.id {
-        case "agent-sessions": ("terminal", 0x40445A)
-        case "task-feed": ("clock.arrow.circlepath", 0x7255BE)
-        case "browser": ("safari", 0x3976C2)
-        case "calendar-exports": ("calendar", 0xC25349)
-        case "contact-exports": ("person.crop.rectangle", 0x7758A4)
-        case "table-exports": ("tablecells", 0x29896D)
-        case "mail-exports": ("envelope", 0x416CBD)
-        case "note-exports": ("note.text", 0xA87425)
-        case "transcript-exports": ("waveform", 0x218492)
-        case "local-folder": ("folder", 0x3581A8)
-        case "apple-health": ("heart", 0xC65170)
-        case "app-activity": ("chart.bar.fill", 0xBE641E)
-        case "apple-planner": ("calendar", 0xC25349)
-        case "file-import": ("square.and.arrow.down", 0x556783)
-        case "weflow": ("bubble.left.and.bubble.right", 0x27845E)
-        default: ("puzzlepiece.extension", 0x586286)
-        }
-    }
-
-    // Use only local system artwork. A repository cannot supply an icon path or a URL.
-    private static let artwork: [String: NSImage] = {
-        let apps = ["apple-planner": "Calendar", "mail-exports": "Mail", "note-exports": "Notes", "contact-exports": "Contacts",
-                    "calendar-exports": "Calendar", "agent-sessions": "Utilities/Terminal",
-                    "file-import": "Preview", "task-feed": "Shortcuts"]
-        return apps.compactMapValues { name in
-            let path = "/System/Applications/" + name + ".app"
-            guard FileManager.default.fileExists(atPath: path) else { return nil }
-            return NSWorkspace.shared.icon(forFile: path)
-        }
-    }()
-
     var body: some View {
-        let style = mark
-        let tint = Color(po: style.1)
-        if item.source.isDefault, let icon = Self.artwork[item.package.id] {
-            Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
-                .accessibilityHidden(true)
-        } else if item.snapshotProfile || item.optionalSource != nil {
-            item.marketIcon(size: size)
-        } else {
-            Image(systemName: style.0).font(.system(size: size * 0.54, weight: .medium)).foregroundStyle(tint)
-                .frame(width: size, height: size)
-                .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
-                .accessibilityHidden(true)
-        }
+        item.marketIcon(size: size)
     }
 }

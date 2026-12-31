@@ -126,7 +126,6 @@
   "在手机上选中步数等类别，开启健康同步。": "On iPhone, select categories like Steps and turn on Health sync.",
   "两端直连后，在 Mac 查看记录。副本加密保存在本机。": "Connect directly to view records on this Mac. Local copies are encrypted.",
   "打开 %@ 设置": "Open %@ Settings",
-  "暂时无法加载应用目录。你仍然可以连接本机来源。": "The app catalog is unavailable. You can still connect local sources.",
   "正在同步": "Syncing",
   "已安装": "Installed",
   "更新": "Update",
@@ -136,7 +135,7 @@
   "本地文件夹": "Local Folders",
   "Apple 健康": "Apple Health",
   "Mac 应用使用时长": "App Usage",
-  "Apple 日历与提醒事项": "Calendar & Reminders",
+  "日历与提醒事项": "Calendar & Reminders",
   "正在查找本机的 Agent…": "Looking for agents on this Mac…",
   "未找到可连接的 Agent": "No agents found",
   "正在连接 Agent…": "Connecting agents…",
@@ -322,7 +321,6 @@
   "文件与录音": "Files and Audio",
   "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。": "Save files and audio in Originals. Enable App Usage, Calendar and Reminders separately in Connectors.",
   "本地 AI 会话": "Local AI Chats",
-  "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。": "Index and import chats, and sync connected agents. Pausing keeps existing records.",
   "登录时启动": "Open at Login",
   "快捷浮窗": "Quick Panel",
   "桌面小组件": "Desktop Widgets",
@@ -613,10 +611,5 @@
   "安装插件并授权后，只记录新对话。": "Only new conversations are saved after installation and approval.",
   "已找到会话文件": "Session files found",
   "已找到本机配置": "Local settings found",
-  "选择要同步的对话。需要插件的来源会单独请求授权。": "Choose which conversations to sync. Sources that need a plugin will ask for permission separately.",
-  "18:30 · 和爸妈在灯塔旁看了日落。": "6:30 PM · Watched the sunset by the lighthouse with my parents.",
-  "晚间练习 · 双重攻击 · 难度 1450": "Evening practice · Double attack · Rating 1450",
-  "安装插件后，在浏览器中登录并授权。回到 PersonOS，\n确认要保存的内容，再点「允许采集」。": "After installation, sign in and grant access in your browser.\nReturn to PersonOS, review what to save, then click “Allow Collection”.",
-  "连接账号": "Connect accounts",
-  "选择要同步的账号": "Choose accounts to sync"
+  "选择要同步的对话。需要插件的来源会单独请求授权。": "Choose which conversations to sync. Sources that need a plugin will ask for permission separately."
 }

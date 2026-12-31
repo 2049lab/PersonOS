@@ -203,7 +203,7 @@ struct ImportPlan: Sendable {
                         let records = try format.parse(
                             file, healthDays: options.healthDays, healthMetrics: options.metrics,
                             healthThrough: options.through)
-                        if records.isEmpty && format == .taskFeed && singleFile { return plan }
+                        if records.isEmpty && singleFile && (format == .taskFeed || format == .calendar) { return plan }
                         if records.isEmpty { plan.skip("没有符合所选范围的记录。") }
                         for record in records {
                             let id = "record-" + Library.hash(format.rawValue + "/" + record.identifier)

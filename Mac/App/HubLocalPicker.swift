@@ -233,13 +233,3 @@ struct HubLocalPicker: View {
         }
     }
 }
-
-/// Bear's local reader accepts one literal tag, including nested tags.
-enum LocalBearTag {
-    static func valid(_ input: String) -> Bool {
-        let tag = input.hasPrefix("#") ? String(input.dropFirst()) : input
-        return tag.unicodeScalars.count <= 128 && tag.utf8.count <= 511 &&
-            !tag.unicodeScalars.allSatisfy { CharacterSet.decimalDigits.contains($0) } &&
-            tag.wholeMatch(of: #/[\p{L}\p{N}_][\p{L}\p{N}_-]*(?:/[\p{L}\p{N}_-]+)*/#) != nil
-    }
-}

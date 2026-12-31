@@ -88,6 +88,26 @@ enum InstanceGrant {
 }
 
 enum HubDirectory {
+    // Check only an explicitly selected root. The worker still validates the
+    // contents and directory identity each time it reads the library.
+    static func recognizes(_ root: URL, as slug: String) -> Bool {
+        func contains(_ name: String, _ type: FileAttributeType) -> Bool {
+            let path = root.appendingPathComponent(name).path
+            guard let info = try? FileManager.default.attributesOfItem(atPath: path),
+                  info[.type] as? FileAttributeType == type else { return false }
+            return type == .typeDirectory || (info[.referenceCount] as? NSNumber)?.intValue == 1
+        }
+        switch slug {
+        case "obsidian": return contains(".obsidian", .typeDirectory)
+        case "logseq":
+            return contains("logseq", .typeDirectory) &&
+                (contains("pages", .typeDirectory) || contains("journals", .typeDirectory))
+        case "calibre": return contains("metadata.db", .typeRegular)
+        case "zotero-local": return contains("zotero.sqlite", .typeRegular)
+        default: return true
+        }
+    }
+
     static func fingerprint(_ path: String) throws -> String {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: path, isDirectory: true)

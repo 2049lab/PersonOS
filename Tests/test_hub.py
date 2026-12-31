@@ -58,10 +58,12 @@ class MarketTest(unittest.TestCase):
         self.assertTrue(self.find(public, "browser")["bundled"])
         ids = {row["package"]["id"] for row in public["entries"]}
         self.assertEqual(ids, self.hub.OFFICIAL_COLLECTORS)
-        self.assertEqual(len(ids), 27)
-        self.assertEqual(len(self.hub.OFFICIAL_UNLISTED), 106)
-        self.assertTrue({"lichess", "mastodon"} <= ids)
-        self.assertFalse({"cloud-apps", "trello"} & ids)
+        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(json.loads((self.base / "hub-index.json").read_bytes())["support"]), 3)
+        self.assertEqual(len(self.hub.OFFICIAL_UNLISTED), 109)
+        self.assertTrue({"apple-notes", "things"} <= ids)
+        self.assertFalse({"cloud-apps", "trello", "bear", "lichess", "mastodon"} & ids)
+        self.assertFalse(any("network" in row["package"]["permissions"] for row in public["entries"]))
         self.assertEqual(self.call("forget", source=public["sources"][0]["id"]), public)
         added = self.call("add", address=str(self.repo))
         source = added["sources"][1]["id"]
@@ -96,7 +98,7 @@ class MarketTest(unittest.TestCase):
         self.assertIsNone(market.entry(source, row, unknown=True)["contributor"])
 
     def test_unlisted_official_packages_stay_manageable_but_cannot_be_reinstalled(self):
-        for slug in ("task-feed", "trello"):
+        for slug in ("task-feed", "trello", "bear", "lichess", "mastodon"):
             with self.subTest(slug=slug):
                 self.check_unlisted_receipt(slug)
 
@@ -188,7 +190,7 @@ class MarketTest(unittest.TestCase):
 
     def test_community_metadata_cannot_replace_or_restore_an_official_id(self):
         public = self.call("list")
-        for slug in ("cursor", "task-feed", "trello"):
+        for slug in ("cursor", "task-feed", "trello", "bear", "lichess", "mastodon"):
             with self.subTest(slug=slug):
                 self.package.update(id=slug, version="9.0.0")
                 doc = self.community_index()

@@ -17,8 +17,8 @@ enum PersonalHostSource: String, CaseIterable, Codable, Sendable {
         case .photos: return String(localized: "照片与实况照片")
         case .videos: return String(localized: "视频")
         case .activity: return String(localized: "应用使用时长")
-        case .events: return String(localized: "Apple 日历")
-        case .reminders: return String(localized: "Apple 提醒事项")
+        case .events: return String(localized: "日历")
+        case .reminders: return String(localized: "提醒事项")
         default:
             let format = ImportFormat(rawValue: rawValue)?.displayTitle ?? rawValue
             return String(localized: "导入的\(format)")

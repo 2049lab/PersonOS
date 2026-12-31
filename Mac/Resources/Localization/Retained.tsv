@@ -132,10 +132,10 @@ Mac/App/Connector.swift	search	case .wechat: "WeChat 微信 WeFlow 本机 私聊
 Mac/App/Connector.swift	search	case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步 local chat messages groups notifications sync"
 Mac/App/Connector.swift	search	case .redoc: "本机 文档 笔记 空间 同步 local documents notes spaces sync"
 Mac/App/Connector.swift	search	case .health: "HealthKit Apple Health 健康 睡眠 心率 活动 步数 运动 手机 自动同步 sleep heart rate activity steps workouts sync"
-Mac/App/Connector.swift	search	case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日历 提醒事项 日程 任务 待办 清单 同步 events tasks lists sync"
+Mac/App/Connector.swift	search	case .applePlanner: "Apple 日历与提醒事项 Apple Calendar and Reminders Calendar & Reminders iCloud macOS 本机 日历 提醒事项 日程 任务 待办 清单 同步 events tasks lists sync"
 Mac/App/Connector.swift	search	case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 应用使用时长 活跃时长 本机 local"
 Mac/App/Connector.swift	search	case .folder: "本机 目录 本地文件夹 资料 自动同步 监控 folder local sync monitor"
-Mac/App/Connector.swift	search	case .browser: "本机 Dia Chrome 浏览器剪藏 浏览器历史 网页 选区 截图 书签 插件 ChatGPT Claude Gemini browser clipper history bookmarks extension screenshots"
+Mac/App/Connector.swift	search	case .browser: "本机 Dia Chrome 浏览器剪藏 网页 选区 截图 书签 插件 ChatGPT Claude Gemini browser clipper bookmarks extension screenshots"
 Mac/App/Connector.swift	search	let domain = category.map { $0.title + " " + $0.keywords } ?? "本机 Agent AI 助手 local assistant"
 Mac/App/DesktopLabels.swift	lookup	"Mac 应用使用时长": <UI>,
 Mac/App/DesktopLabels.swift	lookup	"Mac 文件夹": <UI>,

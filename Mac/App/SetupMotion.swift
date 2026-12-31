@@ -47,7 +47,7 @@ struct SetupFlow {
   private static func color(for page: WelcomeStory.Chapter) -> Double {
     switch page {
     case .opening, .capture, .local, .devices, .ready: 1
-    case .agents, .cloud, .timeline, .memory: 0
+    case .agents, .timeline, .memory: 0
     }
   }
 

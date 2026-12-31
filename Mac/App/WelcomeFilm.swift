@@ -8,14 +8,14 @@ struct WelcomeStory {
   }
 
   enum Chapter: Int, CaseIterable {
-    case opening, capture, agents, local, cloud, timeline, memory, devices, ready
+    case opening, capture, agents, local, timeline, memory, devices, ready
 
     var duration: TimeInterval {
       switch self {
       case .opening: 6
       case .capture: 4.6
       case .agents: 2.6
-      case .local, .cloud: 1.8
+      case .local: 1.8
       case .timeline, .memory: 1.6
       case .devices: 4.8
       case .ready: PaperBurst.duration
@@ -28,7 +28,6 @@ struct WelcomeStory {
       case .capture: String(localized: "记下想去的地方，存好攻略")
       case .agents: String(localized: "留住和 AI 敲定的行程")
       case .local: String(localized: "把旅行资料收进 Mac")
-      case .cloud: String(localized: "选择要同步的账号")
       case .timeline: String(localized: "搜「海边」，找回三份原件")
       case .memory: String(localized: "当时为什么选了东门？")
       case .devices: String(localized: "多台 Mac，共用一份资料库")
@@ -46,8 +45,6 @@ struct WelcomeStory {
         String(localized: "和 Agent 商量好几点集合。连接后，把对话保存在这台 Mac。\n以后搜「灯塔」，就能找到当时定好的行程。")
       case .local:
         String(localized: "选一个来源，看看如何保存旅行照片、收藏网页或同步步数。\n只想导入一次？在时间线用「导入」添加文档、照片或录音。")
-      case .cloud:
-        String(localized: "安装插件后，在浏览器中登录并授权。回到 PersonOS，\n确认要保存的内容，再点「允许采集」。")
       case .timeline:
         String(localized: "按 ⌘ F 跨日期搜索，手记、剪藏和对话都能按原文找回来。\n点一张卡片，看看这条路线是怎么定下来的。")
       case .memory:
@@ -64,7 +61,6 @@ struct WelcomeStory {
       case .opening, .capture: String(localized: "开始体验")
       case .agents: String(localized: "保存对话")
       case .local: String(localized: "本机来源")
-      case .cloud: String(localized: "连接账号")
       case .timeline: String(localized: "查看时间线")
       case .memory: String(localized: "查看主线")
       case .devices: String(localized: "多台设备")
@@ -88,14 +84,13 @@ struct WelcomeStory {
   var original = SampleRecord.note
   var agent = WelcomeSource.agent(.codex)
   var local = LocalSource.folder
-  private(set) var catalog = WelcomeCatalog(entries: [])
-  var cloud: HubEntry?
+  private(set) var catalog: WelcomeCatalog
   var device = SampleDevices.Role.client
 
   @MainActor init(separateInstall: Bool = Library.separateInstall) {
     self.separateInstall = separateInstall
     chapters = separateInstall ? [.opening, .capture, .timeline, .memory, .ready] : Chapter.allCases
-    if !separateInstall { populateCatalog(HubStore.shared.entries) }
+    catalog = separateInstall ? WelcomeCatalog() : WelcomeCatalog(entries: HubStore.shared.entries)
   }
 
   func allows(_ action: Action) -> Bool {
@@ -119,9 +114,8 @@ struct WelcomeStory {
   }
 
   mutating func populateCatalog(_ entries: [HubEntry]) {
-    guard !separateInstall, catalog.entries.isEmpty, !entries.isEmpty else { return }
+    guard !separateInstall, !catalog.loaded, !entries.isEmpty else { return }
     catalog = WelcomeCatalog(entries: entries)
-    cloud = catalog.entries.first
   }
 
   private func neighbor(of page: Chapter, step: Int) -> Chapter? {
@@ -156,7 +150,7 @@ struct WelcomeFilm: View {
       WelcomeScreen(story: $story, frame: frame, perform: perform)
     }
     .task {
-      guard !story.separateInstall, story.catalog.entries.isEmpty else { return }
+      guard !story.separateInstall, !story.catalog.loaded else { return }
       await HubStore.shared.start()?.value
       guard !Task.isCancelled else { return }
       story.populateCatalog(HubStore.shared.entries)

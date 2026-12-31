@@ -98,7 +98,7 @@ struct HubAccessSummary: View {
                 HubFact(String(localized: "原先读取"), previous.reads)
                 HubFact(String(localized: "原先保存"), previous.saves)
             }
-            if let scope = reviewing ? item.displayDisclosure : item.connectionDisclosure {
+            if let scope = item.displayDisclosure {
                 HubFact(String(localized: "读取范围"), scope.reads)
                 HubFact(String(localized: "保存内容"), scope.saves)
             } else {

@@ -179,7 +179,7 @@ struct ControlCenterView: View {
             sourceToggle("chat", String(localized: "外部资料分析"), "doc.text.magnifyingglass", String(localized: "允许分析文件夹，以及在确认后将所选摘录发给模型生成洞察。本机搜索和云应用预览可独立使用。"))
             sourceToggle("media", String(localized: "本地照片与视频"), "photo.on.rectangle", String(localized: "读取已导入这台 Mac 的照片与视频。"))
             sourceToggle("files", String(localized: "文件与录音"), "folder", String(localized: "允许文件和录音写入原件库。应用时长、日历和提醒事项需在连接器中分别开启。"))
-            sourceToggle("agents", String(localized: "本地 AI 会话"), "bubble.left.and.bubble.right", String(localized: "允许索引、导入会话和同步已连接的 Agent。暂停后保留已有记录。"))
+            sourceToggle("agents", String(localized: "本地 AI 会话"), "bubble.left.and.bubble.right", String(localized: "暂停内置会话的索引、导入和同步，保留已有记录。Cursor、TRAE 和 GitHub Copilot 需在「Agent 会话」中分别停用。"))
         }
     }
 

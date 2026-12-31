@@ -75,7 +75,7 @@ enum Connector: Hashable, Identifiable {
         case .folder: String(localized: "本地文件夹")
         case .health: String(localized: "Apple 健康")
         case .appActivity: String(localized: "Mac 应用使用时长")
-        case .applePlanner: String(localized: "Apple 日历与提醒事项")
+        case .applePlanner: String(localized: "日历与提醒事项")
         }
     }
 
@@ -103,9 +103,6 @@ enum Connector: Hashable, Identifiable {
     var logo: NSImage? {
         let path: String
         switch self {
-        case .wechat:
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.weflow.lite") else { return nil }
-            return NSWorkspace.shared.icon(forFile: url.path)
         case .agent(let agent):
             if agent.id == "gemini" || agent.id == "kimi" {
                 let gemini = agent.id == "gemini"
@@ -113,7 +110,7 @@ enum Connector: Hashable, Identifiable {
                     .withSymbolConfiguration(.init(paletteColors: [gemini ? .systemBlue : .black]))
             }
             path = "AgentIcons/\(agent.id)." + (agent == .claude ? "svg" : "png")
-        case .hi, .redoc, .browser, .folder, .health, .appActivity, .applePlanner: return nil
+        case .hi, .wechat, .redoc, .browser, .folder, .health, .appActivity, .applePlanner: return nil
         }
         return AppIcon.image(at: path)
     }
@@ -135,7 +132,15 @@ enum Connector: Hashable, Identifiable {
         case .agent(.codex): 0.94
         default: 0.64
         }
-        return AppIcon(logo: logo, symbol: symbol, tint: tint, size: size, scale: scale)
+        let applications: [String] = switch self {
+        case .applePlanner: ["com.apple.iCal", "com.apple.reminders"]
+        case .browser: ["com.google.Chrome", "company.thebrowser.dia"]
+        case .wechat: ["com.weflow.lite"]
+        case .folder: ["com.apple.finder"]
+        case .appActivity: ["com.apple.ActivityMonitor"]
+        default: []
+        }
+        return AppIcon(logo: logo, symbol: symbol, tint: tint, size: size, scale: scale, applications: applications)
     }
 
     // Search aliases are independent of the interface language.
@@ -146,10 +151,10 @@ enum Connector: Hashable, Identifiable {
         case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步 local chat messages groups notifications sync"
         case .redoc: "本机 文档 笔记 空间 同步 local documents notes spaces sync"
         case .health: "HealthKit Apple Health 健康 睡眠 心率 活动 步数 运动 手机 自动同步 sleep heart rate activity steps workouts sync"
-        case .applePlanner: "Apple Calendar Reminders iCloud macOS 本机 日历 提醒事项 日程 任务 待办 清单 同步 events tasks lists sync"
+        case .applePlanner: "Apple 日历与提醒事项 Apple Calendar and Reminders Calendar & Reminders iCloud macOS 本机 日历 提醒事项 日程 任务 待办 清单 同步 events tasks lists sync"
         case .appActivity: "macOS App Activity Screen Time 屏幕使用时间 前台应用 应用使用时长 活跃时长 本机 local"
         case .folder: "本机 目录 本地文件夹 资料 自动同步 监控 folder local sync monitor"
-        case .browser: "本机 Dia Chrome 浏览器剪藏 浏览器历史 网页 选区 截图 书签 插件 ChatGPT Claude Gemini browser clipper history bookmarks extension screenshots"
+        case .browser: "本机 Dia Chrome 浏览器剪藏 网页 选区 截图 书签 插件 ChatGPT Claude Gemini browser clipper bookmarks extension screenshots"
         }
     }
 
@@ -175,8 +180,34 @@ struct AppIcon: View {
     var tint: Color = .ink
     let size: CGFloat
     var scale: CGFloat = 0.64
+    var applications: [String] = []
 
     private static let logos = NSCache<NSString, NSImage>()
+
+    // Cache misses too, so a missing app doesn't trigger a Launch Services lookup on every redraw.
+    private final class Lookup {
+        let image: NSImage?
+        let expires = ContinuousClock.now.advanced(by: .seconds(60))
+
+        init(_ identifier: String) {
+            let workspace = NSWorkspace.shared
+            image = workspace.urlForApplication(withBundleIdentifier: identifier).flatMap { url in
+                guard let icon = workspace.icon(forFile: url.path).copy() as? NSImage, icon.isValid else { return nil }
+                // Use a larger representation than the default 32 pt Finder preview on Retina displays.
+                icon.size = NSSize(width: 128, height: 128)
+                return icon
+            }
+        }
+    }
+    private static let installed = NSCache<NSString, Lookup>()
+
+    private static func nativeIcon(_ identifier: String) -> NSImage? {
+        let key = identifier as NSString
+        if let cached = installed.object(forKey: key), cached.expires > .now { return cached.image }
+        let lookup = Lookup(identifier)
+        installed.setObject(lookup, forKey: key)
+        return lookup.image
+    }
 
     static func image(at path: String) -> NSImage? {
         if let cached = logos.object(forKey: path as NSString) { return cached }
@@ -187,11 +218,31 @@ struct AppIcon: View {
     }
 
     var body: some View {
+        let icons = applications.compactMap(Self.nativeIcon)
+        if let first = icons.first {
+            // macOS artwork includes its own mask, transparent insets and shadow.
+            ZStack {
+                if icons.count == 2 {
+                    artwork(first, side: size * 0.73).offset(x: -size * 0.135, y: -size * 0.135)
+                    artwork(icons[1], side: size * 0.73).offset(x: size * 0.135, y: size * 0.135)
+                } else {
+                    artwork(first, side: size)
+                }
+            }.frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            fallback
+        }
+    }
+
+    private func artwork(_ image: NSImage, side: CGFloat) -> some View {
+        Image(nsImage: image).renderingMode(.original).resizable().scaledToFit().frame(width: side, height: side)
+    }
+
+    private var fallback: some View {
         let tile = RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous)
-        Group {
+        return Group {
             if let logo {
-                Image(nsImage: logo).renderingMode(.original).resizable().scaledToFit()
-                    .frame(width: size * scale, height: size * scale)
+                artwork(logo, side: size * scale)
             } else {
                 Image(systemName: symbol).symbolVariant(.fill)
                     .font(.system(size: size * 0.49, weight: .medium))

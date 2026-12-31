@@ -297,7 +297,12 @@ struct HubSnapshot: Codable, Sendable {
             }
             if scope == .local { throw LocalFailure(String(localized: "请检查应用是否可用、所选范围和系统自动化权限。")) }
             if scope == .session { throw LocalFailure(String(localized: "请检查命令行工具、当前登录账号与读取权限。")) }
-            if scope == .directory { throw LocalFailure(String(localized: "请检查资料目录和应用的会话记录设置。")) }
+            if scope == .directory {
+                if item.isOfficial, ["obsidian", "logseq", "calibre", "zotero-local"].contains(item.package.id) {
+                    throw LocalFailure(String(localized: "无法读取资料库。请检查目录位置、文件格式和读取权限。"))
+                }
+                throw LocalFailure(String(localized: "请检查资料目录和应用的会话记录设置。"))
+            }
             if item.snapshotUsesRepositories { throw LocalFailure(String(localized: "无法读取本地提交，请检查所选仓库和提交邮箱。")) }
             if item.snapshotUsesFile { throw LocalFailure(String(localized: "无法读取导出，请检查文件格式和账号设置。")) }
             if item.snapshotUsesCLIAccount { throw LocalFailure(String(localized: "请检查本机命令行工具、登录邮箱和读取权限。")) }

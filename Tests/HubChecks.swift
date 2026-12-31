@@ -11,6 +11,7 @@ enum HubChecks {
         await startup.value
         try LocalSmoke.check(!hub.busy && hub.start() == nil, "The ready Hub must not relaunch its worker")
         try LocalPickerCheck.run()
+        try CopilotSessionChoiceCheck.run()
         try await RepositoryAuthorsCheck.run()
         try HubPublicationChecks.run()
         try HubReminderChecks.run()
@@ -18,14 +19,13 @@ enum HubChecks {
         try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
-        let network = hub.entries.filter { $0.snapshotProfile && $0.package.permissions.contains("network") }
-        try LocalSmoke.check(hub.entries.count == 27 && network.count == 2 &&
-                             Set(network.compactMap(\.browserLogin)) == [.lichess, .mastodon] &&
-                             Set(tour.catalog.entries) == Set(network), "Unexpected account setup in the public catalog")
-        guard tour.cloud?.browserLogin == .lichess, let bookmark = tour.cloud?.bookmarkKey
-        else { throw LocalFailure("Missing Lichess bookmark key") }
+        try LocalSmoke.check(hub.entries.count == 24 && hub.entries.allSatisfy {
+            !$0.managementOnly && !$0.package.permissions.contains("network")
+        }, "Unexpected account setup in the public catalog")
+        guard let bookmark = hub.entries.first(where: { $0.package.id == "things" })?.bookmarkKey
+        else { throw LocalFailure("Missing Things bookmark key") }
         hub.toggleBookmark(bookmark)
-        try LocalSmoke.check(hub.isBookmarked(bookmark) && hub.bookmarkedEntries.map(\.package.id) == ["lichess"],
+        try LocalSmoke.check(hub.isBookmarked(bookmark) && hub.bookmarkedEntries.map(\.package.id) == ["things"],
                              "The saved list should resolve only this public plugin")
         hub.toggleBookmark(bookmark)
         try LocalSmoke.check(!hub.isBookmarked(bookmark) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
@@ -35,14 +35,7 @@ enum HubChecks {
                              "Every official collector should have a purpose")
         try LocalSmoke.check(installed.groups.values.joined().allSatisfy(\.bundled),
                              "Installed view leaked uninstalled collectors or previews")
-        var trello = try CollectorScopes.legacy("trello", source: hub.sources[0])
-        trello.publicationIssue = "No longer listed"
-        let retained = HubBrowser(installedOnly: true).listing([trello], query: "Trello")
-        try LocalSmoke.check(trello.managementOnly && trello.browserLogin == nil && trello.canSyncTrello &&
-                             !WelcomeCatalog.supports(trello) && trello.bookmarkKey == nil &&
-                             HubBrowser().listing([trello], query: "Trello").isEmpty &&
-                             retained.groups[.organize] == [trello],
-                             "Trello receipts must remain manageable without offering a new connection")
+        try await checkRetiredReceipts(source: hub.sources[0])
         for term in ["智能硬件", "Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo", "暂未开放"] {
             try LocalSmoke.check(HubBrowser().listing(hub.entries, query: term).isEmpty &&
                                  HubBrowser(installedOnly: true).listing(hub.entries, query: term).isEmpty,
@@ -65,10 +58,10 @@ enum HubChecks {
             }
         }
         let examples: [HubCategory: Set<String>] = [
-            .messages: ["weflow", "mastodon"], .organize: ["apple-planner", "things"],
-            .reading: ["apple-notes", "browser", "obsidian", "logseq", "zotero-local", "bear", "calibre"],
+            .messages: ["weflow"], .organize: ["apple-planner", "things"],
+            .reading: ["apple-notes", "browser", "obsidian", "logseq", "zotero-local", "calibre"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "file-import"],
-            .work: ["git-activity"], .life: ["lichess", "apple-health"], .automation: ["local-folder", "app-activity"]
+            .work: ["git-activity"], .life: ["apple-health"], .automation: ["local-folder", "app-activity"]
         ]
         for (category, expected) in examples {
             let group = HubBrowser(category: category).listing(hub.entries, query: "")
@@ -82,7 +75,7 @@ enum HubChecks {
         for listing in [home, installed] {
             let cards = listing.cards(in: .organize, order: .featured)
             guard case .package(let planner) = cards.first, planner.package.id == "apple-planner" else {
-                throw LocalFailure("Apple Calendar and Reminders missing from the first organizer row")
+                throw LocalFailure("Calendar & Reminders missing from the first organizer row")
             }
             try LocalSmoke.check(planner.bundled && !planner.canInstall && planner.native == .applePlanner &&
                                  !planner.needsExport && !planner.snapshotProfile && planner.matchesMarket("提醒事项") &&
@@ -94,9 +87,9 @@ enum HubChecks {
         try LocalSmoke.check(localGit.map { $0.package.id } == ["git-activity"] &&
                              localGit.allSatisfy { !$0.needsExport && !$0.snapshotUsesFile && $0.matchesMarket("本地仓库") },
                              "Repository picker misclassified as an export")
-        try LocalSmoke.check(hub.entries.contains { $0.native == .browser && $0.matchesMarket("浏览器历史") },
-                             "Website visits missing from market search")
-        for term in ["微信读书", "WeRead"] {
+        try LocalSmoke.check(hub.entries.contains { $0.native == .browser && $0.matchesMarket("浏览器剪藏") },
+                             "Browser clipper missing from market search")
+        for term in ["微信读书", "WeRead", "浏览器历史", "history"] {
             try LocalSmoke.check(!hub.entries.contains { $0.native == .browser && $0.matchesMarket(term) },
                                  "Retired reading watcher returned in browser search")
         }
@@ -119,9 +112,10 @@ enum HubChecks {
         let complete = HubBrowser().listing(hub.entries, query: "", forCategoryMenu: true)
         try LocalSmoke.check(complete.categories.contains(.imports) && !home.categories.contains(.imports),
                              "File imports must stay reachable from the category menu")
-        let automatic = HubBrowser().listing(hub.entries, query: "账号直连").groups.values.flatMap { $0 }
-        try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile },
-                             "File-only history cannot qualify as an account sync")
+        let automatic = HubBrowser().listing(hub.entries, query: "本地直连").groups.values.flatMap { $0 }
+        try LocalSmoke.check(!automatic.isEmpty && automatic.allSatisfy { !$0.needsExport && $0.snapshotProfile } &&
+                             HubBrowser().listing(hub.entries, query: "账号直连").isEmpty,
+                             "Only local collectors should match a direct connection search")
         try LocalSmoke.check(home.groups.filter { $0.key != .imports }.values.joined().allSatisfy { !$0.needsExport },
                              "An export leaked into scheduled services")
         try await credentialLifecycle()
@@ -234,6 +228,41 @@ enum HubChecks {
         await hub.remove(worker)
         print("PASS  Snapshot package, explicit consent, local export, edit, replay, tamper and revoke")
         print("PASS  Offline Hub, install, consent, scheduled import, task updates, scope and disconnect")
+    }
+
+    /// Restore receipts in the smoke library without copying, installing or launching their workers.
+    @MainActor private static func checkRetiredReceipts(source: HubSource) async throws {
+        let groups: [String: HubCategory] = ["trello": .organize, "bear": .reading, "lichess": .life, "mastodon": .messages]
+        let directory = HubStore.root.appendingPathComponent("installed")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var fixtures = [URL]()
+        defer { for url in fixtures { try? FileManager.default.removeItem(at: url) } }
+        let origin = try JSONSerialization.jsonObject(with: JSONEncoder().encode(source))
+        for slug in groups.keys {
+            let file = URL(fileURLWithPath: "Hub/connectors/\(slug)/connector.json")
+            let package = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
+            let receipt: [String: Any] = ["source": origin, "package": package, "listing": NSNull(), "digest": "fixture-" + slug]
+            let path = directory.appendingPathComponent(slug + ".json")
+            try JSONSerialization.data(withJSONObject: receipt).write(to: path, options: .withoutOverwriting)
+            fixtures.append(path)
+        }
+        let restored = HubStore()
+        await restored.start()?.value
+        for (slug, group) in groups {
+            guard let item = restored.entries.first(where: { $0.package.id == slug }) else {
+                throw LocalFailure("Lost installed receipt for " + slug)
+            }
+            let retained = HubBrowser(installedOnly: true).listing([item], query: slug)
+            try LocalSmoke.check(item.installed && !item.active && item.managementOnly && !item.canInstall &&
+                                 item.bookmarkKey == nil && item.canSyncTrello == (slug == "trello") &&
+                                 item.scope == (slug == "bear" ? .local : .standard) &&
+                                 HubBrowser().listing([item], query: slug).isEmpty && retained.groups[group] == [item],
+                                 "Retired collector must remain manageable only in Installed: " + slug)
+            restored.clearIssue()
+            restored.connectSnapshot(item, options: [:], credentials: [:])
+            try LocalSmoke.check(!restored.issue.isEmpty && HubSnapshot.grant(item) == nil,
+                                 "A retired collector accepted a new grant: " + slug)
+        }
     }
 
     private static func checkCodeCollectors(_ entries: [HubEntry]) throws {
@@ -569,7 +598,7 @@ enum HubPublicationChecks {
         var retired = item
         retired.unlisted = true
         let mine = HubBrowser(installedOnly: true).listing([retired], query: "读书划线")
-        try LocalSmoke.check(!retired.isOfficial && !WelcomeCatalog.supports(retired) &&
+        try LocalSmoke.check(!retired.isOfficial && retired.bookmarkKey == nil &&
                              HubBrowser().listing([retired], query: "读书划线").isEmpty &&
                              mine.updates == [retired], "An unlisted receipt is only accessible from Installed")
         let official = "https://github.com/2049lab/personos-hub"

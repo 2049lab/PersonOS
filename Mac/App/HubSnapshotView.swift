@@ -93,6 +93,14 @@ extension HubEntry {
         return String(localized: "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。")
     }
 
+    // Only host-selected bundle identifiers may be resolved by Launch Services.
+    private static let snapshotApplications = [
+        "apple-notes": "com.apple.Notes", "things": "com.culturedcode.ThingsMac",
+        "obsidian": "md.obsidian", "logseq": "com.logseq.logseq",
+        "calibre": "net.kovidgoyal.calibre", "zotero-local": "org.zotero.zotero",
+        "cursor": "com.todesktop.230313mzl4w4u92", "trae": "cn.trae.app"
+    ]
+
     func snapshotIcon(size: CGFloat) -> some View {
         if snapshotUsesRepositories {
             return AppIcon(logo: nil, symbol: "point.3.connected.trianglepath.dotted", tint: .orange, size: size, scale: 0.74)
@@ -113,6 +121,11 @@ extension HubEntry {
                        "pinboard": "pin.fill", "linkhut": "bookmark.fill", "raindrop": "drop.fill", "clockify": "clock", "toggl": "stopwatch",
                        "harvest": "timer", "telegram": "paperplane.fill", "spotify": "waveform.circle.fill", "chrome": "bookmark",
                        "safari": "safari.fill", "strava": "figure.run", "googlecontacts": "person.crop.circle.fill"]
+        if isOfficial, let app = Self.snapshotApplications[package.id] {
+            let badge = scopedBadge ?? (symbols[package.id] ?? "puzzlepiece.extension", Color.iris)
+            return AppIcon(logo: AppIcon.image(at: "CloudApps/Icons/\(package.id).png"),
+                           symbol: badge.0, tint: badge.1, size: size, scale: 0.74, applications: [app])
+        }
         if let badge = scopedBadge {
             return AppIcon(logo: AppIcon.image(at: "CloudApps/Icons/\(package.id).png"),
                            symbol: badge.0, tint: badge.1, size: size, scale: 0.74)
@@ -136,16 +149,13 @@ struct HubSnapshotActions: View {
     @State private var stopping = false
 
     var body: some View {
-        let connect = item.localPickerSource?.title ??
-            (item.browserLogin != nil ? String(localized: "连接") : String(localized: "连接…"))
+        let connect = item.localPickerSource?.title ?? String(localized: "连接…")
         Button(item.active ? String(localized: "停止采集") : connect) {
             if item.active { stopping = true } else { editing = true }
         }.buttonStyle(POSChoice(primary: !item.active && !item.isUpdate))
         .disabled(item.isUpdate && !item.active)
         .sheet(isPresented: $editing) {
-            if let login = item.browserLogin {
-                HubBrowserSetup(item: item, hub: hub, authorize: login.authorize).preferredColorScheme(.light)
-            } else if item.snapshotUsesGraph {
+            if item.snapshotUsesGraph {
                 MicrosoftSetup(item: item, hub: hub).preferredColorScheme(.light)
             } else {
                 SnapshotSetup(item: item, hub: hub).preferredColorScheme(.light)
@@ -165,7 +175,7 @@ struct SnapshotSetup: View {
     @ObservedObject var hub: HubStore
     @Environment(\.dismiss) private var dismiss
     @State private var input: URL?
-    @State private var sessionFolders = [URL]()
+    @State private var sessionFolders = [CopilotSessionChoice]()
     @State private var repositories = [URL]()
     @State private var account = ""
     @Environment(\.openURL) private var openURL
@@ -257,7 +267,6 @@ struct SnapshotSetup: View {
         case "ticktick": String(localized: "网页版设置 → 账户 → API Token")
         case "dida": String(localized: "网页版设置 → 账户与安全 → API 口令")
         case "listenbrainz": "User Token"
-        case "mastodon": String(localized: "mastodon.social 访问令牌")
         case "beeminder": String(localized: "个人授权令牌（auth_token）")
         case "pinboard": String(localized: "用户名:API 令牌")
         default: String(localized: "访问令牌（Token）")
@@ -288,6 +297,11 @@ struct SnapshotSetup: View {
         if item.snapshotUsesDirectory {
             do { _ = try HubDirectory.fingerprint(url.path) }
             catch { issue = String(localized: "请选择具体资料目录，避开链接和受保护的位置。"); return }
+            guard !item.isOfficial || HubDirectory.recognizes(url, as: slug) else {
+                input = nil
+                issue = String(localized: "这个文件夹与所需的资料库不符，请重新选择。")
+                return
+            }
             input = url
             issue = ""
             return
@@ -299,14 +313,7 @@ struct SnapshotSetup: View {
 
     var localPicker: LocalPickerSource? { item.localPickerSource }
 
-    private var usesBear: Bool { slug == "bear" && item.isOfficial && item.scope == .local }
-
-    private var bearAvailable: Bool {
-        FileManager.default.isExecutableFile(atPath: "/Applications/Bear.app/Contents/MacOS/bearcli")
-    }
-
     private var ready: Bool {
-        if usesBear { return bearAvailable && LocalBearTag.valid(clean(account)) }
         if item.scope == .session || item.scope == .local { return !clean(account).isEmpty }
         if item.snapshotUsesDirectory { return input != nil || item.supportsAgentHook }
         if selfManaged && (clean(instance).isEmpty || (try? GitLabServer.normalized(clean(instance))) == nil) { return false }
@@ -421,6 +428,11 @@ struct SnapshotSetup: View {
                         HubCollectionPreview(item: item, feeds: slug == "zoho-office" ? zohoFeeds : ["mail"],
                                              includeSender: includeSender, showsExample: false)
                             .onTapGesture { headingFocused = true }
+                        if item.snapshotUsesDirectory {
+                            Text(item.snapshotMethod)
+                                .font(.posControl).foregroundStyle(Color.hint)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         if item.offersMailFields && (slug == "gmail" || zohoFeeds.contains("mail")) {
                             Toggle(String(localized: "同时保存发件人"), isOn: $includeSender).toggleStyle(.checkbox)
                         }
@@ -457,11 +469,12 @@ struct SnapshotSetup: View {
                 guard item.installed, AgentSessionPackage.accepts(item), slug == "copilot",
                       !Library.separateInstall else { return }
                 let choices = await Task.detached(priority: .userInitiated) {
-                    AgentSessionPackage.copilotFolders(home: FileManager.default.homeDirectoryForCurrentUser)
+                    let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath()
+                    return CopilotSessionChoice.choices(AgentSessionPackage.copilotFolders(home: home), home: home)
                 }.value
                 guard !Task.isCancelled else { return }
                 sessionFolders = choices
-                if choices.count == 1 && input == nil { input = choices.first }
+                if choices.count == 1 && input == nil { input = choices.first?.folder }
             }
             .task(id: googleAttempt) {
                 guard usesGoogleLogin, item.installed else { return }
@@ -574,9 +587,10 @@ struct SnapshotSetup: View {
     }
 
     private func copilotLabel(_ folder: URL) -> String {
-        switch folder.lastPathComponent {
+        if let choice = sessionFolders.first(where: { $0.folder == folder }) { return choice.name }
+        return switch folder.lastPathComponent {
         case "session-state": "Copilot CLI"
-        case "chatSessions": "VS Code · " + folder.deletingLastPathComponent().lastPathComponent
+        case "chatSessions": "VS Code"
         default: folder.lastPathComponent
         }
     }
@@ -584,10 +598,10 @@ struct SnapshotSetup: View {
     @ViewBuilder private var form: some View {
         if item.snapshotUsesDirectory {
             if !item.supportsAgentHook {
-                if !sessionFolders.isEmpty {
+                if slug == "copilot" && !sessionFolders.isEmpty {
                     Menu {
-                        ForEach(sessionFolders, id: \.path) { folder in
-                            Button(copilotLabel(folder)) { input = folder; issue = "" }
+                        ForEach(sessionFolders, id: \.folder) { choice in
+                            Button(choice.name) { input = choice.folder; issue = "" }
                         }
                         Divider()
                         Button(String(localized: "选择目录…"), action: chooseFile)
@@ -595,26 +609,24 @@ struct SnapshotSetup: View {
                         Text(input.map(copilotLabel) ?? String(localized: "选择会话目录"))
                     }
                     if let input {
-                        Text(verbatim: (input.path as NSString).abbreviatingWithTildeInPath)
-                            .font(.posControl).foregroundStyle(Color.hint)
-                            .lineLimit(1).truncationMode(.middle).help(input.path)
+                        Button(String(localized: "在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([input]) }
+                            .font(.posControl).foregroundStyle(Color.iris)
                     }
                 } else {
                     HStack {
                         Button(String(localized: "选择目录…"), action: chooseFile).buttonStyle(POSChoice())
-                        if let input { Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path) }
+                        if let input, slug == "copilot" {
+                            Text(verbatim: copilotLabel(input)).lineLimit(1).truncationMode(.middle)
+                            Button(String(localized: "在访达中显示")) { NSWorkspace.shared.activateFileViewerSelecting([input]) }
+                                .font(.posControl).foregroundStyle(Color.iris)
+                        } else if let input {
+                            Text(input.path).lineLimit(1).truncationMode(.middle).help(input.path)
+                        }
                     }
                 }
             }
-        } else if usesBear && !bearAvailable {
-            Text(String(localized: "请先在「应用程序」中安装或更新 Bear，再重新连接。"))
-                .foregroundStyle(Color.hint).fixedSize(horizontal: false, vertical: true)
         } else if item.scope == .local || item.scope == .session {
             SnapshotField(label: item.scopedHint ?? String(localized: "已授权范围"), text: $account)
-            if usesBear && !account.isEmpty && !LocalBearTag.valid(clean(account)) {
-                Text(String(localized: "请输入一个标签，例如 #读书。标签不能包含空格或只有数字。"))
-                    .font(.posControl).foregroundStyle(POS.posTextDanger)
-            }
         } else if item.snapshotUsesRepositories {
             RepositoryPicker(folders: $repositories, issue: $issue, email: $account, multiple: multipleAuthors,
                              suggestAuthors: item.isOfficial && slug == "git-activity")

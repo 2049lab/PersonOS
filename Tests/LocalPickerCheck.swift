@@ -43,10 +43,6 @@ enum LocalPickerCheck {
     }
 
     static func run() throws {
-        for tag in ["#读书", "Projects/April", "music_2"] { precondition(LocalBearTag.valid(tag)) }
-        for tag in ["", "#", "#123", "two words", "a//b", String(repeating: "a", count: 129)] {
-            precondition(!LocalBearTag.valid(tag))
-        }
         let projects = run(.things, fixture: """
             const projects = ["Project123", "Project456"].map(id =>
                 metadata({id: () => id, name: () => "Garden"}));

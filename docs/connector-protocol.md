@@ -47,7 +47,8 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 | File import | A user confirms a selected input |
 | Local folder | File events and a periodic reconciliation scan |
 | WeFlow | Confirmed export import or periodic sync with an authorized local client |
-| Direct account connections | Poll every 15 minutes while the app runs, within the approved scope and each service’s limits |
+| Calendar & Reminders | Poll selected calendars and lists every 15 minutes while running and unlocked |
+| Notes and Things | Check the selected private folder or project every 15 minutes after authorization |
 | Export profiles | Check the selected folder every minute for changed exports |
 
 Combine `index.json.connectors` with the optional `index.json.scoped` array for the full list. Mac builds before 22 read the first array only. A package ID must occur at most once across the two arrays. Access clients and retained adapters are under `support`. The cloud definitions exist for legacy account management and compatibility tests. They do not populate the new connection gallery. Hardware previews remain a separate display list with no collection or authorization action.
@@ -93,7 +94,7 @@ Scheduled Python snapshot workers use the fixed `collect.py` [protocol](https://
 
 ### Removed from the default market
 
-The current default catalog contains 27 packages, including the import center and six export folder profiles. The 106 removed packages no longer appear in default market discovery or search, even with a cached catalog. Existing installations remain under **Installed** for management or removal. Saved records stay in the library. Stop any separately scheduled jobs at their source.
+The default catalog contains 24 collectors, including the import center and six export folder profiles. Three support packages (`agent-access`, `cloud-apps` and `sayver`) are tracked separately. The 109 removed collectors stay out of discovery and search, including when a cached catalog is used. Manage or remove existing installations under **Installed**. Saved records stay in the library. Stop any separately scheduled jobs at their source.
 
 ### Agent sessions
 
@@ -104,15 +105,15 @@ Setup and **Connectors → Agent Chats** share one availability check. Discovery
 
 ### Selecting a scope
 
-The host binds each directory grant to the selected folder. After macOS grants Automation access, the user selects one local Things project or one private Apple Notes folder from a list. No project link or ID is required. Collection stays within that selection and skips locked notes. Git Activity reads local repositories using the selected author addresses. No remote hosting account is required.
+The host binds each directory grant to the selected folder. Notes and Things use macOS Automation to list private folders or projects. The user picks one entry without entering an ID. Only after confirmation does the worker read its contents. Locked notes are skipped. Calendar & Reminders requires separate grants for the two apps and an explicit choice of calendars and lists.
 
 Cursor and TRAE ask for a separate opt-in before installing editor hooks. New prompt and visible reply pairs can be queued while PersonOS is closed. Stop or remove the collector to unregister the receiver. Retained originals and completed local events remain on disk. Updating a managed hook removes its previous registration and requires a new authorization.
 
-Mac build 23 accepts one to five comma-separated addresses for Git Activity 0.2 and later. Matching uses the exact author email and each address keeps its original identity. Older packages retain a single-address form.
+Git Activity checks local repositories. The Mac suggests an author email from the selected repository or Git configuration. Confirm or edit it before granting access. Git Activity 0.2 and later versions accept one to five comma-separated author addresses. Matching uses the exact email address.
 
-### Account credentials
+### Legacy accounts
 
-The default market offers browser authorization only for Mastodon.social and Lichess. If read-only authorization fails, the Mac does not request write access as a fallback. After browser approval, the user confirms collection on the Mac. Only then does the host store credentials in Keychain and start the job. The Mac checks for new records every 15 minutes while running. A successful login alone does not establish read access to the requested data.
+No collector in the default market uses browser sign-in. The browser extension has its own [local registration](#browser-registration). Users can still [manage existing cloud accounts](cloud-connectors.md) and revoke provider access separately.
 
 ### Connection preview and local policies
 

@@ -58,9 +58,9 @@ import WebKit
         film.turn(to: .capture, at: 6)
         film.turn(to: .agents, at: 6.1)
         let before = film.frame(at: 6.15)
-        film.turn(to: .cloud, at: 6.15)
+        film.turn(to: .local, at: 6.15)
         precondition(film.frame(at: 6.15).cursor(in: pages) == before.cursor(in: pages))
-        precondition(film.frame(at: 6.4).current.page == .cloud)
+        precondition(film.frame(at: 6.4).current.page == .local)
         film.turn(to: .ready, at: 8)
         film.settle()
         precondition(film.frame(at: 8).current.time == PaperBurst.duration)
@@ -264,10 +264,10 @@ import WebKit
         precondition(LocalSource.allCases.map(\.item) == [.folder, .browser, .health])
         await HubStore.shared.start()?.value
         let walkthrough = WelcomeStory()
-        let catalog = walkthrough.catalog
         var separate = WelcomeStory(separateInstall: true)
-        separate.populateCatalog(catalog.entries)
-        precondition(separate.catalog.entries.isEmpty && separate.cloud == nil)
+        separate.populateCatalog(HubStore.shared.entries)
+        precondition(separate.catalog.agents.isEmpty && !walkthrough.catalog.agents.isEmpty)
+        precondition(walkthrough.chapters == [.opening, .capture, .agents, .local, .timeline, .memory, .devices, .ready])
         precondition(separate.records == [.note, .file, .session] && walkthrough.records == [.note, .clip, .session])
         let connections: [WelcomeStory.Action] = [.agents, .sources, .personalHost, .configure(.browser),
                                                    .configure(.folder), .configure(.health)]
@@ -280,11 +280,7 @@ import WebKit
             separate.chapter = page
             precondition(separate.chapter == .opening)
         }
-        precondition(walkthrough.local == .folder && walkthrough.cloud?.browserLogin == .lichess)
-        precondition(catalog.entries.compactMap(\.browserLogin) == [.lichess, .mastodon])
-        precondition(catalog.entries.count == 2 && catalog.entries.allSatisfy {
-            $0.isOfficial && !$0.needsExport && !$0.managementOnly && ($0.installed || $0.canInstall)
-        })
+        precondition(walkthrough.local == .folder)
         desktop.showSetup()
         guard let welcome = desktop.setupPanel, let surface = welcome.contentView else {
             throw LocalFailure("Missing standalone onboarding panel")
@@ -335,14 +331,14 @@ import WebKit
         let permissions = try await model.local.sourcePermissions()
         try await Task.sleep(for: .milliseconds(1300))
         try await clickGuide(720, 501, delay: 120)
-        try await clickGuide(316, 43, delay: 95)
-        try await clickGuide(516, 43, delay: 95)
-        try await clickGuide(316, 43, delay: 1350)
+        try await clickGuide(329, 43, delay: 95)
+        try await clickGuide(504, 43, delay: 95)
+        try await clickGuide(329, 43, delay: 1350)
         precondition(guide.attachedSheet == nil && model.setupStage == .welcome)
-        try await clickGuide(116, 198, delay: 1750) // Lichess in the opening shot.
-        try await clickGuide(153, 350, delay: 750)
-        try await closeConnector("guide-opening-lichess-settings")
-        try await clickGuide(316, 43, delay: 1100)
+        try await clickGuide(696, 310, delay: 1750) // Browser clipping in the opening shot.
+        try await clickGuide(366, 345, delay: 750)
+        try await closeConnector("guide-opening-browser-settings")
+        try await clickGuide(329, 43, delay: 1100)
         if ProcessInfo.processInfo.environment["LOCK_SCREENSHOTS"] != nil {
             try await clickGuide(720, 501, delay: 180)
             try await capture(preview, name: "guide-unfold")
@@ -364,14 +360,6 @@ import WebKit
         try await capture(preview, name: "guide-health")
         try await clickGuide(170, 150)
         try await capture(preview, name: "guide-folder")
-        try await clickGuide(720, 501, delay: 1700)
-        try await clickGuide(332, 133)
-        try await capture(preview, name: "guide-cloud")
-        try await clickGuide(153, 350, delay: 750)
-        try await closeConnector("guide-lichess-settings")
-        try await clickGuide(500, 133)
-        try await clickGuide(153, 350, delay: 750)
-        try await closeConnector("guide-mastodon-settings")
         let afterPreview = try await model.local.sourcePermissions()
         precondition(model.cloud.connected == connected && permissions == afterPreview)
         precondition(HubStore.shared.entries.filter { $0.installed || $0.active } == installed)

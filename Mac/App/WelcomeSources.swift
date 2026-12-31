@@ -213,8 +213,10 @@ struct WelcomeLocal: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
 
   var body: some View {
-    let next: WelcomePaper? = layer.other == .agents ? .agent : layer.other == .cloud ? .cloud : nil
-    let move = next == nil ? 0 : layer.away
+    let next: WelcomePaper? = layer.other == .agents ? .agent : nil
+    let move = layer.toward(.agents)
+    let launch = layer.toward(.opening)
+    let close = layer.toward(.timeline).cue(0.01, 0.68)
     HStack(spacing: 22) {
       VStack(spacing: 10) {
         ForEach(Array(LocalSource.allCases.enumerated()), id: \.offset) { index, source in
@@ -262,120 +264,27 @@ struct WelcomeLocal: View {
       .id(selected).transition(.opacity.combined(with: .offset(y: 8)))
       .travelingPaper(.folder, to: next, layer: layer)
     }
+    .opacity((1 - launch.cue(0.05, 0.48)) * (1 - close))
+    .offset(y: -26 * close)
+    .scaleEffect(1 - 0.12 * close)
     .animation(reduce ? nil : .smooth(duration: 0.3), value: selected)
   }
 }
 
-/// Freeze the official account directory for the tour so badges keep their slots
-/// during transitions. Settings look up the live package again before any action.
+/// Freeze the list for each walkthrough so assistant icons stay in place.
+/// A separate library doesn't consult the catalog, even when the main library is open.
 struct WelcomeCatalog {
   let agents: [WelcomeSource]
-  let entries: [HubEntry]
-  private static let providers: [HubBrowserLogin] = [.lichess, .mastodon]
-  static let pitch = 168.0
+  let loaded: Bool
 
-  static func supports(_ item: HubEntry) -> Bool {
-    guard !item.managementOnly, item.installed || item.canInstall, let login = item.browserLogin else { return false }
-    return providers.contains(login)
+  init() {
+    agents = []
+    loaded = false
   }
 
   init(entries: [HubEntry]) {
     agents = WelcomeSource.agents(in: entries)
-    let available = entries.filter(Self.supports)
-    self.entries = Self.providers.compactMap { provider in available.first { $0.browserLogin == provider } }
-  }
-
-  func column(_ index: Int) -> Double {
-    (Double(index) - Double(entries.count - 1) / 2) * Self.pitch
-  }
-}
-
-struct WelcomeCloud: View {
-  let layer: WelcomeFrame.Layer
-  let catalog: WelcomeCatalog
-  @Binding var selected: HubEntry?
-  @State private var settings: HubEntry?
-  @Environment(\.accessibilityReduceMotion) private var reduce
-
-  var body: some View {
-    let launch = layer.toward(.opening)
-    let focus = (1 - launch).cue(0.32, 0.97)
-    let next: WelcomePaper? = layer.other == .local ? .folder : nil
-    let close = layer.toward(.timeline).cue(0.01, 0.68)
-    VStack(spacing: 16) {
-      HStack(spacing: 0) {
-        ForEach(Array(catalog.entries.enumerated()), id: \.element.id) { i, app in
-          let start = Double(i) * 0.045
-          let x = catalog.column(i)
-          let active = selected == app
-          let enter = (1 - max(launch, layer.toward(.local))).cue(0.13 + start, 0.74 + start)
-          let reveal = active && launch > 0 ? (1 - launch).cue(0.04, 0.24) : enter
-          Button { selected = app } label: {
-            VStack(spacing: 8) {
-              app.marketIcon(size: 48)
-                .shadow(color: Color.ink.opacity(0.07), radius: 6, y: 4)
-              Text(app.displayName)
-                .lineLimit(1).font(.posControl.weight(active ? .medium : .regular))
-                .foregroundStyle(active ? Color.iris : Color.hint)
-              Capsule().fill(active ? Color.iris : .clear).frame(width: 17, height: 3)
-            }.frame(width: WelcomeCatalog.pitch).contentShape(Rectangle())
-          }.buttonStyle(SetupButtonStyle(kind: .plain)).accessibilityAddTraits(active ? .isSelected : [])
-            .scaleEffect(0.68 + 0.32 * reveal - 0.24 * close).opacity(reveal * (1 - close))
-            .offset(x: -x * 0.62 * (1 - reveal) + close * (236 - x),
-                    y: 36 * (1 - reveal) - 26 * close)
-        }
-      }
-      if let app = selected {
-        detail(app)
-          .id(app).transition(.opacity.combined(with: .offset(y: 8)))
-          .travelingPaper(.cloud, to: next, layer: layer)
-          .scaleEffect(1 - 0.6 * close, anchor: .topTrailing)
-          .opacity(focus * (1 - close)).offset(y: 36 * (1 - focus) - 66 * close)
-      } else {
-        Text(String(localized: "暂时无法加载应用目录。你仍然可以连接本机来源。")).font(.posReading)
-      }
-    }.animation(reduce ? nil : .smooth(duration: 0.3), value: selected)
-      .sheet(item: $settings) { app in
-        WelcomeHubSettings(id: app.id).preferredColorScheme(.light)
-      }
-  }
-
-  private func detail(_ app: HubEntry) -> some View {
-    let reveal = layer.time.cue(0.05, 0.75)
-    return VStack(spacing: 14) {
-      HStack(spacing: 22) {
-        VStack(alignment: .leading, spacing: 12) {
-          HStack(spacing: 10) {
-            app.marketIcon(size: 32).opacity(layer.toward(.local) > 0 ? 0 : 1)
-            Text(app.displayName).font(.system(size: 21, weight: .medium)).lineLimit(1).minimumScaleFactor(0.78)
-          }
-          Text(app.snapshotSummary).font(.posReading).lineSpacing(4).foregroundStyle(Color.hint)
-            .fixedSize(horizontal: false, vertical: true)
-        }.frame(width: 284, alignment: .leading)
-        VStack(alignment: .leading, spacing: 12) {
-          Text(String(localized: "记录示例")).font(.posControl).foregroundStyle(Color.hint)
-          Text(example(app)).font(.system(size: 15, weight: .medium)).lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-        }.padding(.horizontal, 18).frame(maxWidth: .infinity, alignment: .leading)
-          .frame(height: 94).background(Color.lavender.opacity(0.64), in: RoundedRectangle(cornerRadius: 15))
-          .opacity(reveal).scaleEffect(0.86 + 0.14 * reveal)
-      }
-      Rule()
-      HStack {
-        SetupLink(title: String(localized: "打开 \(app.displayName) 设置")) { settings = app }
-        Spacer()
-        Text(app.collectionCadence).font(.posControl).foregroundStyle(Color.hint)
-      }
-    }
-    .padding(.horizontal, 25).frame(width: 672, height: 191)
-  }
-
-  private func example(_ app: HubEntry) -> String {
-    switch app.browserLogin {
-    case .lichess: String(localized: "晚间练习 · 双重攻击 · 难度 1450")
-    case .mastodon: String(localized: "18:30 · 和爸妈在灯塔旁看了日落。")
-    default: app.snapshotSummary
-    }
+    loaded = !entries.isEmpty
   }
 }
 
@@ -388,9 +297,7 @@ struct WelcomeHubSettings: View {
   @State private var issue = ""
 
   var body: some View {
-    let item = hub.entries.first {
-      $0.id == id && (WelcomeCatalog.supports($0) || WelcomeSource.supportsSession($0))
-    }
+    let item = hub.entries.first { $0.id == id && WelcomeSource.supportsSession($0) }
     VStack(alignment: .leading, spacing: POS.posSpace20) {
       HStack(spacing: POS.posSpace12) {
         if let item { item.marketIcon(size: POS.posSizeHeader) }
@@ -399,13 +306,9 @@ struct WelcomeHubSettings: View {
         POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }.keyboardShortcut(.cancelAction)
       }
       if let item {
-        if item.browserLogin != nil {
-          HubCollectionPreview(item: item, showsExample: false, browserGrant: true)
-        } else {
-          Text(item.snapshotSummary + "。" + item.snapshotMethod)
-            .font(.posReading).foregroundStyle(Color.hint).lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        Text(item.snapshotSummary + "。" + item.snapshotMethod)
+          .font(.posReading).foregroundStyle(Color.hint).lineSpacing(3)
+          .fixedSize(horizontal: false, vertical: true)
         if !item.installed {
           Text(String(localized: "安装后需另行授权才会开始采集。")).font(.posControl).foregroundStyle(Color.hint)
         }

@@ -21,8 +21,6 @@ struct WelcomeScene: View {
         WelcomeAgents(layer: layer, agents: story.catalog.agents, selected: $story.agent) { perform(.agents) }.offset(y: -44)
       case .local:
         WelcomeLocal(layer: layer, selected: $story.local) { perform(.configure($0)) }.offset(y: -44)
-      case .cloud:
-        WelcomeCloud(layer: layer, catalog: story.catalog, selected: $story.cloud).offset(y: -44)
       case .timeline:
         SampleTimeline(layer: layer, agent: story.agent, records: story.records, selected: story.original) {
           story.showOriginal($0)
@@ -64,36 +62,29 @@ private struct SourceFlow: View {
   let layer: WelcomeFrame.Layer
   @Binding var story: WelcomeStory
   private var time: TimeInterval { layer.time }
-  private typealias Tile = (item: WelcomeSource, x: Double, y: Double, size: Double)
+  private typealias Tile = (item: Connector, x: Double, y: Double, size: Double)
   private var sources: [Tile] {
     guard !story.separateInstall else { return [] }
-    var tiles: [Tile] = [
-      (.agent(.claude), -196, -112, 64), (.agent(.codex), 252, -53, 80)
+    return [
+      (.agent(.claude), -196, -112, 64), (.agent(.codex), 252, -53, 80),
+      (.folder, -300, -38, 68), (.browser, 280, 74, 64)
     ]
-    let positions: [(Double, Double, Double)] = [
-      (-300, -38, 68), (280, 74, 64)
-    ]
-    for (app, position) in zip(story.catalog.entries, positions) {
-      tiles.append((.package(app), position.0, position.1, position.2))
-    }
-    return tiles
   }
 
-  private func show(_ item: WelcomeSource) {
-    switch item {
-    case .agent:
-      story.agent = item
+  private func show(_ item: Connector) {
+    if case .agent(let agent) = item {
+      story.agent = .agent(agent)
       story.chapter = .agents
-    case .package(let app):
-      story.cloud = app
-      story.chapter = .cloud
+    } else if let local = LocalSource.allCases.first(where: { $0.item == item }) {
+      story.local = local
+      story.chapter = .local
     }
   }
 
   var body: some View {
     let sources = self.sources
     let zoom = time.cue(0, 1.15)
-    let direct = max(layer.toward(.agents), layer.toward(.cloud))
+    let direct = max(layer.toward(.agents), layer.toward(.local))
     let gather = max(layer.toward(.capture), direct)
     let fold = gather.cue(0.18, 0.88)
     let tuck = gather.cue(0.28, 0.89)
@@ -155,18 +146,18 @@ private struct SourceFlow: View {
     .offset(x: x, y: y).zIndex(flying ? 2 : 0)
   }
 
-  private func destination(for item: WelcomeSource) -> (x: Double, y: Double, size: Double)? {
-    if layer.other == .agents, item == story.agent, let index = story.catalog.agents.firstIndex(of: item) {
+  private func destination(for item: Connector) -> (x: Double, y: Double, size: Double)? {
+    if layer.other == .agents, case .agent(let agent) = item, story.agent == .agent(agent),
+       let index = story.catalog.agents.firstIndex(of: story.agent) {
       return (WelcomeAgents.column(index, count: story.catalog.agents.count), -110, 44)
     }
-    if layer.other == .cloud, case .package(let app) = item, app == story.cloud,
-       let index = story.catalog.entries.firstIndex(of: app) {
-      return (story.catalog.column(index), -119, 48)
+    if layer.other == .local, item == story.local.item {
+      return (-75, -96, 44)
     }
     return nil
   }
 
-  private func travelDistance(index: Int, item: WelcomeSource) -> Double {
+  private func travelDistance(index: Int, item: Connector) -> Double {
     let start = 0.12 + Double(index % 4) * 0.11
     let spread = 1.04 * time.cue(start, start + 1.06) - 0.04 * time.cue(start + 1.06, start + 1.42)
     let delay = 0.035 * Double(index % 4)
@@ -295,7 +286,7 @@ private struct SampleTimeline: View {
   let open: (SampleRecord) -> Void
 
   var body: some View {
-    let enter = 1 - layer.toward(.cloud)
+    let enter = 1 - layer.toward(.local)
     let focus = layer.toward(.memory).cue(0.04, 0.94)
     let heading = enter.cue(0.55, 0.95) * (1 - focus.cue(0, 0.63))
     ZStack {

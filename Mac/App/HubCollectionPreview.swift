@@ -35,17 +35,10 @@ extension HubEntry {
         case "browser": return String(localized: "手动剪藏，可另行开启对话和新书签自动保存")
         case "file-import": return String(localized: "选择文件时导入")
         case "app-activity": return String(localized: "使用应用时持续统计")
-        case "apple-health": return String(localized: "由 iPhone 在健康数据变化时同步")
+        case "apple-health": return String(localized: "iPhone 上的 PersonOS 在前台时约每 3 分钟检查一次")
         case "local-folder": return String(localized: "文件发生变化时同步")
         default: return HubLabels.text(package.collection, HubLabels.collection)
         }
-    }
-
-    // MCP searches only workspaces approved in the browser. Manual setup uses the package's REST disclosure.
-    var connectionDisclosure: HubDisclosure? {
-        guard browserLogin == .trello, let scope = displayDisclosure else { return displayDisclosure }
-        return HubDisclosure(reads: String(localized: "授权范围内我参与的未归档卡片，最多 100 张"),
-                             saves: scope.saves, example: scope.example)
     }
 
     /// The two suites let people choose individual feeds. Only describe the ones selected.
@@ -90,11 +83,10 @@ struct HubCollectionPreview: View {
     var feeds: Set<String>? = nil
     var includeSender = true
     var showsExample = true
-    var browserGrant = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            if let scope = browserGrant ? item.connectionDisclosure : item.selectedDisclosure(feeds, includeSender: includeSender) {
+            if let scope = item.selectedDisclosure(feeds, includeSender: includeSender) {
                 field(String(localized: "读取"), scope.reads)
                 field(String(localized: "保存"), scope.saves)
                 field(String(localized: "同步"), item.collectionCadence)

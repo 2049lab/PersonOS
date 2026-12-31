@@ -55,6 +55,7 @@ import SwiftUI
         let changed = HubDisclosure(reads: custom, saves: disclosure.saves, example: custom)
         LocalizationProbe.require(HubCatalogLabels.scope(changed, for: "agent-sessions") == changed, "Updated disclosure changed")
 
+        checkSystemApps(english: english)
         checkGmail(english: english)
 
         // Rendering the pure walkthrough screen avoids WelcomeFilm's catalog startup task.
@@ -92,6 +93,39 @@ import SwiftUI
             LocalizationProbe.require(story.chapter == .opening, "Moved before first chapter")
         }
         print("OK \(language): navigation, persisted names, grants, imports, errors, cloud and both walkthroughs")
+    }
+
+    private static func checkSystemApps(english: Bool) {
+        let source = HubSource(id: "catalog", name: "PersonOS Hub", address: HubPublisherLinks.hub.absoluteString,
+                               isDefault: true, issue: "")
+        LocalizationProbe.require(PersonalHostSource.events.title == (english ? "Calendar" : "日历") &&
+                                  PersonalHostSource.reminders.title == (english ? "Reminders" : "提醒事项"),
+                                  "System source titles must match the app names")
+        func displayed(_ marker: String, source: String = ImportFormat.taskFeed.title) -> String {
+            let item = Capture(id: "record-test", kind: "file", url: "", title: "Example",
+                               text: marker + "\nExample", source: source)
+            return Event(item).displaySource
+        }
+        LocalizationProbe.require(displayed("[things]") == "Things" &&
+                                  displayed("[apple-notes]") == (english ? "Notes" : "备忘录") &&
+                                  displayed("[unknown]") == ImportFormat.taskFeed.displayTitle &&
+                                  displayed("[things]", source: "Example") == "Example",
+                                  "Imported records should display only recognized feed names")
+        let names = ["apple-notes": english ? "Notes" : "备忘录",
+                     "apple-planner": english ? "Calendar & Reminders" : "日历与提醒事项"]
+        for (slug, name) in names {
+            let path = URL(fileURLWithPath: "Hub/connectors/\(slug)/connector.json")
+            guard let package = try? JSONDecoder().decode(HubPackage.self, from: Data(contentsOf: path)) else {
+                LocalizationProbe.fail("Missing \(slug) fixture")
+            }
+            let item = HubEntry(id: "catalog/" + slug, package: package, source: source, installed: false,
+                                bundled: package.runtime == nil, canInstall: package.runtime != nil,
+                                updateAvailable: false, reason: "", digest: "test", isLocal: false,
+                                installedDigest: nil, installedVersion: nil, installedExtensions: nil,
+                                active: false, status: "", publisherUnknown: false)
+            LocalizationProbe.require(item.displayName == name && item.cardName == name,
+                                      "Unexpected system app name for \(slug): \(item.displayName)")
+        }
     }
 
     private static func checkGmail(english: Bool) {

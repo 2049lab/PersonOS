@@ -95,7 +95,21 @@ enum DesktopLabels {
 }
 
 extension Event {
-    var displaySource: String { DesktopLabels.source(source) }
+    // The import format prefixes each record with its feed name. Keep the original
+    // source and payload intact for replay, access checks and existing receipts.
+    private static let feedNames = [
+        "[things]": "Things", "[apple-notes]": String(localized: "备忘录"),
+        "[cursor]": "Cursor", "[trae]": "TRAE IDE", "[copilot]": "GitHub Copilot",
+        "[obsidian]": "Obsidian", "[logseq]": "Logseq", "[calibre]": "calibre",
+        "[zotero-local]": "Zotero", "[git-activity]": String(localized: "Git 本地提交")
+    ]
+
+    var displaySource: String {
+        if kind == .file, source == ImportFormat.taskFeed.title, id.hasPrefix("record-"),
+           let text = capture?.text, let newline = text.prefix(65).firstIndex(of: "\n"),
+           let name = Self.feedNames[String(text[..<newline])] { return name }
+        return DesktopLabels.source(source)
+    }
     var displayTimeSource: String { DesktopLabels.source(timeSource) }
 
     var displaySubtitle: String {

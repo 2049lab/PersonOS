@@ -107,7 +107,7 @@ struct WelcomeFrame {
     var jump: Bool {
       guard let other, abs(page.rawValue - other.rawValue) > 1 else { return false }
       let pair: Set<Page> = [page, other]
-      return pair != [.opening, .agents] && pair != [.opening, .cloud]
+      return pair != [.opening, .agents] && pair != [.opening, .local]
     }
   }
 
@@ -129,7 +129,6 @@ struct WelcomePaper {
   static let clip = Self(x: 176, y: -12, width: 328, height: 244)
   static let agent = Self(x: 0, y: 54.5, width: 684, height: 184)
   static let folder = Self(x: 113, y: 0, width: 472, height: 296)
-  static let cloud = Self(x: 0, y: 49.5, width: 672, height: 191)
   static let original = Self(x: 126, y: 0, width: 358, height: 254)
   static let laptop = Self(x: -188, y: -20, width: 122, height: 106, radius: 24)
   static func entry(_ record: SampleRecord) -> Self {
@@ -191,14 +190,6 @@ struct WelcomeBadge: View {
         story.agent.icon(size: 26)
       } destination: {
         story.local.item.icon(size: 44)
-      }
-    case .local:
-      if let app = story.cloud {
-        flight(from: folder, to: Slot(x: -295, y: -3, size: 32), center: .init(x: 12, y: 0)) {
-          story.local.item.icon(size: 44)
-        } destination: {
-          app.marketIcon(size: 32)
-        }
       }
     case .memory:
       let t = progress.cue(0.1, 0.81)
