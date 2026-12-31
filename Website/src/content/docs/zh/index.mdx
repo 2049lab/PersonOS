@@ -49,10 +49,23 @@ PersonOS 是一款开源的 Mac 个人记忆应用。手记、网页剪藏和 AI
 
 ## 接入其他来源
 
-- [导入一个 CSV 文件](./guide/import/)，把过去的观察记录按日期放回时间线。
-- [用 Chrome 剪藏网页](./connect/browser/)，在 Mac 上搜索保存的段落。
-- [接入 AI 会话](./connect/sessions/)，选择要保留的对话和时间范围。
-- [配对 iPhone](./connect/iphone/)，在两台设备间同步手记文字。此功能需要自行构建 iPhone 应用。
+先在[官方采集器目录](./connect/catalog/)里查应用名。每个采集器读到的内容都不同，比如 Gmail 可以只存邮件主题和时间，邮件文件则能保留正文。
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 查过去的笔记 | [导入旧表格](./guide/import/)或[连接 Obsidian、备忘录](./connect/notes/) |
+| 保存网页或聊天 | [剪藏网页](./connect/browser/)、[导入微信消息](./connect/weflow/)或[同步 AI 对话](./connect/sessions/) |
+| 按日期查行程 | [同步日历和提醒事项](./connect/planner/) |
+| 在手机上写手记 | [配对 iPhone](./connect/iphone/)，需要自行构建 iPhone 应用 |
+
+## 进阶用法
+
+| 示例 | 跟着做一次 |
+| --- | --- |
+| [项目周报](./advanced/review/) | 导入四条记录，找出原计划和实际进展的区别 |
+| [主题洞察](./advanced/insights/) | 核对两条手记，把确认过的事实存进项目 |
+| [让 AI 查手记](./advanced/assistant/) | 只批准两条摘录，检查答案里的数字有没有出处 |
+| [复盘代码修改](./advanced/code/) | 对照 Git 提交和编程助手的对话，找出当初改代码的原因 |
 
 ## 开发与贡献
 

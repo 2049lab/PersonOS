@@ -1,0 +1,86 @@
+---
+import { Search } from '@lucide/astro'
+import catalog from '../data/catalog.json'
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+const placeholder = zh ? '搜索应用或用途' : 'Find an app or task'
+---
+<div class="not-content finder" data-pagefind-ignore hidden>
+  <div class="input-row">
+    <Search size={17} aria-hidden="true" />
+    <input type="search" id="collector-search" placeholder={placeholder} aria-label={placeholder} autocomplete="off" />
+    <output for="collector-search" aria-live="polite">
+      {Object.keys(catalog.entries).length}{zh ? ' 项' : ' results'}
+    </output>
+  </div>
+  <p hidden>
+    {zh ? '没找到。试试应用的英文名，或' : 'No matches. Try a shorter name or '}
+    <button type="button">{zh ? '查看全部采集器' : 'show all collectors'}</button>
+  </p>
+</div>
+
+<script>
+  const finder = document.querySelector<HTMLElement>('.finder')!
+  const input = finder.querySelector('input')!
+  const output = finder.querySelector('output')!
+  const message = finder.querySelector('p')!
+  const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s._-]+/g, '')
+  const groups = Array.from(document.querySelectorAll<HTMLElement>('.collector-group'), group => {
+    const heading = group.previousElementSibling as HTMLElement
+    const category = heading.querySelector('h2')!.textContent
+    const items = Array.from(group.querySelectorAll('tbody tr'), row => {
+      const terms = [row.dataset.search, category, ...Array.from(row.querySelectorAll('h3, small, td'), field => field.textContent)]
+      return { row, index: normalize(terms.join(' ')) }
+    })
+    return { heading, group, items }
+  })
+
+  function filter() {
+    const query = normalize(input.value)
+    let total = 0
+    for (const { heading, group, items } of groups) {
+      let hits = 0
+      for (const { row, index } of items) {
+        row.hidden = !index.includes(query)
+        if (!row.hidden) hits++
+      }
+      heading.hidden = group.hidden = !hits
+      total += hits
+    }
+    output.value = total + (document.documentElement.lang.startsWith('zh') ? ' 项' : total === 1 ? ' result' : ' results')
+    message.hidden = total > 0
+  }
+  function clear() {
+    input.value = ''
+    filter()
+  }
+  input.addEventListener('input', () => {
+    filter()
+    if (finder.getBoundingClientRect().top <= parseFloat(getComputedStyle(finder).top) + 1) {
+      document.querySelector('.sl-markdown-content')?.scrollIntoView()
+    }
+  })
+  finder.querySelector('button')!.addEventListener('click', () => { clear(); input.focus() })
+  // Restore the full table before following a category link, even when its heading was filtered out.
+  document.querySelectorAll('starlight-toc a, #starlight__mobile-toc a').forEach(link => link.addEventListener('click', clear))
+  window.addEventListener('hashchange', () => {
+    const target = document.querySelector(':target')
+    if (target?.closest('[hidden]')) {
+      clear()
+      target.scrollIntoView()
+    }
+  })
+  finder.hidden = false
+  if (input.value) filter()
+</script>
+<style>
+  .finder { margin-top: 1rem; padding: .5rem 0; background: var(--background); position: sticky; top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height) - 1px); z-index: 2; }
+  .input-row { display: flex; align-items: center; gap: .65rem; padding: 0 .85rem; border: 1px solid var(--line); color: var(--quiet); border-radius: .48rem; }
+  .input-row:focus-within { border-color: var(--brand); box-shadow: 0 0 0 2px var(--selected); }
+  .input-row input { min-width: 0; flex: 1; font: inherit; font-size: 1rem; line-height: 2.55rem; padding: 0; background: none; color: var(--text); border: none; outline: none; }
+  .input-row output { font-size: .86rem; font-variant-numeric: tabular-nums; }
+  p { font-size: .95rem; }
+  button { background: none; padding: 0; border: none; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
+  :global(.finder ~ .sl-heading-wrapper h2) { font-size: 1.22rem; }
+  :global(.finder ~ [hidden]) { display: none; }
+  :global(html:has(.finder)) { scroll-padding-top: calc(var(--sl-nav-height) + var(--sl-mobile-toc-height) + 5rem); }
+</style>

@@ -1,0 +1,48 @@
+---
+title: 官方采集器
+description: 查找微信、Obsidian、日历等来源。看看每个采集器能读到什么、会存下什么，再按需连接。
+---
+import CatalogSearch from '../../../../components/CatalogSearch.astro'
+import CollectorGroup from '../../../../components/CollectorGroup.astro'
+
+<span data-pagefind-weight="8">采集器</span>可以把其他应用里的记录存进 PersonOS。先查应用名，看它会保存什么，再到 Mac 的「<span data-pagefind-weight="8">连接器</span> → PersonOS Hub」里[安装或开启](../hub/)。
+
+<CatalogSearch />
+
+## 常用来源
+
+<CollectorGroup name="common" />
+
+## 笔记与文档
+
+<CollectorGroup name="notes" />
+
+## 聊天与邮件
+
+<CollectorGroup name="messages" />
+
+## 日程、会议与任务
+
+<CollectorGroup name="plans" />
+
+## 阅读与学习
+
+<CollectorGroup name="study" />
+
+## 开发与协作
+
+<CollectorGroup name="work" />
+
+## 生活与健康
+
+<CollectorGroup name="life" />
+
+## 从文件导入
+
+<CollectorGroup name="files">
+
+文件类采集器会检查你提供的文件。需要新记录时，请重新导出。只想导入一次，可以直接用[文件导入](../../guide/import/)。
+
+</CollectorGroup>
+
+以上来自 [PersonOS Hub 官方目录](https://github.com/2049lab/personos-hub/blob/main/README.zh-CN.md)。能使用哪些功能取决于客户端版本和账号权限。授权前请核对 Mac 显示的读取范围。

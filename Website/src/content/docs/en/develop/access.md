@@ -43,7 +43,42 @@ Save “Water the north greenhouse on Saturday mornings” in the standard Mac a
 }
 ```
 
-`purpose` is required and appears in the approval prompt. Here `scope` limits the search to notes. Omitting `query` requests recent records. The candidate `limit` ranges from 1 to 20 and defaults to 5.
+## Request fields
+
+Preview 4 accepts these four fields inside `params.arguments`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `purpose` | Required | Why you need the excerpts. The user sees this line. Use 1 to 300 characters. |
+| `query` | Empty string | A search term or a single tag such as `#birding/estuary`. Use one line of up to 256 characters. Omit for recent records. |
+| `scope` | `all` | Restrict the search. Use `note` for notes or `session` for synced AI chats. |
+| `limit` | `5` | Maximum candidates shown, an integer from 1 to 20. The user can select fewer. |
+
+`all` covers notes, web clips, files, audio and AI chats. Use `memory` for curated memories. Check the client’s `tools/list` for the full set of choices.
+
+With a build from the main branch, check `tools/list` for these additional fields. Use them with a specific topic in `query` when searching originals. An empty query or a tag won’t work with these fields.
+
+| Optional field | Example | Meaning |
+| --- | --- | --- |
+| `source` | `codex` | Restrict results to one source within the requested scope and user permissions. |
+| `context_type` | `decision` | Look for decisions and supporting evidence. Defaults to `auto`. |
+| `intent` | `review` | Signal that you’re reviewing past work. Defaults to `auto`. |
+| `max_chars` | `1200` | Shared text limit across excerpts, in Unicode scalars. Range 256 to 16000. Defaults to 4000 with any of these options. |
+
+To check why an export kept an empty notes column, replace `arguments` in the earlier example with this object.
+
+```json
+{
+  "purpose": "Check why the export keeps the empty notes column",
+  "query": "empty notes",
+  "scope": "session",
+  "source": "codex",
+  "context_type": "decision",
+  "intent": "review",
+  "max_chars": 1200,
+  "limit": 2
+}
+```
 
 ## Handle the response
 

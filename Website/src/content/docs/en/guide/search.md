@@ -13,6 +13,8 @@ If all you remember is “egrets,” you can still find your field note and earl
 
 Try `#birding/estuary` to find records with that tag. The sample table entries mention the estuary but have no tag. To find both the notes and the imported rows, choose **全部** (All) and search for `estuary`.
 
+From another app, press <kbd>⌥ Space</kbd> to open the quick panel. If it opens in **记录** (Record), press <kbd>→</kbd> in the empty field to switch to **搜索** (Search) and type a keyword.
+
 ## See the rest of the day
 
 Click **查看全部** (View all) in the search preview to see the results on the timeline. Click a date to the left of a result. If you only see notes, open the filter below the calendar and choose **全部类型** (All types).

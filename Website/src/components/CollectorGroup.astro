@@ -1,0 +1,68 @@
+---
+import { ArrowUpRight } from '@lucide/astro'
+import { groups, collector } from '../data/collectors.mjs'
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+const group = Astro.props.name as keyof typeof groups
+const labels = zh ? ['采集器', '读取范围', '保存内容'] : ['Collector', 'What it reads', 'What it saves']
+---
+<div class="not-content collector-group">
+  <table>
+    <thead data-pagefind-ignore>
+      <tr>{labels.map(label => <th scope="col">{label}</th>)}</tr>
+    </thead>
+    <tbody>
+      {groups[group].map(id => {
+        const source = collector(id, zh)
+        return (
+          <tr data-search={source.search}>
+            <th scope="row">
+              <h3 id={id}><a class="permalink" href={'#' + id}>{source.title}</a></h3>
+              {source.hint && <small>{source.hint}</small>}
+              <div class="links" data-pagefind-ignore>
+                {source.guide && <a href={source.guide}>{zh ? '教程' : 'Guide'}</a>}
+                <a href={'https://github.com/2049lab/personos-hub/tree/main/connectors/' + id}
+                  aria-label={source.title + (zh ? ' 在 Hub 的说明' : ' on Hub')}>
+                  Hub <ArrowUpRight size={12} aria-hidden="true" />
+                </a>
+              </div>
+            </th>
+            <td data-pagefind-ignore data-label={labels[1]}>{source.reads}</td>
+            <td data-pagefind-ignore data-label={labels[2]}>{source.saves}</td>
+          </tr>
+        )
+      })}
+    </tbody>
+  </table>
+  <slot />
+</div>
+
+<style>
+  .collector-group { margin: .8rem 0 0; }
+  table { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0; }
+  table tr > :is(td,th) { border-bottom: 1px solid var(--line); padding: .82rem .8rem; min-width: 0; font-size: .9rem; line-height: 1.65; }
+  table thead th { color: var(--quiet); font-size: .82rem; background: var(--surface); font-weight: 550; padding-block: .48rem; }
+  thead th:first-child { width: 25%; }
+  thead th:nth-child(2) { width: 38%; }
+  table tbody th { background: none; font-weight: 400; }
+  tr:has(:target) { background: var(--selected); }
+  h3 { margin: 0; font-weight: 600; font-size: .94rem; line-height: 1.52; color: var(--foreground); letter-spacing: -.01em; }
+  a.permalink { color: inherit; text-decoration: none; }
+  a.permalink:hover { color: var(--ink); text-decoration: underline; }
+  small { display: block; margin-top: .18rem; color: var(--quiet); line-height: 1.4; font-size: .79rem; }
+  .links { display: flex; flex-wrap: wrap; gap: .1rem .75rem; font-size: .8rem; margin-top: .24rem; }
+  .links a { display: inline-flex; align-items: center; gap: .08rem; }
+  .links a:last-child { color: var(--quiet); }
+  tr[hidden] { display: none; }
+  @media(max-width: 40rem) {
+    table, tbody, tr { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tr { padding: .92rem 0; border-top: 1px solid var(--line); }
+    table tr > :is(td,th) { border: none; padding: 0; min-width: 0; }
+    table tbody th { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; }
+    h3 { font-size: 1rem; }
+    .links { margin: 0 0 0 auto; }
+    small { order: 3; flex-basis: 100%; margin: 0; }
+    table tbody td { display: grid; grid-template-columns: 5.5em 1fr; margin-top: .42rem; }
+    td::before { content: attr(data-label); color: var(--quiet); font-size: .84rem; }
+  }
+</style>

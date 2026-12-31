@@ -1,7 +1,7 @@
 import { defineConfig } from 'astro/config'
 import starlight from '@astrojs/starlight'
+import { sidebar } from './src/navigation.mjs'
 
-const group = (label, en, items) => ({ label, translations: { en }, items })
 const repo = 'https://github.com/2049lab/PersonOS'
 
 export default defineConfig({
@@ -10,6 +10,10 @@ export default defineConfig({
   trailingSlash: 'always',
   // WebKit can abort speculative requests on GitHub Pages as navigation starts.
   prefetch: false,
+  redirects: {
+    '/zh/guide/shortcuts': '/PersonOS/zh/guide/notes/',
+    '/en/guide/shortcuts': '/PersonOS/en/guide/notes/',
+  },
   devToolbar: { enabled: false },
   integrations: [
     starlight({
@@ -29,18 +33,7 @@ export default defineConfig({
       credits: false,
       disable404Route: true,
       pagefind: { index: { excludeSelectors: ['footer'] } },
-      sidebar: [
-        group('开始使用', 'Getting started', ['index', 'guide/install', 'guide/notes']),
-        group('时间线与记忆', 'Timeline and memory', ['guide/import', 'guide/search', 'guide/memory']),
-        group('连接器与权限', 'Connections and access', [
-          'connect/browser', 'connect/hub', 'connect/sessions', 'connect/devices', 'connect/iphone', 'connect/privacy',
-        ]),
-        group('开发者', 'Developers', [
-          'develop/architecture', 'develop/build', 'develop/collector', 'develop/access',
-          'develop/node', 'develop/contribute',
-        ]),
-        group('参考', 'Reference', ['guide/shortcuts', 'guide/backup']),
-      ],
+      sidebar,
       // Keep Starlight's accessible mobile navigation and use the theme's palette and pagination.
       customCss: ['starlight-theme-black/styles/layers', 'starlight-theme-black/styles/theme', './src/style.css'],
       components: {

@@ -2,18 +2,15 @@
 title: Import existing records
 description: "You can keep a birding log as a single file or import one sighting per row. Separate records make it easier to look up how many egrets you saw on a particular day."
 ---
+import SampleTable from '../../../../components/SampleTable.astro'
 
 You can keep a birding log as a single file or import one sighting per row. Separate records make it easier to look up how many egrets you saw on a particular day.
 
 ## Try a two-row CSV
 
-Copy this fictional log into a plain text editor. Save it as `estuary.csv` using UTF-8. The first line contains column names.
+Download the file below. The first row contains column names. Each subsequent row describes one sighting.
 
-```csv
-title,time,location,count
-Egrets feeding,2025-12-06 07:20:00,Old ferry landing at the estuary,3
-Egrets roosting,2025-12-08 17:10:00,Estuary reed beds,5
-```
+<SampleTable sample="estuary" />
 
 1. Click **导入** (Import) on the timeline or press <kbd>⌘ I</kbd>.
 2. Under **资料与记录**, choose **表格** (Table). Click **选择导出资料…**, select the CSV and click **预览** (Preview).

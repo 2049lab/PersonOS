@@ -1,0 +1,39 @@
+---
+import { readFileSync } from 'node:fs'
+import { Download } from '@lucide/astro'
+
+interface Props { sample: 'bookshelf' | 'estuary' }
+const { sample } = Astro.props
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+const path = 'examples/' + sample + (zh ? '-zh.csv' : '-en.csv')
+// These four fixtures use plain values with no quoted fields.
+const csv = readFileSync('public/' + path, 'utf8').trim()
+const [headers, ...rows] = csv.split(/\r?\n/).map(row => row.split(','))
+if (csv.includes('"') || rows.some(row => row.length !== headers.length)) throw Error('Check ' + path)
+---
+<figure class="not-content">
+  <figcaption>
+    <a href={import.meta.env.BASE_URL + path} download><Download size={15} aria-hidden="true" /> {zh ? '下载示例 CSV' : 'Download sample CSV'}</a>
+    <span>{zh ? '虚构数据' : 'Sample data'} · {rows.length}{zh ? ' 条记录' : ' records'}</span>
+  </figcaption>
+  <table>
+    <thead><tr>{headers.map(label => <th scope="col">{label}</th>)}</tr></thead>
+    <tbody>{rows.map(row => <tr>{row.map((value, i) => <td data-label={headers[i]}>{value}</td>)}</tr>)}</tbody>
+  </table>
+</figure>
+<style>
+  figure { margin: 1rem 0; }
+  figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem; justify-content: space-between; }
+  figcaption a { display: inline-flex; align-items: center; gap: .42rem; font-size: .93rem; }
+  figcaption span { color: var(--quiet); font-size: .83rem; }
+  table { display: table; width: 100%; border-collapse: collapse; }
+  table tr > :is(th,td) { border-bottom: 1px solid var(--line); }
+  table tr td:nth-child(2) { font-variant-numeric: tabular-nums; min-width: 8rem; }
+  @media (max-width: 40rem) {
+    table, tbody, tr { display: block; }
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    tr { padding: .5rem 0; border-block-start: 1px solid var(--line); }
+    table tr td { display: grid; grid-template-columns: 5em 1fr; border: 0; padding: .1rem 0; }
+    td::before { content: attr(data-label); color: var(--quiet); }
+  }
+</style>

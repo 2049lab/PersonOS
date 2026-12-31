@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 export function GET() {
   const licenses = [
-    ['PersonOS', '../LICENSE'],
+    ['PersonOS and PersonOS Hub (collector descriptions)', '../LICENSE'],
     ['Astro', 'node_modules/astro/LICENSE'],
     ['Starlight', 'node_modules/@astrojs/starlight/LICENSE'],
     ['Starlight Black', 'node_modules/starlight-theme-black/LICENSE.md'],

@@ -11,6 +11,8 @@ Open **连接器** (Connectors) in the Mac sidebar to browse PersonOS Hub. To tr
 
 ## Choose how to connect
 
+Compare [what each collector reads and saves](../catalog/) before installing it on your Mac.
+
 In **发现** (Discover), press <kbd>⌘ F</kbd> and search for an app or a term below. One app may offer several options. For example, you can keep up with a Slack channel through your account and import older messages from a file.
 
 | Search term | Use it for | How updates work |
