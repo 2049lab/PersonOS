@@ -74,15 +74,17 @@ protocol PrivateItemPersistence: Sendable {
 
 struct PrivateItemKeychain: PrivateItemPersistence {
     let namespace: String
+    let service: String
 
-    init(bundle: String, library: URL) {
+    init(bundle: String, library: URL, service: String = "com.personos.local.private-item-links.v1") {
+        self.service = service
         let scope = bundle + "\u{0}" + library.standardizedFileURL.path
         namespace = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.personos.local.private-item-links.v1",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: namespace,
          kSecAttrSynchronizable as String: false]
     }

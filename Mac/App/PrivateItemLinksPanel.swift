@@ -100,19 +100,7 @@ import SwiftUI
 
     private func open(_ item: PrivateItemLink) {
         perform {
-            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: PrivateItemApplication.bundle),
-                  await Task.detached(priority: .userInitiated, operation: {
-                      PrivateItemApplication.verified(app)
-                  }).value else { throw PrivateItemLinksError.unavailable }
-            try Task.checkCancellation()
-            guard lock.unlocked else { throw CancellationError() }
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.addsToRecentItems = false
-            configuration.promptsUserIfNeeded = false
-            do {
-                _ = try await NSWorkspace.shared.open([item.reference.destination], withApplicationAt: app,
-                                                      configuration: configuration)
-            } catch { throw PrivateItemLinksError.unavailable }
+            try await PrivateItemApplication.open(item.reference.destination, lock: lock)
             return items
         }
     }
@@ -147,5 +135,25 @@ import SwiftUI
         alias = ""
         issue = ""
         removing = nil
+    }
+}
+
+extension PrivateItemApplication {
+    /// Keep private references out of the browser, recent items and unverified scheme handlers.
+    @MainActor static func open(_ destination: URL, lock: AppLock) async throws {
+        guard destination.scheme == "onepassword" else { throw PrivateItemLinksError.unavailable }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: PrivateItemApplication.bundle),
+              await Task.detached(priority: .userInitiated, operation: {
+                  PrivateItemApplication.verified(app)
+              }).value else { throw PrivateItemLinksError.unavailable }
+        try Task.checkCancellation()
+        guard lock.unlocked else { throw CancellationError() }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.addsToRecentItems = false
+        configuration.promptsUserIfNeeded = false
+        do {
+            _ = try await NSWorkspace.shared.open([destination], withApplicationAt: app,
+                                                  configuration: configuration)
+        } catch { throw PrivateItemLinksError.unavailable }
     }
 }

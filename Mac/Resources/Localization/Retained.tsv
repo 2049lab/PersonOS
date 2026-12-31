@@ -1314,3 +1314,4 @@ Mac/App/HubCatalogLabels.swift	disclosure	case ("apple-contacts", "所选来源�
 Mac/App/HubCatalogLabels.swift	disclosure	case ("apple-mail", "所选邮箱中最近 7 天的邮件和后续新邮件", "主题、收件时间、可用时的原邮件链接，可选发件人"):
 Mac/App/HubMarketView.swift	search	"apple-mail": "Apple Mail iCloud Gmail Exchange 收件箱 邮箱 电子邮件",
 Mac/App/HubMarketView.swift	search	"apple-contacts": "Apple Contacts iCloud 联系人 通讯录 名片",
+Mac/App/HubMarketView.swift	search	let aliases = "1Password One Password 登录项目 密码管理器 保险库 login vault"

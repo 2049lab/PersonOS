@@ -30,7 +30,33 @@ enum HubChecks {
         try LocalSmoke.check(repo.services.contains(.github), "Local service search missing GitHub")
         let unavailable = HubBrowser().listing(entries, query: "GitHub", githubAvailable: false)
         try LocalSmoke.check(!unavailable.services.contains(.github), "Unavailable GitHub service in search")
+        try checkOnePassword(entries)
         print("PASS  native connection routing, archive writes, updates, replay and search")
+    }
+
+    private static func checkOnePassword(_ entries: [HubEntry]) throws {
+        for browser in [HubBrowser(), HubBrowser(installedOnly: true)] {
+            let listing = browser.listing(entries, query: "", onePasswordConnected: browser.installedOnly)
+            let cards = listing.cards(in: .automation, order: .featured)
+            let matches = cards.indices.filter { cards[$0].name == "1Password" }
+            guard matches.count == 1, let index = matches.first, index < 4,
+                  case .onePassword = cards[index] else {
+                throw LocalFailure("Missing or duplicate native 1Password card in the first two rows")
+            }
+            for term in ["1password", "1 password", "One Password", "密码", "保险库", "登录项目"] {
+                // A local tool must remain reachable without a catalog, CLI, or saved scope.
+                let result = browser.listing([], query: term, onePasswordConnected: browser.installedOnly)
+                let hits = result.cards(in: .automation, order: .name)
+                try LocalSmoke.check(!result.isEmpty && result.categories == [.automation] && result.services.isEmpty &&
+                                     hits.map(\.id) == [cards[index].id], "Missing 1Password search result for " + term)
+            }
+        }
+        let menu = HubBrowser().listing([], query: "1Password", forCategoryMenu: true)
+        try LocalSmoke.check(menu.categories == [.automation] &&
+                             HubBrowser(installedOnly: true).listing([], query: "1Password").isEmpty &&
+                             HubBrowser(category: .work).listing([], query: "1Password").isEmpty &&
+                             HubBrowser(sourceID: "community").listing([], query: "1Password").isEmpty,
+                             "1Password must follow the native category and market filters")
     }
 
     @MainActor private static func checkRetiredGoogle() async throws {

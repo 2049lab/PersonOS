@@ -97,11 +97,12 @@ In **记忆** (Memory), choose **… → 主题洞察** (Topic insights). Person
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). You can also index session files in place without modifying them. |
 | Connect a Mac app | In [Connectors](docs/connector-protocol.md#selecting-a-scope), select a private folder in Notes or a project in Things. In Calendar & Reminders, choose which calendars and lists to sync. |
 | Sync Mail or Contacts | Builds from this branch can save subjects and receipt times from selected mailboxes, or names and organizations from selected contacts. [Preview the fields and scope](docs/connector-protocol.md#mail-and-contacts) before you confirm. |
+| Find a 1Password login | In builds from this branch, choose logins across vaults in the [1Password collector](docs/connector-protocol.md#1password). Search saved titles there and open the original item in 1Password. |
 | Connect an agent | Open [Agent Chats](docs/connector-protocol.md#agent-sessions) to find local apps. Authorize sources individually. Eight readers are built in and three plugins are available on demand. Cursor and TRAE capture new turns only. |
 | Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |
 
-The default build includes no account credentials. [GitHub](docs/connector-protocol.md#optional-mac-integrations) uses the account signed in through a trusted local GitHub CLI (`gh`) installation. 1Password private links open items in the local app without reading vault contents.
+The default build includes no account credentials. [GitHub](docs/connector-protocol.md#optional-mac-integrations) uses the account signed in through a trusted local GitHub CLI (`gh`) installation. The 1Password collector stores selected titles and IDs only in this Mac’s Keychain. It never requests passwords, one-time codes or notes.
 
 Locking PersonOS protects the interface. Other processes with the same file permissions can still read the files. Use fictional data to try a new connector. [Security](SECURITY.md)
 

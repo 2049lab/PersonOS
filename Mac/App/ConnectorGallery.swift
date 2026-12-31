@@ -12,6 +12,8 @@ struct ConnectorGallery: View {
     @State var initialChoices: [ConnectedChoice]?
     @State var connectionFailure: (issue: ConnectedFailure, retry: ConnectedSource)?
     @State var githubAvailable = false
+    @AppStorage(OnePasswordIndex.connectedKey) private var onePasswordConnected = false
+    @State private var showingOnePassword = false
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
     @ObservedObject var hi: LibraryConnector
@@ -34,7 +36,8 @@ struct ConnectorGallery: View {
 
     private var marketActive: Bool {
         appearsActive && m.setupStage == nil && !m.showImport && m.requestedConnector == nil &&
-            selected == nil && connectionSheet == nil && sessionSetup == nil && !market.managing && !publishing && market.review == nil
+            selected == nil && connectionSheet == nil && !showingOnePassword && sessionSetup == nil &&
+            !market.managing && !publishing && market.review == nil
     }
 
     private var showingAllUpdates: Bool {
@@ -116,7 +119,7 @@ struct ConnectorGallery: View {
         .task(id: appearsActive) {
             if appearsActive { githubAvailable = await ConnectedGitHub.hasLogin() }
         }
-        .onDisappear { cancelConnection() }
+        .onDisappear { cancelConnection(); showingOnePassword = false }
         .disabled(startingSource != nil)
         .overlay(alignment: .top) { connectionNotice }
         .task(id: hub.updatesRequested && marketActive && !hub.busy) {
@@ -129,7 +132,7 @@ struct ConnectorGallery: View {
             if selection != nil { searching = false; market.hovered = nil }
         }
         .onChange(of: m.connectorFindFocus) { _, _ in
-            guard market.review == nil, selected == nil, sessionSetup == nil, !market.managing, !publishing else { return }
+            guard market.review == nil, selected == nil, sessionSetup == nil, !showingOnePassword, !market.managing, !publishing else { return }
             market.selectedID = nil
             showingAgents = false
             searching = true
@@ -180,6 +183,14 @@ struct ConnectorGallery: View {
         }
         .sheet(item: $connectionSheet, onDismiss: { initialChoices = nil }) { source in
             ConnectedPanel(source: source, store: connections, initialChoices: initialChoices).preferredColorScheme(.light)
+        }
+        .sheet(isPresented: $showingOnePassword) {
+            if let lock = m.appLock {
+                OnePasswordPanel().environmentObject(lock).preferredColorScheme(.light)
+                    .onReceive(lock.$phase) { phase in
+                        if phase != .unlocked { showingOnePassword = false }
+                    }
+            }
         }
         .sheet(item: $selected) { item in
             if item == .folder {
@@ -349,7 +360,8 @@ struct ConnectorGallery: View {
     private var categoryMenu: some View {
         var all = market
         all.category = nil
-        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true, githubAvailable: githubAvailable, linked: connections.linked).categories
+        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true, githubAvailable: githubAvailable,
+                                     linked: connections.linked, onePasswordConnected: onePasswordConnected).categories
         let title = market.category?.title ?? String(localized: "全部分类")
         return Menu {
             Button(String(localized: "全部分类")) { chooseCategory(nil) }
@@ -430,7 +442,8 @@ struct ConnectorGallery: View {
     let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
     @ViewBuilder private var directory: some View {
-        let list = market.listing(hub.entries, query: query, githubAvailable: githubAvailable, linked: connections.linked)
+        let list = market.listing(hub.entries, query: query, githubAvailable: githubAvailable,
+                                  linked: connections.linked, onePasswordConnected: onePasswordConnected)
         if list.isEmpty {
             empty
         } else {
@@ -476,9 +489,43 @@ struct ConnectorGallery: View {
                 case .connector(let item): tile(item)
                 case .agentSessions: agentSessionsTile(list)
                 case .service(let item): serviceTile(item)
+                case .onePassword: onePasswordTile
                 }
             }
         }
+    }
+
+    private var onePasswordTile: some View {
+        let name = HubCard.onePassword.name
+        let caption = String(localized: "在本机查找所选登录项目")
+        let action = onePasswordConnected ? String(localized: "管理") : String(localized: "连接")
+        return Button {
+            guard m.appLock?.unlocked == true, startingSource == nil else { return }
+            showingOnePassword = true
+        } label: {
+            HStack(spacing: POS.posSpace12) {
+                AppIcon(logo: nil, symbol: "key.fill", tint: .blue, size: POS.posSizeTile,
+                        applications: [PrivateItemApplication.bundle])
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    HStack(spacing: POS.posSpace8) {
+                        Text(name).font(.posTitle)
+                        HubOfficialTag()
+                    }
+                    Text(caption).font(.posReading).foregroundStyle(Color.hint)
+                }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if onePasswordConnected {
+                        Text(action).font(.posControl)
+                    } else {
+                        Image(systemName: "plus").font(.system(size: 16, weight: .medium))
+                    }
+                }.foregroundStyle(Color.ink).frame(minWidth: 32, minHeight: 32).fixedSize()
+            }
+            .padding(.horizontal, POS.posSpace8)
+            .frame(minHeight: POS.posSizeEntry).contentShape(Rectangle())
+        }
+        .buttonStyle(ConnectorTileStyle())
+        .accessibilityLabel(action + " " + name).accessibilityValue(caption)
     }
 
     private func section<Content: View>(_ title: String, category: HubCategory? = nil, total: Int? = nil,
@@ -573,7 +620,7 @@ struct ConnectorGallery: View {
                         switch row {
                         case .connector(let item): tile(item)
                         case .package(let entry): editorTile(entry)
-                        case .agentSessions, .service: EmptyView()
+                        case .agentSessions, .service, .onePassword: EmptyView()
                         }
                     }
                 }

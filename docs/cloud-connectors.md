@@ -6,9 +6,19 @@
 
 仅当 Mac 检测到可信的本机 GitHub CLI（`gh`）及钥匙串中的登录记录时才显示 GitHub。同步使用 CLI 已登录的 GitHub.com 账号，无需向 PersonOS 粘贴令牌。最多选择 8 个仓库，每次检查其中最近更新的至多 100 条与你有关的议题和拉取请求，包括评审请求。保存标题、状态、更新时间和原文链接等信息。
 
-## 1Password 私人链接
+## 1Password
 
-在 1Password 中选择「复制私人链接」，回到 PersonOS 填写别名，点「粘贴私人链接」和「添加」。请勿填写密码或粘贴公开分享链接。别名和链接只保存在本机钥匙串。打开时会跳到本机 1Password。PersonOS 不读取保险库内容，移除链接也会保留原项目。
+1. 安装官方 1Password 8 桌面应用和 1Password CLI（`op`）。支持 `~/.local/bin/op`、`/usr/local/bin/op` 和 Homebrew 安装。在 1Password 的「设置 → 开发者」中开启[与 1Password CLI 集成](https://www.1password.dev/cli/app-integration)。
+2. 在「连接器 → 本地与自动化 → 1Password」打开 PersonOS 官方采集器，或直接搜索「1Password」。选择账号和保险库，勾选登录项目并确认保存。可以从多个保险库添加项目。
+3. 在采集器内搜索已保存的标题，点选项目回到 1Password 打开。可手动修改选择或刷新标题，不会后台刷新。
+
+**标题也可能包含敏感信息。** 1Password 按账号授权，字段限制由 PersonOS 执行。只有你主动操作时，采集器才会列出账号、保险库或[所选保险库中的登录项目](https://www.1password.dev/cli/reference/management-commands/item#item-list)。它只解析登录项目的标题和定位标识，丢弃列表中的其他元数据，不请求项目详情，不读取密码、验证码或备注。
+
+所选标题和定位标识只保存在本机钥匙串的独立条目中，不进入通用资料库、AI 或设备同步。偏好设置只记录是否已连接。断开连接只删除本机索引，原项目仍在 1Password 中。
+
+### 1Password 私人链接
+
+「设置 → 隐私 → 1Password 私人链接」与采集器相互独立。在 1Password 中选择「复制私人链接」，回到 PersonOS 填写别名，点「粘贴私人链接」和「添加」。请勿填写密码或粘贴公开分享链接。别名和链接仅存于本机钥匙串，移除链接会保留原项目。
 
 ## 管理与撤销
 

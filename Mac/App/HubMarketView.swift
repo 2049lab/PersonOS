@@ -311,7 +311,8 @@ struct HubBrowser {
         return entries.first { $0.id == selectedID }
     }
 
-    func listing(_ entries: [HubEntry], query: String, forCategoryMenu: Bool = false, githubAvailable: Bool = false, linked: Set<ConnectedSource> = []) -> HubListing {
+    func listing(_ entries: [HubEntry], query: String, forCategoryMenu: Bool = false, githubAvailable: Bool = false,
+                 linked: Set<ConnectedSource> = [], onePasswordConnected: Bool = false) -> HubListing {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let includeHost = sourceID == nil || installedOnly
         let discovery = !forCategoryMenu && !installedOnly && sourceID == nil && category == nil && search.isEmpty
@@ -322,6 +323,11 @@ struct HubBrowser {
         }
         var list = HubListing()
         if includeHost {
+            if includes(.automation), !installedOnly || onePasswordConnected {
+                let aliases = "1Password One Password 登录项目 密码管理器 保险库 login vault"
+                list.hasOnePassword = matchesTitle(.automation) || search.split(whereSeparator: \.isWhitespace)
+                    .allSatisfy { aliases.localizedCaseInsensitiveContains(String($0)) }
+            }
             let service = ConnectedSource.github
             if (githubAvailable || linked.contains(service)), !installedOnly || linked.contains(service),
                includes(service.category), matchesTitle(service.category) || service.matches(search) {
@@ -377,7 +383,7 @@ struct HubBrowser {
 }
 
 enum HubCard: Identifiable {
-    case package(HubEntry), connector(Connector), agentSessions, service(ConnectedSource)
+    case package(HubEntry), connector(Connector), agentSessions, service(ConnectedSource), onePassword
 
     var id: String {
         switch self {
@@ -385,6 +391,7 @@ enum HubCard: Identifiable {
         case .connector(let item): "connector:" + item.name
         case .agentSessions: "agent-sessions"
         case .service(let service): "service:" + service.rawValue
+        case .onePassword: "one-password"
         }
     }
 
@@ -394,6 +401,7 @@ enum HubCard: Identifiable {
         case .connector(let item): item.name
         case .agentSessions: HubDestination.agents.name
         case .service(let service): service.name
+        case .onePassword: "1Password"
         }
     }
 }
@@ -409,6 +417,7 @@ struct HubListing {
     var updates = [HubEntry]()
     var unavailable = [HubEntry]()
     var services = [ConnectedSource]()
+    var hasOnePassword = false
     var standalone = [Connector]()
     var agents = [Connector]()
     var agentPackages = [HubEntry]()
@@ -417,6 +426,7 @@ struct HubListing {
     var categories: [HubCategory] {
         var present = Set(groups.keys)
         present.formUnion(services.map(\.category))
+        if hasOnePassword { present.insert(.automation) }
         if hasAgentSessions { present.insert(.assistant) }
         present.formUnion(standalone.map { HubCategory.category(for: $0) })
         present.formUnion((updates + unavailable).map { HubCategory.category(for: $0) })
@@ -433,12 +443,13 @@ struct HubListing {
         }
         cards += packages.map(HubCard.package)
         cards += services.filter { $0.category == group }.map(HubCard.service)
+        if group == .automation && hasOnePassword { cards.insert(.onePassword, at: min(cards.count, 3)) }
         if order == .name { cards.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
         return cards
     }
 
     var isEmpty: Bool {
-        services.isEmpty && groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty
+        !hasOnePassword && services.isEmpty && groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty
     }
 }
 

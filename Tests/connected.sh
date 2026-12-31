@@ -27,3 +27,6 @@ run_connected_check ConnectedContacts "$shared" Mac/App/ConnectedContacts.swift
 run_connected_check ConnectedMail "$shared" Mac/App/ConnectedMail{,Automation}.swift
 run_connected_check ConnectedGitHub "$shared" Mac/App/ConnectedGitHub{,CLI}.swift
 run_connected_check PrivateItemLinks Mac/App/PrivateItemLinks.swift
+run_connected_check OnePasswordCLI Mac/App/OnePasswordCLI.swift
+run_connected_check OnePasswordIndex Mac/App/PrivateItemLinks.swift Mac/App/OnePasswordIndex.swift
+run_connected_check OnePasswordSelection Mac/App/PrivateItemLinks.swift Mac/App/OnePassword{CLI,Index,Selection}.swift

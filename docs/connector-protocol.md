@@ -126,7 +126,17 @@ The Mac app includes both readers. Hub supplies their manifests and field descri
 The default build ships without account credentials. The Mac checks availability separately from the Hub index.
 
 - **GitHub** appears when the Mac detects a trusted local GitHub CLI (`gh`) installation and a GitHub.com login in Keychain. It uses the CLI’s signed-in account to check up to eight selected repositories for the latest 100 issues and pull requests involving you, including review requests. Records include title, status, update time and a link.
-- **1Password** opens a private item link in the verified local app. The alias and link stay in this Mac’s Keychain. PersonOS does not read vault contents or add links to the archive.
+- **[1Password](#1password)** is an official PersonOS collector for finding selected Login items on this Mac.
+
+### 1Password
+
+Install the official 1Password 8 desktop app and CLI (`op`). PersonOS supports `~/.local/bin/op`, `/usr/local/bin/op` and Homebrew installations. In 1Password, enable [Settings → Developer → Integrate with 1Password CLI](https://www.1password.dev/cli/app-integration).
+
+Open **Connectors → Local & Automation → 1Password** or search for **1Password**. Choose an account and vault, select Login items and confirm. Repeat for other vaults. Search saved titles inside the collector to reopen an item in 1Password. Changes and refreshes are manual.
+
+**Titles can contain sensitive information.** 1Password authorizes the CLI at the account level. PersonOS enforces the field limits. Only user actions trigger `op account list`, `op vault list` or [`op item list --categories Login --account <account> --vault <vault>`](https://www.1password.dev/cli/reference/management-commands/item#item-list). PersonOS decodes Login titles and IDs, discards other item metadata and never calls `op item get` or reads passwords, one-time codes or notes.
+
+A dedicated local Keychain entry holds the selected titles and account, vault and item IDs. Preferences store only a connection flag. The index stays out of the archive, AI and device sync. Disconnecting removes only the local index. **Settings → Privacy → 1Password Private Links** remains independent.
 
 ### Legacy accounts
 
