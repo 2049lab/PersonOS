@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PersonOS 文档 · PersonOS Docs</title>
+    <link rel="canonical" href={new URL('./zh/', Astro.url)} />
+    <script is:inline>
+      const path = navigator.language.toLowerCase().startsWith('zh') ? './zh/' : './en/'
+      location.replace(path + location.search + location.hash)
+    </script>
+    <noscript><meta http-equiv="refresh" content="0;url=./zh/" /></noscript>
+  </head>
+  <body data-pagefind-ignore><a href="./zh/">PersonOS 文档</a> · <a href="./en/" lang="en">PersonOS Docs</a></body>
+</html>

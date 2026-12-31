@@ -1,0 +1,19 @@
+---
+import TableOfContents from '@astrojs/starlight/components/TableOfContents.astro'
+import EditLink from '@astrojs/starlight/components/EditLink.astro'
+import { MessageSquareText, List, ExternalLink } from '@lucide/astro'
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+---
+<div class="outline">
+  <List size={16} aria-hidden="true" />
+  <TableOfContents />
+  <div class="resources">
+    <EditLink />
+    <a href="https://github.com/2049lab/PersonOS/issues/new/choose">
+      <MessageSquareText size={15} />{zh ? '反馈问题' : 'Report an issue'}
+    </a>
+    <a href="https://github.com/2049lab/PersonOS/releases">
+      <ExternalLink size={15} />{zh ? '版本记录' : 'Releases'}
+    </a>
+  </div>
+</div>

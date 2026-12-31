@@ -1,0 +1,28 @@
+---
+import MarkdownContent from '@astrojs/starlight/components/MarkdownContent.astro'
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+---
+<MarkdownContent><slot /></MarkdownContent>
+<dialog id="image-viewer" aria-label={zh ? '查看原图' : 'Image preview'} class="print:hidden">
+  <button type="button" aria-label={zh ? '关闭' : 'Close'}>×</button>
+  <img alt="" />
+</dialog>
+<script>
+  const viewer = document.querySelector<HTMLDialogElement>('#image-viewer')!
+  const preview = viewer.querySelector('img')!
+  for (const image of document.querySelectorAll<HTMLImageElement>('.sl-markdown-content p > img')) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'zoom'
+    button.setAttribute('aria-haspopup', 'dialog')
+    image.loading = 'eager'
+    image.replaceWith(button)
+    button.append(image)
+    button.addEventListener('click', () => {
+      preview.src = image.currentSrc
+      preview.alt = image.alt
+      viewer.showModal()
+    })
+  }
+  viewer.addEventListener('click', () => viewer.close())
+</script>

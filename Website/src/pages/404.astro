@@ -1,0 +1,28 @@
+---
+const base = import.meta.env.BASE_URL
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>404 · PersonOS</title>
+    <link rel="icon" href={base + 'favicon.svg'} />
+  </head>
+  <body data-pagefind-ignore>
+    <main>
+      <img src={base + 'favicon.svg'} width="48" height="48" alt="PersonOS" />
+      <h1>404</h1>
+      <p>没有找到这篇文档。<span lang="en">Page not found.</span></p>
+      <a href={base + 'zh/'}>返回文档首页</a>
+      <a lang="en" href={base + 'en/'}>Open documentation</a>
+    </main>
+  </body>
+</html>
+<style>
+  :root { font: 1rem/1.65 system-ui, sans-serif; color-scheme: light dark; }
+  main { max-width: 38rem; margin: 18vh auto; padding: 1.5rem; }
+  h1 { font-size: 2.75rem; margin: .5rem 0; }
+  a { color: light-dark(#bd3518, #ff977b); margin-right: 1rem; }
+</style>

@@ -1,0 +1,15 @@
+{
+  "search.label": "搜索文档",
+  "tableOfContents.overview": "概览",
+  "heading.anchorLabel": "链接到「{{title}}」",
+  "pagefind.clear_search": "清除",
+  "pagefind.load_more": "显示更多结果",
+  "pagefind.search_label": "搜索文档",
+  "pagefind.filters_label": "筛选",
+  "pagefind.zero_results": "没有找到「[SEARCH_TERM]」，试试更短的关键词。",
+  "pagefind.one_result": "「[SEARCH_TERM]」有 [COUNT] 个结果",
+  "pagefind.many_results": "「[SEARCH_TERM]」有 [COUNT] 个结果",
+  "pagefind.alt_search": "没有找到「[SEARCH_TERM]」，下方是「[DIFFERENT_TERM]」的结果。",
+  "pagefind.search_suggestion": "没有找到「[SEARCH_TERM]」，也可以试试这些关键词。",
+  "pagefind.searching": "正在搜索「[SEARCH_TERM]」…"
+}

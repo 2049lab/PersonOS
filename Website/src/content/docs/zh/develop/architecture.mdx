@@ -1,0 +1,33 @@
+---
+title: 架构与数据流
+description: "一条手记保存后，时间线能显示它，搜索能找到它。其他应用想引用这条手记，还需要单独申请读取。沿着这条路径，可以看清 PersonOS、Kristal 和 TiMem 各自负责什么。"
+---
+import Flow from '../../../../components/Flow.astro'
+
+一条手记保存后，时间线能显示它，搜索能找到它。其他应用想引用这条手记，还需要单独申请读取。沿着这条路径，可以看清 PersonOS、Kristal 和 TiMem 各自负责什么。
+
+<Flow />
+
+## 从来源到原件
+
+手记由 Mac 应用直接保存。接入外部来源时，[PersonOS Hub](https://github.com/2049lab/personos-hub) 提供解析器和采集器，Mac 负责选择账号、确认范围、调度任务和保存结果。安装采集器不会自动开启采集。
+
+以 AI 会话为例，只读索引可以按标题和来源查找会话，详情依赖原日志。手动导入或开启同步后，正文才存入原件库。断开来源会停止后续同步，已导入的原件仍在。
+
+## 保存和更新
+
+[Swift 归档接口](https://github.com/2049lab/PersonOS/blob/main/Mac/Shared/KristalArchive.swift)通过本机管道调用 [Kristal 适配器](https://github.com/2049lab/PersonOS/blob/main/Mac/Kristal/archive.py)。适配器根据原记录 ID 生成稳定的 `external_id`，写入后再读回，核对标题、正文和来源等字段。修改同一条手记会更新版本，原链接继续有效。
+
+| 数据 | 默认位置与用途 |
+| --- | --- |
+| 原件 | Kristal 在 `~/.kristal/` 保存 Item。手记用 `document/note`，剪藏用 `document/doc` |
+| 附件 | 二进制内容存为 Blob，原件通过 `blob_id` 引用 |
+| 应用数据 | `~/Library/Application Support/PersonOS/` 保存来源开关、草稿、审计记录和手动整理的记忆 |
+
+## 从检索到交付
+
+时间线可直接搜索原件，无需等待主线生成。主线从可见原件的快照构建，单独保存。派生索引也可能含有正文，调试时请使用虚构资料。
+
+在主分支构建中，客户端按主题申请摘录时，PersonOS 先限定可读来源和版本。[本机检索](https://github.com/2049lab/PersonOS/blob/main/Mac/Kristal/original_search.py)使用 TiMem 筛选、去重和排序。Mac 再按原件核对引文。会话引文还要匹配发言人角色、时间和文本位置。
+
+默认由用户逐次选择摘录。[审批服务](https://github.com/2049lab/PersonOS/blob/main/Mac/Access/LocalAccess.swift)在发送前复核内容并写入审计记录。所选内容已变或审计写入失败，客户端就拿不到摘录。可用[一次 MCP 请求](../access/)验证这个边界。

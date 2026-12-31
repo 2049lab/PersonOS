@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> &nbsp;·&nbsp;
+  <a href="https://2049lab.github.io/PersonOS/en/">Documentation</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">Mac &amp; Chrome downloads</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">Film</a> &nbsp;·&nbsp;
   <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
@@ -71,7 +72,7 @@ Install with `brew install 2049lab/tap/personos`. For later updates, run `brew u
 
 ### Using more than one Mac?
 
-Install PersonOS on each Mac and open **设置 → AI 与设备 → 个人主机**. Choose **使用这台 Mac 托管** on the Mac that holds your library and **连接已有主机** on the others. On the host, approve browsing and search separately from AI conversation uploads. [Pair your Macs](docs/personal-host.md#使用桌面-app)
+Install PersonOS on each Mac. In Preview 4, open **授权 → AI 与设备 → 个人主机**. In a build from this branch, start in **设置** instead. Choose **使用这台 Mac 托管** on the Mac that holds your library and **连接已有主机** on the others. On the host, approve browsing and search separately from AI conversation uploads. [Pair your Macs](https://2049lab.github.io/PersonOS/en/connect/devices/)
 
 Preview 4 saves Chrome clips on the Mac where you clip. Builds from this branch support [optional clip sync](docs/node.md#manual-browser-clips) when both Macs allow it. New builds include [background sync](docs/node.md#background-sync-in-the-app). The [terminal tools](docs/node.md#install-and-pair-the-optional-terminal-tools) are optional. Enable each source in one place.
 
@@ -83,9 +84,9 @@ This week, the family is picking the first photos for a winter bird album. Zoom 
 
 ![One December goal connected to two yearly goals and a week of work. Fictional entries.](docs/images/memory.png)
 
-Open **记忆** and pinch to zoom on the timeline, or choose a year, month, week or day. **最新状态** shows the current version. **截至当时** shows what you had saved by the end of that period. [How time and relationships work](docs/personal-context.md)
+Press **⌘ 2** and open **项目与目标** (Projects and Goals). Select a date on the timeline to see the last version saved by the end of that day. Click **最新** to return to the present. [Revisit a goal over time](https://2049lab.github.io/PersonOS/en/guide/memory/)
 
-Press **⌘ 2** to open **记忆 → 洞察**. PersonOS finds recurring topics on your Mac without a model. A compatible on-device model can help interpret the passages. To use an external model, select the excerpts and confirm before sending.
+In **记忆** (Memory), choose **… → 主题洞察** (Topic insights). PersonOS finds recurring topics on your Mac without a model. A compatible on-device model can help interpret the passages. To use an external model, select the excerpts and confirm before sending.
 
 ## Choose what to connect
 

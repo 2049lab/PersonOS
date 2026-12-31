@@ -1,0 +1,35 @@
+---
+title: Architecture and data flow
+sidebar:
+  label: Architecture
+description: "Save a note on your Mac and it appears on the timeline. You can search for it immediately. If another app wants to quote the note, it needs permission to read the excerpt. Here’s how PersonOS, Kristal and TiMem handle those steps."
+---
+import Flow from '../../../../components/Flow.astro'
+
+Save a note on your Mac and it appears on the timeline. You can search for it immediately. If another app wants to quote the note, it needs permission to read the excerpt. Here’s how PersonOS, Kristal and TiMem handle those steps.
+
+<Flow />
+
+## Collect a record
+
+The Mac app saves your notes directly. For external sources, [PersonOS Hub](https://github.com/2049lab/personos-hub) provides collectors and parsers. The Mac app handles account selection, permissions, scheduling and storage. Installing a collector leaves access off until you authorize it.
+
+Take an AI conversation. A read-only index can find the session by title and source while the original log stays in place. Opening the conversation still requires that log. A manual import or an authorized sync saves the conversation text in the archive. Disconnecting stops future syncs and leaves imported records in place.
+
+## Store an original
+
+The [Swift archive interface](https://github.com/2049lab/PersonOS/blob/main/Mac/Shared/KristalArchive.swift) calls the [Kristal adapter](https://github.com/2049lab/PersonOS/blob/main/Mac/Kristal/archive.py) through a local pipe. The adapter derives a stable `external_id` from the source record ID. After each write, it reads the item back to verify the title, text, source and other fields. Editing a note updates its version while preserving existing links.
+
+| Data | Default storage |
+| --- | --- |
+| Originals | Kristal stores items under `~/.kristal/`. Notes use `document/note` and web clips use `document/doc` |
+| Attachments | Each item references the binary content of its attachments by `blob_id` |
+| App data | Source settings, drafts, audit records and manually curated memories live under `~/Library/Application Support/PersonOS/` |
+
+## Find and share an excerpt
+
+Timeline search works on originals. It can run before related stories are ready. PersonOS builds stories separately from a snapshot of visible records. Derived indexes may also contain personal text, so use fictional data for debugging.
+
+In builds from `main`, PersonOS first restricts a topic search to permitted sources and versions. The [local reader](https://github.com/2049lab/PersonOS/blob/main/Mac/Kristal/original_search.py) uses TiMem to select, deduplicate and rank passages. The Mac checks each citation against its original, including the speaker role, timestamp and text location for quoted turns.
+
+By default, the user selects excerpts for each request. The [approval service](https://github.com/2049lab/PersonOS/blob/main/Mac/Access/LocalAccess.swift) checks the selection again and records the decision before delivery. A changed selection or a failed audit write stops delivery. Try [requesting a note with MCP](../access/).

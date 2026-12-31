@@ -1,0 +1,40 @@
+---
+import { SquarePen, Database, ScanSearch, Fingerprint, FileText, ArrowRight } from '@lucide/astro'
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+const steps = [
+  { Icon: SquarePen, name: zh ? '采集' : 'Capture', hint: zh ? '手记、剪藏' : 'Notes, clips' },
+  { Icon: Database, name: zh ? '保存原件' : 'Store', hint: 'Kristal' },
+  { Icon: ScanSearch, name: zh ? '检索与排序' : 'Rank results', hint: 'TiMem' },
+  { Icon: Fingerprint, name: zh ? '确认范围' : 'Approve', hint: zh ? 'Mac 授权' : 'Mac user' },
+  { Icon: FileText, name: zh ? '交付摘录' : 'Share', hint: zh ? 'MCP 客户端' : 'MCP client' },
+]
+---
+<figure class="not-content">
+  <ol>
+    {steps.map(({ Icon, name, hint }, i) => (
+      <li>
+        {i > 0 && <ArrowRight class="connector" size={16} aria-hidden="true" />}
+        <Icon size={24} strokeWidth={1.7} />
+        <strong>{name}</strong>
+        <span>{hint}</span>
+      </li>
+    ))}
+  </ol>
+  <figcaption>{zh ? '本机 MCP 按主题读取摘录时，原件始终留在 Mac 上。' : 'In a topic-based MCP request, originals stay on the Mac.'}</figcaption>
+</figure>
+<style>
+  figure { margin-block: 1.6rem; text-align: center; }
+  ol { display: flex; gap: 1rem; padding: 1.5rem .5rem; background: var(--surface); border-radius: .85rem; border: 1px solid var(--line); }
+  li { position: relative; display: grid; flex: 1; justify-items: center; color: var(--gray-3); font-size: .8rem; }
+  li:nth-child(4) > :global(svg:last-of-type) { color: var(--brand); }
+  strong { font-size: .93rem; color: var(--foreground); margin-top: .6rem; }
+  li :global(.connector) { position: absolute; top: 4px; left: -1rem; color: var(--gray-4); }
+  figcaption { font-size: .85rem; color: var(--gray-3); margin-top: .7rem; }
+  @media(max-width: 40rem) {
+    ol { flex-direction: column; gap: 1.7rem; padding: 1rem 1.25rem; }
+    li { display: flex; align-items: center; gap: 1rem; }
+    li :global(.connector) { left: 4px; top: -1.35rem; transform: rotate(90deg); }
+    strong { margin: 0; }
+    span { margin-left: auto; }
+  }
+</style>

@@ -1,0 +1,59 @@
+---
+title: Quickstart
+description: Install PersonOS on your Mac, save a note, and find it on your timeline. Build from source or connect an MCP client.
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components'
+
+PersonOS is an open-source Mac app for keeping notes, web clips, and AI conversations in one local library. Browse by date or search the original text. Writing and searching work offline without an account or a model.
+
+## Install PersonOS
+
+Preview 4 requires **Apple silicon**, **macOS 26 or later**, and **Touch ID**. The Mac interface is in Simplified Chinese. [Back up your library](./guide/backup/) before upgrading.
+
+<Tabs>
+  <TabItem label="Homebrew">
+    ```sh frame="none"
+    brew install 2049lab/tap/personos
+    ```
+  </TabItem>
+  <TabItem label="Disk image">
+    Download the [DMG](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) and its [checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256). Run this command in the download folder. Once it prints `OK`, open the DMG and drag PersonOS into Applications.
+
+    ```sh frame="none"
+    shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
+    ```
+  </TabItem>
+  <TabItem label="Build from source">
+    [Set up Xcode, Python, Go, and Node.js](./develop/build/). Development builds use the same library as the preview by default.
+
+    ```sh frame="none"
+    git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
+    cd PersonOS
+    PERSONOS_SIGN_IDENTITY=- Scripts/build.sh
+    open .build/PersonOS.app
+    ```
+  </TabItem>
+</Tabs>
+
+Open PersonOS, unlock with Touch ID, and click **跳过介绍** (Skip introduction) to reach the timeline.
+
+## Save and find a note
+
+1. On the timeline, press <kbd>⌘ N</kbd> and type “Three egrets landed by the old ferry at low tide.”
+2. Press <kbd>⌘ Return</kbd> to save. Look for your note under today’s date.
+3. Press <kbd>⌘ F</kbd>, search for `old ferry`, select the result, and press <kbd>Return</kbd> to open the original.
+
+![A fictional day on the timeline, with notes, a web clip, a chat, and a calendar on the right.](../../../../../docs/images/timeline.png)
+
+Select a date in the calendar to see that day's notes, clips, and conversations. The example uses fictional records. A new library starts empty.
+
+## Add other sources
+
+- [Import a CSV](./guide/import/) to see earlier observations on their original dates.
+- [Clip a web page in Chrome](./connect/browser/) and search the passage on your Mac.
+- [Connect AI sessions](./connect/sessions/) and choose which conversations to keep.
+- [Pair an iPhone](./connect/iphone/) to sync note text. This requires building the iPhone app from source.
+
+## Develop and contribute
+
+See [how PersonOS stores and retrieves records](./develop/architecture/), then [build a collector](./develop/collector/) or [request an excerpt over MCP](./develop/access/). To work on the app itself, start with the [offline tests](./develop/contribute/) on Linux or macOS.

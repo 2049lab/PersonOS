@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="README.md">English</a> &nbsp;·&nbsp;
+  <a href="https://2049lab.github.io/PersonOS/zh/">使用与开发文档</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/tag/v0.2.0-preview.4">下载 Mac 应用与 Chrome 扩展</a> &nbsp;·&nbsp;
   <a href="https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.2/PersonOS-Starlight.mp4">短片</a> &nbsp;·&nbsp;
   <a href="#从源码构建">从源码构建</a> &nbsp;·&nbsp;
@@ -75,7 +76,7 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 ### 有多台 Mac？
 
-每台 Mac 都安装 PersonOS，打开「设置 → AI 与设备 → 个人主机」。保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。在主机上分别授权「浏览与搜索资料」和「同步 AI 会话」。[查看配对步骤](docs/personal-host.md#使用桌面-app)
+每台 Mac 都安装 PersonOS。预览版 4 打开「授权 → AI 与设备 → 个人主机」，从此分支构建的版本从「设置」进入。保存资料库的 Mac 选「使用这台 Mac 托管」，其他 Mac 选「连接已有主机」。在主机上分别授权「浏览与搜索资料」和「同步 AI 会话」。[查看配对步骤](https://2049lab.github.io/PersonOS/zh/connect/devices/)
 
 预览版 4 的 Chrome 剪藏保存在当前 Mac。从此分支构建的版本支持在两台 Mac 分别开启[手动剪藏同步](docs/personal-host.md#手动剪藏)。新构建已内置 [Node 后台同步](docs/personal-host.md#后台同步)，[终端工具](docs/node.md#install-and-pair-the-optional-terminal-tools)按需安装。同一来源只在一处开启。
 
@@ -87,9 +88,9 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 
 ![同一个月目标关联两个年目标和一项周目标，图中资料均为虚构。](docs/images/memory.png)
 
-打开「记忆」，用双指缩放时间轴，或按年、月、周、日查看。「最新状态」显示当前版本，「截至当时」显示所选时段结束前保存的最后一个版本。[时间与关联](docs/local-mac.md#沿时间查看记忆)
+按 **⌘ 2** 打开「记忆」，选择「项目与目标」。点时间轴上的日期，查看当天结束前保存的最后一个版本。点「最新」回到当前。[按时间回看记忆](https://2049lab.github.io/PersonOS/zh/guide/memory/)
 
-按 **⌘ 2** 打开「记忆 → 洞察」。查找反复出现的主题无需模型。支持中文的系统模型可在本机解读摘录。使用外部模型时，勾选摘录并确认后才会发送。
+在「记忆」右上角选择「… → 主题洞察」。查找反复出现的主题无需模型。支持中文的系统模型可在本机解读摘录。使用外部模型时，勾选摘录并确认后才会发送。
 
 ## 自己决定接入什么
 

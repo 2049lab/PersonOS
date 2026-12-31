@@ -1,0 +1,59 @@
+---
+title: 快速开始
+description: 安装 PersonOS for Mac，写一篇手记，再从本机时间线找到它。也可以从源码构建或接入 MCP 客户端。
+---
+import { Tabs, TabItem } from '@astrojs/starlight/components'
+
+PersonOS 是一款开源的 Mac 个人记忆应用。手记、网页剪藏和 AI 对话保存在本机，可以按日期浏览，也可以直接搜索原文。写手记和搜索无需账号或模型。
+
+## 安装 PersonOS
+
+预览版 4 需要 **Apple 芯片、macOS 26 或更高版本**，并已设置 **触控 ID**。升级前请先[备份资料库](./guide/backup/)。
+
+<Tabs>
+  <TabItem label="Homebrew">
+    ```sh frame="none"
+    brew install 2049lab/tap/personos
+    ```
+  </TabItem>
+  <TabItem label="DMG 安装包">
+    下载 [Mac 安装包](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) 和 [SHA-256 校验文件](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256)，在下载目录运行下面的命令。显示 `OK` 后打开 DMG，把 PersonOS 拖入「应用程序」。
+
+    ```sh frame="none"
+    shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
+    ```
+  </TabItem>
+  <TabItem label="从源码构建">
+    先按[构建指南](./develop/build/)准备 Xcode、Python、Go 和 Node.js。开发版默认与预览版共用资料库。
+
+    ```sh frame="none"
+    git clone --recurse-submodules https://github.com/2049lab/PersonOS.git
+    cd PersonOS
+    PERSONOS_SIGN_IDENTITY=- Scripts/build.sh
+    open .build/PersonOS.app
+    ```
+  </TabItem>
+</Tabs>
+
+打开 PersonOS，用触控 ID 解锁。点「跳过介绍」进入时间线。
+
+## 写下并找回一条手记
+
+1. 在时间线按 <kbd>⌘ N</kbd>，输入「清早退潮，三只白鹭落在旧渡口的浅滩上。」
+2. 按 <kbd>⌘ Return</kbd> 保存。今天的日期下会多出一条手记。
+3. 按 <kbd>⌘ F</kbd> 搜索 `旧渡口`，选中结果，按 <kbd>Return</kbd> 打开原文。
+
+![时间线示例，左侧按时刻排列手记、网页和对话，右侧月历显示有记录的日期。资料均为虚构。](../../../../../docs/images/timeline.png)
+
+点右侧月历里的日期，查看那一天的手记、剪藏和对话。上图是虚构示例，首次安装的资料库是空的。
+
+## 接入其他来源
+
+- [导入一个 CSV 文件](./guide/import/)，把过去的观察记录按日期放回时间线。
+- [用 Chrome 剪藏网页](./connect/browser/)，在 Mac 上搜索保存的段落。
+- [接入 AI 会话](./connect/sessions/)，选择要保留的对话和时间范围。
+- [配对 iPhone](./connect/iphone/)，在两台设备间同步手记文字。此功能需要自行构建 iPhone 应用。
+
+## 开发与贡献
+
+了解[原件如何保存和检索](./develop/architecture/)，再试着[开发采集器](./develop/collector/)或[通过 MCP 申请一段摘录](./develop/access/)。想改进客户端，可以先在 Linux 或 macOS 上[运行离线测试](./develop/contribute/)。

@@ -1,0 +1,37 @@
+---
+const zh = Astro.locals.starlightRoute.locale === 'zh'
+const changes = zh ? [
+  ['12 月 6 日', '计划中', '选出第一组白鹭照片'],
+  ['12 月 8 日', '已开始', '给三张照片写图注'],
+  ['12 月 12 日', '已完成', '相册已经装订好'],
+] : [
+  ['Dec 6', 'Planned', 'Pick the first set of egret photos'],
+  ['Dec 8', 'Started', 'Write captions for three photos'],
+  ['Dec 12', 'Completed', 'The album is bound'],
+]
+---
+<fieldset class="not-content">
+  <legend>{zh ? '示例 · 选择日期，查看当时的相册进度' : 'Example · Choose a date to check progress on the album'}</legend>
+  {changes.map(([date, state, detail], i) => (
+    <label>
+      <input type="radio" checked={i === 1} name="as-of" />
+      {date}
+      <span><strong>{state}</strong>{detail}</span>
+    </label>
+  ))}
+</fieldset>
+<style>
+  fieldset { display: flex; background: var(--surface); padding: 1.1rem 0; position: relative; border: 1px solid var(--line); border-radius: .85rem; margin: 1.6rem 0 0; }
+  legend { font-size: .88rem; color: var(--gray-3); background: var(--background); padding: 0 .65rem; margin-left: .6rem; border-radius: .6rem; }
+  label { text-align: center; width: 33.333%; cursor: pointer; font-size: .9rem; color: var(--quiet); padding-bottom: 4rem; }
+  label:has(:checked) { color: var(--ink); font-weight: 600; }
+  input { cursor: pointer; display: block; accent-color: var(--ink); width: 1rem; height: 1rem; margin: 0 auto .4rem; }
+  label:not(:last-of-type)::before { content: ''; position: absolute; width: calc(33.333% - 2rem); margin: .49rem 0 0 1rem; height: 1px; background: var(--gray-5); pointer-events: none; }
+  span { position: absolute; inset: auto .7rem .8rem; display: flex; align-items: center; justify-content: center; font-weight: 400; color: var(--text); gap: .7rem; padding: .65rem; background: var(--background); border-radius: .58rem; }
+  strong { color: var(--ink); }
+  input:not(:checked) ~ span { display: none; }
+  @media(max-width: 38rem) {
+    label { padding-bottom: 6rem; }
+    span { flex-direction: column; gap: .15rem; line-height: 1.4; }
+  }
+</style>

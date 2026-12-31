@@ -1,0 +1,20 @@
+{
+  "name": "personos-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && node verify.mjs",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/starlight": "0.43.4",
+    "@lucide/astro": "1.97.0",
+    "astro": "7.5.5",
+    "starlight-theme-black": "0.7.3"
+  },
+  "devDependencies": {
+    "parse5": "8.1.1"
+  }
+}

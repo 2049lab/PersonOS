@@ -1,0 +1,13 @@
+---
+import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro'
+import ArrowUpRight from '@lucide/astro/icons/arrow-up-right'
+const { locale, siteTitleHref } = Astro.locals.starlightRoute
+const zh = locale === 'zh'
+const dev = Astro.url.pathname.includes('/develop/')
+---
+<SiteTitle />
+<nav class="sections" aria-label={zh ? '文档分区' : 'Sections'}>
+  <a href={siteTitleHref} aria-current={!dev && 'location'}>{zh ? '使用指南' : 'Guide'}</a>
+  <a href={siteTitleHref + 'develop/architecture/'} aria-current={dev && 'location'}>{zh ? '开发者' : 'Developers'}</a>
+  <a href="https://github.com/2049lab/personos-hub">Hub <ArrowUpRight size={14} /></a>
+</nav>
