@@ -72,9 +72,13 @@ Mac 构建直接打包 [ICNS](Mac/Resources/PersonOS.icns)，iPhone 使用[不�
 
 ### 记录与搜索
 
-⌥ 空格在当前屏幕打开记录浮窗。点侧栏「搜索」或在时间线按 ⌘ F，直接打开同一浮窗的搜索页。输入框为空时，按 → 从记录切到搜索，按 ← 返回。输入文字或选词时，方向键留给编辑器和输入法。切换时保留手记草稿。
+「搜索本机原件」位于主窗口右上角。时间线把它放在工具栏末端，右缘与日历对齐。其他页面单独预留顶栏，避免遮挡分段控件。输入框沿用 `size/input` 和 `radius/control`，宽度以 `size/search` 为上限。侧栏展开或操作变多时，搜索框让出空间。本机时间线的空框在未聚焦时显示 ⌘ F 提示。
 
-搜索默认显示最近的本机原件。类型筛选在输入框下方。每项显示来源、标题、时间和可用的匹配摘录。按 ↑ 或 ↓ 选择，回车打开原件。「查看全部」把关键词和类型带到时间线。点到外面或按 Esc 收起浮窗，清空本次浮窗搜索。
+打开窗口时搜索框不自动聚焦。搜索入口默认使用纸面和轻投影。悬停时提亮，聚焦后隐藏快捷键，使用浮层投影与浅紫色内描边。点入口或在本机时间线按 ⌘ F 打开同一个浮窗。在完整结果页直接编辑当前关键词。
+
+⌥ 空格在当前屏幕打开记录浮窗。输入框为空时，按 → 从记录切到搜索，按 ← 返回。输入文字或选词时，方向键留给编辑器和输入法。切换时保留手记草稿。
+
+两个入口共用一个磨砂浮窗，输入区在顶部，类型筛选固定在底部。「全部」按首条命中的顺序分组，组内保留检索顺序。微信消息单独成组。清空关键词后收起匹配项。按 ↑ 或 ↓ 跨组选择，回车打开原件。「查看全部」把关键词和类型带到时间线。按 Esc 关闭浮窗。减少透明度时使用实色，减少动态效果时直接切换选中行。
 
 时间线里的历史会话从第一条开始，接近末尾时继续载入。页头显示标题、来源和时间，正文跨天或间隔超过 20 分钟时显示时间。没有消息时间就省略。历史会话不显示输入框、日志文件名和原文切换。
 
@@ -160,9 +164,9 @@ Mac 构建直接打包 [ICNS](Mac/Resources/PersonOS.icns)，iPhone 使用[不�
 | scale | low #EEEDFA · mid #C6BFF7 · high #948BCF · peak #6759B7 |
 | space | 0 0 · 4 4 · 8 8 · 12 12 · 16 16 · 20 20 · 24 24 · 28 28 · 32 32 · 36 36 · 40 40 · 48 48 · 56 56 · 64 64 |
 | radius | small 8 · control 10 · card 12 · panel 16 · pill 999 · group 18 |
-| size | icon 14 · symbol 16 · badge 28 · button 32 · input 32 · rail 52 · header 44 · sidebar 192 · column 780 · tile 36 · titlebar 32 · directory 268 · row 52 · entry 56 · daySummary 80 |
+| size | icon 14 · symbol 16 · badge 28 · button 32 · input 32 · rail 52 · header 44 · sidebar 192 · column 780 · tile 36 · search 400 · searchPreview 780 · titlebar 32 · directory 268 · row 52 · entry 56 · daySummary 80 |
 | duration | press 0.12 · slide 0.24 · change 0.26 · zoom 0.34 · glide 0.32 |
-| opacity | paper 0.93 · focus 0.36 |
+| opacity | paper 0.93 · frost 0.5 · focus 0.36 |
 
 <!-- tokens:end -->
 

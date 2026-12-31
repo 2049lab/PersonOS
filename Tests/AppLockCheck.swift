@@ -226,6 +226,9 @@ import WebKit
         UserDefaults.standard.set(true, forKey: AgentSetupStage.preference)
         let shell = window.contentView!
         precondition(shell !== screen && desktop.model?.page == .timeline && desktop.model?.actionPanel == .search)
+        guard window.initialFirstResponder === shell else {
+            throw LocalFailure("Opening the workspace should leave search inactive")
+        }
         precondition(!shell.isHidden)
         print("PASS  one automatic prompt on entry, cancellation, configuration changes and focus during verification")
         desktop.showTimeline()
@@ -519,11 +522,14 @@ import WebKit
         try await wait { lock.unlocked }
         let pageBeforeFocus = model.page
         desktop.search()
-        try await wait { window.firstResponder is NSTextView }
-        let titlebar = window.firstResponder as! NSTextView
-        precondition(model.actionPanel == .closed && model.page == pageBeforeFocus)
-        titlebar.insertText("回到海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await wait { titlebar.string == "回到海岸" }
+        try await wait { desktop.panel?.firstResponder is NSTextView }
+        let editor = desktop.panel!.firstResponder as! NSTextView
+        precondition(model.actionPanel == .search && model.page == pageBeforeFocus)
+        editor.insertText("回到海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait { editor.string == "回到海岸" }
+        desktop.search()
+        try await wait { editor.selectedRange().length == 4 }
+        precondition(desktop.panel?.firstResponder === editor && model.query.isEmpty)
         time += 50
         lastHardwareInput = time
         precondition(timeout.check())
@@ -537,9 +543,9 @@ import WebKit
         lock.unlock()
         try await wait { lock.unlocked }
         desktop.search()
-        try await wait { (window.firstResponder as? NSTextView)?.string == "" }
-        precondition(!model.showingSearch && model.actionPanel == .closed)
-        print("PASS  workspace shortcut focuses the titlebar and locking discards its preview")
+        try await wait { (desktop.panel?.firstResponder as? NSTextView)?.string == "" }
+        precondition(!model.showingSearch && model.actionPanel == .search && editor.window == nil)
+        print("PASS  workspace shortcut reuses the quick panel and locking discards its preview")
         desktop.applicationWillResignActive(notification)
         device.finger = .lockedOut
         desktop.applicationDidBecomeActive(notification)
@@ -823,13 +829,16 @@ import WebKit
         precondition(m.query.isEmpty && m.detail == nil && panel.isVisible)
         print("PASS  whitespace and clearing a pending search keep the quick window compact")
         field()?.insertText("灯塔", replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await wait { panel.frame.height > 260 }
+        let filteredHeight = POS.posSizeRow + POS.posSizeHeader + 2 * POS.posSizeEntry + 2 * POS.posSpace8 + 2
+        try await wait { panel.frame.height >= filteredHeight + POS.posSizeBadge }
+        try await capture(host, name: "quick-search-grouped")
+        // The journal filter is in the fixed footer, below the result scroll view.
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 77, y: panel.frame.height - 102),
+            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 82, y: POS.posSizeHeader / 2),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
         }
-        try await Task.sleep(for: .milliseconds(200))
+        try await wait { abs(panel.frame.height - filteredHeight) < 1 }
         precondition(panel.firstResponder === field())
         desktop.search()
         try await wait { field()?.selectedRange().length == 2 }

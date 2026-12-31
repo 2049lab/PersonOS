@@ -107,6 +107,8 @@ struct POShell: View {
     if !remote, m.page == .timeline, m.timelineSource != nil { return m.revision }
     return readingScope
   }
+  private var localTimeline: Bool { m.page == .timeline && !remote }
+
   private var workspace: some View {
     HStack(spacing: POS.posSpace16) {
       if m.collapsed {
@@ -130,12 +132,16 @@ struct POShell: View {
           page.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
       }
+      .padding(.top, localTimeline ? 0 : POS.posSpace20)
       .padding(.bottom, POS.posSpace16)
     }
     .padding(.top, POS.posSizeTitlebar)
     .padding(.leading, POS.posSpace12).padding(.trailing, POS.posSpace20)
-    .overlay(alignment: .top) {
-      QuickSearch(m: m, placement: .titlebar(editingResults: !remote && m.page == .timeline && m.showingSearch))
+    .overlay(alignment: .topTrailing) {
+      if !localTimeline {
+        WorkspaceSearch(m: m, localTimeline: false)
+          .padding(.trailing, POS.posSpace20).padding(.top, POS.posSpace12)
+      }
     }
     .environmentObject(pa)
     .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)

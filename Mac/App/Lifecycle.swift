@@ -355,7 +355,11 @@ private final class QuickPanel: NSPanel {
             ArchiveHealth.record(.startup, .unexpectedQuit, .reopened)
             m.notify(String(localized: "上次未正常退出，已重新打开时间线。"))
         }
-        if window.contentView !== workspace { window.contentView = workspace }
+        if window.contentView !== workspace {
+            window.contentView = workspace
+            // Opening the window should not put the search field into editing mode.
+            window.initialFirstResponder = workspace
+        }
         status?.button?.image = Mark.menuImage
         m.reload()
         let action = pending
@@ -475,6 +479,7 @@ private final class QuickPanel: NSPanel {
         dismissSheets(window)
         model?.showImport = false
         model?.detail = nil
+        window.initialFirstResponder = nil
         window.contentView = lockScreen
         window.displayIfNeeded()
         status?.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "PersonOS 已锁定"))
@@ -649,12 +654,15 @@ private final class QuickPanel: NSPanel {
         }
         guard panel?.isVisible != true, lock.unlocked else { return }
         if m.setupStage != nil { m.setupStage = nil }
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+        let anchor = m.actionPanel == .search && window?.isKeyWindow == true ? window : nil
+        guard let screen = anchor?.screen ?? NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
             ?? NSScreen.main else { return }
-        let bounds = screen.visibleFrame.insetBy(dx: 18, dy: 18)
-        let width = min(568, bounds.width)
-        let frame = NSRect(x: round(bounds.midX - width / 2), y: round(bounds.midY + bounds.height * 0.19 - 89),
-                           width: width, height: 89)
+        let bounds = screen.visibleFrame.insetBy(dx: POS.posSpace20, dy: POS.posSpace20)
+        let width = min(POS.posSizeSearchPreview, bounds.width)
+        let center = anchor?.frame ?? bounds
+        let left = min(max(bounds.minX, center.midX - width / 2), bounds.maxX - width)
+        let top = min(bounds.maxY, max(bounds.midY, center.midY + center.height * 0.30))
+        let frame = NSRect(x: round(left), y: round(top - 89), width: width, height: 89)
         let p = panel ?? QuickPanel(contentRect: frame, styleMask: [.nonactivatingPanel, .borderless],
                                     backing: .buffered, defer: false)
         p.isRestorable = false
@@ -723,7 +731,8 @@ private final class QuickPanel: NSPanel {
             case .sources: m.connectorFindFocus += 1
             case .memory: m.findInMemory()
             case .audit: m.auditFindFocus += 1
-            default: m.findFocus += 1
+            case .timeline where m.showingSearch: m.findFocus += 1
+            default: m.openSearch()
             }
         }
     }

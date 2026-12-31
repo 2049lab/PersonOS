@@ -10,29 +10,26 @@ struct QuickSurface: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) {
-                tab(String(localized: "记录"), selected: recording) { m.actionPanel = .record }
-                tab(String(localized: "搜索"), selected: !recording) { m.openSearch() }
-                Spacer()
-                if !recording {
-                    Label(String(localized: "本机原件"), systemImage: "internaldrive")
-                        .font(.posMeta).foregroundStyle(Color.muted).padding(.trailing, 18)
-                }
-            }
-            .padding(.leading, 10).padding(.top, 10)
             if recording {
+                HStack(spacing: 2) {
+                    tab(String(localized: "记录"), selected: true) { m.actionPanel = .record }
+                    tab(String(localized: "搜索"), selected: false) { m.openSearch() }
+                }
+                .padding(.leading, 10).padding(.top, 10)
                 Composer(m: m, quick: true) { m.actionPanel = .closed }
             } else if m.actionPanel == .search {
-                QuickSearch(m: m, placement: .panel(availableHeight))
+                QuickSearch(m: m, availableHeight: availableHeight)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resize($0) }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.white)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.line, lineWidth: 0.6))
+        .background {
+            if recording { Color.white } else { SearchPreviewSurface() }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: POS.posRadiusPanel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: POS.posRadiusPanel, style: .continuous).strokeBorder(Color.line, lineWidth: 0.6))
         .foregroundStyle(Color.ink).buttonStyle(.plain).tint(Color.iris)
         .preferredColorScheme(.light)
     }
@@ -49,33 +46,76 @@ struct QuickSurface: View {
     }
 }
 
-/// Each surface owns its preview. Only opening a hit or choosing all results changes the page.
-struct QuickSearch: View {
-    enum Placement {
-        case panel(CGFloat)
-        case titlebar(editingResults: Bool)
-    }
-
+/// Launch the same search from the toolbar and the keyboard. The full results
+/// page keeps its live editor so editing a query never opens a second search.
+struct WorkspaceSearch: View {
     @ObservedObject var m: PersonModel
-    let placement: Placement
-    @ObservedObject private var wechat: LibraryConnector
+    let localTimeline: Bool
+    @State private var focused = false
 
-    init(m: PersonModel, placement: Placement) {
-        self.m = m
-        self.placement = placement
-        self.wechat = m.wechat
-    }
-
-    private enum Preview: Identifiable {
-        case original(Event)
-        case message(WeChatSearch.Hit)
-
-        var id: String {
-            switch self {
-            case .original(let event): "original:" + event.id
-            case .message(let hit): "message:" + hit.id
+    var body: some View {
+        let editing = localTimeline && m.showingSearch
+        Group {
+            if editing {
+                TitlebarField(
+                    text: m.query, focus: m.findFocus,
+                    beginEditing: { focused = true; m.prepareSearch(onFocus: true) },
+                    change: { m.query = $0 },
+                    submit: { if let first = m.found.first { m.open(first.id) } },
+                    cancel: { m.endSearch() },
+                    endEditing: { focused = false }
+                )
+                .onDisappear { focused = false }
+            } else {
+                Button(action: m.openSearch) {
+                    HStack(spacing: POS.posSpace8) {
+                        Image(systemName: "magnifyingglass").font(.system(size: POS.posSizeIcon))
+                        Text(String(localized: "搜索本机原件")).font(.posControl)
+                        Spacer(minLength: POS.posSpace32)
+                    }
+                    .foregroundStyle(Color.muted).padding(.horizontal, POS.posSpace12)
+                    .frame(height: POS.posSizeInput).contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
         }
+        .frame(minWidth: POS.posSizeDirectory, maxWidth: POS.posSizeSearch)
+        .frame(height: POS.posSizeInput)
+        .modifier(TitlebarSearchStyle(focused: focused || m.actionPanel == .search,
+                                     showShortcut: localTimeline && !editing))
+    }
+}
+
+/// Group by the first matching item of each kind, keeping the highest-ranked
+/// hit first. Keyboard navigation and rendering consume the same ordering.
+enum SearchSection: Hashable {
+    case originals(Category)
+    case messages
+
+    init(_ event: Event) {
+        self = event.message == nil ? .originals(event.kind) : .messages
+    }
+    var title: String {
+        switch self {
+        case .originals(let category): category.title
+        case .messages: String(localized: "微信")
+        }
+    }
+    static func grouped(_ hits: [Event]) -> [Event] {
+        let groups = Dictionary(grouping: hits, by: SearchSection.init)
+        var seen = Set<SearchSection>()
+        return hits.map(SearchSection.init).filter { seen.insert($0).inserted }.flatMap { groups[$0] ?? [] }
+    }
+}
+
+struct QuickSearch: View {
+    @ObservedObject var m: PersonModel
+    let availableHeight: CGFloat
+    @ObservedObject private var wechat: LibraryConnector
+
+    init(m: PersonModel, availableHeight: CGFloat) {
+        self.m = m
+        self.availableHeight = availableHeight
+        self.wechat = m.wechat
     }
 
     @State private var messagesOnly = false
@@ -87,7 +127,7 @@ struct QuickSearch: View {
     @State private var failure = false
     @State private var refining = false
     @State private var generation = 0
-    private let rowHeight: CGFloat = 59
+    private let rowHeight = POS.posSizeEntry
 
     private struct Request: Equatable {
         let term: String
@@ -107,181 +147,126 @@ struct QuickSearch: View {
     }
     private var ready: Bool { !term.isEmpty && completed == request }
     private var hasMessages: Bool { results.contains { $0.message != nil } }
-    private var previews: [Preview] {
+    private var previews: [Event] {
         guard ready else { return [] }
-        return results.compactMap { event in
-            if let hit = event.message { return .message(hit) }
-            return messagesOnly ? nil : .original(event)
-        }
+        if messagesOnly { return results.filter { $0.message != nil } }
+        return category == .all ? SearchSection.grouped(results) : results
     }
-    private var count: Int { previews.count }
 
     var body: some View {
-        switch placement {
-        case .panel:
-            panel
-        case .titlebar(let editingResults):
-            titlebar(editingResults: editingResults)
-        }
-    }
-
-    private var panel: some View {
+        let rows = previews
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(Color.muted)
-                QuickField(text: query, placeholder: String(localized: "搜索标题、正文、来源或 #标签"), canSubmit: ready && count > 0,
-                           focus: m.searchFocus, navigate: move, change: updateQuery, submit: { open(selected) },
+            HStack(spacing: POS.posSpace12) {
+                Image(systemName: "magnifyingglass").font(.posSection).foregroundStyle(Color.muted)
+                    .accessibilityLabel(String(localized: "本机原件"))
+                QuickField(text: query, placeholder: String(localized: "搜索标题、正文、来源或 #标签"),
+                           canSubmit: rows.indices.contains(selected), focus: m.searchFocus,
+                           navigate: move, change: updateQuery, submit: { open(selected) },
                            leave: { m.actionPanel = .closed }, switchMode: { m.actionPanel = .record })
+                if !term.isEmpty && (!ready || refining) {
+                    ProgressView().controlSize(.small).accessibilityLabel(String(localized: "正在查找相关原件…"))
+                }
                 if !query.isEmpty {
                     POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清除搜索")) { updateQuery("") }
                 }
-            }.padding(.horizontal, 19).padding(.vertical, 10)
-            if !term.isEmpty { matches }
-        }
-    }
-
-    private func titlebar(editingResults: Bool) -> some View {
-        let showingPreview = !editingResults && !term.isEmpty
-        return ZStack(alignment: .top) {
-            if showingPreview {
-                Color.clear.contentShape(Rectangle()).onTapGesture {
-                    dismissPreview()
-                    m.mainWindow?.makeFirstResponder(nil)
-                }
+                POSIconButton(symbol: "square.and.pencil", label: String(localized: "记录")) { m.actionPanel = .record }
             }
-            VStack(spacing: POS.posSpace4) {
-                TitlebarField(
-                    text: editingResults ? m.query : query, focus: m.findFocus,
-                    beginEditing: { m.prepareSearch(onFocus: true) },
-                    change: { value in
-                        if editingResults { m.query = value } else { updateQuery(value) }
-                    },
-                    navigate: move,
-                    submit: {
-                        if !editingResults { open(selected) }
-                        else if let first = m.found.first { m.open(first.id) }
-                    },
-                    cancel: {
-                        if editingResults { m.endSearch() }
-                        dismissPreview()
-                    },
-                    endEditing: dismissPreview
-                )
-                .frame(width: 360, height: POS.posSizeTitlebar)
-                if showingPreview {
-                    let shape = RoundedRectangle(cornerRadius: POS.posRadiusPanel, style: .continuous)
-                    matches.padding(.top, 10)
-                        .frame(width: 568)
-                        .background { shape.fill(.white).posFloating() }
-                        .overlay(shape.strokeBorder(Color.line).allowsHitTesting(false))
-                }
-            }
-        }
-        .onChange(of: m.page) { dismissPreview() }
-        .onChange(of: m.actionPanel) { dismissPreview() }
-        .onChange(of: m.setupStage != nil) { dismissPreview() }
-        .onDisappear { dismissPreview() }
-    }
-
-    private func dismissPreview() {
-        if !query.isEmpty { updateQuery("") }
-        category = .all
-    }
-
-    private var matches: some View {
-        searchResults
-            .task(id: request) { [request] in await search(request) }
-    }
-
-    private var searchResults: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                ForEach(Category.allCases) { scope in
-                    let active = scope == category
-                    Button { category = scope } label: {
-                        Text(scope.title).font(.system(size: 12, weight: active ? .semibold : .regular))
-                            .padding(.horizontal, 10).frame(height: 25)
-                            .foregroundStyle(active ? Color.ink : Color.muted)
-                            .background(active ? Color.soft : Color.clear, in: Capsule())
-                            .contentShape(Rectangle())
-                    }.accessibilityAddTraits(active ? [.isSelected] : [])
-                }
-                Spacer(minLength: 0)
-            }.padding(.horizontal, 10).padding(.bottom, 10)
+            .padding(.leading, POS.posSpace20).padding(.trailing, POS.posSpace12)
+            .padding(.vertical, POS.posSpace8).frame(minHeight: POS.posSizeRow)
             Rule()
-            if ready && count > 0 {
-                resultList
-            } else {
-                HStack {
-                    if !ready { ProgressView().controlSize(.small) }
-                    else if failure {
-                        Text(String(localized: "暂时无法读取本机原件"))
-                        Button(String(localized: "重试")) { generation += 1 }.foregroundStyle(Color.iris)
-                    } else {
-                        Text(String(localized: "没有匹配的原件，试试更短的关键词或其他类型。"))
-                    }
-                }.frame(height: 84).font(.posControl).foregroundStyle(Color.muted)
+            if !term.isEmpty {
+                matches(rows).task(id: request) { [request] in await search(request) }
+                Rule()
             }
-            Rule()
-            HStack(spacing: 12) {
-                Text(ready && refining ? String(localized: "正在查找相关原件…") : String(localized: "搜索结果"))
-                Spacer()
-                if ready && count > 0 {
-                    Text(String(localized: "↑ ↓  选择     ↩  打开"))
-                    if hasMessages && results.contains(where: { $0.message == nil }) {
-                        Button(messagesOnly ? String(localized: "全部来源") : String(localized: "只看微信")) {
-                            messagesOnly.toggle()
-                            selected = 0
-                        }.foregroundStyle(Color.iris)
+            HStack(spacing: POS.posSpace8) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: POS.posSpace4) {
+                        ForEach(Category.allCases) { scope in
+                            filter(scope.title, active: scope == category && !messagesOnly) {
+                                messagesOnly = false
+                                category = scope
+                                selected = 0
+                            }
+                        }
+                        if ready && hasMessages {
+                            filter(String(localized: "微信"), active: messagesOnly) {
+                                messagesOnly = true
+                                selected = 0
+                            }.help(String(localized: "只看微信"))
+                        }
                     }
-                    if !messagesOnly && !results.isEmpty {
-                        Button(String(localized: "查看全部")) {
-                            if ready { reveal() }
-                        }.foregroundStyle(Color.iris)
-                    }
+                }.scrollIndicators(.hidden).frame(height: POS.posSizeBadge)
+                if !rows.isEmpty && !messagesOnly {
+                    Button(String(localized: "查看全部")) { if ready { reveal() } }
+                        .font(.posControl).foregroundStyle(Color.iris).fixedSize().padding(.trailing, POS.posSpace8)
                 }
-            }.font(.posMeta).foregroundStyle(Color.muted).padding(.horizontal, 20).frame(height: 36)
+            }.padding(.horizontal, POS.posSpace8).frame(height: POS.posSizeHeader)
         }
     }
 
-    private var listHeight: CGFloat {
-        let height = CGFloat(min(5, count)) * rowHeight
-        if case let .panel(availableHeight) = placement {
-            return min(height, max(rowHeight, availableHeight - 285))
-        }
-        return height
+    private func filter(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.posControl).fontWeight(active ? .medium : .regular)
+                .foregroundStyle(active ? Color.ink : Color.muted)
+                .padding(.horizontal, POS.posSpace12).frame(height: POS.posSizeBadge)
+                .posSelection(active)
+        }.accessibilityAddTraits(active ? [.isSelected] : [])
     }
 
-    private var resultList: some View {
-        ScrollViewReader { scroll in
+    @ViewBuilder private func matches(_ rows: [Event]) -> some View {
+        if rows.isEmpty {
+            HStack {
+                if ready && failure {
+                    Text(String(localized: "暂时无法读取本机原件"))
+                    Button(String(localized: "重试")) { generation += 1 }.foregroundStyle(Color.iris)
+                } else if ready {
+                    Text(String(localized: "没有匹配的原件，试试更短的关键词或其他类型。"))
+                } else {
+                    Text(String(localized: "正在查找相关原件…"))
+                }
+            }.frame(height: POS.posSizeDaySummary).font(.posControl).foregroundStyle(Color.muted)
+        } else {
+            resultList(rows)
+        }
+    }
+
+    private func resultList(_ rows: [Event]) -> some View {
+        let grouped = category == .all && !messagesOnly
+        let groups = grouped ? Set(rows.map(SearchSection.init)).count : 0
+        let content = CGFloat(rows.count) * rowHeight + CGFloat(groups) * POS.posSizeBadge
+        let limit = min(6 * rowHeight + 3 * POS.posSizeBadge, max(rowHeight, availableHeight * 0.75 - 140))
+        return ScrollViewReader { scroll in
             ScrollView {
                 VStack(spacing: 0) {
-                    ForEach(Array(previews.enumerated()), id: \.element.id) { index, row in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if grouped && (index == 0 || SearchSection(row) != SearchSection(rows[index - 1])) {
+                            Text(SearchSection(row).title).font(.posMeta).foregroundStyle(Color.muted)
+                                .padding(.horizontal, POS.posSpace12)
+                                .frame(maxWidth: .infinity, minHeight: POS.posSizeBadge, alignment: .leading)
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         Button { open(row) } label: {
-                            switch row {
-                            case .original(let event): result(event, active: selected == index)
-                            case .message(let hit): message(hit, active: selected == index)
-                            }
-                        }.id(index).accessibilityAddTraits(selected == index ? [.isSelected] : [])
+                            if let hit = row.message { message(hit) } else { result(row) }
+                        }
+                        .posSelection(selected == index, sliding: true)
+                        .id(index).accessibilityAddTraits(selected == index ? [.isSelected] : [])
                     }
-                }
+                }.posSelectionTrack()
             }
-            .frame(height: listHeight)
-            .padding(7)
+            .help(String(localized: "↑ ↓  选择     ↩  打开"))
+            .frame(height: min(content, limit))
+            .padding(POS.posSpace8)
             .onChange(of: selected) { _, index in scroll.scrollTo(index) }
-            .onChange(of: completed) { _, _ in scroll.scrollTo(0, anchor: .top) }
         }
     }
 
-    private func message(_ hit: WeChatSearch.Hit, active: Bool) -> some View {
-        HStack(spacing: 12) {
+    private func message(_ hit: WeChatSearch.Hit) -> some View {
+        HStack(spacing: POS.posSpace12) {
             Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 15, weight: .medium)).foregroundStyle(Color.muted)
-                .frame(width: 34, height: 34).background(Color.soft, in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 4) {
-                marked(hit.title).font(.system(size: 14, weight: .medium))
-                HStack(spacing: 6) {
-                    Text(String(localized: "微信")).fixedSize()
+                .font(.posTitle).foregroundStyle(Color.muted).frame(width: POS.posSpace20)
+            VStack(alignment: .leading, spacing: POS.posSpace4) {
+                marked(hit.title).font(.posReading).fontWeight(.medium)
+                HStack(spacing: POS.posSpace8) {
                     if !hit.sender.isEmpty { marked(hit.sender).frame(maxWidth: 90, alignment: .leading) }
                     marked(hit.excerpt).layoutPriority(1)
                 }.font(.posMeta).foregroundStyle(Color.muted)
@@ -290,30 +275,30 @@ struct QuickSearch: View {
             Text(hit.date, format: .dateTime.month().day().hour().minute())
                 .font(.posMeta).monospacedDigit().foregroundStyle(Color.muted).fixedSize()
         }
-        .padding(.horizontal, 13).frame(height: rowHeight)
-        .background(active ? Color.lavender : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+        .padding(.horizontal, POS.posSpace12).frame(height: rowHeight)
         .contentShape(Rectangle())
     }
 
-    private func result(_ item: Event, active: Bool) -> some View {
-        HStack(spacing: 12) {
+    private func result(_ item: Event) -> some View {
+        HStack(spacing: POS.posSpace12) {
             if item.inGallery || item.isImage || item.isMovie {
-                PreviewImage(event: item, size: 96).frame(width: 34, height: 34)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                PreviewImage(event: item, size: 96).frame(width: POS.posSizeButton, height: POS.posSizeButton)
+                    .clipShape(RoundedRectangle(cornerRadius: POS.posRadiusSmall, style: .continuous))
             } else {
-                Image(systemName: item.kind.icon).font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(item.kind.marker).frame(width: 34, height: 34)
-                    .background(item.kind.fill, in: RoundedRectangle(cornerRadius: 9))
+                Image(systemName: item.kind.icon).font(.posTitle)
+                    .foregroundStyle(Color.muted).frame(width: POS.posSpace20)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                marked(item.displayTitle).font(.system(size: 14, weight: .medium))
-                HStack(spacing: 6) {
-                    if let hit = item.searchMatch { Text(hit.label).fixedSize() }
-                    marked(item.source.isEmpty ? item.kind.title : item.displaySource).layoutPriority(1)
+            VStack(alignment: .leading, spacing: POS.posSpace4) {
+                marked(item.displayTitle).font(.posReading).fontWeight(.medium)
+                HStack(spacing: POS.posSpace8) {
                     let excerpt = excerpt(for: item)
+                    let source = item.displaySource
+                    let showSource = !source.isEmpty && source != item.kind.title && source != excerpt
+                    if let hit = item.searchMatch, hit.kind != "原文" { Text(hit.label).fixedSize() }
+                    if showSource { marked(source) }
                     if !excerpt.isEmpty && excerpt != item.title {
-                        Text("·")
-                        marked(excerpt)
+                        if showSource { Text("·") }
+                        marked(excerpt).layoutPriority(1)
                     }
                 }.font(.posMeta).foregroundStyle(Color.muted)
             }.lineLimit(1)
@@ -321,13 +306,12 @@ struct QuickSearch: View {
             Text(item.day == Dates.day(Date()) ? item.clock : item.day)
                 .font(.posMeta).monospacedDigit().foregroundStyle(Color.muted).fixedSize()
         }
-        .padding(.horizontal, 13).frame(height: rowHeight)
-        .background(active ? Color.lavender : Color.clear, in: RoundedRectangle(cornerRadius: 11))
+        .padding(.horizontal, POS.posSpace12).frame(height: rowHeight)
         .contentShape(Rectangle())
     }
 
     private func excerpt(for item: Event) -> String {
-        guard let hit = item.searchExcerpt else { return item.subtitle }
+        guard let hit = item.searchExcerpt, !hit.isEmpty, hit != item.title else { return item.displaySubtitle }
         if hit.hasPrefix(item.title + "\n") {
             return String(hit.dropFirst(item.title.count + 1))
         }
@@ -401,7 +385,8 @@ struct QuickSearch: View {
     }
 
     private func move(_ delta: Int) {
-        guard ready && count > 0 else { return }
+        let count = previews.count
+        guard count > 0 else { return }
         selected = min(max(0, selected + delta), count - 1)
     }
 
@@ -411,19 +396,59 @@ struct QuickSearch: View {
         open(rows[index])
     }
 
-    private func open(_ row: Preview) {
-        guard ready, let current = previews.first(where: { $0.id == row.id }) else { return }
-        switch current {
-        case .original(let event): reveal(original: event)
-        case .message(let hit):
-            dismissPreview()
-            m.revealWeChat(hit)
-        }
+    private func open(_ row: Event) {
+        guard let current = previews.first(where: { $0.id == row.id }) else { return }
+        if let hit = current.message { m.revealWeChat(hit) }
+        else { reveal(original: current) }
     }
 
     private func reveal(original: Event? = nil) {
         m.revealSearch(term, category: category, original: original)
-        dismissPreview()
+    }
+}
+
+private struct SearchPreviewSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    var body: some View {
+        Rectangle().fill(.regularMaterial)
+            .overlay(POS.posSurfacePaper.opacity(opaque ? 1 : POS.posOpacityFrost))
+            .allowsHitTesting(false)
+    }
+}
+
+private struct TitlebarSearchStyle: ViewModifier {
+    let focused: Bool
+    let showShortcut: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: POS.posRadiusControl, style: .continuous)
+        let focusLine = POS.posLineFocus.opacity(contrast == .increased ? 1 : POS.posOpacityFocus)
+        let paper = POS.posSurfacePaper.opacity(focused || hovered || opaque ? 1 : POS.posOpacityPaper)
+        content
+            .background {
+                ZStack {
+                    shape.fill(paper).posRaised()
+                    shape.fill(paper).posFloating().opacity(focused ? 1 : 0)
+                    shape.strokeBorder(focused ? focusLine : hovered ? POS.posLineStrong : .clear)
+                }
+                .allowsHitTesting(false)
+            }
+            .overlay(alignment: .trailing) {
+                if showShortcut && !focused {
+                    Text("⌘F").font(.posMeta).foregroundStyle(Color.muted)
+                        .frame(width: POS.posSpace32, height: POS.posSpace20)
+                        .background(POS.posSurfaceSubtle, in: RoundedRectangle(cornerRadius: POS.posRadiusSmall))
+                        .padding(.trailing, POS.posSpace8).accessibilityHidden(true).allowsHitTesting(false)
+                }
+            }
+            .animation(reduce ? nil : .easeOut(duration: POS.posDurationPress), value: hovered)
+            .animation(reduce ? nil : .smooth(duration: POS.posDurationSlide), value: focused)
+            .onHover { hovered = $0 }
     }
 }
 
@@ -433,7 +458,6 @@ private struct TitlebarField: NSViewRepresentable {
     let focus: Int
     let beginEditing: () -> Void
     let change: (String) -> Void
-    let navigate: (Int) -> Void
     let submit: () -> Void
     let cancel: () -> Void
     let endEditing: () -> Void
@@ -442,8 +466,37 @@ private struct TitlebarField: NSViewRepresentable {
 
     private final class Field: NSSearchField {
         var focused: (() -> Void)?
+
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: POS.posSizeInput)
+        }
+
+        override var searchButtonBounds: NSRect { super.searchButtonBounds.offsetBy(dx: POS.posSpace4, dy: 0) }
+        override var cancelButtonBounds: NSRect { super.cancelButtonBounds.offsetBy(dx: -POS.posSpace4, dy: 0) }
+
+        override var searchTextBounds: NSRect {
+            let rect = super.searchTextBounds.insetBy(dx: POS.posSpace4, dy: 0)
+            guard let font else { return rect }
+            let height = ceil(font.ascender - font.descender)
+            return rect.insetBy(dx: 0, dy: max(0, (rect.height - height) / 2))
+        }
+
+        // The bordered cell keeps the editor between the two icons. SwiftUI draws the surface.
+        override func draw(_ dirtyRect: NSRect) {
+            cell?.drawInterior(withFrame: bounds, in: self)
+        }
+
+        func styleIcon(active: Bool) {
+            let color = NSColor(active ? POS.posTextAccent : POS.posTextMuted)
+            let style = NSImage.SymbolConfiguration(pointSize: POS.posSizeIcon, weight: .regular)
+                .applying(.init(paletteColors: [color]))
+            let icon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+            (cell as? NSSearchFieldCell)?.searchButtonCell?.image = icon?.withSymbolConfiguration(style)
+        }
+
         override func becomeFirstResponder() -> Bool {
             guard super.becomeFirstResponder() else { return false }
+            styleIcon(active: true)
             focused?()
             return true
         }
@@ -452,10 +505,18 @@ private struct TitlebarField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = Field()
         field.focused = { [weak coordinator = context.coordinator] in coordinator?.owner.beginEditing() }
-        field.placeholderString = String(localized: "搜索本机原件")
-        field.setAccessibilityLabel(String(localized: "搜索本机原件"))
-        field.controlSize = .large
-        field.font = .systemFont(ofSize: POS.posFontControl)
+        let label = String(localized: "搜索本机原件")
+        field.setAccessibilityLabel(label)
+        field.isBordered = true
+        field.drawsBackground = false
+        field.focusRingType = .none
+        let font = NSFont.systemFont(ofSize: POS.posFontControl)
+        field.font = font
+        field.textColor = NSColor(Color.ink)
+        field.placeholderAttributedString = NSAttributedString(string: label, attributes: [
+            .font: font, .foregroundColor: NSColor(Color.muted)
+        ])
+        field.styleIcon(active: false)
         field.maximumRecents = 0
         field.delegate = context.coordinator
         return field
@@ -470,8 +531,9 @@ private struct TitlebarField: NSViewRepresentable {
             coordinator.focus = focus
             DispatchQueue.main.async { [weak field] in
                 guard let field, let window = field.window, window.attachedSheet == nil else { return }
-                window.makeFirstResponder(field)
-                field.selectText(nil)
+                // Reuse an active editor on repeated ⌘F.
+                if field.currentEditor() == nil { window.makeFirstResponder(field) }
+                field.currentEditor()?.selectAll(nil)
             }
         }
     }
@@ -488,14 +550,13 @@ private struct TitlebarField: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
+            (notification.object as? Field)?.styleIcon(active: false)
             owner.endEditing()
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
             switch selector {
-            case #selector(NSResponder.moveUp(_:)): owner.navigate(-1)
-            case #selector(NSResponder.moveDown(_:)): owner.navigate(1)
             case #selector(NSResponder.insertNewline(_:)): owner.submit()
             case #selector(NSResponder.cancelOperation(_:)):
                 owner.cancel()

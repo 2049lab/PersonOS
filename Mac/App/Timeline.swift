@@ -229,6 +229,7 @@ struct Timeline: View {
                 .buttonStyle(POSChoice()).fixedSize().help(String(localized: "导入资料或查看导入记录"))
                 POSIconButton(symbol: "square.and.pencil", label: String(localized: "写记录  ⌘ N")) { m.compose() }
             }
+            WorkspaceSearch(m: m, localTimeline: true).padding(.leading, POS.posSpace8)
         })
     }
 

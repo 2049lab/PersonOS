@@ -77,12 +77,15 @@
   --pos-surface-base: #F2F2F4;
   --pos-size-column: 780px;
   --pos-size-tile: 36px;
+  --pos-size-search: 400px;
+  --pos-size-search-preview: 780px;
   --pos-size-titlebar: 32px;
   --pos-radius-group: 18px;
   --pos-duration-press: 0.12s;
   --pos-duration-slide: 0.24s;
   --pos-duration-change: 0.26s;
   --pos-opacity-paper: 0.93;
+  --pos-opacity-frost: 0.5;
   --pos-opacity-focus: 0.36;
   --pos-size-directory: 268px;
   --pos-size-row: 52px;

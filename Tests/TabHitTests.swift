@@ -190,9 +190,13 @@ import WebKit
                 to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
         }
         let tabStart = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
+        let marketHeader = POS.posSizeTitlebar + POS.posSpace20 + POS.posSpace32 + POS.posSizeButton / 2
+        let marketTabs = marketHeader + POS.posSizeButton / 2 + POS.posSpace16 + POS.posSizeHeader / 2
+        let categoryHeading = marketTabs + POS.posSizeHeader / 2 + POS.posSpace20 + POS.posSpace24 / 2
+        let firstRow = categoryHeading + POS.posSpace24 / 2 + POS.posSpace12 + POS.posSizeEntry / 2
         func browse(installed: Bool = false) async throws {
             let offset: CGFloat = installed ? 1.5 : 0.5
-            try await click(w, x: tabStart + offset * Connector.Filter.width, top: 134)
+            try await click(w, x: tabStart + offset * Connector.Filter.width, top: marketTabs)
         }
         func enterSearch(_ value: String) async throws {
             m.connectorFindFocus += 1
@@ -200,6 +204,11 @@ import WebKit
             guard let editor = w.firstResponder as? NSTextView else { throw LocalFailure("Missing search focus") }
             editor.insertText(value, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
             try await Task.sleep(for: .milliseconds(200))
+        }
+        func openBundledSettings() async throws {
+            try await click(w, x: 356, top: firstRow)
+            guard w.attachedSheet == nil else { throw LocalFailure("Bundled collector skipped its package details") }
+            try await click(w, x: rect.width - 94, top: rect.height - 48)
         }
         func chooseMarketItem(_ title: String, category: Bool = false) async throws {
             // Exercise the actual SwiftUI menu without moving the mouse or opening another app.
@@ -215,7 +224,7 @@ import WebKit
                 menu.performActionForItem(at: index)
             }
             defer { center.removeObserver(observer) }
-            try await click(w, x: category ? rect.width - 150 : tabStart + 42, top: category ? 134 : 80)
+            try await click(w, x: category ? rect.width - 150 : tabStart + 42, top: category ? marketTabs : marketHeader)
             guard selected.withLock({ $0 }) else { throw LocalFailure("Missing menu item " + title) }
         }
         // No extra tab click is required to reach the default market.
@@ -245,19 +254,19 @@ import WebKit
         for host in ["GitHub", "GitLab"] {
             try await enterSearch(host)
             try screenshot("market-" + host + "-list")
-            try await click(w, x: tabStart + 74, top: 244)
+            try await click(w, x: tabStart + 74, top: firstRow)
             try screenshot("market-" + host)
             guard w.attachedSheet == nil, !hub.entries.contains(where: \.installed) else {
                 throw LocalFailure("Opening a code host must not install a collector")
             }
             try await browse()
         }
-        try await click(w, x: tabStart + 44, top: 184)
+        try await click(w, x: tabStart + 44, top: categoryHeading)
         try screenshot("market-category")
         try await browse()
         // A row's add control opens review. Installing it still requires a separate folder grant.
         try await enterSearch("calendar-exports")
-        try await click(w, x: 622, top: 244)
+        try await click(w, x: 622, top: firstRow)
         guard let confirmation = w.attachedSheet, !HubStore.shared.entries.contains(where: \.installed)
         else { print("Package review missing or install ran before consent"); return false }
         try await click(confirmation, x: 440, top: confirmation.contentView!.bounds.height - 40)
@@ -304,7 +313,7 @@ import WebKit
         }
         try await chooseMarketItem(source.name)
         try screenshot("market-additional")
-        try await click(w, x: 622, top: 244)
+        try await click(w, x: 622, top: firstRow)
         guard let review = w.attachedSheet else { print("Market did not switch or clear search"); return false }
         try screenshot("market-review", window: review)
         try await click(review, x: 440, top: review.contentView!.bounds.height - 40)
@@ -328,7 +337,7 @@ import WebKit
         await hub.removeSource(source)
         try await browse(installed: true)
         try await enterSearch("sample")
-        try await click(w, x: 356, top: 240)
+        try await click(w, x: 356, top: firstRow)
         guard w.attachedSheet == nil, HubBrowser(installedOnly: true).listing(hub.entries, query: "sample")
             .groups.values.joined().contains(where: { $0.id == custom.id }) else {
             print("Removed market hid installed plugin"); return false
@@ -339,7 +348,7 @@ import WebKit
         try await browse()
         try await enterSearch("浏览器剪藏")
         try screenshot("market-search")
-        try await click(w, x: 356, top: 240)
+        try await openBundledSettings()
         guard let connection = w.attachedSheet, connection.contentView!.bounds.width < 760,
               m.cloud.busy == nil, try await m.local.activeAgents().isEmpty else {
             print("Market did not route to browser settings"); return false
@@ -349,7 +358,7 @@ import WebKit
         try await enterSearch("dsh")
         try screenshot("connectors")
         print("PASS  default market, switching, source removal, local installs, search and native settings")
-        try await click(w, x: 356, top: 240)
+        try await click(w, x: 356, top: firstRow)
         guard let detail = w.attachedSheet, try await m.local.activeAgents().isEmpty else {
             print("Expected detail with no sync", w.attachedSheet != nil, w.contentView!.bounds); return false
         }
@@ -392,13 +401,13 @@ import WebKit
         try await enterSearch("Clockify")
         try screenshot("market-apps")
         try await enterSearch("WeFlow")
-        try await click(w, x: 356, top: 240)
+        try await openBundledSettings()
         guard let local = w.attachedSheet, m.cloud.busy == nil, m.cloud.managedApps.isEmpty, m.cloud.logins.isEmpty else {
             print("Local app tile failed or began authorization on open"); return false
         }
         try await click(local, x: 482, top: 46)
         try await enterSearch("浏览器剪藏")
-        try await click(w, x: 356, top: 236)
+        try await openBundledSettings()
         guard let browser = w.attachedSheet else { print("Browser search failed"); return false }
         try await click(browser, x: 482, top: 46)
         let railY = POS.posSizeTitlebar + POS.posSpace4 + POS.posSizeTile / 2
@@ -406,8 +415,9 @@ import WebKit
         try await browse()
         try await chooseMarketItem("智能硬件", category: true)
         try screenshot("market-hardware")
-        for point in [(356,240), (812,240), (356,308), (812,308)] {
-            try await click(w, x: CGFloat(point.0), top: CGFloat(point.1))
+        for y in [firstRow, firstRow + POS.posSizeEntry + POS.posSpace12] {
+            try await click(w, x: 356, top: y)
+            try await click(w, x: 812, top: y)
         }
         guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
               try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
@@ -457,26 +467,47 @@ import WebKit
 
     private static func checkTitlebar() async throws {
         let m = PersonModel()
-        let archive = try Archive()
-        for (index, title) in ["灯塔边的栈道", "看灯塔日落"].enumerated() {
-            try archive.save(Capture(id: "coast-\(index)", kind: "journal", url: "", title: title,
-                                     text: title, source: "手记", created: Date().timeIntervalSince1970 - Double(index * 60)),
-                             channel: "manual")
+        let fixtures = ["journal", "file", "journal", "page", "file"].enumerated().map { index, kind in
+            Event(Capture(id: "coast-\(index)", kind: kind, url: "", title: "灯塔 \(index)", text: "灯塔",
+                          source: "手记", created: Double(index)))
         }
+        let ordered = SearchSection.grouped(fixtures)
+        precondition(ordered.map(\.id) == [0, 2, 1, 4, 3].map { fixtures[$0].id })
         m.page = .memory
         let host = NSHostingView(rootView: POShell(m: m))
         host.sizingOptions = []
         let window = show(host, width: 1000, height: 660, style: [.titled, .resizable, .fullSizeContentView])
         defer { window.orderOut(nil) }
+        let right = host.bounds.width - POS.posSpace20
+        let top = POS.posSpace12 + POS.posSizeInput / 2
+        try await Task.sleep(for: .milliseconds(200))
+        precondition(m.actionPanel == .closed)
+        click(window, x: right - POS.posSizeSearch + POS.posSpace8, top: top)
+        try await wait("The top-right button did not open quick search") { m.actionPanel == .search }
+        precondition(m.page == .memory && !m.showingSearch)
+        m.actionPanel = .closed
+        m.route(.timeline)
+        try await Task.sleep(for: .milliseconds(200))
+        click(window, x: right - POS.posSpace12, top: POS.posSizeTitlebar + POS.posSizeHeader / 2)
+        try await wait("Timeline search did not open the same panel") { m.actionPanel == .search }
+        m.revealSearch("灯塔", category: .journal)
+        precondition(m.page == .timeline && m.actionPanel == .closed)
         try await wait("Missing titlebar field") { child(NSSearchField.self, in: host) != nil }
         let field = child(NSSearchField.self, in: host)!
+        guard field.focusRingType == .none, !field.isBezeled, !field.drawsBackground else {
+            throw LocalFailure("The titlebar search must not draw a second bezel or focus ring")
+        }
+        try await wait("Search did not align with the timeline toolbar") {
+            let rect = field.convert(field.bounds, to: nil)
+            return rect.height == POS.posSizeInput && rect.width == POS.posSizeSearch
+                && abs(host.bounds.height - rect.midY - POS.posSizeTitlebar - POS.posSizeHeader / 2) < 1
+                && abs(host.bounds.width - rect.maxX - POS.posSpace20) < 1
+        }
         let frame = field.convert(field.bounds, to: nil)
-        let top = host.bounds.height - frame.midY
-        precondition(abs(frame.midX - host.bounds.midX) < 1 && top > 0 && top <= POS.posSizeTitlebar)
         window.makeFirstResponder(nil)
         // AppKit tracks the matching mouse-up synchronously inside NSTextField.mouseDown.
         func mouse(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: NSPoint(x: frame.midX, y: frame.midY),
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: frame.midX, y: frame.maxY - 1),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
@@ -484,47 +515,24 @@ import WebKit
         window.sendEvent(mouse(.leftMouseDown))
         try await wait("Clicking the titlebar did not focus the field") { field.currentEditor() != nil }
         let editor = field.currentEditor() as! NSTextView
-        let caret = NSRange(location: NSNotFound, length: 0)
-        func key(_ code: UInt16, _ value: String) {
-            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false, keyCode: code)!)
+        let textFrame = editor.convert(editor.visibleRect, to: field)
+        guard abs(textFrame.minX - field.searchTextBounds.minX) < 1,
+              textFrame.minX >= field.searchButtonBounds.maxX - 1,
+              textFrame.maxX <= field.cancelButtonBounds.minX + 2 else {
+            throw LocalFailure("The titlebar editor overlaps a search icon")
         }
-        func hasMatches(_ view: NSView) -> Bool {
-            if let scroll = view as? NSScrollView, scroll.bounds.width > 500,
-               scroll.bounds.height == 2 * 59 { return true }
-            return view.subviews.contains { hasMatches($0) }
-        }
-        editor.setMarkedText("灯塔", selectedRange: .init(location: 2, length: 0), replacementRange: caret)
-        try await Task.sleep(for: .milliseconds(240))
-        precondition(editor.hasMarkedText() && !hasMatches(host))
-        editor.setMarkedText("", selectedRange: .init(location: 0, length: 0), replacementRange: caret)
-        editor.unmarkText()
-        editor.insertText(" 　", replacementRange: caret)
-        try await Task.sleep(for: .milliseconds(240))
-        precondition(!hasMatches(host) && m.page == .memory && !m.showingSearch && m.actionPanel == .closed)
         editor.selectAll(nil)
-        editor.insertText("灯塔", replacementRange: caret)
-        try await wait("Titlebar matches did not appear") { hasMatches(host) }
-        precondition(m.page == .memory && m.query.isEmpty)
-        let cell = field.cell as! NSSearchFieldCell
-        cell.cancelButtonCell?.performClick(field)
-        try await wait("Clearing the titlebar left matches") { !hasMatches(host) }
-        key(36, "\r")
-        precondition(m.page == .memory && m.detail == nil)
-        editor.insertText("灯塔", replacementRange: caret)
-        try await wait("Retyping the same query failed") { hasMatches(host) }
-        key(125, "\u{f701}")
-        key(36, "\r")
-        try await wait("Opening the second titlebar hit failed") { m.detail?.title == "看灯塔日落" }
-        precondition(m.page == .timeline && m.query == "灯塔" && m.actionPanel == .closed)
-        m.detail = nil
-        try await wait("Detail did not close") { window.attachedSheet == nil }
+        editor.setMarkedText("hai", selectedRange: .init(location: 3, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(150))
+        precondition(editor.hasMarkedText() && m.query == "灯塔")
+        editor.insertText("海岸", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await wait("Committed text did not update results") { m.query == "海岸" }
         m.findFocus += 1
         try await wait("Titlebar did not select the result query") { field.currentEditor()?.selectedRange.length == 2 }
         field.currentEditor()?.deleteBackward(nil)
         try await wait("Clearing the result query did not restore the timeline") { !m.showingSearch && m.found.isEmpty }
-        print("PASS  titlebar clicks, IME composition, blank queries, keyboard selection and clearing all results")
+        print("PASS  grouped hits, both quick-search buttons, IME composition and editing the full result query")
     }
 
     private static func checkTimeline() async throws {
