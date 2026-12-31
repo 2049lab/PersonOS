@@ -36,4 +36,4 @@ The [CSV examples](public/examples/) are both the downloads and the source of th
 
 ## Components
 
-The site uses [Astro Starlight](https://github.com/withastro/starlight), the palette and pagination from [Starlight Black](https://github.com/adrian-ub/starlight-theme-black), [Lucide icons](https://github.com/lucide-icons/lucide) and [Pagefind](https://github.com/CloudCannon/pagefind). The build ships [license notices](https://2049lab.github.io/PersonOS/notices.txt) with the site.
+The site uses [Astro Starlight](https://github.com/withastro/starlight), the palette, theme switch and pagination from [Starlight Black](https://github.com/adrian-ub/starlight-theme-black), [Lucide icons](https://github.com/lucide-icons/lucide) and [Pagefind](https://github.com/CloudCannon/pagefind). The build ships [license notices](https://2049lab.github.io/PersonOS/notices.txt) with the site.

@@ -34,10 +34,11 @@ export default defineConfig({
       disable404Route: true,
       pagefind: { index: { excludeSelectors: ['footer'] } },
       sidebar,
-      // Keep Starlight's accessible mobile navigation and use the theme's palette and pagination.
+      // Keep Starlight's mobile navigation and share the theme controls across layouts.
       customCss: ['starlight-theme-black/styles/layers', 'starlight-theme-black/styles/theme', './src/style.css'],
       components: {
-        SiteTitle: './src/components/Brand.astro',
+        ThemeSelect: 'starlight-theme-black/overrides/ThemeSelect.astro',
+        LanguageSelect: './src/components/LanguageLink.astro',
         Sidebar: './src/components/Sidebar.astro',
         TableOfContents: './src/components/Outline.astro',
         MarkdownContent: './src/components/Article.astro',

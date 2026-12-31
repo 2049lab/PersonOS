@@ -15,6 +15,26 @@ function* elements(node) {
   if (node.tagName) yield node
   for (const child of node.childNodes ?? []) yield* elements(child)
 }
+const order = sidebar.flatMap(group => group.items.map(slug => slug === 'index' ? '' : slug + '/'))
+
+function checkNavigation(doc, path) {
+  const [locale, ...rest] = path.split('/')
+  const alternate = locale === 'zh' ? 'en' : 'zh'
+  const nodes = [...elements(doc)]
+  const tree = nodes.find(node => node.tagName === 'sl-sidebar-state-persist')
+  assert.ok(tree, path + ' missing sidebar')
+  const anchors = [...elements(tree)].filter(node => node.tagName === 'a')
+  const attr = (node, key) => node.attrs.find(a => a.name === key)?.value
+  assert.deepEqual(anchors.map(a => attr(a, 'href')), order.map(slug => root.pathname + locale + '/' + slug), path)
+  assert.deepEqual(anchors.filter(a => attr(a, 'aria-current') === 'page').map(a => attr(a, 'href')), [root.pathname + path])
+  const translation = root.pathname + alternate + '/' + rest.join('/')
+  for (const area of ['header', 'sl-sidebar-pane']) {
+    const controls = [...elements(nodes.find(node => node.tagName === area))]
+    assert.ok(!controls.some(node => node.tagName === 'select' || node.tagName === 'nav'), path + ' repeated menu')
+    assert.ok(controls.some(node => node.tagName === 'a' && attr(node, 'href') === translation), path + ' translation')
+  }
+}
+
 for (const file of files) {
   const path = relative('dist', file).replaceAll('\\', '/').replace(/index\.html$/, '')
   const ids = new Set()
@@ -27,6 +47,7 @@ for (const file of files) {
     if (attrs.src) links.push(attrs.src)
     if (node.tagName === 'img' && attrs.src) assert.ok('alt' in attrs, file + ' missing alt')
   }
+  if (/^(zh|en)\//.test(path) && !path.endsWith('/guide/shortcuts/')) checkNavigation(doc, path)
   pages.set(path, { ids, links })
 }
 
@@ -50,7 +71,7 @@ const topics = lang => [...pages.keys()].filter(p => p.startsWith(lang + '/') &&
 const zh = topics('zh')
 assert.ok(pages.has('') && zh.includes('') && zh.includes('develop/architecture/'))
 assert.deepEqual(zh, topics('en'))
-assert.deepEqual(zh, sidebar.flatMap(group => group.items.map(slug => slug === 'index' ? '' : slug + '/')).sort())
+assert.deepEqual(zh, order.toSorted())
 const ids = Object.keys(catalog.entries).sort()
 assert.deepEqual(Object.values(groups).flat().sort(), ids)
 assert.deepEqual(Object.keys(english).sort(), ids)
@@ -65,4 +86,4 @@ for (const id of ids) {
 console.log('Checked ' + ids.length + ' collector descriptions, groups and Hub links per language.')
 assert.equal(languages.en.page_count, zh.length)
 assert.equal(languages['zh-cn'].page_count, zh.length)
-console.log('Checked links, fragments, assets and search for ' + zh.length + ' topics in two languages.')
+console.log('Checked navigation, translations, links, fragments, assets and search for ' + zh.length + ' topics in two languages.')

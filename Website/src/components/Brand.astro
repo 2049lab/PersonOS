@@ -1,9 +1,0 @@
----
-import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro'
-import { navigation } from '../navigation.mjs'
-const links = navigation(Astro.locals.starlightRoute, Astro.url.pathname)
----
-<SiteTitle />
-<nav class="sections" aria-label={Astro.locals.starlightRoute.locale === 'zh' ? '文档分区' : 'Sections'}>
-  {links.map(link => <a href={link.href} aria-current={link.current && 'location'}>{link.label}</a>)}
-</nav>

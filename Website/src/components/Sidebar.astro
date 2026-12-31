@@ -1,21 +1,14 @@
 ---
 import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro'
 import MobileMenuFooter from '@astrojs/starlight/components/MobileMenuFooter.astro'
-import { navigation } from '../navigation.mjs'
-
-const links = navigation(Astro.locals.starlightRoute, Astro.url.pathname)
-const current = links.find(link => link.current)
-const { sidebar, locale } = Astro.locals.starlightRoute
+const { sidebar } = Astro.locals.starlightRoute
 ---
 <div class="md:sl-hidden">
-  <nav class="mobile-sections" aria-label={locale === 'zh' ? '文档分区' : 'Sections'}>
-    {links.map(link => <a href={link.href} aria-current={link.current && 'location'}>{link.label}</a>)}
-  </nav>
   <MobileMenuFooter />
 </div>
 <SidebarPersister>
   {sidebar.map(group => group.type === 'group' && (
-    <section class:list={['chapters', { 'other-section': current && !current.groups.includes(group.label) }]}>
+    <section class="chapters">
       <h2>{group.label}</h2>
       <ul>
         {group.entries.map(entry => entry.type === 'link' && (
@@ -24,12 +17,21 @@ const { sidebar, locale } = Astro.locals.starlightRoute
       </ul>
     </section>
   ))}
-  <section class="chapters elsewhere">
-    <h2>{locale === 'zh' ? '更多文档' : 'More docs'}</h2>
-    <ul>
-      {links.filter(link => !link.current).map(link => (
-        <li><a href={link.href}>{link.label}</a></li>
-      ))}
-    </ul>
-  </section>
 </SidebarPersister>
+
+<script>
+  // Starlight restores the last scroll position. Deep links and search can land outside it.
+  const pane = document.getElementById('starlight__sidebar')
+  const current = pane?.querySelector('.chapters [aria-current="page"]')
+  function revealCurrent() {
+    if (!pane || !current || !pane.clientHeight) return
+    const { top, bottom } = pane.getBoundingClientRect()
+    const toolbar = pane.querySelector('.mobile-preferences')?.clientHeight ?? 0
+    const item = current.getBoundingClientRect()
+    if (item.top < top + toolbar || item.bottom > bottom) {
+      pane.scrollTop += (item.top + item.bottom - top - toolbar - bottom) / 2
+    }
+  }
+  revealCurrent()
+  pane?.addEventListener('toggle', revealCurrent)
+</script>

@@ -1,0 +1,12 @@
+---
+import { Languages } from '@lucide/astro'
+
+const { locale } = Astro.locals.starlightRoute
+const target = locale === 'zh' ? 'en' : 'zh'
+const href = Astro.url.pathname.replace(`/${locale}/`, `/${target}/`)
+const lang = target === 'en' ? 'en' : 'zh-CN'
+---
+<a class="language-link" href={href} hreflang={lang} lang={lang} translate="no">
+  <Languages size={17} aria-hidden="true" />
+  {target === 'en' ? 'English' : '简体中文'}
+</a>
