@@ -22,6 +22,7 @@ run_connected_check() {
         TMPDIR="$run/tmp/" TZ=UTC "$run/$name"
 }
 
+python3 -IB Tests/test_google_desktop.py
 shared=Mac/App/ConnectedSource.swift
 run_connected_check ConnectedContacts "$shared" Mac/App/ConnectedContacts.swift
 run_connected_check ConnectedMail "$shared" Mac/App/ConnectedMail{,Automation}.swift

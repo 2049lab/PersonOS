@@ -83,7 +83,8 @@ with tempfile.TemporaryDirectory(prefix="PersonOS test ") as tmp:
     listing = worker("hub.py", [home / "Hub"], dict(op="list"))
     assert not listing["issue"] and len(listing["sources"]) == 1 and listing["sources"][0]["isDefault"]
     packages = {row["package"]["id"]: row for row in listing["entries"]}
-    assert len(packages) == 24 and {"apple-notes", "things"} <= packages.keys()
+    assert len(packages) == 26
+    assert {"apple-notes", "things", "apple-mail", "apple-contacts"} <= packages.keys()
     assert not {"hi", "redoc", "cloud-apps", "task-feed", "gmail", "googlecalendar",
                 "trello", "bear", "lichess", "mastodon"} & packages.keys()
     assert all("network" not in row["package"]["permissions"] for row in packages.values())
