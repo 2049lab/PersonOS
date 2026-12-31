@@ -46,6 +46,7 @@ def check_javascript(home, env):
 
 
 def check_bundle():
+    assert not (resources / "HardwareIcons").exists(), "Retired Hub preview icons in the app"
     assert {p.name for p in (resources / "Runtime").iterdir()} == {"Archive"}
     assert (scripts / "timem_kristal/production.py").is_file()
     assert (scripts / "TiMem-LICENSE").is_file()

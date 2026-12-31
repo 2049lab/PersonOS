@@ -219,7 +219,6 @@ enum HubCategory: String, CaseIterable {
     case assistant = "AI 对话"
     case work = "开发与协作"
     case life = "生活与健康"
-    case devices = "智能硬件"
     case automation = "本地与自动化"
     case imports = "文件导入"
     case other = "更多采集器"
@@ -232,7 +231,6 @@ enum HubCategory: String, CaseIterable {
         case .assistant: String(localized: "AI 对话")
         case .work: String(localized: "开发与协作")
         case .life: String(localized: "生活与健康")
-        case .devices: String(localized: "智能硬件")
         case .automation: String(localized: "本地与自动化")
         case .imports: String(localized: "文件导入")
         case .other: String(localized: "更多采集器")
@@ -317,9 +315,6 @@ struct HubBrowser {
             if includes(.assistant) {
                 list.agents = Connector.Filter.agents.items(matching: matchesTitle(.assistant) ? "" : search)
             }
-            if !installedOnly && includes(.devices) {
-                list.devices = Connector.Filter.hardware.devices(matching: search)
-            }
             // A native connection remains manageable after its marketplace is removed.
             let represented = Set(entries.filter { $0.bundled || $0.installed }.compactMap(\.native))
             list.standalone = Connector.Filter.apps.items(matching: "").filter { item in
@@ -356,13 +351,12 @@ struct HubBrowser {
 }
 
 enum HubCard: Identifiable {
-    case package(HubEntry), connector(Connector), device(SmartHardware)
+    case package(HubEntry), connector(Connector)
 
     var id: String {
         switch self {
         case .package(let item): "package:" + item.id
         case .connector(let item): "connector:" + item.name
-        case .device(let item): "device:" + item.rawValue
         }
     }
 
@@ -370,7 +364,6 @@ enum HubCard: Identifiable {
         switch self {
         case .package(let item): item.cardName
         case .connector(let item): item.name
-        case .device(let item): item.name
         }
     }
 }
@@ -387,11 +380,9 @@ struct HubListing {
     var unavailable = [HubEntry]()
     var standalone = [Connector]()
     var agents = [Connector]()
-    var devices = [SmartHardware]()
 
     var categories: [HubCategory] {
         var present = Set(groups.keys)
-        if !devices.isEmpty { present.insert(.devices) }
         if !agents.isEmpty { present.insert(.assistant) }
         present.formUnion(standalone.map { HubCategory.category(for: $0) })
         present.formUnion((updates + unavailable).map { HubCategory.category(for: $0) })
@@ -401,7 +392,6 @@ struct HubListing {
     func cards(in group: HubCategory, order: HubOrder) -> [HubCard] {
         var cards = standalone.filter { HubCategory.category(for: $0) == group }.map(HubCard.connector)
         if group == .assistant { cards += agents.map(HubCard.connector) }
-        if group == .devices { cards += devices.map(HubCard.device) }
         let priority = group.preview
         let packages = visible(groups[group] ?? []).sorted { lhs, rhs in
             (priority.firstIndex(of: lhs.package.id) ?? priority.count) <
@@ -413,7 +403,7 @@ struct HubListing {
     }
 
     var isEmpty: Bool {
-        groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty && devices.isEmpty
+        groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty
     }
 }
 

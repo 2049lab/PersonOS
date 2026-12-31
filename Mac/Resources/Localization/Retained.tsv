@@ -126,7 +126,7 @@ Mac/App/ChatEvidence.swift	lookup	let quote = hit.kind == "引文" ? hit.excerpt
 Mac/App/Connector.swift	search	case .communication: "沟通 通讯 communication messages"
 Mac/App/Connector.swift	search	case .documents: "文档与知识 办公效率 documents knowledge productivity"
 Mac/App/Connector.swift	search	case .lifestyle: "生活服务 lifestyle"
-Mac/App/Connector.swift	state	case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
+Mac/App/Connector.swift	state	case all = "全部", agents = "Agent", apps = "应用"
 Mac/App/Connector.swift	search	case .agent(let agent): agent.id + " AI 对话 会话 同步 chat sessions sync"
 Mac/App/Connector.swift	search	case .wechat: "WeChat 微信 WeFlow 本机 私聊 群聊 公众号 聊天 消息 会话 自动同步 local chat messages groups sync"
 Mac/App/Connector.swift	search	case .hi: "本机 聊天 消息 单聊 群聊 通知 IM 会话 自动同步 local chat messages groups notifications sync"
@@ -390,7 +390,6 @@ Mac/App/HubMarketView.swift	state	case reading = "文档与阅读"
 Mac/App/HubMarketView.swift	state	case assistant = "AI 对话"
 Mac/App/HubMarketView.swift	state	case work = "开发与协作"
 Mac/App/HubMarketView.swift	state	case life = "生活与健康"
-Mac/App/HubMarketView.swift	state	case devices = "智能硬件"
 Mac/App/HubMarketView.swift	state	case automation = "本地与自动化"
 Mac/App/HubMarketView.swift	state	case imports = "文件导入"
 Mac/App/HubMarketView.swift	state	case other = "更多采集器"
@@ -670,11 +669,6 @@ Mac/App/SessionReadings.swift	state	case "反证": <UI>
 Mac/App/SessionReadings.swift	state	case "延续": <UI>
 Mac/App/SessionReadings.swift	protocol	["起因", "目标", "决定", "进展", "调整", "暂停", "完成", "待办", "约束"].contains(stage),
 Mac/App/SessionReadings.swift	metadata	if quote not in ("此处仅保留引用位置。", text if len(text) <= 420 else text[:419] + "…"):
-Mac/App/SmartHardware.swift	search	case .looki: "穿戴式相机 wearable camera"
-Mac/App/SmartHardware.swift	search	case .rokid: "Rokit 智能眼镜 smart glasses"
-Mac/App/SmartHardware.swift	search	case .livis: "理想 智能眼镜 smart glasses"
-Mac/App/SmartHardware.swift	search	case .rayneo: "雷鸟 智能眼镜 smart glasses"
-Mac/App/SmartHardware.swift	search	let index = [name, kind, alias, "智能硬件 设备 smart hardware devices"].joined(separator: " ")
 Mac/App/SourceDirectory.swift	state	case all = "全部", direct = "私聊", groups = "群聊", service = "应用与客服", focus = "星标", excluded = "已排除"
 Mac/App/SourceDirectory.swift	lookup	case "等待重试": return <UI>
 Mac/App/SourceDirectory.swift	lookup	case "私聊": return <UI>

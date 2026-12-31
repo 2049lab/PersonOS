@@ -882,17 +882,16 @@ enum LocalSmoke {
             imports.contains(.format($0)) == ($0 != .taskFeed)
         }, "Duplicated, missing or market-only import choices")
         try check(SectionID(storedTitle: "智能硬件") == .sources && SectionID(rawValue: "智能硬件") == nil,
-                  "Hardware must live inside connectors")
+                  "Legacy hardware navigation must fall back to sources")
         let native = HubBrowser().listing([], query: "")
-        try check(Set(native.standalone) == Set(local) && native.agents == LocalAgent.allCases.map(Connector.agent),
-                  "Native fallback must preserve existing connections without a catalog")
+        let nativeCategories = Set(connections.map { HubCategory.category(for: $0) })
+        try check(Set(native.standalone) == Set(local) && native.agents == LocalAgent.allCases.map(Connector.agent) &&
+                  Set(native.categories) == nativeCategories, "Native fallback must show only existing connections")
         let organizer = HubBrowser(category: .organize, installedOnly: true)
         try check(organizer.listing([], query: "提醒事项").standalone == [.applePlanner] &&
                   organizer.listing([], query: "Apple Calendar").standalone == [.applePlanner] &&
                   organizer.listing([], query: "iCloud Reminders").standalone == [.applePlanner],
                   "Missing native calendar and reminder settings without a catalog")
-        try check(HubBrowser(category: .devices, installedOnly: true).listing([], query: "").isEmpty,
-                  "Upcoming hardware surfaced as an installed connection")
         let apps = Connector.Filter.apps
         let groups = AppCategory.allCases.map { apps.items(matching: "", category: $0) }
         try check(groups.allSatisfy { !$0.isEmpty } && groups.flatMap { $0 }.count == local.count &&
@@ -909,11 +908,7 @@ enum LocalSmoke {
                   "Optional document visibility")
         try check(apps.items(matching: "办公效率").contains(.folder), "Productivity alias")
         try check(apps.items(matching: "WeFlow", category: .documents).isEmpty, "App category leaked")
-        try check(Connector.Filter.hardware.items(matching: "").isEmpty, "Hardware cannot request access")
-        try check(Connector.Filter.hardware.devices(matching: "") == [.looki, .rokid, .livis, .rayneo] &&
-                  Connector.Filter.all.devices(matching: "Rokit 眼镜") == [.rokid] &&
-                  apps.devices(matching: "雷鸟").isEmpty, "Hardware directory or search")
-        for term in ["iPhone", "手记", "旧版课程", "导入历史对话", "本机会话索引"] {
+        for term in ["智能硬件", "Rokit 眼镜", "iPhone", "手记", "旧版课程", "导入历史对话", "本机会话索引"] {
             try check(Connector.Filter.all.items(matching: term).isEmpty, "Unexpected connector " + term)
         }
         try check(Connector.Filter.all.items(matching: "chrome") == [.browser], "Browser alias")
@@ -922,7 +917,7 @@ enum LocalSmoke {
         try check(!Connector.agent(.claude).enabled(paused) && Connector.browser.enabled(paused) &&
                   !Connector.applePlanner.enabled(paused) && Connector.applePlanner.enabled(["files": true]) &&
                   imports.compactMap(\.channel).allSatisfy { paused[$0] == false }, "Shared permissions")
-        print("PASS  connector groups, discovery vs sync, hardware boundary, aliases and shared permissions")
+        print("PASS  connector groups, discovery vs sync, legacy navigation, aliases and shared permissions")
     }
 
     private static func agentConnections(_ store: LocalStore) async throws {

@@ -113,8 +113,6 @@ import WebKit
     }
 
     @MainActor private static func checkConnectorIcons() -> Bool {
-        guard SmartHardware.allCases.map(\.name) == ["Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo"]
-        else { print("Hardware placeholders changed"); return false }
         let missing = Connector.all.filter { item in
             switch item {
             case .agent:
@@ -125,10 +123,9 @@ import WebKit
             }
         }
         guard missing.isEmpty else { print("Missing connector icons", missing.map(\.name)); return false }
-        guard SmartHardware.allCases.allSatisfy({ $0.logo?.isValid == true }),
-              AppIcon.image(at: "AgentIcons/chatgpt.png")?.isValid == true
-        else { print("Missing hardware or conversation icons"); return false }
-        print("PASS  connector icons", Connector.all.count, "and hardware icons", SmartHardware.allCases.count)
+        guard AppIcon.image(at: "AgentIcons/chatgpt.png")?.isValid == true
+        else { print("Missing conversation icon"); return false }
+        print("PASS  connector icons", Connector.all.count)
         return true
     }
 
@@ -250,7 +247,7 @@ import WebKit
         }
         func chooseMarketItem(_ title: String, category: Bool = false) async throws {
             // Exercise the actual SwiftUI menu without moving the mouse or opening another app.
-            let selected = Mutex(false)
+            let titles = Mutex<[String]>([])
             let center = NotificationCenter.default
             let observer = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil,
                                               queue: .main) { note in
@@ -258,19 +255,21 @@ import WebKit
                 let index = menu.indexOfItem(withTitle: title)
                 RunLoop.main.perform(inModes: [.eventTracking, .default]) { menu.cancelTrackingWithoutAnimation() }
                 guard index >= 0 else { return }
-                selected.withLock { $0 = true }
+                titles.withLock { $0 = menu.items.map(\.title) }
                 menu.performActionForItem(at: index)
             }
             defer { center.removeObserver(observer) }
             try await click(w, x: category ? host.bounds.width - 150 : marketLeading + 42, top: category ? marketTools : marketHeader)
-            guard selected.withLock({ $0 }) else { throw LocalFailure("Missing menu item " + title) }
+            let items = titles.withLock { $0 }
+            guard items.contains(title) else { throw LocalFailure("Missing menu item " + title) }
+            if category && items.contains("智能硬件") { throw LocalFailure("Retired hardware category is still visible") }
         }
         // No extra tab click is required to reach the default market.
         let hub = HubStore.shared
         await hub.start()?.value
         let homeList = HubBrowser().listing(hub.entries, query: "", forCategoryMenu: true)
         let cards = homeList.groups.values.flatMap { $0 } + homeList.updates + homeList.unavailable
-        guard homeList.agents.count == LocalAgent.allCases.count, homeList.devices.count == 4,
+        guard homeList.agents.count == LocalAgent.allCases.count,
               Set(cards.map(\.id)) == Set(hub.entries.filter { $0.package.id != "agent-sessions" }.map(\.id)),
               Set(cards.map(\.id)).count == cards.count else {
             print("Missing or duplicated market entries"); return false
@@ -433,7 +432,7 @@ import WebKit
         }
         let privateList = HubBrowser(sourceID: source.id).listing(hub.entries, query: "")
         guard privateList.groups.values.flatMap({ $0 }).map(\.package.id) == ["sample"],
-              privateList.standalone.isEmpty, privateList.agents.isEmpty, privateList.devices.isEmpty,
+              privateList.standalone.isEmpty, privateList.agents.isEmpty,
               privateList.updates.isEmpty, privateList.unavailable.isEmpty else {
             print("Market contains unrelated entries"); return false
         }
@@ -503,11 +502,9 @@ import WebKit
         let snapshotIDs = Set(hub.entries.filter(\.snapshotProfile).map(\.id))
         let snapshots = Set(homeList.groups.values.joined().filter(\.snapshotProfile).map(\.id))
         let assistants = HubBrowser(category: .assistant).listing(hub.entries, query: "")
-        let devices = HubBrowser(category: .devices).listing(hub.entries, query: "")
         let mail = HubBrowser().listing(hub.entries, query: "读取邮件正文")
         guard snapshots == snapshotIDs, assistants.agents.count == LocalAgent.allCases.count,
-              assistants.groups.keys.allSatisfy({ $0 == .assistant }), assistants.devices.isEmpty,
-              devices.devices.count == 4, devices.agents.isEmpty, devices.groups.values.joined().isEmpty,
+              assistants.categories == [.assistant],
               mail.groups.values.joined().contains(where: { $0.package.id == "mail-exports" })
         else { print("Missing app, category or Chinese summary search", snapshots.count, snapshotIDs.count); return false }
         print("PASS  snapshot applications", snapshots.count, "and Chinese summary search")
@@ -559,14 +556,14 @@ import WebKit
         try await backToMarket()
         let step = POS.posSizeTile + POS.posSpace8
         try await browse()
-        try await chooseMarketItem("智能硬件", category: true)
-        try screenshot("market-hardware")
-        for y in [firstRow, firstRow + POS.posSizeEntry + POS.posSpace12] {
-            try await click(w, x: 356, top: y)
-            try await click(w, x: 812, top: y)
-        }
+        try await chooseMarketItem(HubCategory.life.title, category: true)
+        try screenshot("market-life")
+        try await enterSearch("HealthKit")
+        try await wait("Apple Health missing from its category") { marketScrollTop(host) != nil }
+        try await enterSearch("Gmail")
+        try await wait("Category menu did not filter the market") { marketScrollTop(host) == nil }
         guard w.attachedSheet == nil, m.page == .sources, m.cloud.busy == nil,
-              try await m.local.activeAgents() == [.dsh] else { print("Hardware started a connection"); return false }
+              try await m.local.activeAgents() == [.dsh] else { print("Browsing started a connection"); return false }
         try await browse()
         try screenshot("market-discover")
         for (row, page) in [(4, SectionID.audit), (2, .memory)] {
@@ -606,7 +603,7 @@ import WebKit
         guard m.actionPanel == .closed, m.page == .timeline else { return false }
         print("PASS  first sidebar item opens the timeline without a search panel")
         await m.agents.disconnect(.dsh)
-        print("PASS  connector discovery, opt-in, pause, resume, hardware state, search and disconnect")
+        print("PASS  connector discovery, opt-in, pause, resume, categories, device settings and disconnect")
         return try await m.local.activeAgents().isEmpty
     }
 

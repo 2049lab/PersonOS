@@ -84,7 +84,6 @@ private struct SourceFlow: View {
     switch item {
     case .connector(let source): source.icon(size: size)
     case .package(let entry): entry.marketIcon(size: size)
-    case .device(let device): AppIcon(logo: device.logo, symbol: device.symbol, size: size)
     }
   }
 

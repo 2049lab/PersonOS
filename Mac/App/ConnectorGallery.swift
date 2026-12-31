@@ -434,7 +434,6 @@ struct ConnectorGallery: View {
                 switch card {
                 case .package(let item): marketTile(item)
                 case .connector(let item): tile(item)
-                case .device(let item): deviceTile(item)
                 }
             }
         }
@@ -476,20 +475,6 @@ struct ConnectorGallery: View {
                 Button(String(localized: "查看全部")) { browse() }.buttonStyle(POSChoice())
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func deviceTile(_ device: SmartHardware) -> some View {
-        HStack(spacing: POS.posSpace12) {
-            AppIcon(logo: device.logo, symbol: device.symbol, size: POS.posSizeTile, scale: 1)
-            VStack(alignment: .leading, spacing: POS.posSpace4) {
-                Text(device.name).font(.posTitle)
-                Text(String(localized: "暂未开放")).font(.posControl).foregroundStyle(Color.muted)
-            }.lineLimit(1)
-        }
-        .padding(.horizontal, POS.posSpace8)
-        .frame(maxWidth: .infinity, minHeight: POS.posSizeEntry, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(device.kind)
     }
 
     private func tile(_ item: Connector) -> some View {

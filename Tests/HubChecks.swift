@@ -25,10 +25,15 @@ enum HubChecks {
         try LocalSmoke.check(!hub.isBookmarked(gmail) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
-        try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil } && home.categories.contains(.devices),
+        try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil },
                              "Every official collector should have a purpose")
-        try LocalSmoke.check(installed.devices.isEmpty && installed.groups.values.joined().allSatisfy(\.bundled),
+        try LocalSmoke.check(installed.groups.values.joined().allSatisfy(\.bundled),
                              "Installed view leaked uninstalled collectors or previews")
+        for term in ["智能硬件", "Looki L1", "Rokid Glasses", "理想 Livis", "雷鸟 RayNeo", "暂未开放"] {
+            try LocalSmoke.check(HubBrowser().listing(hub.entries, query: term).isEmpty &&
+                                 HubBrowser(installedOnly: true).listing(hub.entries, query: term).isEmpty,
+                                 "Retired hardware preview in market search: " + term)
+        }
         let examples: [HubCategory: Set<String>] = [
             .messages: ["weflow", "gmail", "slack-live", "discord-live", "googlechat"],
             .organize: ["vnote", "apple-planner", "googlecalendar", "googleclassroom", "todoist"],

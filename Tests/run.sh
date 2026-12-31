@@ -57,7 +57,6 @@ if [[ "${1:-}" == --tabs || "${1:-}" == --audit-navigation || "${1:-}" == --lock
         --compile "$run/Resources" --output-format human-readable-text --warnings --errors "$PWD/Widgets/Brand.xcassets"
     test -s "$run/Resources/Assets.car"
     ditto Hub/connectors/agent-sessions/icons "$run/Resources/AgentIcons"
-    ditto Mac/Resources/HardwareIcons "$run/Resources/HardwareIcons"
     cp Mac/Resources/Pico.png Mac/Resources/PersonOS.icns "$run/Resources/"
 fi
 entry=Tests/LocalSmoke.swift

@@ -9,7 +9,7 @@ export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer
 xcrun swiftc -swift-version 5 -j 2 -parse-as-library -Onone -whole-module-optimization -num-threads 2 \
   -module-cache-path "$stage/modules" -o "$stage/check" \
   Mac/Shared/*.swift Link/ContextTags.swift \
-  "$stage/Palette.swift" Mac/App/{Connector,DesignComponents,DesignTokens,SmartHardware,WorkerPackage}.swift \
+  "$stage/Palette.swift" Mac/App/{Connector,DesignComponents,DesignTokens,WorkerPackage}.swift \
   Mac/App/Hub*.swift \
   Mac/App/{ImportBatch,ImportSources,ImportStorage,OriginalTime,SessionIndex,FolderConnector,SyncBacklog}.swift \
   Hub/connectors/file-import/mac/ImportFormat{,Mail,Markup,Rows,XML}.swift \

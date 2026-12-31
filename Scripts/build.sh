@@ -21,8 +21,8 @@ Scripts/prepare-chat.sh "$app/Contents"
 Scripts/prepare-kristal.sh "$app/Contents"
 python3 Hub/connectors/agent-sessions/build.py "$app/Contents"
 if [[ "$app" == "$PWD/.build/PersonOS.app" ]]; then
-  # Incremental builds may still contain the separate v1 marketplaces.
-  rm -rf "$app/Contents/Resources/AgentPlugins" "$app/Contents/Resources/Connectors"
+  # Remove retired resources from incremental builds.
+  rm -rf "$app/Contents/Resources/AgentPlugins" "$app/Contents/Resources/Connectors" "$app/Contents/Resources/HardwareIcons"
 fi
 /bin/bash Hub/connectors/agent-access/package.sh "$app/Contents/Resources"
 python3 -IB Scripts/prepare-browser.py "$app/Contents"
@@ -31,7 +31,6 @@ python3 -IB Scripts/mac-localizations.py --output "$app/Contents/Resources"
 cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"
 ditto Hub/connectors/agent-sessions/icons "$app/Contents/Resources/AgentIcons"
-ditto Mac/Resources/HardwareIcons "$app/Contents/Resources/HardwareIcons"
 args=(-swift-version 5 -j "${PERSONOS_SWIFT_JOBS:-6}" -module-cache-path .build/modules -target "$(uname -m)-apple-macosx26.0")
 if [[ "${DEBUG:-0}" == 0 ]]; then args+=(-O); fi
 xcrun swiftc "${args[@]}" Mac/Shared/*.swift Link/ContextTags.swift Mac/App/BrowserExtension.swift Mac/Host/*.swift -o "$app/Contents/Helpers/PersonOSBridge"

@@ -21,12 +21,11 @@ enum AppCategory: String, CaseIterable {
     }
 }
 
-/// Only active integrations can open a detail sheet. Upcoming devices are display-only.
 enum Connector: Hashable, Identifiable {
     case agent(LocalAgent), hi, wechat, redoc, browser, folder, health, appActivity, applePlanner
 
     enum Filter: String, CaseIterable {
-        case all = "全部", agents = "Agent", apps = "应用", hardware = "智能硬件"
+        case all = "全部", agents = "Agent", apps = "应用"
         static let width: CGFloat = 80
         static let choices = allCases
         var title: String {
@@ -34,23 +33,16 @@ enum Connector: Hashable, Identifiable {
             case .all: String(localized: "全部")
             case .agents: rawValue
             case .apps: String(localized: "应用")
-            case .hardware: String(localized: "智能硬件")
             }
         }
 
         func items(matching query: String, category: AppCategory? = nil) -> [Connector] {
-            guard self != .hardware else { return [] }
             return Connector.all.filter { item in
                 if self == .agents && item.category != nil { return false }
                 if self == .apps && item.category == nil { return false }
                 if let category, item.category != category { return false }
                 return item.matches(query)
             }
-        }
-
-        func devices(matching query: String) -> [SmartHardware] {
-            guard self == .all || self == .hardware else { return [] }
-            return SmartHardware.allCases.filter { $0.matches(query) }
         }
     }
 
