@@ -655,6 +655,7 @@ final class PersonModel: ObservableObject {
     let folders = FolderConnector()
     let appActivity = AppActivityStore()
     let planner = PlannerStore()
+    let connections = ConnectedStore()
     @Published var showImport = false
     let cloud = CloudConnections()
     let hosted = PersonCloud()

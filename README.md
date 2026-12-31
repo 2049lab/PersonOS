@@ -96,9 +96,12 @@ In **记忆** (Memory), choose **… → 主题洞察** (Topic insights). Person
 | --- | --- |
 | Write or import | Notes and imported files stay in the [local archive](docs/context-store.md). You can also index session files in place without modifying them. |
 | Connect a Mac app | In [Connectors](docs/connector-protocol.md#selecting-a-scope), select a private folder in Notes or a project in Things. In Calendar & Reminders, choose which calendars and lists to sync. |
+| Sync Mail or Contacts | Builds from this branch can save subjects and receipt times from selected mailboxes, or names and organizations from selected contacts. [Preview the fields and scope](docs/connector-protocol.md#mail-and-contacts) before you confirm. |
 | Connect an agent | Open [Agent Chats](docs/connector-protocol.md#agent-sessions) to find local apps. Authorize sources individually. Eight readers are built in and three plugins are available on demand. Cursor and TRAE capture new turns only. |
 | Find an original | On the timeline, press **⌘ F** to search local titles, text, sources or tags. Choose a type and press **Return** to open the selected record. Search needs no model or API key. [Search shortcuts](docs/local-mac.md#记录与搜索) |
 | Share with an app | [MCP, A2A and CLI clients](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) request access through the Mac. Choose the excerpts to share and review your decisions in the [audit trail](docs/access-and-devices.md#一次读取). Revoking access stops future reads but can’t take back copies already shared. |
+
+The default build includes no account credentials. [Google](docs/connector-protocol.md#optional-mac-integrations) appears only in builds configured with a registered Google desktop OAuth client. GitHub requires a trusted local GitHub CLI (`gh`) installation and uses its signed-in account. 1Password private links open items in the local app without reading vault contents.
 
 Locking PersonOS protects the interface. Other processes with the same file permissions can still read the files. Use fictional data to try a new connector. [Security](SECURITY.md)
 
@@ -140,7 +143,7 @@ Build a [lightweight node](docs/node.md) with `Scripts/build-node.sh`. Run `.bui
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [Connector contract](docs/connector-protocol.md) · [Pinned sources](Hub)
 - [Mac app](Mac/App) · [iPhone and widgets](iPhone/README.md) · [Chrome and Dia extension](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal archive](docs/context-store.md) · [Knowledge cards](docs/kristal-local.md) · [Timeline and TiMem](docs/local-mac.md#本机主线)
-- [Session memory](docs/session-memory.md) · [File imports](docs/import-center.md) · [Manage legacy accounts](docs/cloud-connectors.md)
+- [Session memory](docs/session-memory.md) · [File imports](docs/import-center.md) · [Account connections](docs/cloud-connectors.md)
 - [Personal host](docs/personal-host.md) · [Headless node](docs/node.md) · [Device access](docs/access-and-devices.md) · [Relay](Relay/README.md) · [Optional self-hosted client](Cloud/README.md) · [Apple sync](AppleSync/README.md)
 - [Design](design.md) · [Benchmarks](docs/performance.md) · [Contributing](CONTRIBUTING.md)
 

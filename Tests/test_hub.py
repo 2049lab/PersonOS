@@ -58,10 +58,10 @@ class MarketTest(unittest.TestCase):
         self.assertTrue(self.find(public, "browser")["bundled"])
         ids = {row["package"]["id"] for row in public["entries"]}
         self.assertEqual(ids, self.hub.OFFICIAL_COLLECTORS)
-        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(ids), 26)
         self.assertEqual(len(json.loads((self.base / "hub-index.json").read_bytes())["support"]), 3)
         self.assertEqual(len(self.hub.OFFICIAL_UNLISTED), 109)
-        self.assertTrue({"apple-notes", "things"} <= ids)
+        self.assertTrue({"apple-notes", "things", "apple-mail", "apple-contacts"} <= ids)
         self.assertFalse({"cloud-apps", "trello", "bear", "lichess", "mastodon"} & ids)
         self.assertFalse(any("network" in row["package"]["permissions"] for row in public["entries"]))
         self.assertEqual(self.call("forget", source=public["sources"][0]["id"]), public)

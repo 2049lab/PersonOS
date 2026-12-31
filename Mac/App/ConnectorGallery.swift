@@ -5,6 +5,13 @@ struct ConnectorGallery: View {
     @ObservedObject var folders: FolderConnector
     @ObservedObject var appActivity: AppActivityStore
     @ObservedObject var planner: PlannerStore
+    @ObservedObject var connections: ConnectedStore
+    @State var connectionSheet: ConnectedSource?
+    @State var startingSource: ConnectedSource?
+    @State var openingConnection: Task<Void, Never>?
+    @State var initialChoices: [ConnectedChoice]?
+    @State var connectionFailure: ConnectedFailure?
+    @State var githubAvailable = false
     @ObservedObject var sync: AgentSync
     @ObservedObject var cloud: CloudConnections
     @ObservedObject var hi: LibraryConnector
@@ -27,7 +34,7 @@ struct ConnectorGallery: View {
 
     private var marketActive: Bool {
         appearsActive && m.setupStage == nil && !m.showImport && m.requestedConnector == nil &&
-            selected == nil && sessionSetup == nil && !market.managing && !publishing && market.review == nil
+            selected == nil && connectionSheet == nil && sessionSetup == nil && !market.managing && !publishing && market.review == nil
     }
 
     private var showingAllUpdates: Bool {
@@ -106,6 +113,12 @@ struct ConnectorGallery: View {
             hub.start()
             hub.checkOnMarketOpen()
         }
+        .task(id: appearsActive) {
+            if appearsActive { githubAvailable = await ConnectedGitHub.hasLogin() }
+        }
+        .onDisappear { cancelConnection() }
+        .disabled(startingSource != nil)
+        .overlay(alignment: .top) { connectionNotice }
         .task(id: hub.updatesRequested && marketActive && !hub.busy) {
             guard hub.updatesRequested, marketActive, !hub.busy else { return }
             await Task.yield()
@@ -165,6 +178,9 @@ struct ConnectorGallery: View {
         .sheet(item: $sessionSetup) { entry in
             SnapshotSetup(item: entry, hub: hub).preferredColorScheme(.light)
         }
+        .sheet(item: $connectionSheet, onDismiss: { initialChoices = nil }) { source in
+            ConnectedPanel(source: source, store: connections, initialChoices: initialChoices).preferredColorScheme(.light)
+        }
         .sheet(item: $selected) { item in
             if item == .folder {
                 FolderConnectorView(connector: folders).preferredColorScheme(.light)
@@ -214,6 +230,7 @@ struct ConnectorGallery: View {
             market.selectedID = nil
             showingAgents = true
         case .fileImport: m.showImport = true
+        case .connected(let source): startConnection(source)
         case .settings(let item):
             guard Connector.all.contains(item) else { return }
             cloud.clearIssue()
@@ -332,7 +349,7 @@ struct ConnectorGallery: View {
     private var categoryMenu: some View {
         var all = market
         all.category = nil
-        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true).categories
+        let categories = all.listing(hub.entries, query: "", forCategoryMenu: true, githubAvailable: githubAvailable || connections.isConnected(.github), linked: connections.linked).categories
         let title = market.category?.title ?? String(localized: "全部分类")
         return Menu {
             Button(String(localized: "全部分类")) { chooseCategory(nil) }
@@ -413,7 +430,7 @@ struct ConnectorGallery: View {
     let columns = Array(repeating: GridItem(.flexible(), spacing: POS.posSpace32), count: 2)
 
     @ViewBuilder private var directory: some View {
-        let list = market.listing(hub.entries, query: query)
+        let list = market.listing(hub.entries, query: query, githubAvailable: githubAvailable || connections.isConnected(.github), linked: connections.linked)
         if list.isEmpty {
             empty
         } else {
@@ -458,6 +475,7 @@ struct ConnectorGallery: View {
                 case .package(let item): marketTile(item)
                 case .connector(let item): tile(item)
                 case .agentSessions: agentSessionsTile(list)
+                case .service(let item): serviceTile(item)
                 }
             }
         }
@@ -555,7 +573,7 @@ struct ConnectorGallery: View {
                         switch row {
                         case .connector(let item): tile(item)
                         case .package(let entry): editorTile(entry)
-                        case .agentSessions: EmptyView()
+                        case .agentSessions, .service: EmptyView()
                         }
                     }
                 }

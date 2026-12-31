@@ -3,6 +3,8 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+if [[ "${1:-}" == --connected ]]; then exec Tests/connected.sh; fi
+if [[ $# == 0 ]]; then Tests/connected.sh; fi
 source Scripts/hub-sources.sh
 if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app ]]; then
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

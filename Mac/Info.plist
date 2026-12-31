@@ -14,7 +14,8 @@
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSAppleEventsUsageDescription</key><string>通过系统自动化读取你连接的备忘录文件夹或 Things 项目，以便定时同步。不会修改原始内容。</string>
+<key>NSAppleEventsUsageDescription</key><string>读取所选邮箱的邮件主题与时间、备忘录文件夹或 Things 项目。不会修改原始内容。</string>
+<key>NSContactsUsageDescription</key><string>同步你选择的联系人姓名和组织。你也可以选择包含邮箱和电话号码。</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>读取你勾选的日历，将日程标题和起止时间保存到时间线。不会修改日历。</string>
 <key>NSRemindersFullAccessUsageDescription</key><string>读取你勾选的清单，将提醒标题、到期时间和完成情况保存到时间线。不会修改提醒事项。</string>
 <key>NSLocalNetworkUsageDescription</key><string>与已配对的 Mac 和 iPhone 连接，同步资料、浏览记忆和处理授权。</string>

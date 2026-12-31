@@ -27,6 +27,7 @@ fi
 /bin/bash Hub/connectors/agent-access/package.sh "$app/Contents/Resources"
 python3 -IB Scripts/prepare-browser.py "$app/Contents"
 cp Mac/Info.plist "$app/Contents/Info.plist"
+python3 -IB Scripts/configure-google.py "$app/Contents/Info.plist"
 python3 -IB Scripts/mac-localizations.py --output "$app/Contents/Resources"
 cp Mac/Resources/PersonOS.icns "$app/Contents/Resources/"
 cp Mac/Resources/Pico.png "$app/Contents/Resources/Pico.png"

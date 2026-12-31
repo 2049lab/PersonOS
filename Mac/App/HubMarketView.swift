@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Only host-owned views can ask the user to enable collection.
 enum HubDestination {
-    case agents, fileImport, settings(Connector)
+    case agents, fileImport, settings(Connector), connected(ConnectedSource)
 
     init?(packageID: String) {
         switch packageID {
@@ -12,6 +12,8 @@ enum HubDestination {
         case "local-folder": self = .settings(.folder)
         case "apple-health": self = .settings(.health)
         case "app-activity": self = .settings(.appActivity)
+        case "apple-mail": self = .connected(.mail)
+        case "apple-contacts": self = .connected(.contacts)
         case "apple-planner": self = .settings(.applePlanner)
         case "weflow": self = .settings(.wechat)
         default: return nil
@@ -23,6 +25,7 @@ enum HubDestination {
         case .agents: String(localized: "选择 Agent")
         case .fileImport: String(localized: "打开导入")
         case .settings: String(localized: "连接设置")
+        case .connected: String(localized: "连接")
         }
     }
 
@@ -31,6 +34,7 @@ enum HubDestination {
         case .agents: String(localized: "Agent 会话")
         case .fileImport: String(localized: "文件导入")
         case .settings(let item): item.name
+        case .connected(let source): source.name
         }
     }
 
@@ -40,6 +44,7 @@ enum HubDestination {
         case .fileImport: AppIcon(logo: nil, symbol: "square.and.arrow.down", tint: .indigo, size: size,
                                   applications: ["com.apple.Preview"])
         case .settings(let item): item.icon(size: size)
+        case .connected(let source): source.icon(size: size)
         }
     }
 }
@@ -115,7 +120,9 @@ extension HubEntry {
                   script.deletingLastPathComponent().lastPathComponent == installedDigest else { return nil }
             return .settings(source.isChat ? .hi : .redoc)
         }
-        return HubDestination(packageID: package.id)
+        let target = HubDestination(packageID: package.id)
+        if case .connected = target, !(bundled && isOfficial && source.isDefault) { return nil }
+        return target
     }
 
     var native: Connector? {
@@ -279,7 +286,7 @@ enum HubCategory: String, CaseIterable {
     /// Put recognizable services first in the two-row preview, then show every remaining entry.
     var preview: [String] {
         switch self {
-        case .messages: ["weflow"]
+        case .messages: ["apple-mail", "apple-contacts", "weflow"]
         case .organize: ["apple-planner", "things"]
         case .reading: ["apple-notes", "obsidian", "browser", "logseq"]
         case .work: ["git-activity"]
@@ -304,7 +311,7 @@ struct HubBrowser {
         return entries.first { $0.id == selectedID }
     }
 
-    func listing(_ entries: [HubEntry], query: String, forCategoryMenu: Bool = false) -> HubListing {
+    func listing(_ entries: [HubEntry], query: String, forCategoryMenu: Bool = false, githubAvailable: Bool = false, linked: Set<ConnectedSource> = []) -> HubListing {
         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let includeHost = sourceID == nil || installedOnly
         let discovery = !forCategoryMenu && !installedOnly && sourceID == nil && category == nil && search.isEmpty
@@ -315,6 +322,10 @@ struct HubBrowser {
         }
         var list = HubListing()
         if includeHost {
+            list.services = ConnectedSource.allCases.filter { service in
+                let available = service.google ? (ConnectedGoogleAuth.isConfigured || linked.contains(service)) : (service == .github && githubAvailable)
+                return available && (!installedOnly || linked.contains(service)) && includes(service.category) && (matchesTitle(service.category) || service.matches(search))
+            }
             if includes(.assistant) {
                 let allAgents = matchesTitle(.assistant) || HubDestination.agents.name.localizedCaseInsensitiveContains(search)
                 list.agents = Connector.Filter.agents.items(matching: allAgents ? "" : search)
@@ -365,13 +376,14 @@ struct HubBrowser {
 }
 
 enum HubCard: Identifiable {
-    case package(HubEntry), connector(Connector), agentSessions
+    case package(HubEntry), connector(Connector), agentSessions, service(ConnectedSource)
 
     var id: String {
         switch self {
         case .package(let item): "package:" + item.id
         case .connector(let item): "connector:" + item.name
         case .agentSessions: "agent-sessions"
+        case .service(let service): "service:" + service.rawValue
         }
     }
 
@@ -380,6 +392,7 @@ enum HubCard: Identifiable {
         case .package(let item): item.cardName
         case .connector(let item): item.name
         case .agentSessions: HubDestination.agents.name
+        case .service(let service): service.name
         }
     }
 }
@@ -394,6 +407,7 @@ struct HubListing {
     var groups = [HubCategory: [HubEntry]]()
     var updates = [HubEntry]()
     var unavailable = [HubEntry]()
+    var services = [ConnectedSource]()
     var standalone = [Connector]()
     var agents = [Connector]()
     var agentPackages = [HubEntry]()
@@ -401,6 +415,7 @@ struct HubListing {
 
     var categories: [HubCategory] {
         var present = Set(groups.keys)
+        present.formUnion(services.map(\.category))
         if hasAgentSessions { present.insert(.assistant) }
         present.formUnion(standalone.map { HubCategory.category(for: $0) })
         present.formUnion((updates + unavailable).map { HubCategory.category(for: $0) })
@@ -416,12 +431,13 @@ struct HubListing {
                 (priority.firstIndex(of: rhs.package.id) ?? priority.count)
         }
         cards += packages.map(HubCard.package)
+        cards += services.filter { $0.category == group }.map(HubCard.service)
         if order == .name { cards.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
         return cards
     }
 
     var isEmpty: Bool {
-        groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty
+        services.isEmpty && groups.isEmpty && updates.isEmpty && unavailable.isEmpty && standalone.isEmpty && agents.isEmpty
     }
 }
 
@@ -464,7 +480,9 @@ extension ConnectorGallery {
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: POS.posSizeEntry).contentShape(Rectangle())
             }.help(caption)
-            if item.codeCollector != nil {
+            if case .connected(let source) = target, canOpen {
+                connectionAction(source)
+            } else if item.codeCollector != nil {
                 Button { market.selectedID = item.id } label: {
                     Image(systemName: "chevron.right").foregroundStyle(Color.hint)
                         .frame(width: 28, height: 32).contentShape(Rectangle())
@@ -529,7 +547,11 @@ extension ConnectorGallery {
                 }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
             } else if item.installed || (item.bundled && !hub.entries.contains { $0.installed && $0.package.id == item.package.id }),
                       let target = item.destination {
-                Button(target.action) { open(target) }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
+                if case .connected(let source) = target {
+                    connectionAction(source, prominent: true)
+                } else {
+                    Button(target.action) { open(target) }.buttonStyle(HubActionStyle(primary: !item.isUpdate))
+                }
             }
             if item.canInstall {
                 Button(item.isUpdate ? String(localized: "更新") : String(localized: "安装")) { market.review = .install(item) }
@@ -573,6 +595,8 @@ extension ConnectorGallery {
 extension HubEntry {
     // Keep names searchable after language changes. Package names already index the English brands.
     private static let searchNames = [
+        "apple-mail": "Apple Mail iCloud Gmail Exchange 收件箱 邮箱 电子邮件",
+        "apple-contacts": "Apple Contacts iCloud 联系人 通讯录 名片",
         "things": "Things 3 Things3", "zotero-local": "Zotero Local",
         "feishu": "飞书", "tencent-meeting": "腾讯会议", "apple-notes": "Apple 备忘录", "siyuan": "思源笔记",
         "dingtalk": "钉钉", "wecom": "企业微信", "git-activity": "Git 本地提交", "githubnotifications": "GitHub 通知",
@@ -623,6 +647,8 @@ extension HubEntry {
         case "local-folder": return String(localized: "跟踪文件夹中的变动")
         case "apple-health": return String(localized: "同步 iPhone 健康记录")
         case "app-activity": return String(localized: "按天统计前台应用时长")
+        case "apple-mail": return String(localized: "同步 Mac 上已登录邮箱的邮件主题")
+        case "apple-contacts": return String(localized: "同步选中的联系人或分组")
         case "apple-planner": return String(localized: "同步选定的日历和清单")
         case "browser": return String(localized: "剪藏网页和对话，按需保存新增书签")
         case "weflow": return String(localized: "同步选定的微信对话")
@@ -637,6 +663,8 @@ extension HubEntry {
         case "task-feed": return String(localized: "每分钟检查所选文件夹。任何程序都能写入 .posfeed 文件，无需 Agent 或 SDK。")
         case "agent-sessions": return String(localized: "默认每 5 分钟同步一次。Codex 和 Claude Code 也能在每轮对话结束时通知 PersonOS。")
         case "apple-planner": return String(localized: "分别授权并选择日历或清单。仅保存过去 7 天至未来 14 天的标题和时间。")
+        case "apple-mail": return ConnectedSource.mail.summary
+        case "apple-contacts": return ConnectedSource.contacts.summary
         case "app-activity": return String(localized: "手动开启后，在 PersonOS 运行且已解锁时统计，跳过锁屏、睡眠和空闲时间。")
         default:
             if folderProfile { return String(localized: "每分钟读取所选文件夹中的导出文件，跳过子目录和隐藏文件。") }

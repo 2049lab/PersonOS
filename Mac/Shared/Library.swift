@@ -376,7 +376,7 @@ final class Archive {
 
     private static func tracksRemoval(_ id: String) -> Bool {
         PersonalHostClipPacket.isImport(id) || id.hasPrefix("source-studio-") || id.hasPrefix("folder-") || id.hasPrefix("connector-studio-")
-            || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-")
+            || id.hasPrefix("app-activity-") || id.hasPrefix("apple-planner-") || id.hasPrefix("connected-")
     }
 
     @discardableResult

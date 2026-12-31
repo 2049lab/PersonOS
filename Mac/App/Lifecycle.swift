@@ -283,6 +283,7 @@ private final class QuickPanel: NSPanel {
         m.folders.onChanged = { [weak self] in self?.markChanged() }
         m.folders.start()
         m.appActivity.onChanged = { [weak self] in self?.markChanged() }
+        m.connections.onChanged = { [weak self] in self?.markChanged() }
         m.planner.onChanged = { [weak self] in self?.markChanged() }
         HubStore.shared.startProfiles(m)
         m.hi.start()
@@ -342,7 +343,10 @@ private final class QuickPanel: NSPanel {
         if firstOpen { startWorkspace() }
         guard lock.unlocked, let m = model else { return }
         if !isTest { m.appActivity.resume() }
-        if !isTest { m.planner.resume() }
+        if !isTest {
+            m.planner.resume()
+            m.connections.resume()
+        }
         m.local.vectors.resume()
         if !Library.separateInstall { access.personalHost.resume() }
         if firstOpen, !isTest, !access.personalHost.config.hosting {
@@ -455,6 +459,7 @@ private final class QuickPanel: NSPanel {
         hideQuickPanel()
         model?.appActivity.suspend()
         model?.planner.suspend()
+        model?.connections.suspend()
         libraryOpening?.cancel()
         libraryOpening = nil
         lock.lock(forDevice: forDevice)
@@ -522,6 +527,7 @@ private final class QuickPanel: NSPanel {
         model?.appleSync.stop()
         model?.appActivity.suspend()
         model?.planner.suspend()
+        model?.connections.suspend()
         model?.folders.stop()
         model?.hi.stopWorker()
         model?.wechat.stopWorker()

@@ -67,6 +67,12 @@ enum HubCatalogLabels {
         case ("apple-notes", "所选文件夹内最近修改的 50 篇未锁定的私人备忘录", "标题、修改时间和纯文本正文，每篇正文最多 32 千字节"):
             reads = String(localized: "所选文件夹内最近修改的 50 篇未锁定的私人备忘录")
             saves = String(localized: "标题、修改时间和纯文本正文，每篇正文最多 32 千字节")
+        case ("apple-contacts", "所选来源、分组或单独选中的联系人", "姓名和组织，可分别选择电话和邮箱"):
+            reads = String(localized: "所选来源、分组或单独选中的联系人")
+            saves = String(localized: "姓名和组织，可分别选择电话和邮箱")
+        case ("apple-mail", "所选邮箱中最近 7 天的邮件和后续新邮件", "主题、收件时间、可用时的原邮件链接，可选发件人"):
+            reads = String(localized: "所选邮箱中最近 7 天的邮件和后续新邮件")
+            saves = String(localized: "主题、收件时间、可用时的原邮件链接，可选发件人")
         case ("apple-planner", "所选日历和提醒清单中过去 7 天、今天及未来 14 天的项目，每类取距现在最近的 500 项", "标题、日程起止时间和全天标记，提醒的状态及到期或完成时间"):
             reads = String(localized: "所选日历和提醒清单中过去 7 天、今天及未来 14 天的项目，每类取距现在最近的 500 项")
             saves = String(localized: "标题、日程起止时间和全天标记，提醒的状态及到期或完成时间")

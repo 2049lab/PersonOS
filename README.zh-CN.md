@@ -100,9 +100,12 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | --- | --- |
 | 记录或导入 | 手记和导入的文件保存在[本地资料库](docs/context-store.md)。会话文件可以留在原处，通过只读索引查找。 |
 | 连接本机应用 | 打开「[连接器](docs/local-mac.md#插件市场)」，选择「备忘录」中的一个私人文件夹或 Things 中的一个项目。在「日历与提醒事项」中勾选要同步的日历和清单。 |
+| 同步邮件或通讯录 | 从此分支构建的版本可保存所选邮箱的邮件主题和收件时间，或所选联系人的姓名和组织。先[预览范围和字段](docs/connector-preferences.md#邮件与通讯录)，再确认同步。 |
 | 连接本机 Agent | 在「连接器 → [Agent 会话](docs/local-mac.md#本机-ai-会话)」查找本机应用，逐个授权。支持 8 个内置来源和 3 个按需安装的插件。Cursor 和 TRAE 只记录授权后的新对话。 |
 | 查找原件 | 在时间线按 **⌘ F**，按标题、正文、来源或标签搜索本机原件。可按类型筛选，按回车打开选中的记录。无需模型或 API Key。[搜索快捷键](docs/local-mac.md#记录与搜索) |
 | 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
+
+默认构建不带账号凭据。[Google](docs/cloud-connectors.md) 只在配置了已注册的 Google 桌面 OAuth 客户端的版本中显示。GitHub 使用本机可信的 GitHub CLI（`gh`）中已登录的账号。1Password 私人链接只能在本机跳转到原项目，PersonOS 不读取保险库内容。
 
 应用锁只保护 PersonOS 界面。拥有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
 
@@ -141,7 +144,7 @@ open .build/PersonOS.app
 
 ## 项目导航
 
-- [会话记忆](docs/session-memory.md) · [导入资料](docs/import-center.md) · [管理旧版云账号](docs/cloud-connectors.md)
+- [会话记忆](docs/session-memory.md) · [导入资料](docs/import-center.md) · [账号连接与管理](docs/cloud-connectors.md)
 - [PersonOS Hub](https://github.com/2049lab/personos-hub) · [连接器规范](docs/connector-protocol.md) · [当前构建的连接器源码](Hub)
 - [Mac 客户端](Mac/App) · [iPhone 和小组件](iPhone/README.md) · [Chrome 和 Dia 扩展](https://github.com/2049lab/personos-hub/blob/main/connectors/browser/README.md)
 - [Kristal 资料库](docs/context-store.md) · [知识卡片](docs/kristal-local.md) · [时间线与 TiMem](docs/local-mac.md#本机主线)

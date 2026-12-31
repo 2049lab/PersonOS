@@ -64,6 +64,7 @@ struct ControlCenterView: View {
     static let tabWidth: CGFloat = 88
     @EnvironmentObject private var pa: PASettings
     @ObservedObject var m: PersonModel
+    @State private var privateLinks = false
     @State private var detailPosition = ScrollPosition(edge: .top)
     @State private var permissions = [String: Bool]()
     @State private var login = !Library.separateInstall && SMAppService.mainApp.status == .enabled
@@ -94,6 +95,7 @@ struct ControlCenterView: View {
                     m.folders.resume()
                     m.appActivity.refreshPermission()
                     m.planner.refreshPermission()
+                    m.connections.refreshPermission()
                 }
                 if key == "agents" { m.refreshSessions(); await m.agents.resume() }
                 m.reload()
@@ -105,7 +107,7 @@ struct ControlCenterView: View {
             if m.page == .audit {
                 audit
             } else if m.page == .sources {
-                ConnectorGallery(m: m, folders: m.folders, appActivity: m.appActivity, planner: m.planner,
+                ConnectorGallery(m: m, folders: m.folders, appActivity: m.appActivity, planner: m.planner, connections: m.connections,
                                  sync: m.agents, cloud: m.cloud, hi: m.hi, wechat: m.wechat, redoc: m.redoc,
                                  permissions: $permissions, allow: allow)
             } else {
@@ -260,6 +262,13 @@ struct ControlCenterView: View {
         case .privacy:
             if let lock = m.appLock {
                 MacLockSettings(timeout: lock.timeout)
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.1password.1password") != nil {
+                    POSFormGroup {
+                        POSNavigationRow(title: String(localized: "1Password 私人链接"), icon: "key") { privateLinks = true }
+                    }
+                    .sheet(isPresented: $privateLinks) { PrivateItemLinksPanel().environmentObject(lock) }
+                    .onChange(of: lock.phase) { _, phase in if phase != .unlocked { privateLinks = false } }
+                }
             }
             POSFormGroup {
                 POSFormRow(title: String(localized: "应用锁"), icon: "lock") {

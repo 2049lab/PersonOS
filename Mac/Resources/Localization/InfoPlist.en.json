@@ -1,5 +1,6 @@
 {
-  "NSAppleEventsUsageDescription": "PersonOS uses automation to sync the Notes folders or Things projects you connect. It leaves the originals unchanged.",
+  "NSAppleEventsUsageDescription": "PersonOS reads message subjects and dates in selected mailboxes, Notes folders or Things projects. It leaves the originals unchanged.",
+  "NSContactsUsageDescription": "Sync names and organizations for the contacts you select. You can also include email addresses and phone numbers.",
   "NSCalendarsFullAccessUsageDescription": "PersonOS saves event titles and times from selected calendars to your timeline. It leaves your calendars unchanged.",
   "NSRemindersFullAccessUsageDescription": "PersonOS saves titles, due dates and completion status from selected lists to your timeline. It leaves your reminders unchanged.",
   "NSLocalNetworkUsageDescription": "PersonOS connects to your paired Macs and iPhone to sync data, browse memories and review access requests.",

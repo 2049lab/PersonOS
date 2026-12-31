@@ -227,6 +227,9 @@ struct OriginalView: View {
                 Image(systemName: "link")
                 if let timestamp = e.momentLink {
                     Button { open(timestamp) } label: { Label(String(localized: "跳到视频时间点"), systemImage:"play.circle") }
+                } else if c.id.hasPrefix("connected-apple-mail-"), ConnectedMail.isOriginalURL(c.url),
+                          let url = URL(string: c.url) {
+                    Button(String(localized: "打开原邮件")) { open(url) }
                 } else if let webURL {
                     Button { open(webURL) } label: {
                         Text(c.url).lineLimit(1).truncationMode(.middle)

@@ -48,6 +48,7 @@ A collector starts with a specific event (`triggered`), a host timer (`scheduled
 | Local folder | File events and a periodic reconciliation scan |
 | WeFlow | Confirmed export import or periodic sync with an authorized local client |
 | Calendar & Reminders | Poll selected calendars and lists every 15 minutes while running and unlocked |
+| [Mail and Contacts](#mail-and-contacts) | Check selected mailboxes or contacts every 15 minutes while running and unlocked. Background checks leave Mail closed if you quit it. |
 | Notes and Things | Check the selected private folder or project every 15 minutes after authorization |
 | Export profiles | Check the selected folder every minute for changed exports |
 
@@ -94,7 +95,9 @@ Scheduled Python snapshot workers use the fixed `collect.py` [protocol](https://
 
 ### Removed from the default market
 
-The default catalog contains 24 collectors, including the import center and six export folder profiles. Three support packages (`agent-access`, `cloud-apps` and `sayver`) are tracked separately. The 109 removed collectors stay out of discovery and search, including when a cached catalog is used. Manage or remove existing installations under **Installed**. Saved records stay in the library. Stop any separately scheduled jobs at their source.
+The default Hub catalog contains 26 collectors, including the import center and six export folder profiles. Three support packages (`agent-access`, `cloud-apps` and `sayver`) are tracked separately. [Optional Mac integrations](#optional-mac-integrations) fall outside this count.
+
+The 109 retired Hub collectors stay out of discovery and search, including when a cached catalog is used. Manage or remove existing installations under **Installed**. Saved records stay in the library. Stop any separately scheduled jobs at their source.
 
 ### Agent sessions
 
@@ -111,9 +114,24 @@ Cursor and TRAE ask for a separate opt-in before installing editor hooks. New pr
 
 Git Activity checks local repositories. The Mac suggests an author email from the selected repository or Git configuration. Confirm or edit it before granting access. Git Activity 0.2 and later versions accept one to five comma-separated author addresses. Matching uses the exact email address.
 
+### Mail and Contacts
+
+The Mac app includes both readers. Hub supplies their manifests and field descriptions. Grant each system permission separately, select a scope and preview up to three records before confirming sync.
+
+- **Mail** (`apple-mail`, source `mail`) uses macOS Automation to list mailboxes in enabled Mail accounts. Choose up to 16 mailboxes. The first sync covers the past seven days, followed by new mail. It saves subjects, receipt times and links back to Mail when a supported message ID is available. Senders are optional. It skips bodies and attachments.
+- **Contacts** (`apple-contacts`, source `contacts`) reads names and organizations to populate the picker after authorization. Nothing is preselected. Select a source, a group or individual contacts. Sync saves names and organizations for that selection, with separate options for phone numbers and email addresses. A source includes future additions. Cards from different accounts remain separate.
+
+### Optional Mac integrations
+
+The default build ships without account credentials. The Mac checks availability separately from the Hub index.
+
+- **Google** appears only when the build has a configured Google desktop OAuth client. Select a service to authorize it in the browser. Each service has a separate grant. Drive requests permission to modify selected files, although PersonOS only reads them. Disconnect a service locally or review provider access under **Manage Google Access**.
+- **GitHub** appears only when a trusted GitHub CLI (`gh`) is available locally. It uses the CLI’s signed-in account to check up to eight selected repositories for the latest 100 issues and pull requests involving you, including review requests. Records include title, status, update time and a link.
+- **1Password** opens a private item link in the verified local app. The alias and link stay in this Mac’s Keychain. PersonOS does not read vault contents or add links to the archive.
+
 ### Legacy accounts
 
-No collector in the default market uses browser sign-in. The browser extension has its own [local registration](#browser-registration). Users can still [manage existing cloud accounts](cloud-connectors.md) and revoke provider access separately.
+Users can [manage existing cloud accounts](cloud-connectors.md#管理与撤销) and revoke provider access separately. Legacy account previews remain independent of the Mac integrations above. The browser extension has its own [local registration](#browser-registration).
 
 ### Connection preview and local policies
 

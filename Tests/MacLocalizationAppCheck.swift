@@ -111,7 +111,8 @@ import SwiftUI
                                   displayed("[unknown]") == ImportFormat.taskFeed.displayTitle &&
                                   displayed("[things]", source: "Example") == "Example",
                                   "Imported records should display only recognized feed names")
-        let names = ["apple-notes": english ? "Notes" : "备忘录",
+        let names = ["apple-mail": english ? "Mail" : "邮件", "apple-contacts": english ? "Contacts" : "通讯录",
+                     "apple-notes": english ? "Notes" : "备忘录",
                      "apple-planner": english ? "Calendar & Reminders" : "日历与提醒事项"]
         for (slug, name) in names {
             let path = URL(fileURLWithPath: "Hub/connectors/\(slug)/connector.json")

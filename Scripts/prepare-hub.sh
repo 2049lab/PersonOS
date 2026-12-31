@@ -21,5 +21,5 @@ if [[ "${PERSONOS_DISTRIBUTION:-0}" == 1 ]]; then
         exit 1
     fi
 fi
-python3 -IB Hub/scripts/catalog.py --require agent-access agent-sessions app-activity apple-health apple-planner browser \
+python3 -IB Hub/scripts/catalog.py --require agent-access agent-sessions app-activity apple-health apple-contacts apple-mail apple-planner browser \
     cloud-apps file-import local-folder sayver weflow >/dev/null

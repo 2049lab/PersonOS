@@ -2,6 +2,34 @@ import Foundation
 import UserNotifications
 
 enum HubChecks {
+    @MainActor private static func checkNativeSources(_ entries: [HubEntry]) async throws {
+        let store = LocalStore.shared
+        for source in [ConnectedSource.mail, .contacts] {
+            guard let entry = entries.first(where: { $0.package.id == source.id }),
+                  case .connected(let kind) = entry.destination, kind == source, entry.isOfficial && entry.bundled else {
+                throw LocalFailure("Expected a native, host-owned " + source.id)
+            }
+            let marker = "VerifiedSource" + (source == .mail ? "Message" : "Person")
+            let url = source == .mail ? "message://%3Cxyz%40example.com%3E" : ""
+            let first = ConnectedRecord(id: "same-id", title: marker, text: marker, url: url)
+            let writes = try await store.saveConnected([first, first], source: source)
+            let replay = try await store.saveConnected([first], source: source)
+            let updated = ConnectedRecord(id: "same-id", title: marker, text: marker + " revision", url: url)
+            let changes = try await store.saveConnected([updated], source: source)
+            let matches = try await store.search(marker)
+            try LocalSmoke.check(writes == 1 && replay == 0 && changes == 1 && matches.count == 1 &&
+                                 matches[0].capture?.text == updated.text && matches[0].capture?.url == url,
+                                 "Native archive failed to deduplicate, update or reopen " + source.id)
+        }
+        let repo = HubBrowser().listing(entries, query: "GitHub", githubAvailable: true)
+        try LocalSmoke.check(repo.services.contains(.github), "Local service search missing GitHub")
+        if !ConnectedGoogleAuth.isConfigured {
+            try LocalSmoke.check(!HubBrowser().listing(entries, query: "").services.contains(where: \.google),
+                                 "Unconfigured OAuth must not appear as available")
+        }
+        print("PASS  native connection routing, archive writes, updates, replay and search")
+    }
+
     @MainActor static func run() async throws {
         let hub = HubStore.shared
         guard let startup = hub.start() else { throw LocalFailure("Missing initial Hub load") }
@@ -19,7 +47,7 @@ enum HubChecks {
         try await HubMailProgressChecks.run()
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
-        try LocalSmoke.check(hub.entries.count == 24 && hub.entries.allSatisfy {
+        try LocalSmoke.check(hub.entries.count == 26 && hub.entries.allSatisfy {
             !$0.managementOnly && !$0.package.permissions.contains("network")
         }, "Unexpected account setup in the public catalog")
         guard let bookmark = hub.entries.first(where: { $0.package.id == "things" })?.bookmarkKey
@@ -29,6 +57,7 @@ enum HubChecks {
                              "The saved list should resolve only this public plugin")
         hub.toggleBookmark(bookmark)
         try LocalSmoke.check(!hub.isBookmarked(bookmark) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
+        try await checkNativeSources(hub.entries)
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
         try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil },
@@ -58,7 +87,7 @@ enum HubChecks {
             }
         }
         let examples: [HubCategory: Set<String>] = [
-            .messages: ["weflow"], .organize: ["apple-planner", "things"],
+            .messages: ["apple-mail", "apple-contacts", "weflow"], .organize: ["apple-planner", "things"],
             .reading: ["apple-notes", "browser", "obsidian", "logseq", "zotero-local", "calibre"],
             .imports: ["calendar-exports", "note-exports", "mail-exports", "file-import"],
             .work: ["git-activity"], .life: ["apple-health"], .automation: ["local-folder", "app-activity"]
