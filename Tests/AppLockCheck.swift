@@ -94,6 +94,9 @@ import WebKit
         let suite = "AppLockCheck." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
+        // A stopped run can leave the test bundle opted into recording.
+        UserDefaults.standard.removeObject(forKey: "poQuickRecordingEnabled")
+        defer { UserDefaults.standard.removeObject(forKey: "poQuickRecordingEnabled") }
         UserDefaults.standard.set(false, forKey: AgentSetupStage.preference)
         defer { UserDefaults.standard.removeObject(forKey: AgentSetupStage.preference) }
         precondition(AutoLock(defaults: prefs).interval == .fiveMinutes)
@@ -794,6 +797,7 @@ import WebKit
         try await wait { field() != nil }
         try await Task.sleep(for: .milliseconds(230))
         precondition(m.actionPanel == .record && panel.frame.height < 120)
+        let recordInk = placeholderInk()
         try await capture(host, name: "quick-record")
         precondition(panel.firstResponder === field())
         try await press(124, "\u{f703}")
@@ -818,6 +822,8 @@ import WebKit
         precondition(m.actionPanel == .search && field()?.string == "")
         click(x: panel.frame.width - 28, top: 26)
         try await wait { m.actionPanel == .record && field()?.string == "" && panel.firstResponder === field() }
+        // The pencil can return focus before the editor finishes resizing.
+        try await wait { placeholderInk() == recordInk }
         try await checkPreedit("record")
         print("PASS  no placeholder under pinyin during composition, restored on cancellation in both modes")
         field()?.insertText("记录草稿", replacementRange: NSRange(location: NSNotFound, length: 0))
