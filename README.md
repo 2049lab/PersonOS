@@ -49,9 +49,11 @@ Preview 4 is signed with Developer ID and notarized by Apple. Preview and develo
 
 1. Download the [disk image](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg) and its [SHA-256 checksum](https://github.com/2049lab/PersonOS/releases/download/v0.2.0-preview.4/PersonOS-0.2.0-preview.4-arm64.dmg.sha256). Verify the download, then drag PersonOS to Applications.
 2. Open the app and unlock with Touch ID. Follow the walkthrough to plan a weekend trip and find your saved itinerary, or click **跳过介绍** to skip it. Choose **进入时间线** to start without connecting an account.
-3. Press **⌥ Space** to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then press **⌘ F** on the timeline and search for the tag.
+3. Press **⌘ N** in the main window to write a note. Add a tag like `#fieldwork/coast`. Save with **⌘ Return**, then press **⌘ F** on the timeline and search for the tag.
 
-If another app uses **⌥ Space**, press **⌘ N** in the main window or check **设置 → 快捷键**. To verify the disk image, run this in the folder containing both downloads.
+In builds from this branch, **⌥ Space** opens search by default. To start with a note, turn on **在快捷浮窗中显示记录** in **设置 → 通用 → 快捷浮窗**. You can also change the shortcut there.
+
+To verify the disk image, run this in the folder containing both downloads.
 
 ```sh
 shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256

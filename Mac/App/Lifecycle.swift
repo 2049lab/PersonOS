@@ -261,7 +261,6 @@ private final class QuickPanel: NSPanel {
         }
         m.mainWindow = window
         m.appLock = lock
-        m.quickAction = { [weak self] in self?.togglePanel() }
         m.setupChanged = { [weak self] in self?.updateSetup() }
         m.panelChanged = { [weak self] in self?.updatePanel() }
         m.revealResult = { [weak self] in self?.showWindow() }
@@ -578,7 +577,7 @@ private final class QuickPanel: NSPanel {
         }
         guard let url = urls.last, url.scheme == "personos", let host = url.host,
               ["record", "search", "health", "item", "timeline"].contains(host) else { return }
-        if url.host == "record" {
+        if url.host == "record", model?.quickRecordingEnabled == true {
             if panel?.isVisible != true { togglePanel() }
         } else {
             enter { $0.deepLink(url) }
@@ -633,13 +632,13 @@ private final class QuickPanel: NSPanel {
                 let ready = await self.lock.checkSession()
                 guard !Task.isCancelled else { return }
                 self.panelCheck = nil
-                if ready { model.actionPanel = .record }
+                if ready { model.openQuickPanel() }
                 else if self.lock.phase == .locked { self.togglePanel() }
             }
         } else if lock.unlocked, let model {
-            model.actionPanel = .record
+            model.openQuickPanel()
         } else {
-            enter { $0.actionPanel = .record }
+            enter { $0.openQuickPanel() }
         }
     }
 
@@ -795,7 +794,7 @@ private final class QuickPanel: NSPanel {
         item.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: String(localized: "PersonOS 已锁定"))
         item.button?.toolTip = "PersonOS"
         let menu = NSMenu()
-        menu.addItem(menuEntry(String(localized: "记录"), #selector(togglePanel)))
+        menu.addItem(menuEntry(String(localized: "新建手记"), #selector(newNote)))
         menu.addItem(menuEntry(String(localized: "搜索本机原件"), #selector(showSearch)))
         menu.addItem(.separator())
         addNavigation(to: menu, shortcuts: false)

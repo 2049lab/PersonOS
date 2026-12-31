@@ -359,13 +359,13 @@ struct QuickField: View {
     var pasteImage: (Data) -> Void = { _ in }
     let submit: () -> Void
     let leave: () -> Void
-    let switchMode: () -> Void
+    let switchMode: (() -> Void)?
     @State private var height: CGFloat = 23
 
     init(text: String, placeholder: String, enabled: Bool = true, canSubmit: Bool, focus: Int = 0,
          navigate: ((Int) -> Void)? = nil,
          change: @escaping (String) -> Void, submit: @escaping () -> Void,
-         leave: @escaping () -> Void, switchMode: @escaping () -> Void) {
+         leave: @escaping () -> Void, switchMode: (() -> Void)? = nil) {
         self.text = text
         self.placeholder = placeholder
         self.enabled = enabled
@@ -542,7 +542,7 @@ private final class RecordTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
         if let owner, let switchMode = owner.switchMode, plain, !hasMarkedText(), string.isEmpty,
-           event.keyCode == (owner.tagInput == nil ? 123 : 124) {
+           owner.tagInput != nil, event.keyCode == 124 {
             if !event.isARepeat && owner.enabled { switchMode() }
         } else if let navigate = owner?.navigate, plain, !hasMarkedText(), event.keyCode == 125 || event.keyCode == 126 {
             navigate(event.keyCode == 125 ? 1 : -1)
@@ -636,7 +636,7 @@ private struct RecordEditor: NSViewRepresentable {
         edit.allowsUndo = true
         edit.isAutomaticQuoteSubstitutionEnabled = false
         edit.isAutomaticDashSubstitutionEnabled = false
-        edit.font = .systemFont(ofSize: switchMode == nil ? POS.posFontReading : 17)
+        edit.font = .systemFont(ofSize: switchMode == nil && navigate == nil ? POS.posFontReading : 17)
         edit.textColor = NSColor(Color.ink)
         edit.insertionPointColor = NSColor(Color.iris)
         edit.isVerticallyResizable = true

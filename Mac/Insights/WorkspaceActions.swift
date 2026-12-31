@@ -162,22 +162,20 @@ struct QuickSearch: View {
                 QuickField(text: query, placeholder: String(localized: "搜索标题、正文、来源或 #标签"),
                            canSubmit: rows.indices.contains(selected), focus: m.searchFocus,
                            navigate: move, change: updateQuery, submit: { open(selected) },
-                           leave: { m.actionPanel = .closed }, switchMode: { m.actionPanel = .record })
+                           leave: { m.actionPanel = .closed })
                 if !term.isEmpty && (!ready || refining) {
                     ProgressView().controlSize(.small).accessibilityLabel(String(localized: "正在查找相关原件…"))
                 }
                 if !query.isEmpty {
                     POSIconButton(symbol: "xmark.circle.fill", label: String(localized: "清除搜索")) { updateQuery("") }
                 }
-                POSIconButton(symbol: "square.and.pencil", label: String(localized: "记录")) { m.actionPanel = .record }
+                if m.quickRecordingEnabled {
+                    POSIconButton(symbol: "square.and.pencil", label: String(localized: "记录")) { m.actionPanel = .record }
+                }
             }
             .padding(.leading, POS.posSpace20).padding(.trailing, POS.posSpace12)
             .padding(.vertical, POS.posSpace8).frame(minHeight: POS.posSizeRow)
             Rule()
-            if !term.isEmpty {
-                matches(rows).task(id: request) { [request] in await search(request) }
-                Rule()
-            }
             HStack(spacing: POS.posSpace8) {
                 ScrollView(.horizontal) {
                     HStack(spacing: POS.posSpace4) {
@@ -201,6 +199,10 @@ struct QuickSearch: View {
                         .font(.posControl).foregroundStyle(Color.iris).fixedSize().padding(.trailing, POS.posSpace8)
                 }
             }.padding(.horizontal, POS.posSpace8).frame(height: POS.posSizeHeader)
+            if !term.isEmpty {
+                Rule()
+                matches(rows).task(id: request) { [request] in await search(request) }
+            }
         }
     }
 

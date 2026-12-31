@@ -681,6 +681,17 @@ final class PersonModel: ObservableObject {
     lazy var analysisSettings = PASettings()
     var panelChanged: (() -> Void)?
     var revealResult: (() -> Void)?
+    @Published var quickRecordingEnabled = UserDefaults.standard.bool(forKey: "poQuickRecordingEnabled") {
+        didSet {
+            UserDefaults.standard.set(quickRecordingEnabled, forKey: "poQuickRecordingEnabled")
+            if !quickRecordingEnabled && actionPanel == .record { openSearch() }
+        }
+    }
+    func openQuickPanel() {
+        if quickRecordingEnabled { actionPanel = .record }
+        else { openSearch() }
+    }
+
     @Published var actionPanel: ActionPanelMode = .closed {
         didSet {
             guard oldValue != actionPanel else { return }
@@ -1041,7 +1052,6 @@ final class PersonModel: ObservableObject {
     weak var appLock: AppLock?
     var canPresent: Bool { appLock?.unlocked == true }
     var lockNow: (() -> Void)?
-    var quickAction: (() -> Void)?
     var setHotKey: ((Int) -> Void)?
     private var request: Task<Void, Never>?
     private var detailRefresh: Task<Void, Never>?
@@ -1324,7 +1334,9 @@ final class PersonModel: ObservableObject {
     func deepLink(_ url: URL) {
         guard url.scheme == "personos" else { return }
         switch url.host {
-        case "record": quickAction?()
+        case "record":
+            if quickRecordingEnabled { actionPanel = .record }
+            else { compose() }
         case "search": openSearch()
         case "health" where url.absoluteString == "personos://health":
             route(.sources)

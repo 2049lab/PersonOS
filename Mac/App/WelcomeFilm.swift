@@ -41,7 +41,7 @@ struct WelcomeStory {
       case .opening:
         String(localized: "周末想带爸妈去海边看日落。从记下这个念头，到选好路线，\n看看 PersonOS 怎么把手记、攻略和对话串起来。")
       case .capture:
-        String(localized: "按 ⌥ 空格随手记，也能在时间线用 ⌘ N 写手记、⌘ Return 保存。\n在 Chrome 或 Dia 里，点 PersonOS 扩展就能剪藏网页和对话。")
+        String(localized: "按 ⌘ N 写手记，⌘ Return 保存。按 ⌥ 空格搜索本机原件。\n在 Chrome 或 Dia 里，点 PersonOS 扩展就能剪藏网页和对话。")
       case .agents:
         String(localized: "和 Agent 商量好几点集合。开启同步，历史和新增对话都会\n留在这台 Mac。以后搜「灯塔」，就能找到当时定好的行程。")
       case .local:

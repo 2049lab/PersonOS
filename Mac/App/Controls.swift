@@ -221,10 +221,14 @@ struct ControlCenterView: View {
             }
         case .shortcuts:
             POSFormGroup {
-                POSFormRow(title: String(localized: "全局记录与搜索"), icon: "command") {
-                    POSValueMenu(label: String(localized: "全局记录与搜索"), choices: HotKeys.names, current: globalShortcut) {
+                POSFormRow(title: String(localized: "全局快捷键"), icon: "command") {
+                    POSValueMenu(label: String(localized: "全局快捷键"), choices: HotKeys.names, current: globalShortcut) {
                         if !Library.separateInstall { m.setHotKey?($0) }
                     }.disabled(Library.separateInstall)
+                }
+                POSFormRow(title: String(localized: "在快捷浮窗中显示记录"), icon: "square.and.pencil") {
+                    Toggle(String(localized: "在快捷浮窗中显示记录"), isOn: $m.quickRecordingEnabled)
+                        .toggleStyle(.switch).labelsHidden().controlSize(.small)
                 }
             }
             POSFormGroup {

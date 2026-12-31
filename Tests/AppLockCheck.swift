@@ -242,6 +242,7 @@ import WebKit
         desktop.togglePanel()
         try await wait { desktop.panel?.isVisible == true }
         precondition(lock.unlocked && !shell.isHidden && device.prompts == firstCount)
+        precondition(desktop.model?.actionPanel == .search)
         desktop.togglePanel()
         precondition(desktop.panel?.isVisible == false && desktop.panel?.contentView == nil)
         print("PASS  switching apps keeps the workspace visible and the global shortcut usable")
@@ -501,7 +502,7 @@ import WebKit
         desktop.togglePanel()
         precondition(desktop.panel?.isVisible == false)
         try await wait { lock.unlocked }
-        precondition(window.contentView === shell && desktop.panel?.isVisible == true)
+        precondition(window.contentView === shell && desktop.panel?.isVisible == true && model.actionPanel == .search)
         desktop.showWindow()
         let sheet = NSPanel(contentRect: .init(x: 0, y: 0, width: 240, height: 120),
                             styleMask: .titled, backing: .buffered, defer: false)
@@ -723,7 +724,6 @@ import WebKit
     private static func verifyQuickPanel(_ desktop: Desktop) async throws {
         let m = desktop.model!
         let panel = desktop.panel!
-        let host = panel.contentView!
         func child<T: NSView>(_ view: NSView, _ type: T.Type) -> T? {
             if let found = view as? T { return found }
             for subview in view.subviews {
@@ -731,7 +731,36 @@ import WebKit
             }
             return nil
         }
-        func field() -> NSTextView? { child(host, NSTextView.self) }
+        func field() -> NSTextView? { panel.contentView.flatMap { child($0, NSTextView.self) } }
+        func press(_ code: UInt16, _ characters: String) async throws {
+            guard let editor = field() else { throw LocalFailure("No focused input") }
+            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: code)!)
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        func click(x: CGFloat, top: CGFloat) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: panel.frame.height - top),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+            }
+        }
+        func verifySearchShortcut() async throws {
+            precondition(!m.quickRecordingEnabled)
+            try await wait { panel.isVisible && field()?.string == "" && panel.firstResponder === field() }
+            precondition(m.actionPanel == .search)
+            try await press(123, "\u{f702}")
+            precondition(m.actionPanel == .search && field()?.string == "" && panel.firstResponder === field())
+            desktop.togglePanel()
+            try await wait { !panel.isVisible && panel.contentView == nil && m.actionPanel == .closed }
+        }
+        try await verifySearchShortcut()
+        m.quickRecordingEnabled = true
+        desktop.togglePanel()
+        try await wait { panel.isVisible && m.actionPanel == .record && panel.contentView != nil }
+        let host = panel.contentView!
         // Count ink beyond the first letter. Uncommitted pinyin does not change the draft.
         func placeholderInk() -> Int {
             let rect = field()!.convert(field()!.bounds, to: host)
@@ -762,14 +791,6 @@ import WebKit
                 throw LocalFailure("Placeholder \(name) before / marked / cancelled: \(empty) / \(composing) / \(cleared)")
             }
         }
-        func press(_ code: UInt16, _ characters: String) async throws {
-            guard let editor = field() else { throw LocalFailure("No focused input") }
-            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero,
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                isARepeat: false, keyCode: code)!)
-            try await Task.sleep(for: .milliseconds(150))
-        }
         try await wait { field() != nil }
         try await Task.sleep(for: .milliseconds(230))
         precondition(m.actionPanel == .record && panel.frame.height < 120)
@@ -794,19 +815,20 @@ import WebKit
         field()?.selectAll(nil)
         field()?.deleteBackward(nil)
         try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .record)
+        precondition(m.actionPanel == .search && field()?.string == "")
+        click(x: panel.frame.width - 28, top: 26)
+        try await wait { m.actionPanel == .record && field()?.string == "" && panel.firstResponder === field() }
         try await checkPreedit("record")
         print("PASS  no placeholder under pinyin during composition, restored on cancellation in both modes")
         field()?.insertText("记录草稿", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await Task.sleep(for: .milliseconds(150))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 80, y: panel.frame.height - 22),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-        }
+        field()?.setSelectedRange(NSRange(location: 1, length: 0))
+        try await press(124, "\u{f703}")
+        precondition(m.actionPanel == .record && field()?.selectedRange().location == 2)
+        click(x: 80, top: 22)
         try await wait { m.actionPanel == .search && field()?.string.isEmpty == true }
-        try await press(123, "\u{f702}")
-        precondition(m.actionPanel == .record && field()?.string == "记录草稿")
+        click(x: panel.frame.width - 28, top: 26)
+        try await wait { m.actionPanel == .record && field()?.string == "记录草稿" && panel.firstResponder === field() }
         field()?.selectAll(nil)
         field()?.deleteBackward(nil)
         try await press(124, "\u{f703}")
@@ -830,16 +852,22 @@ import WebKit
         print("PASS  whitespace and clearing a pending search keep the quick window compact")
         field()?.insertText("灯塔", replacementRange: NSRange(location: NSNotFound, length: 0))
         let filteredHeight = POS.posSizeRow + POS.posSizeHeader + 2 * POS.posSizeEntry + 2 * POS.posSpace8 + 2
-        try await wait { panel.frame.height >= filteredHeight + POS.posSizeBadge }
-        try await capture(host, name: "quick-search-grouped")
-        // The journal filter is in the fixed footer, below the result scroll view.
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            panel.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: 82, y: POS.posSizeHeader / 2),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        let groupedHeight = filteredHeight + POS.posSizeBadge
+        let width = panel.frame.width
+        func checkResults(height: CGFloat, caret: Int = 2) async throws {
+            try await wait { abs(panel.frame.height - height) < 1 }
+            precondition(panel.frame.width == width && panel.firstResponder === field())
+            precondition(field()?.string == "灯塔" && field()?.selectedRange() == NSRange(location: caret, length: 0))
         }
-        try await wait { abs(panel.frame.height - filteredHeight) < 1 }
-        precondition(panel.firstResponder === field())
+        try await checkResults(height: groupedHeight)
+        try await capture(host, name: "quick-search-grouped")
+        try await press(123, "\u{f702}")
+        try await checkResults(height: groupedHeight, caret: 1)
+        try await press(124, "\u{f703}")
+        try await checkResults(height: groupedHeight)
+        // The journal filter stays directly below the input while results scroll.
+        click(x: 82, top: POS.posSizeRow + 1 + POS.posSizeHeader / 2)
+        try await checkResults(height: filteredHeight)
         desktop.search()
         try await wait { field()?.selectedRange().length == 2 }
         field()?.setSelectedRange(NSRange(location: 2, length: 0))
@@ -868,6 +896,10 @@ import WebKit
               isARepeat: false, keyCode: 53)!
         panel.sendEvent(escape)
         try await wait { !panel.isVisible }
+        m.quickRecordingEnabled = false
+        desktop.togglePanel()
+        try await verifySearchShortcut()
+        print("PASS  shortcut opens search by default and after disabling quick recording")
         print("PASS  marked text, autofocus and Escape from the panel responder")
         print("PASS  same quick window, arrows, caret movement, no command interception, auto-height, fresh search and draft")
     }
