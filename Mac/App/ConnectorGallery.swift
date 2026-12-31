@@ -200,7 +200,7 @@ struct ConnectorGallery: View {
         let sources = marketSources
         let current = sources.first { $0.id == market.sourceID } ?? sources.first(where: \.isDefault)
         let title = market.installedOnly ? String(localized: "全部市场") : current?.marketTitle ?? "PersonOS Hub"
-        let address = market.installedOnly ? "" : current?.address ?? ""
+        let address = market.installedOnly || current?.isDefault == true ? "" : current?.address ?? ""
         return Menu {
             ForEach(sources) { source in
                 Button { switchMarket(source) } label: {
@@ -209,6 +209,14 @@ struct ConnectorGallery: View {
                 }
             }
             Divider()
+            let bookmarks = hub.bookmarkedEntries
+            if !bookmarks.isEmpty {
+                Menu(String(localized: "我的收藏")) {
+                    ForEach(bookmarks) { item in
+                        Button(item.displayName) { market.selectedID = item.id }
+                    }
+                }
+            }
             Button(String(localized: "管理市场…")) { hub.clearIssue(); market.managing = true }.disabled(hub.busy)
             updateMenu
             Divider()

@@ -17,6 +17,12 @@ enum HubChecks {
         tour.populateCatalog(hub.entries)
         try LocalSmoke.check(tour.cloud?.package.id == "gmail", "Early welcome screen missed the Hub directory")
         try LocalSmoke.check(hub.sources.count == 1 && hub.sources[0].isDefault, "Hub default \(hub.issue)")
+        guard let gmail = tour.cloud?.ratingChannel else { throw LocalFailure("No public Gmail review channel") }
+        hub.toggleBookmark(gmail)
+        try LocalSmoke.check(hub.isBookmarked(gmail) && hub.bookmarkedEntries.map(\.package.id) == ["gmail"],
+                             "The saved list should resolve only this public plugin")
+        hub.toggleBookmark(gmail)
+        try LocalSmoke.check(!hub.isBookmarked(gmail) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
         try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil } && home.categories.contains(.devices),
@@ -458,7 +464,7 @@ enum HubPublicationChecks {
           "source":{"id":"catalog","name":"PersonOS Hub","address":"https://github.com/2049lab/personos-hub",
                     "isDefault":true,"issue":""},
           "installed":true,"bundled":false,"canInstall":true,"updateAvailable":true,"isLocal":false,
-          "digest":"abc","listingDigest":"release-2","installedVersion":"1.0.0","installedPermissions":["local-client"],
+          "digest":"abc","listingDigest":"release-2","publisherUnknown":false,"installedVersion":"1.0.0","installedPermissions":["local-client"],
           "installedDisclosure":{"reads":"最近读过的书","saves":"书名和阅读进度","example":"海边的风 · 42%"},
           "disclosure":{"reads":"最近读过的书和划线","saves":"书名、阅读进度和划线原文","example":"海边的风 · 第三章 · 潮汐在夜里变换方向"},
           "listing":{"publisher":"SampleReader","repository":"https://github.com/SampleReader/reading",
@@ -494,6 +500,10 @@ enum HubPublicationChecks {
         }
         var item = try sample()
         let source = "https://github.com/SampleReader/reading"
+        let channel = item.ratingChannel
+        try LocalSmoke.check(channel != nil && !item.isOfficial && item.publisher().label == "@SampleReader" &&
+                             HubReview.install(item).action == String(localized: "更新"),
+                             "Show an accountable publisher and an explicit update action")
         let links = item.publisher().links
         try LocalSmoke.check(item.publisher().label.contains("@SampleReader") && item.matchesMarket("samplereader 划线") &&
                              links?.code.absoluteString == source + "/tree/1234567890123456789012345678901234567890/packages/books" &&
@@ -507,11 +517,21 @@ enum HubPublicationChecks {
         try LocalSmoke.check(item.publisher(useInstalled: true).links?.code.absoluteString == source + "/tree/old",
                              "Installed release actions must use the installed revision")
         item.publisherUnknown = true
-        try LocalSmoke.check(item.publisher().links == nil && !item.publisher().label.contains("官方"),
+        try LocalSmoke.check(item.publisher().links == nil && item.ratingChannel == nil && !item.publisher().label.contains("官方"),
                              "Missing provenance cannot be presented as official")
-        item.publisherUnknown = nil
+        item.publisherUnknown = false
         item.listing = nil
+        try LocalSmoke.check(!item.isOfficial, "An installed community release must not inherit official status")
         item.installedListing = nil
+        item.publicationIssue = "Origin changed"
+        try LocalSmoke.check(!item.isOfficial && item.ratingChannel == nil, "A disputed origin cannot be official")
+        item.publicationIssue = nil
+        item.publisherUnknown = nil
+        try LocalSmoke.check(!item.isOfficial, "Missing host provenance cannot imply official status")
+        item.publisherUnknown = false
+        try LocalSmoke.check(item.isOfficial && item.publisher().label == String(localized: "官方") &&
+                             item.ratingChannel != nil && item.ratingChannel != channel,
+                             "Only a host-confirmed release can carry the official tag and use the official rating channel")
         let official = "https://github.com/2049lab/personos-hub"
         try LocalSmoke.check(item.publisher().links?.code.absoluteString == official + "/tree/main/connectors/reading" &&
                              item.publisher().links?.history.absoluteString == official + "/commits/main/connectors/reading" &&
@@ -523,7 +543,8 @@ enum HubPublicationChecks {
                                 bundled: false, canInstall: true, updateAvailable: false, reason: "", digest: item.digest,
                                 isLocal: local, installedDigest: nil, installedVersion: nil, installedExtensions: nil,
                                 active: false, status: "", listing: try sample().listing)
-            try LocalSmoke.check(copy.publisher().links == nil && copy.publisher().label.contains(local ? "本地" : "外部"),
+            try LocalSmoke.check(!copy.isOfficial && copy.ratingChannel == nil && copy.publisher().links == nil &&
+                                 copy.publisher().label.contains(local ? "本地" : "外部"),
                                  "External packages cannot claim default market attribution")
         }
     }

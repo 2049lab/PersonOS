@@ -105,6 +105,7 @@ extension ConnectorGallery {
                         HStack(spacing: 12) {
                             Text(entry.codeCollector?.section ?? entry.displayName)
                                 .font(.system(size: 16, weight: .medium)).fixedSize()
+                            if entry.isOfficial { HubOfficialTag() }
                             actions(entry).disabled(hub.busy)
                         }
                         HubCollectionPreview(item: entry)
@@ -120,9 +121,16 @@ extension ConnectorGallery {
                         }
                         DisclosureGroup(String(localized: "权限与来源")) {
                             VStack(alignment: .leading, spacing: 10) {
-                                fact(String(localized: "可读取"), HubLabels.text(entry.package.permissions, HubLabels.permissions))
-                                packageFacts(entry)
+                                HubFact(String(localized: "版本"), entry.marketVersion)
+                                HubFact(String(localized: "权限"), HubLabels.text(entry.package.permissions, HubLabels.permissions))
+                                if !entry.isOfficial { HubSourceFacts(item: entry) }
+                                if let links = entry.publisher().links { HubPluginLinks(links: links) }
                             }.padding(.top, 10)
+                        }
+                        if let channel = entry.ratingChannel {
+                            DisclosureGroup(String(localized: "社区评价")) {
+                                HubCommunitySection(channel: channel) { EmptyView() }.id(channel).padding(.top, POS.posSpace12)
+                            }
                         }
                     }
                 }

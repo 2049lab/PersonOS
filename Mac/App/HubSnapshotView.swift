@@ -57,7 +57,7 @@ extension HubEntry {
         "linear": String(localized: "分配给我的工单"), "notion": String(localized: "共享给集成的页面摘要"),
         "todoist": String(localized: "跟进个人待办"), "trello": String(localized: "我参与的卡片"),
         "asana": String(localized: "分配给我的未完成任务"), "clickup": String(localized: "我的未完成任务"),
-        "gmail": String(localized: "收件箱主题、发件人和时间"), "googlecalendar": String(localized: "未来两周的主日历日程"),
+        "gmail": String(localized: "同步收件箱的邮件主题和时间"), "googlecalendar": String(localized: "未来两周的主日历日程"),
         "googledrive": String(localized: "账号可见文件的名称、链接和修改时间"), "googletasks": String(localized: "尚未完成的任务"),
         "googlecontacts": String(localized: "同步个人通讯录"), "telegram": String(localized: "导入桌面端导出的 JSON 对话"),
         "discord": String(localized: "读取 DiscordChatExporter 的聊天记录"), "slack": String(localized: "读取频道导出的每日 JSON"),

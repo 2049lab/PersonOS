@@ -80,7 +80,7 @@ enum HubLabels {
     static let collection: [String: String] = ["triggered": String(localized: "事件触发"), "scheduled": String(localized: "定时同步"), "continuous": String(localized: "持续采集")]
     static let permissions: [String: String] = [
         "selected-files": String(localized: "选中的文件或文件夹"), "session-files": String(localized: "本机 Agent 会话文件"),
-        "local-client": String(localized: "本机客户端"), "local-bridge": String(localized: "本机通信服务"), "network": String(localized: "网络"),
+        "local-client": String(localized: "调用本机应用"), "local-bridge": String(localized: "本机通信服务"), "network": String(localized: "访问网络"),
         "healthkit": String(localized: "已授权的健康数据"), "browser-page": String(localized: "浏览器页面"), "approved-excerpts": String(localized: "已批准的摘录")
     ]
 
@@ -131,6 +131,14 @@ extension HubEntry {
     var marketVersion: String {
         if isUpdate, let installedVersion { return installedVersion + " → " + package.version }
         return package.version
+    }
+
+    var permissionSummary: String {
+        if snapshotUsesGoogle && source.isDefault && listing == nil && publisherUnknown != true &&
+           Set(package.permissions) == ["local-client", "network"] {
+            return String(localized: "通过本机 Google Workspace CLI 联网读取")
+        }
+        return HubLabels.text(package.permissions, HubLabels.permissions)
     }
 
     var dataSources: String {
@@ -436,10 +444,17 @@ extension ConnectorGallery {
                 HStack(spacing: 12) {
                     HubBadge(item: item, size: 36)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.cardName).font(.system(size: 15, weight: .medium))
-                        Text(caption).font(.system(size: 14)).foregroundStyle(Color.muted)
+                        HStack(spacing: POS.posSpace8) {
+                            Text(item.cardName).font(.posTitle)
+                            if item.isOfficial && item.codeSections(in: hub.entries).allSatisfy(\.isOfficial) {
+                                HubOfficialTag()
+                            } else if item.listing != nil && item.publisher().links != nil {
+                                Text(verbatim: item.publisher().label).font(.posMeta).foregroundStyle(Color.muted)
+                            }
+                        }
+                        Text(caption).font(.posReading).foregroundStyle(Color.hint)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                }.frame(height: POS.posSizeEntry).contentShape(Rectangle())
+                }.frame(minHeight: POS.posSizeEntry).contentShape(Rectangle())
             }.help(caption)
             if item.codeCollector != nil {
                 Button { market.selectedID = item.id } label: {
@@ -447,10 +462,8 @@ extension ConnectorGallery {
                         .frame(width: 28, height: 32).contentShape(Rectangle())
                 }.accessibilityLabel(String(localized: "配置\(item.cardName)"))
             } else if item.canInstall {
-                Button { market.review = .install(item) } label: {
-                    Image(systemName: item.isUpdate ? "arrow.down.circle" : "plus")
-                        .font(.system(size: 16)).frame(width: 28, height: 32).contentShape(Rectangle())
-                }.accessibilityLabel(item.installLabel).help(item.quickAction).disabled(hub.busy)
+                Button(item.quickAction) { market.review = .install(item) }
+                    .buttonStyle(POSChoice()).fixedSize().accessibilityLabel(item.installLabel).disabled(hub.busy)
             } else {
                 Menu {
                     if canOpen, let target { Button(target.action) { open(target) } }
@@ -486,56 +499,9 @@ extension ConnectorGallery {
     }
 
     func detail(_ item: HubEntry) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 14) {
-                        HubBadge(item: item, size: 46)
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(item.displayName).font(.system(size: 20, weight: .semibold))
-                            HubPublisherView(item: item)
-                            if item.disclosure == nil { Text(item.summary).font(.system(size: 15)).foregroundStyle(Color.hint) }
-                        }
-                    }
-                    Rule()
-                    HubCollectionPreview(item: item)
-                    if let formats = item.installedExtensions ?? item.package.runtime?.extensions {
-                        fact(String(localized: "文件格式"), formats.map { $0.uppercased() }.joined(separator: HubLabels.separator))
-                    }
-                    if let folder = item.folder { fact(String(localized: "同步目录"), folder) }
-                    if !item.status.isEmpty { fact(String(localized: "最近同步"), item.status) }
-                    if let issue = item.displayPublicationIssue {
-                        Text(issue).foregroundStyle(POS.posTextWarning)
-                    } else if !item.reason.isEmpty && !item.installed && !item.bundled {
-                        Text(item.displayReason).foregroundStyle(POS.posTextWarning)
-                    }
-                    if !item.source.issue.isEmpty { Text(item.source.displayIssue).foregroundStyle(POS.posTextWarning) }
-                    DisclosureGroup(String(localized: "版本与来源")) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            fact(String(localized: "声明权限"), HubLabels.text(item.package.permissions, HubLabels.permissions))
-                            packageFacts(item)
-                        }.padding(.top, 10)
-                    }.font(.system(size: 16, weight: .medium))
-                }.padding(.top, 20).padding(.bottom, 10).padding(.horizontal, 22)
-            }.scrollBounceBehavior(.basedOnSize)
-            Rule()
-            actions(item).disabled(hub.busy).padding(.horizontal, 22).padding(.bottom, 15)
-        }.buttonStyle(.plain).font(.system(size: 15))
-    }
-
-    @ViewBuilder func packageFacts(_ item: HubEntry) -> some View {
-        if item.codeCollector != nil { HubPublisherView(item: item) }
-        fact(String(localized: "版本"), item.marketVersion)
-        fact(String(localized: "插件源"), item.source.address.isEmpty ? item.source.displayName : item.source.address)
-        fact(String(localized: "插件标识"), item.package.id)
-        fact(String(localized: "校验值"), item.digest)
-    }
-
-    func fact(_ title: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 18) {
-            Text(title).foregroundStyle(Color.hint).frame(width: HubLabels.chinese ? 68 : 116, alignment: .leading)
-            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }.font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading)
+        HubPluginPanel(item: item) {
+            actions(item).disabled(hub.busy)
+        }
     }
 
     func actions(_ item: HubEntry) -> some View {

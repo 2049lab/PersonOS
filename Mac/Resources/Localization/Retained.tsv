@@ -1312,3 +1312,4 @@ Mac/Access/AccessPanel.swift	protocol	let label = source.hasPrefix("微信导入
 Mac/App/SourceEvidence.swift	protocol	static let labels = ["scene": "画面分类", "ocr": "画面文字", "speech": "语音转写", "color": "主色",
 Mac/App/SourceEvidence.swift	protocol	"subtitle": "字幕", "description": "画面描述", "title": "标题", "note": "备注"]
 Mac/App/SourceEvidence.swift	protocol	let origin = (imported ? "微信导入" : "微信同步") + " · " + message.sender
+Mac/Insights/WorkspaceActions.swift	protocol	if let hit = item.searchMatch, hit.kind != "原文" { Text(hit.label).fixedSize() }

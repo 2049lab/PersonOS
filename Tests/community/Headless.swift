@@ -48,6 +48,10 @@ actor LocalStore {
     static let shared = LocalStore()
     private var local: Archive?
 
+    // The selected-file collector must never start a folder scan or photo recognition.
+    func sourcePermissions() throws -> [String: Bool] { fatalError("Unexpected folder permission check") }
+    func scanPhoto(_ id: String, force: Bool = false) async throws -> Bool { fatalError("Unexpected photo scan") }
+
     func archive() throws -> Archive {
         if let local { try local.refresh(); return local }
         let fresh = try Archive()

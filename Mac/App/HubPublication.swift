@@ -8,8 +8,9 @@ struct HubPublication: Decodable, Hashable, Sendable {
 struct HubPublisherLinks {
     let code, history, feedback: URL
 
+    static let hub = URL(string: "https://github.com/2049lab/personos-hub")!
+
     static func official(_ id: String) -> Self {
-        let hub = URL(string: "https://github.com/2049lab/personos-hub")!
         return Self(code: hub.appending(path: "tree/main/connectors/\(id)"),
                     history: hub.appending(path: "commits/main/connectors/\(id)"),
                     feedback: hub.appending(path: "issues/new").appending(queryItems: [
@@ -30,15 +31,24 @@ struct HubPublisherLinks {
 }
 
 extension HubEntry {
+    /// The default market also indexes community releases. Neither the package
+    /// name nor a publisher-supplied identifier can grant this badge.
+    var isOfficial: Bool {
+        source.isDefault && source.address == HubPublisherLinks.hub.absoluteString && !isLocal &&
+            publisherUnknown == false && publicationIssue == nil && listing == nil && installedListing == nil
+    }
+
     /// Source identity comes from the host. A local copy cannot claim an upstream publisher.
     func publisher(useInstalled: Bool = false) -> (label: String, links: HubPublisherLinks?) {
         if isLocal { return (String(localized: "本地安装"), nil) }
         guard source.isDefault else { return (String(localized: "外部市场 · \(source.marketTitle)"), nil) }
-        guard publisherUnknown != true else { return (String(localized: "来源待确认"), nil) }
-        if let release = useInstalled ? installedListing ?? listing : listing {
-            return (String(localized: "社区 · @\(release.publisher)"), .community(release))
+        if isOfficial { return (String(localized: "官方"), .official(package.id)) }
+        guard source.address == HubPublisherLinks.hub.absoluteString, publisherUnknown == false,
+              let release = useInstalled ? installedListing ?? listing : listing,
+              let links = HubPublisherLinks.community(release) else {
+            return (String(localized: "来源待确认"), nil)
         }
-        return (String(localized: "PersonOS 官方维护"), .official(package.id))
+        return ("@" + release.publisher, links)
     }
 
     var addedPermissions: [String] {
@@ -52,29 +62,95 @@ extension HubEntry {
     }
 }
 
-/// Keep the publisher and upstream links in the detail and confirmation views, off the list rows.
-struct HubPublisherView: View {
-    let item: HubEntry
-    var useInstalled = false
+extension HubEntry {
+    /// A private copy, missing publisher or revoked listing cannot inherit public reviews.
+    var ratingChannel: HubRatingChannel? {
+        guard source.isDefault, !isLocal, publicationIssue == nil, publisher().links != nil else { return nil }
+        return HubRatingChannel(slug: package.id,
+                                repository: listing?.repository ?? HubPublisherLinks.hub.absoluteString,
+                                directory: listing?.directory ?? "connectors/\(package.id)")
+    }
+}
+
+struct HubOfficialTag: View {
+    var body: some View {
+        let byline = String(localized: "由 PersonOS 团队发布")
+        Text(String(localized: "官方")).font(.posMeta.weight(.medium))
+            .foregroundStyle(POS.posTextAccent)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(POS.posSurfaceWash, in: RoundedRectangle(cornerRadius: 5))
+            .fixedSize().help(byline).accessibilityLabel(byline)
+    }
+}
+
+struct HubCodeLink: View {
+    let url: URL
 
     var body: some View {
-        let publisher = item.publisher(useInstalled: useInstalled)
-        let byline = Text(verbatim: publisher.label).foregroundStyle(Color.hint).textSelection(.enabled)
-        Group {
-            if let links = publisher.links {
-                let actions = HStack(spacing: 14) {
-                    Link(String(localized: "源码"), destination: links.code).help(links.code.absoluteString)
-                    Link(String(localized: "版本历史"), destination: links.history).help(links.history.absoluteString)
-                    Link(String(localized: "反馈"), destination: links.feedback).help(links.feedback.absoluteString)
-                }.foregroundStyle(Color.iris).fixedSize()
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 18) { byline.fixedSize(); actions }
-                    VStack(alignment: .leading, spacing: 6) { byline; actions }
+        Link(destination: url) {
+            HStack(spacing: 4) {
+                Text(String(localized: "查看源码"))
+                Image(systemName: "arrow.up.right").font(.caption).accessibilityHidden(true)
+            }
+        }.font(.posControl).foregroundStyle(Color.iris).fixedSize()
+    }
+}
+
+/// Official plugins show their badge by the name. Keep third-party authors
+/// and local install paths visible before a user decides to install.
+struct HubSourceFacts: View {
+    let item: HubEntry
+    var localURL: URL?
+    var installed = false
+
+    var body: some View {
+        let publisher = item.publisher(useInstalled: installed)
+        VStack(alignment: .leading, spacing: 10) {
+            if installed {
+                HubFact(String(localized: "版本"), item.installedVersion ?? item.package.version)
+            }
+            if publisher.links != nil {
+                if !item.isOfficial {
+                    HubFact(String(localized: "发布者"), publisher.label)
+                }
+                if installed, let links = publisher.links {
+                    HStack(spacing: POS.posSpace12) {
+                        if item.isOfficial { HubOfficialTag() }
+                        HubCodeLink(url: links.code)
+                    }
                 }
             } else {
-                byline.lineLimit(2).truncationMode(.middle)
+                HubFact(String(localized: "来源"), publisher.label)
+                let origin = localURL?.path ?? item.source.address
+                if !origin.isEmpty && !item.source.isDefault { HubFact(String(localized: "安装来源"), origin) }
+            }
+            if installed, let permissions = item.installedPermissions ?? (item.updateAvailable ? nil : item.package.permissions) {
+                HubFact(String(localized: "权限"), HubLabels.text(permissions, HubLabels.permissions))
             }
         }
-        .font(.system(size: 15))
+    }
+}
+
+struct HubFact<Value: View>: View {
+    let title: String
+    let value: Value
+
+    init(_ title: String, @ViewBuilder value: () -> Value) {
+        self.title = title
+        self.value = value()
+    }
+
+    init(_ title: String, _ text: String) where Value == Text {
+        self.init(title) { Text(verbatim: text) }
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: POS.posSpace12) {
+            Text(title).foregroundStyle(Color.hint).fixedSize()
+                .frame(width: HubLabels.chinese ? 60 : 119, alignment: .leading)
+            value.lineSpacing(3).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

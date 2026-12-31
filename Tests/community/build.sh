@@ -10,8 +10,7 @@ xcrun swiftc -swift-version 5 -j 2 -parse-as-library -Onone -whole-module-optimi
   -module-cache-path "$stage/modules" -o "$stage/check" \
   Mac/Shared/*.swift Link/ContextTags.swift \
   "$stage/Palette.swift" Mac/App/{Connector,DesignComponents,DesignTokens,SmartHardware,WorkerPackage}.swift \
-  Mac/App/Hub{AgentHook,Code,CollectionPreview,Folder,MailProgress,Management,MarketView,Microsoft}.swift \
-  Mac/App/Hub{Publication,Repositories,ScopedSetup,Scopes,Snapshot,SnapshotView,Store,UpdateNotifications,UpdatePolicy}.swift \
+  Mac/App/Hub*.swift \
   Mac/App/{ImportBatch,ImportSources,ImportStorage,OriginalTime,SessionIndex,FolderConnector,SyncBacklog}.swift \
   Hub/connectors/file-import/mac/ImportFormat{,Mail,Markup,Rows,XML}.swift \
   Hub/connectors/local-folder/mac/FolderConnectorFiles.swift \

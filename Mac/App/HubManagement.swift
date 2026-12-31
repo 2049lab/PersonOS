@@ -36,7 +36,7 @@ struct HubSheetContent<Content: View>: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             content().fixedSize(horizontal: false, vertical: true)
-            ScrollView { content() }.frame(height: limit)
+            ScrollView { content() }.scrollIndicators(.hidden).frame(height: limit)
         }
         .frame(maxHeight: limit, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
@@ -122,7 +122,11 @@ struct HubSourceManager: View {
                             .accessibilityLabel(String(localized: "移除\(source.displayName)"))
                     }
                 }
-                Text(source.address).foregroundStyle(Color.hint).textSelection(.enabled)
+                if source.isDefault {
+                    HubCodeLink(url: HubPublisherLinks.hub)
+                } else {
+                    Text(source.address).foregroundStyle(Color.hint).textSelection(.enabled)
+                }
                 if !source.issue.isEmpty { Text(source.displayIssue).foregroundStyle(POS.posTextWarning) }
             }
         }
@@ -159,11 +163,6 @@ enum HubReview: Identifiable {
         return nil
     }
 
-    var useInstalled: Bool {
-        if case .install = self { return false }
-        return true
-    }
-
     var id: String { item.id }
     var destructive: Bool {
         switch self {
@@ -174,7 +173,7 @@ enum HubReview: Identifiable {
 
     var action: String {
         switch self {
-        case .install: item.isUpdate ? String(localized: "信任并更新") : String(localized: "信任并安装")
+        case .install: item.isUpdate ? String(localized: "更新") : String(localized: "安装")
         case .remove: String(localized: "卸载")
         case .connect: String(localized: "允许采集")
         case .disconnect: String(localized: "停止采集")
@@ -187,164 +186,101 @@ struct HubReviewView: View {
     let change: HubReview
     let confirm: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var expanded = false
 
     private var item: HubEntry { change.item }
-    private var title: String {
-        let name = item.displayName
-        return switch change {
-        case .install: item.isUpdate ? String(localized: "更新「\(name)」？") : String(localized: "安装「\(name)」？")
-        case .remove: String(localized: "卸载「\(name)」？")
-        case .connect: String(localized: "允许「\(name)」读取文件？")
-        case .disconnect: String(localized: "停止「\(name)」的采集？")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: POS.posSpace20) {
+            HStack {
+                Text(title).font(.posPage).accessibilityAddTraits(.isHeader)
+                Spacer()
+                POSIconButton(symbol: "xmark", label: String(localized: "关闭")) { dismiss() }
+            }
+            HubSheetContent(limit: 400) {
+                VStack(alignment: .leading, spacing: POS.posSpace16) {
+                    scope
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                Button(String(localized: "取消")) { dismiss() }
+                    .buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                if canConfirm {
+                    Button(change.action, action: confirm)
+                        .buttonStyle(POSChoice(primary: true, danger: change.destructive))
+                }
+            }
         }
+        .font(.posReading).padding(POS.posSpace24).frame(width: HubLabels.chinese ? 466 : 540)
+        .background(Color.white).foregroundStyle(Color.ink).tint(Color.iris)
     }
-    private var origin: String {
-        change.localURL?.path ?? (item.source.address.isEmpty ? item.source.displayName : item.source.address)
-    }
-    private var formats: [String] {
-        (change.useInstalled ? item.installedExtensions : item.package.runtime?.extensions) ?? []
-    }
+
     private var canConfirm: Bool {
         if case .install = change { return item.canInstall }
         return true
     }
 
-    private var reviewVersion: String {
-        change.useInstalled ? item.installedVersion ?? item.package.version : item.marketVersion
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 12) {
-                HubBadge(item: item, size: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 19, weight: .semibold))
-                        .lineLimit(2).accessibilityAddTraits(.isHeader)
-                    Text(verbatim: item.publisher(useInstalled: change.useInstalled).label)
-                        .foregroundStyle(Color.hint).lineLimit(2).truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
-                Text(verbatim: reviewVersion).monospacedDigit().foregroundStyle(Color.hint)
-                    .lineLimit(2).truncationMode(.middle).help(reviewVersion)
-            }
-            HubSheetContent(limit: 335) {
-                VStack(alignment: .leading, spacing: 16) {
-                    scope
-                    if expanded {
-                        Rule()
-                        details
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 10) {
-                Button {
-                    expanded.toggle()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(expanded ? String(localized: "收起详情") : String(localized: "查看详情"))
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .medium))
-                    }.foregroundStyle(Color.hint)
-                }.buttonStyle(.plain).accessibilityValue(expanded ? String(localized: "已展开") : String(localized: "已收起"))
-                Spacer()
-                Button { dismiss() } label: { Text(String(localized: "取消")).font(.posTitle) }
-                    .buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
-                if canConfirm {
-                    Button(action: confirm) { Text(change.action).font(.posTitle) }
-                        .buttonStyle(POSChoice(primary: true, danger: change.destructive))
-                }
-            }
+    private var title: String {
+        let name = item.displayName
+        return switch change {
+        case .install: item.isUpdate ? String(localized: "更新插件") : String(localized: "安装插件")
+        case .remove: String(localized: "卸载「\(name)」？")
+        case .connect: String(localized: "允许「\(name)」读取文件？")
+        case .disconnect: String(localized: "停止「\(name)」的采集？")
         }
-        .font(.system(size: 14)).padding(24).frame(width: HubLabels.chinese ? 466 : 540)
-        .background(Color.white).foregroundStyle(Color.ink).tint(Color.iris)
     }
 
     @ViewBuilder private var scope: some View {
-        switch change {
-        case .install:
-            if !item.canInstall {
-                Text(item.reason.isEmpty ? String(localized: "此插件无法安装。") : item.displayReason).foregroundStyle(POS.posTextWarning)
-            } else {
-                VStack(alignment: .leading, spacing: 11) {
-                    if !item.addedPermissions.isEmpty {
-                        fact(String(localized: "新增权限"), item.addedPermissions.map {
-                            $0 == "network" ? String(localized: "访问网络") : HubLabels.permissions[$0] ?? $0
-                        }.joined(separator: HubLabels.separator))
+        if case .install = change {
+            HStack(spacing: POS.posSpace12) {
+                HubBadge(item: item, size: 42)
+                VStack(alignment: .leading, spacing: POS.posSpace4) {
+                    HStack(spacing: POS.posSpace8) {
+                        Text(verbatim: item.displayName).font(.posSection)
+                        if item.isOfficial { HubOfficialTag() }
                     }
-                    if let disclosure = item.displayDisclosure {
-                        fact(String(localized: "读取范围"), disclosure.reads)
-                        fact(String(localized: "保存内容"), disclosure.saves)
-                    } else {
-                        fact(String(localized: "读取范围"), item.summary)
-                        fact(item.hasRecordPolicy ? String(localized: "保存内容") : String(localized: "数据来源"),
-                             item.hasRecordPolicy ? String(localized: "按自定义规则筛选和整理") : item.dataSources)
-                    }
-                    if !item.isUpdate { fact(String(localized: "同步频率"), item.collectionCadence) }
-                    if item.folderProfile && item.isUpdate && !formats.isEmpty {
-                        fact(String(localized: "文件格式"), formats.joined(separator: HubLabels.separator))
-                    }
+                    Text(verbatim: item.marketVersion).monospacedDigit().foregroundStyle(Color.hint)
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.soft, in: RoundedRectangle(cornerRadius: 12))
-                if item.package.runtime?.type == "python-worker-v1" && (item.isLocal || !item.source.isDefault) {
-                    Label(String(localized: "此插件会以你的用户权限运行 Python 脚本。"), systemImage: "terminal")
-                }
-                if item.isUpdate {
-                    Text(String(localized: "更新后需重新授权，已有记录会保留。")).foregroundStyle(Color.hint)
-                }
+                Spacer(minLength: 0)
+                if let links = item.publisher().links { HubCodeLink(url: links.code) }
             }
-        case .remove:
-            Text(String(localized: "卸载后会断开连接并停止采集。已采集的数据会保留。"))
-        case .connect(_, let folder):
-            HubCollectionPreview(item: item)
-            Text(folder.path).textSelection(.enabled)
-        case .disconnect:
-            Text(String(localized: "将停止检查文件夹，已采集的数据会保留。"))
-            if let path = item.folder { Text(path).textSelection(.enabled) }
+            if !item.isOfficial { HubSourceFacts(item: item, localURL: change.localURL) }
+            if item.canInstall {
+                Rule()
+                HubAccessSummary(item: item, reviewing: true)
+                notice
+            } else {
+                Text(item.reason.isEmpty ? String(localized: "此插件无法安装。") : item.displayReason)
+                    .foregroundStyle(POS.posTextWarning)
+            }
+        } else {
+            switch change {
+            case .remove:
+                Text(String(localized: "卸载后会断开连接并停止采集。已采集的数据会保留。"))
+            case .connect(_, let folder):
+                HubCollectionPreview(item: item)
+                Text(verbatim: folder.path).textSelection(.enabled)
+            case .disconnect:
+                Text(String(localized: "将停止检查文件夹，已采集的数据会保留。"))
+                if let path = item.folder { Text(verbatim: path).textSelection(.enabled) }
+            case .install: EmptyView()
+            }
+            DisclosureGroup(String(localized: "权限与来源")) {
+                HubSourceFacts(item: item, installed: true).padding(.top, POS.posSpace8)
+            }.font(.posControl)
         }
     }
 
-    private var details: some View {
-        let digest = change.useInstalled ? item.installedDigest ?? item.digest : item.digest
-        return VStack(alignment: .leading, spacing: 12) {
-            if case .install = change {
-                if item.isUpdate {
-                    if item.collectionScopeChanged, let previous = item.displayInstalledDisclosure {
-                        fact(String(localized: "原先读取"), previous.reads)
-                        fact(String(localized: "原先保存"), previous.saves)
-                    }
-                    fact(String(localized: "同步频率"), item.collectionCadence)
-                }
-                if let disclosure = item.displayDisclosure { fact(String(localized: "记录示例"), disclosure.example) }
-            }
-            if let links = item.publisher(useInstalled: change.useInstalled).links {
-                HStack(spacing: 18) {
-                    Link(String(localized: "源码"), destination: links.code)
-                    Link(String(localized: "版本历史"), destination: links.history)
-                    Link(String(localized: "反馈"), destination: links.feedback)
-                }.foregroundStyle(Color.iris)
-            }
-            fact(String(localized: "插件标识"), item.package.id)
-            fact(String(localized: "安装来源"), origin)
-            if change.useInstalled && item.updateAvailable {
-                if let permissions = item.installedPermissions {
-                    fact(String(localized: "声明权限"), HubLabels.text(permissions, HubLabels.permissions))
-                }
-            } else {
-                fact(String(localized: "声明权限"), HubLabels.text(item.package.permissions, HubLabels.permissions))
-                fact(String(localized: "采集方式"), HubLabels.text(item.package.collection, HubLabels.collection))
-                fact(String(localized: "数据来源"), item.dataSources)
-            }
-            if !digest.isEmpty { fact(String(localized: "校验值"), digest) }
+    @ViewBuilder private var notice: some View {
+        if item.package.runtime?.type == "python-worker-v1" &&
+           (item.isLocal || !item.source.isDefault || item.listing != nil) {
+            Label(String(localized: "此插件会以你的用户权限运行 Python 脚本。"), systemImage: "exclamationmark.triangle")
+                .foregroundStyle(POS.posTextWarning)
         }
-    }
-
-    private func fact(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(label).foregroundStyle(Color.hint).fixedSize().frame(width: HubLabels.chinese ? 58 : 136, alignment: .leading)
-            Text(verbatim: value).foregroundStyle(Color.ink).textSelection(.enabled).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-        }.accessibilityElement(children: .combine)
+        if item.isUpdate {
+            Text(String(localized: "更新后需重新授权，已有记录会保留。")).foregroundStyle(POS.posTextWarning)
+        } else if item.snapshotProfile || item.folderProfile {
+            Text(String(localized: "安装后需另行授权才会开始采集。")).foregroundStyle(Color.hint)
+        }
     }
 }

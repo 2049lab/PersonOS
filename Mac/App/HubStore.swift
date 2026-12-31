@@ -46,6 +46,24 @@ private struct HubReply: Decodable, Sendable {
     @Published private(set) var issue = ""
     @Published private(set) var checkingUpdates = false
     @Published var updatesRequested = false
+    private static let bookmarksKey = "PersonOS.Hub.Bookmarks.v1"
+    @Published private var bookmarks = Set(UserDefaults.standard.stringArray(forKey: HubStore.bookmarksKey) ?? [])
+
+    func isBookmarked(_ channel: HubRatingChannel) -> Bool {
+        bookmarks.contains(channel.bookmarkKey)
+    }
+
+    var bookmarkedEntries: [HubEntry] {
+        guard !bookmarks.isEmpty else { return [] }
+        return entries.filter { $0.ratingChannel.map(isBookmarked) == true }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    func toggleBookmark(_ channel: HubRatingChannel) {
+        if bookmarks.remove(channel.bookmarkKey) == nil { bookmarks.insert(channel.bookmarkKey) }
+        UserDefaults.standard.set(bookmarks.sorted(), forKey: Self.bookmarksKey)
+    }
+
     private static let settingsKey = "PersonOS.Hub.Updates.v1"
     @Published private var policy = HubUpdatePolicy.read(from: .standard, key: HubStore.settingsKey) {
         didSet {

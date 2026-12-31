@@ -145,7 +145,9 @@ import WebKit
         w.titlebarAppearsTransparent = true
         let preferences = UserDefaults(suiteName: "ConnectorTests")!
         preferences.set(false, forKey: "compactSidebar")
-        let host = NSHostingView(rootView: POShell(m: m).defaultAppStorage(preferences))
+        let offline = HubRatingFeed { _ in throw URLError(.notConnectedToInternet) }
+        let host = NSHostingView(rootView: POShell(m: m).defaultAppStorage(preferences)
+            .environment(\.hubRatingFeed, offline))
         host.sizingOptions = [.minSize]
         w.contentView = host
         w.setContentSize(rect.size)
@@ -192,6 +194,8 @@ import WebKit
         let tabStart = POS.posSpace12 + POS.posSizeSidebar + POS.posSpace16 + POS.posSpace32
         let marketHeader = POS.posSizeTitlebar + POS.posSpace20 + POS.posSpace32 + POS.posSizeButton / 2
         let marketTabs = marketHeader + POS.posSizeButton / 2 + POS.posSpace16 + POS.posSizeHeader / 2
+        let detailAction = NSPoint(x: tabStart + POS.posSizeColumn - 80,
+                                   y: marketTabs + POS.posSizeHeader / 2 + POS.posSpace24 + POS.posSpace48 / 2)
         let categoryHeading = marketTabs + POS.posSizeHeader / 2 + POS.posSpace20 + POS.posSpace24 / 2
         let firstRow = categoryHeading + POS.posSpace24 / 2 + POS.posSpace12 + POS.posSizeEntry / 2
         func browse(installed: Bool = false) async throws {
@@ -208,7 +212,7 @@ import WebKit
         func openBundledSettings() async throws {
             try await click(w, x: 356, top: firstRow)
             guard w.attachedSheet == nil else { throw LocalFailure("Bundled collector skipped its package details") }
-            try await click(w, x: rect.width - 94, top: rect.height - 48)
+            try await click(w, x: detailAction.x, top: detailAction.y)
         }
         func chooseMarketItem(_ title: String, category: Bool = false) async throws {
             // Exercise the actual SwiftUI menu without moving the mouse or opening another app.
@@ -264,12 +268,13 @@ import WebKit
         try await click(w, x: tabStart + 44, top: categoryHeading)
         try screenshot("market-category")
         try await browse()
-        // A row's add control opens review. Installing it still requires a separate folder grant.
+        // A row's Install button opens review. Installing it still requires a separate folder grant.
         try await enterSearch("calendar-exports")
-        try await click(w, x: 622, top: firstRow)
+        try await click(w, x: 606, top: firstRow)
         guard let confirmation = w.attachedSheet, !HubStore.shared.entries.contains(where: \.installed)
         else { print("Package review missing or install ran before consent"); return false }
-        try await click(confirmation, x: 440, top: confirmation.contentView!.bounds.height - 40)
+        try screenshot("market-confirm", window: confirmation)
+        try await click(confirmation, x: confirmation.contentView!.bounds.width - 52, top: confirmation.contentView!.bounds.height - 40)
         for _ in 0..<50 where HubStore.shared.busy { try await Task.sleep(for: .milliseconds(100)) }
         guard let installed = HubStore.shared.entries.first(where: \.installed),
               installed.package.id == "calendar-exports", installed.folderProfile, !installed.active, installed.folder == nil else {
@@ -313,10 +318,10 @@ import WebKit
         }
         try await chooseMarketItem(source.name)
         try screenshot("market-additional")
-        try await click(w, x: 622, top: firstRow)
+        try await click(w, x: 606, top: firstRow)
         guard let review = w.attachedSheet else { print("Market did not switch or clear search"); return false }
         try screenshot("market-review", window: review)
-        try await click(review, x: 440, top: review.contentView!.bounds.height - 40)
+        try await click(review, x: review.contentView!.bounds.width - 52, top: review.contentView!.bounds.height - 40)
         for _ in 0..<50 where hub.busy { try await Task.sleep(for: .milliseconds(100)) }
         guard let custom = hub.entries.first(where: { $0.installed && $0.source.id == source.id }),
               custom.package.id == "sample", custom.snapshotProfile, !custom.active,
@@ -324,7 +329,7 @@ import WebKit
             print("Wrong market selected", hub.issue); return false
         }
         try screenshot("market-snapshot")
-        try await click(w, x: rect.width - 94, top: rect.height - 48)
+        try await click(w, x: detailAction.x, top: detailAction.y)
         guard let setup = w.attachedSheet, HubSnapshot.grant(custom) == nil else {
             print("Missing separate collector setup or unexpected authorization"); return false
         }
