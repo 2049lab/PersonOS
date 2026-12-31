@@ -289,7 +289,6 @@ struct ControlCenterView: View {
         case .devices:
             if !Library.separateInstall {
                 POSFormGroup {
-                    ApprovalStyleRow(access: m.localAccess)
                     AutomaticReadRow(access: m.localAccess)
                 }
                 SyncStatusRow(host: m.localAccess.personalHost, sync: m.agents)

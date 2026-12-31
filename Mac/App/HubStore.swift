@@ -271,6 +271,17 @@ private struct HubReply: Decodable, Sendable {
         else if !busy { resumeProfiles() }
     }
 
+    // Scans recheck this policy. Never persist a new grant or register a hook while paused.
+    private func collectionAllowed() async -> Bool {
+        do {
+            try await LocalStore.shared.checkImport("files")
+            return !Task.isCancelled
+        } catch {
+            issue = (error as? LocalFailure)?.message ?? String(localized: "无法读取来源，请检查目录和文件访问权限。")
+            return false
+        }
+    }
+
     func connect(_ item: HubEntry, folder: URL) async {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
               current.installed, current.folderProfile, let digest = current.installedDigest else {
@@ -279,6 +290,7 @@ private struct HubReply: Decodable, Sendable {
         }
         busy = true
         defer { busy = false }
+        guard await collectionAllowed() else { return }
         issue = ""
         do {
             let permission = try HubFolder(folder: folder, digest: digest)
@@ -291,16 +303,23 @@ private struct HubReply: Decodable, Sendable {
         resumeProfiles()
     }
 
-    func connectHook(_ item: HubEntry, options: [String: String]) async {
+    func connectHook(_ item: HubEntry) async {
         guard !busy, item.supportsAgentHook, item.installed, !item.active,
-              item.installedDigest == item.digest, options["managedHook"] == "yes",
-              entries.contains(where: { $0.id == item.id && $0.digest == item.digest && !$0.active && $0.installed }) else {
+              item.installedDigest == item.digest,
+              entries.contains(where: { $0.id == item.id && $0.digest == item.digest && !$0.active && $0.installed && !$0.managementOnly }) else {
             issue = String(localized: "插件状态已变化，请重试。")
             return
         }
         busy = true
         defer { busy = false }
+        guard await collectionAllowed() else { return }
         do {
+            let fm = FileManager.default
+            let root = fm.homeDirectoryForCurrentUser.appendingPathComponent(
+                "Library/Application Support/PersonOS Agent Events/" + item.package.id)
+            try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let options = ["input": root.path, "account": "local", "managedHook": "yes",
+                           "directoryGrant": try HubDirectory.fingerprint(root.path)]
             try HubSnapshot.allow(item, options: options, credentials: [:])
             guard let grant = HubSnapshot.grant(item) else { throw LocalFailure(String(localized: "无法核对会话记录授权。")) }
             do {
@@ -317,12 +336,15 @@ private struct HubReply: Decodable, Sendable {
         }
     }
 
-    func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) {
+    func connectSnapshot(_ item: HubEntry, options: [String: String], credentials: [String: String]) async {
         guard !busy, let current = entries.first(where: { $0.id == item.id && $0.digest == item.digest }),
               !current.active, current.installed, !current.managementOnly else {
             issue = String(localized: "插件状态已变化，请重新打开连接设置。")
             return
         }
+        busy = true
+        defer { busy = false }
+        guard await collectionAllowed() else { return }
         do {
             try HubSnapshot.allow(current, options: options, credentials: credentials)
             issue = ""

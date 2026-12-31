@@ -79,7 +79,25 @@ import Foundation
         precondition(Set(choices.filter { $0.name == "Sample Name" }.map(\.id)) == ["person:one", "person:two"])
         precondition(Set(choices.filter { $0.name == "Friends" }.map(\.detail)) == ["Home", "Work"])
         precondition(choices.contains { $0.id == "source:work" })
+        precondition(choices.contains { $0.id == "person:three" && $0.name == "Team" && $0.detail == "Work" })
         precondition(!choices.contains { ($0.name + $0.detail).contains("@") })
+        let removed = fixture.cards.removeFirst()
+        for mode in [ConnectedMode.preview, .manual] {
+            try await reject {
+                _ = try await reader.read(.init(ids: ["person:one", "person:two"]), mode: mode, cursor: nil)
+            }
+        }
+        // Removing one selected contact must not stall ongoing updates for the rest.
+        let remaining = try await reader.read(.init(ids: ["person:one", "person:two"]), mode: .background, cursor: nil)
+        precondition(remaining.records.map(\.id) == ["two"])
+        fixture.cards.insert(removed, at: 0)
+        try await reject {
+            _ = try await reader.read(.init(ids: ["person:five"]), mode: .preview, cursor: nil)
+        }
+        let retry = try await reader.read(.init(ids: ["person:five"], options: ["email"]), mode: .preview, cursor: nil)
+        precondition(retry.records.map(\.title) == ["only@example.invalid"])
+        let emptyGroup = try await reader.read(.init(ids: ["group:home-group"]), mode: .preview, cursor: nil)
+        precondition(emptyGroup.records.isEmpty && emptyGroup.notice != nil)
         fixture.visits.removeAll()
         fixture.visitsCount = 0
         for ids: Set<String> in [[], ["source:"], ["source:work", "invalid"]] {

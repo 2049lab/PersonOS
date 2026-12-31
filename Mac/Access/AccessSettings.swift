@@ -25,17 +25,6 @@ enum MCPSetup {
     }
 }
 
-struct ApprovalStyleRow: View {
-    @ObservedObject var access: LocalAccess
-
-    var body: some View {
-        POSFormRow(title: String(localized: "读取申请提醒"), icon: "bell") {
-            POSSegments(labels: [String(localized: "灵动岛"), String(localized: "通知")], selected: access.reminderStyle == .island ? 0 : 1,
-                        width: 96, onPaper: true) { access.setReminderStyle($0 == 0 ? .island : .notification) }
-        }
-    }
-}
-
 struct AccessSettings: View {
     @ObservedObject var access: LocalAccess
     @ObservedObject var cloud: PersonCloud

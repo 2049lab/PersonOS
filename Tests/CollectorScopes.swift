@@ -164,8 +164,13 @@ extension CollectorScopes {
         guard let item = hub.entries.first(where: { $0.id == preview.id && $0.installed && !$0.active })
         else { throw LocalFailure("Unable to install the vault package " + hub.issue) }
         let path = vault.resolvingSymlinksInPath().path
+        var selection = item.validatedInput(vault.resolvingSymlinksInPath())
+        try LocalSmoke.check(selection.input?.path == path && selection.issue.isEmpty, "Valid vault was rejected")
+        selection = item.validatedInput(fm.temporaryDirectory.resolvingSymlinksInPath())
+        try LocalSmoke.check(selection.input == nil && !selection.issue.isEmpty,
+                             "Selecting a prohibited root must clear the previously accepted vault")
         let fields = ["input": path, "account": "local", "directoryGrant": try HubDirectory.fingerprint(path)]
-        hub.connectSnapshot(item, options: fields, credentials: [:])
+        await hub.connectSnapshot(item, options: fields, credentials: [:])
         for _ in 0..<180 {
             if hub.entries.first(where: { $0.id == item.id })?.status.contains("新增或更新 1 条") == true { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -197,7 +202,6 @@ extension CollectorScopes {
             throw LocalFailure("Hook test needs a disposable Mac home")
         }
         let queue = home.appendingPathComponent("Library/Application Support/PersonOS Agent Events/cursor")
-        try fm.createDirectory(at: queue, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let urls = try fm.contentsOfDirectory(at: fixtures, includingPropertiesForKeys: nil)
         guard let zip = urls.first(where: { $0.lastPathComponent.hasPrefix("cursor-") }),
               let preview = await hub.local(zip), preview.supportsAgentHook else {
@@ -209,10 +213,13 @@ extension CollectorScopes {
         }
         let receiver = home.appendingPathComponent(".cursor/personos-hook-v1/receive.py")
         try LocalSmoke.check(!fm.fileExists(atPath: receiver.path), "Installation must not activate editor events")
-        let path = queue.resolvingSymlinksInPath().path
-        let options = ["input": path, "account": "local", "managedHook": "yes",
-                       "directoryGrant": try HubDirectory.fingerprint(path)]
-        await hub.connectHook(item, options: options)
+        try await HubChecks.withFilesPaused {
+            await hub.connectHook(item)
+            try LocalSmoke.check(hub.issue.contains("设置 → 访问权限") && !hub.busy && HubSnapshot.grant(item) == nil &&
+                                 !fm.fileExists(atPath: receiver.path) && !fm.fileExists(atPath: queue.path),
+                                 "Paused file access must prevent creation of the event queue and receiver")
+        }
+        await hub.connectHook(item)
         guard fm.fileExists(atPath: receiver.path), let grant = HubSnapshot.grant(item) else {
             throw LocalFailure("No editor receiver after opt-in " + hub.issue)
         }
@@ -246,7 +253,7 @@ extension CollectorScopes {
         let first = try await grant.scan(item)
         let second = try await grant.scan(item)
         try LocalSmoke.check(first.writes == 1 && second.checked == 1 && second.writes == 0, "Event pair or replay failed")
-        await hub.remove(item)
+        try await HubChecks.withFilesPaused { await hub.remove(item) }
         try LocalSmoke.check(!fm.fileExists(atPath: receiver.path) && HubSnapshot.grant(item) == nil,
                              "Uninstall left editor capture active")
         print("PASS  editor ZIP, explicit grant, event pair, replay and hook removal")

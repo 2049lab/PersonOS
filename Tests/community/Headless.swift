@@ -20,6 +20,9 @@ import SwiftUI
     let permissions = [String: Bool]()
     var health: Bool? { get { nil } nonmutating set { fatalError("Unexpected health data") } }
     func open(_ target: HubDestination) { fatalError("Unexpected native connector") }
+    func connectionAction(_ source: ConnectedSource, prominent: Bool = false) -> EmptyView {
+        fatalError("Unexpected native account connection")
+    }
     func summary(_ item: Connector, active: Bool) -> (dot: Color?, caption: String) {
         fatalError("Unexpected native connector")
     }

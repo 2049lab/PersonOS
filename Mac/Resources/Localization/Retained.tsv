@@ -84,7 +84,6 @@ Mac/Access/LocalAccess.swift	audit-log	case .approved: receipt(outcome ?? "已�
 Mac/Access/LocalAccess.swift	audit-log	case .expired: receipt("已超时")
 Mac/Access/LocalAccess.swift	audit-log	default: receipt("未交付")
 Mac/Access/LocalAccess.swift	audit-log	return receipt(result == .expired ? "已超时" : "未交付")
-Mac/Access/LocalAccess.swift	audit-log	if result == status, ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
 Mac/Access/LocalAccess.swift	audit-log	outcome: reportEmpty ? "已告知无结果" : nil, grant: grant?.summary) else {
 Mac/Access/LocalAccess.swift	audit-log	finish(ticket, .denied, device: "Mac", outcome: "已取消")
 Mac/Access/LocalAccess.swift	audit-log	query: grant.query, scope: grant.scope, device: device, outcome: "已撤销",

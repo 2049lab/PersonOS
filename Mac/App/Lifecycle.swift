@@ -60,9 +60,8 @@ private final class QuickPanel: NSPanel {
     private let lock: AppLock
     private let access: LocalAccess
     private let approvals = AccessPanel()
-    private let reminder = AccessReminder()
-    private let island = AccessIsland()
-    var reminderWindow: NSPanel? { island.window ?? reminder.window }
+    private var approvalsSuspended = false
+    var reminderWindow: NSPanel? { approvals.window }
     private(set) var model: PersonModel?
     private var workspace: NSView?
     private var lockScreen: NSView!
@@ -190,10 +189,6 @@ private final class QuickPanel: NSPanel {
         access.sessionActive = { [weak lock] in lock?.unlocked == true }
         access.wake = { [weak self] in self?.updateApprovals() }
         access.changed = { [weak self] in self?.updateApprovals() }
-        access.decisionCompleted = { [weak self] id, allowed in
-            guard let self, self.access.waitingCount == 0, self.lock.unlocked else { return }
-            self.island.showDecision(id: id, allowed: allowed) { [weak self] in self?.updateApprovals() }
-        }
         access.saved = { [weak self] in self?.markChanged() }
         access.reportFailure = { [weak self] message in self?.model?.notify(message) }
         if (try? StoreUpgrade.registry.isReady()) == true { startAccess() }
@@ -215,37 +210,19 @@ private final class QuickPanel: NSPanel {
     }
 
     private func updateApprovals() {
-        if model?.setupStage != nil, access.waitingCount > 0 || model?.hosted.pending != nil {
-            model?.setupStage = nil
+        guard !approvalsSuspended else { return }
+        let request = access.attention
+        let unlocked = lock.unlocked
+        let cloud = unlocked ? model?.hosted : nil
+        guard request != nil || cloud?.pending != nil else { approvals.reset(); return }
+        if model?.setupStage != nil { model?.setupStage = nil }
+        // The panel can appear before a workspace exists. Only the owner's unlock
+        // action for the current request may bring the main window forward.
+        approvals.show(access, cloud, unlocked: unlocked) { [weak self] in
+            guard let self, !self.approvalsSuspended, self.lock.phase == .locked,
+                  let request, self.access.attention?.id == request.id, request.expires > Date() else { return }
+            self.showWindow()
         }
-        let visible = NSApp.isActive && !NSApp.isHidden && window?.isVisible == true && window?.isMiniaturized == false
-        if access.reminderStyle == .island, let key = access.attention {
-            approvals.conceal()
-            reminder.dismiss()
-            island.present(access) { [weak self] in
-                guard let self, self.access.attention?.id == key.id, key.expires > Date() else { return }
-                self.island.pin()
-                self.showWindow()
-            }
-            return
-        }
-        if island.decision != nil && lock.unlocked && access.waitingCount == 0 && access.reminderStyle == .island {
-            return
-        }
-        island.dismiss()
-        if !visible, access.waitingCount > 0 {
-            approvals.conceal()
-            guard let key = access.attention else { reminder.dismiss(); return }
-            reminder.show(until: key.expires) { [weak self] in
-                guard let self, self.access.attention?.id == key.id, key.expires > Date() else { return }
-                self.showWindow()
-                self.updateApprovals()
-            }
-            return
-        }
-        reminder.dismiss()
-        guard let model, lock.unlocked else { approvals.conceal(); return }
-        approvals.show(access, model.hosted)
     }
 
     private func startWorkspace() {
@@ -254,11 +231,7 @@ private final class QuickPanel: NSPanel {
         model = m
         m.localAccess = access
         access.personalHost.refreshSources = { [weak m] in m?.agents.reroute() }
-        m.hosted.pendingChanged = { [weak self] request in
-            guard let self else { return }
-            if request != nil && self.access.sessionActive() { self.showWindow() }
-            self.updateApprovals()
-        }
+        m.hosted.pendingChanged = { [weak self] _ in self?.updateApprovals() }
         m.mainWindow = window
         m.appLock = lock
         m.setupChanged = { [weak self] in self?.updateSetup() }
@@ -338,6 +311,7 @@ private final class QuickPanel: NSPanel {
 
     private func revealWorkspace() {
         guard lock.unlocked else { return }
+        approvalsSuspended = false
         guard registryReady else { prepareRegistry(); return }
         let firstOpen = model == nil
         if firstOpen { startWorkspace() }
@@ -441,10 +415,17 @@ private final class QuickPanel: NSPanel {
 
     @objc private func sessionReturned(_ notification: Notification) {
         if !lock.resumeWithDevice() { promptIfNeeded() }
+        resumeApprovals()
     }
 
     @objc private func displayReturned(_ notification: Notification) {
         lock.resumeWithDevice()
+        resumeApprovals()
+    }
+
+    private func resumeApprovals() {
+        approvalsSuspended = false
+        updateApprovals()
     }
 
     private func lockUntilReturn() {
@@ -455,6 +436,11 @@ private final class QuickPanel: NSPanel {
     @objc func lockNow() { concealWorkspace(forDevice: false) }
 
     private func concealWorkspace(forDevice: Bool) {
+        // Cancelling the queue publishes changes synchronously. Keep all approvals
+        // offscreen during teardown and while the device session is suspended.
+        approvalsSuspended = true
+        approvals.reset()
+        defer { approvalsSuspended = forDevice }
         promptOnEntry = false
         hideQuickPanel()
         model?.appActivity.suspend()
@@ -464,10 +450,7 @@ private final class QuickPanel: NSPanel {
         libraryOpening = nil
         lock.lock(forDevice: forDevice)
         updateSetup()
-        approvals.reset()
         access.lock(forDevice: forDevice)
-        reminder.dismiss()
-        island.dismiss()
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.timeStories.conceal()
@@ -500,7 +483,7 @@ private final class QuickPanel: NSPanel {
     @objc private func didWake(_ notification: Notification) {
         secureSession(notification)
         AppUpdates.shared.didWake()
-        lock.resumeWithDevice()
+        displayReturned(notification)
         model?.agents.refreshAfterWake()
         if !Library.separateInstall { model?.localAccess.personalHost.client.flush() }
         model?.folders.refresh()
@@ -513,16 +496,15 @@ private final class QuickPanel: NSPanel {
         }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        approvalsSuspended = true
+        approvals.reset()
         if !isTest { WorkspaceRun.end() }
         lock.lock()
         model?.suspendReads()
         updateSetup()
-        approvals.reset()
         libraryOpening?.cancel()
         journalCleanup?.cancel()
         access.stop()
-        reminder.dismiss()
-        island.dismiss()
         model?.hosted.stop()
         model?.appleSync.stop()
         model?.appActivity.suspend()
@@ -563,7 +545,6 @@ private final class QuickPanel: NSPanel {
     func applicationDidResignActive(_ notification: Notification) { updateApprovals() }
     func applicationDidHide(_ notification: Notification) { updateApprovals() }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        reminder.dismiss()
         updateApprovals()
     }
     func applicationDidBecomeActive(_ notification: Notification) {

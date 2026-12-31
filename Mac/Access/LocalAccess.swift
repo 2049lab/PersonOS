@@ -79,11 +79,6 @@ import LocalAuthentication
     private var tickets = [Ticket]()
     private var prompt: LAContext?
     private var promptID: String?
-    enum ReminderStyle: String, CaseIterable {
-        case island, notification
-        static let key = "personos.agent.reminder"
-    }
-    @Published private(set) var reminderStyle: ReminderStyle
     @Published private(set) var enabled: Bool
     @Published private(set) var issue = ""
     @Published private(set) var revision = 0
@@ -103,7 +98,6 @@ import LocalAuthentication
     var sessionActive: () -> Bool = { false }
     var wake: () -> Void = {}
     var changed: () -> Void = {}
-    var decisionCompleted: (String, Bool) -> Void = { _, _ in }
     var saved: () -> Void = {}
     var reportFailure: (String) -> Void = { _ in }
     // Project the live tickets only while unlocked. Mac review includes originals
@@ -146,7 +140,6 @@ import LocalAuthentication
         self.preferences = preferences
         self.lifetime = lifetime
         self.reviewDuration = reviewDuration
-        reminderStyle = preferences.string(forKey: ReminderStyle.key).flatMap(ReminderStyle.init(rawValue:)) ?? .island
         enabled = !preferences.bool(forKey: "personos.agent.disabled")
     }
 
@@ -171,13 +164,6 @@ import LocalAuthentication
             if let data = try ruleStore?.read() { automaticReads = try AutomaticReadRules.decode(data) }
             issue = ""
         } catch { issue = (error as? LinkFailure)?.reason ?? error.localizedDescription }
-    }
-
-    func setReminderStyle(_ style: ReminderStyle) {
-        guard style != reminderStyle else { return }
-        preferences.set(style.rawValue, forKey: ReminderStyle.key)
-        reminderStyle = style
-        changed()
     }
 
     func setEnabled(_ value: Bool) {
@@ -605,10 +591,6 @@ import LocalAuthentication
             peer.resume(returning: answer)
         } else {
             socket.answer(ticket.id, answer)
-        }
-        if result == status, ticket.preview != nil, device == "Mac" || device == "iPhone", outcome != "自动允许",
-           result == .approved || result == .denied {
-            decisionCompleted(ticket.id, result == .approved)
         }
         changed()
         return result == status

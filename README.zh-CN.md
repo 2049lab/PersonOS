@@ -104,11 +104,11 @@ shasum -a 256 -c PersonOS-0.2.0-preview.4-arm64.dmg.sha256
 | 查找 1Password 登录项目 | 从此分支构建的版本可在 [1Password 采集器](docs/cloud-connectors.md#1password)中跨保险库勾选登录项目，在采集器内搜索已保存的标题，回到 1Password 打开原项目。 |
 | 连接本机 Agent | 在「连接器 → [Agent 会话](docs/local-mac.md#本机-ai-会话)」查找本机应用，逐个授权。支持 8 个内置来源和 3 个按需安装的插件。Cursor 和 TRAE 只记录授权后的新对话。 |
 | 查找原件 | 在时间线按 **⌘ F**，按标题、正文、来源或标签搜索本机原件。可按类型筛选，按回车打开选中的记录。无需模型或 API Key。[搜索快捷键](docs/local-mac.md#记录与搜索) |
-| 供其他应用使用 | [MCP、A2A 和命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md) 通过 Mac 申请访问。你可以逐条勾选要分享的摘录，事后查看[授权记录](docs/access-and-devices.md#一次读取)。撤销授权可阻止后续访问，已分享的副本无法收回。 |
+| 供其他应用使用 | [MCP、A2A 或命令行客户端](https://github.com/2049lab/personos-hub/blob/main/connectors/agent-access/README.md)的读取申请需要确认时，Mac 在独立弹窗中显示请求方。展开详情，预览并勾选摘录，用触控 ID 批准或直接拒绝。事后可查看[授权记录](docs/access-and-devices.md#查看审计)。 |
 
 默认构建不带账号凭据。[GitHub](docs/cloud-connectors.md#github) 使用本机可信的 GitHub CLI（`gh`）中已登录的账号。1Password 采集器仅在本机钥匙串保存所选项目的标题和定位标识，不读取密码、验证码或备注。
 
-应用锁只保护 PersonOS 界面。拥有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
+撤销授权可阻止后续访问，已分享的副本无法收回。应用锁只保护 PersonOS 界面。拥有相同文件权限的其他进程仍能读取文件。尝试新连接器时，建议先用虚构资料。[安全说明](SECURITY.md)
 
 ## 第一次贡献
 

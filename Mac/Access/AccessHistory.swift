@@ -462,10 +462,10 @@ struct AccessHistoryView: View {
         return [ReviewInboxQuery.pending] + standard.filter(available.contains) + available.subtracting(standard).sorted()
     }
 
-    // The notification style already presents the current preview in a floating
-    // panel. Keep its in-progress selection instead of opening a second form.
+    // The floating panel owns the first request from preparation through review.
+    // Preserve its selection when the same request is opened from history.
     private var panelRequestID: String? {
-        access.reminderStyle == .notification ? access.first?.id : nil
+        access.attention?.id
     }
 
     private func openReview(_ id: String) {

@@ -445,56 +445,26 @@ import SwiftUI
         print("PASS paired phone memory categories, legacy perspectives, Kristal card excerpts, paging and agent isolation")
     }
 
-    static func checkIslandHover(_ access: LocalAccess) async throws {
-        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else {
-            throw LocalFailure("Missing display")
+    private static func verifyPanel(_ panel: NSPanel, line: Int = #line) throws {
+        guard let display = panel.screen?.visibleFrame, panel.contentView != nil else {
+            throw LocalFailure("Missing approval panel at line \(line)")
         }
-        let frame = AccessIsland.Geometry(screen).frame(.peek, reviewing: true)
-        let inside = CGPoint(x: frame.midX, y: frame.midY)
-        let outside = CGPoint(x: frame.minX - 400, y: frame.minY)
-        var point = inside, samples = 0
-        let island = AccessIsland(pointer: { samples += 1; return point })
-        island.present(access) {}
-        defer { island.dismiss() }
-        try await wait { island.stage == .peek }
-        guard let window = island.window, let view = window.contentView else { throw LocalFailure("Missing island") }
-        try verify(island.responds(to: #selector(NSResponder.mouseEntered(with:))) &&
-                   island.responds(to: #selector(NSResponder.mouseExited(with:))))
-        try verify(view.trackingAreas.contains {
-            $0.owner as? AccessIsland === island && $0.options.contains([.activeAlways, .mouseEnteredAndExited])
-        })
-        func move(_ position: CGPoint) throws {
-            point = position
-            let entered = position == inside
-            guard let event = NSEvent.enterExitEvent(with: entered ? .mouseEntered : .mouseExited,
-                    location: window.convertPoint(fromScreen: position), modifierFlags: [], timestamp: 0,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)
-            else { throw LocalFailure("Missing tracking event") }
-            if entered { island.mouseEntered(with: event) } else { island.mouseExited(with: event) }
-        }
-        try move(inside)
-        let start = samples
-        try await Task.sleep(for: .milliseconds(400))
-        try verify(island.stage == .peek && samples - start < 3)
-        try move(outside)
-        try move(inside)
-        try move(outside)
-        try await Task.sleep(for: .milliseconds(360))
-        try verify(island.stage == .peek)
-        try move(inside)
-        try await wait { island.stage == .expanded }
-        try move(outside)
-        try move(inside)
-        try await Task.sleep(for: .milliseconds(160))
-        try verify(island.stage == .expanded)
-        try move(outside)
-        try await wait { island.stage == .compact }
-        island.toggle()
-        try move(inside)
-        try move(outside)
-        try await Task.sleep(for: .milliseconds(160))
-        try verify(island.stage == .expanded && !NSApp.isActive)
-        print("PASS idle island, stationary pointer privacy, cancelled hovers, expansion, collapse and pinning")
+        try verify(panel.isVisible && panel.styleMask.contains(.nonactivatingPanel) &&
+                   !panel.hidesOnDeactivate && panel.sharingType == .none, line: line)
+        try verify(!panel.isKeyWindow && !NSApp.isActive, line: line)
+        try verify(abs(panel.frame.midX - display.midX) <= 1.5 &&
+                   abs(panel.frame.midY - display.midY) <= 1.5, line: line)
+    }
+
+    private static func snapshot(_ panel: NSPanel, _ name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["ACCESS_SCREENSHOTS"] else { return }
+        guard let view = panel.contentView else { throw LocalFailure("Missing approval view") }
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw LocalFailure("Missing pixels") }
+        view.cacheDisplay(in: view.bounds, to: image)
+        guard let data = image.representation(using: .png, properties: [:]) else { throw LocalFailure("Missing PNG") }
+        try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
     }
 
     static func backgroundCheck() async throws {
@@ -503,18 +473,7 @@ import SwiftUI
         try db.run("INSERT OR REPLACE INTO policy VALUES(?, 'on')", [LocalAgent.codex.key])
         defer { _ = try? db.run("DELETE FROM policy WHERE key=?", [LocalAgent.codex.key]) }
         let lock = AppLock(device: MacSecurity())
-        let suite = "ApprovalStyle." + UUID().uuidString
-        let display = CGRect(x: 40, y: 20, width: 1512, height: 982)
-        for notch in [CGSize.zero, CGSize(width: 185, height: 32)] {
-            let geometry = AccessIsland.Geometry(screen: display, notch: notch)
-            let peek = geometry.frame(.peek, reviewing: false)
-            try verify(peek.width == 316 && peek.height == notch.height + 68)
-            for stage in [AccessIsland.Stage.compact, .peek, .expanded, .receipt] {
-                let frame = geometry.frame(stage, reviewing: true)
-                try verify(display.contains(frame) && abs(frame.midX - display.midX) <= 0.5)
-                try verify(frame.maxY == display.maxY - (notch == .zero ? 8 : 0))
-            }
-        }
+        let suite = "BackgroundApproval." + UUID().uuidString
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
         let local = LocalAccess(preferences: prefs)
@@ -522,36 +481,29 @@ import SwiftUI
         let event = Notification(name: NSApplication.didFinishLaunchingNotification)
         desktop.applicationDidFinishLaunching(event)
         defer { desktop.applicationWillTerminate(event) }
-        try verify(local.issue.isEmpty && local.reminderStyle == .island)
+        try verify(local.issue.isEmpty)
         try verify(!desktop.window.isVisible && !NSApp.isActive && !lock.busy)
         let reader = try Plugin(.codex)
         defer { if reader.client.isRunning { reader.client.terminate() } }
-        try reader.call("context_read", ["purpose": "测试后台提醒", "query": "虚构记录", "scope": "session", "limit": 1])
-        try await wait { local.waitingCount == 1 }
-        guard let panel = desktop.reminderWindow else { throw LocalFailure("No reminder") }
-        try verify(panel.title == "PersonOS · 上下文审批" && panel.isVisible)
-        try verify(local.first == nil && local.attention != nil)
-        try verify(panel.styleMask.contains(.nonactivatingPanel) && !panel.hidesOnDeactivate)
-        try verify(!panel.isKeyWindow && !NSApp.isActive && !desktop.window.isVisible)
-        try verify(!lock.busy && !lock.unlocked && desktop.model == nil)
-        let oldID = local.attention?.id
-        local.setReminderStyle(.notification)
-        try verify(LocalAccess(preferences: prefs).reminderStyle == .notification)
-        try verify(!panel.isVisible && desktop.reminderWindow?.title == "PersonOS · 待审批")
-        try verify(desktop.reminderWindow?.isVisible == true && desktop.reminderWindow?.isKeyWindow == false)
-        try verify(local.attention?.id == oldID && local.waitingCount == 1)
+        try reader.call("context_read", ["purpose": "测试后台审批", "query": "虚构记录", "scope": "session", "limit": 1])
+        try await wait { local.waitingCount == 1 && desktop.reminderWindow?.isVisible == true }
+        guard let panel = desktop.reminderWindow, let key = local.attention else { throw LocalFailure("No approval") }
+        try verifyPanel(panel)
+        try verify(local.first == nil && local.pending.isEmpty)
+        try verify(!lock.busy && !lock.unlocked && desktop.model == nil && !desktop.window.isVisible)
+        try verify(!panel.title.contains("虚构记录") && !panel.title.contains("测试后台审批"))
         local.declineLockedRequest(id: "stale")
-        try verify(local.waitingCount == 1)
-        local.declineLockedRequest(id: oldID!)
+        try verify(local.attention?.id == key.id && local.waitingCount == 1)
+        local.declineLockedRequest(id: key.id)
         try await reader.expect("denied")
+        try await wait { desktop.reminderWindow == nil && !panel.isVisible }
         try verify(!lock.unlocked && local.waitingCount == 0)
-        local.setReminderStyle(.island)
         try reader.call("context_read", ["purpose": "验证撤回", "query": "虚构记录", "scope": "session", "limit": 1])
-        try await wait { desktop.reminderWindow != nil }
+        try await wait { desktop.reminderWindow?.isVisible == true }
         reader.client.terminate()
         try await wait { desktop.reminderWindow == nil }
         try verify(!desktop.window.isVisible && !NSApp.isActive)
-        print("PASS background plugin request shows only a nonactivating reminder and clears on cancellation")
+        print("PASS background request stays private in a centered panel and closes on denial or withdrawal")
     }
 
     static func run() async throws {
@@ -654,11 +606,7 @@ import SwiftUI
         try verify(request.selectionSummary([note.id]).contains("1/2"))
         let queued = try client()
         try await wait { access.pending.count == 2 }
-        try await capture(AgentApprovalView(access: access, ticket: request, pid: 1234)
-            .frame(width: 504, height: 548).background(.white), "approval")
-        try await capture(AgentApprovalView(access: access, ticket: request, pid: 1234, island: true)
-            .frame(width: 470, height: 548).background(.black).colorScheme(.dark), "island-card")
-        try await capture(ApprovalStyleRow(access: access).padding().frame(width: 440).background(.white), "reminder-settings")
+        try await capture(ReviewSnapshot(access: access, ticket: request), "approval-queue")
         try verify(access.first?.id == request.id)
         queued.0.terminate()
         try await wait { access.waitingCount == 1 }
@@ -969,61 +917,92 @@ import SwiftUI
         try await wait { access.first != nil }
         guard let ticket = access.first, ticket.items.count >= 2,
               ApprovalBatch.group(ticket.items).count == 1 else { throw LocalFailure("Missing batch") }
-        let window = NSPanel(contentRect: NSRect(x: -9000, y: -9000, width: 470, height: 548),
-                             styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-        var interactions = 0
-        let host = NSHostingView(rootView: AgentApprovalView(access: access, ticket: ticket, pid: 1,
-            island: true, interacted: { interactions += 1 }).frame(width: 470, height: 548)
-            .background(.black).colorScheme(.dark).environment(\.locale, Locale(identifier: "zh_CN")))
-        window.contentView = host
-        window.orderBack(nil)
+        let window = try await reviewPanel(access, ticket)
         defer { window.orderOut(nil) }
-        try await Task.sleep(for: .milliseconds(350))
-        func click(_ x: CGFloat, _ y: CGFloat) async throws {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                window.sendEvent(NSEvent.mouseEvent(with: type, location: .init(x: x, y: 548 - y),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
-            }
-            try await Task.sleep(for: .milliseconds(150))
-        }
-        func snapshot(_ name: String) throws {
-            if let dir = ProcessInfo.processInfo.environment["ACCESS_SCREENSHOTS"],
-               let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                host.cacheDisplay(in: host.bounds, to: image)
-                try image.representation(using: .png, properties: [:])!.write(
-                    to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
-            }
-        }
-        try await click(388, 514) // Disabled before any selection.
-        try verify(interactions == 0 && prompts == 0)
-        try await click(91, 136) // Batch name.
-        try verify(interactions == 1)
-        try await click(414, 136) // Expand without changing selection.
-        try snapshot("batch-open")
-        try verify(interactions == 2 && prompts == 0)
-        try await click(54, 196) // Exclude just the first item.
-        try snapshot("batch-selected")
-        try verify(interactions == 3 && prompts == 0)
-        try await click(388, 514)
-        try verify(prompts == 1 && !NSApp.isActive)
+        try snapshot(window, "approval-batch-closed")
+        try await click(.details, in: window)
+        try snapshot(window, "approval-batch-details")
+        try await click(.allow, in: window) // No selection yet.
+        try verify(prompts == 0 && access.first?.id == ticket.id)
+        try await click(.batch, in: window)
+        try await click(.expand, in: window)
+        try snapshot(window, "approval-batch-open")
+        try verify(prompts == 0 && access.first?.id == ticket.id)
+        try await click(.item, in: window) // Exclude just the first item.
+        try snapshot(window, "approval-batch-selected")
+        try verify(prompts == 0 && access.first?.id == ticket.id)
+        try await click(.allow, in: window)
         try await answer(caller, status: .approved, ids: ticket.items.dropFirst().map(\.id))
-        try verify(access.grants.isEmpty)
-        print("PASS offscreen clicks select batch, exclude one, deliver exactly the rest once")
+        try verify(prompts == 1 && !NSApp.isActive && access.grants.isEmpty)
+        print("PASS offscreen clicks open details, select batch, exclude one and deliver exactly the rest once")
     }
 
     private struct ReviewSnapshot: View {
         let access: LocalAccess
         let ticket: LinkedRequest
-        @State private var height: CGFloat = 356
 
         var body: some View {
-            AgentApprovalView(access: access, ticket: ticket, pid: 231, island: true,
-                              measured: { height = min(580, $0) })
-                .frame(width: 470, height: height).padding(.horizontal, 18).padding(.top, 32)
-                .background(.black).clipShape(IslandSilhouette(attached: true, compact: false))
-                .colorScheme(.dark).frame(width: 570, height: 625, alignment: .top).background(Color(po: 0xE4EAF2))
+            AgentApprovalView(access: access, ticket: ticket, pid: 231)
+                .frame(width: 420).fixedSize(horizontal: false, vertical: true)
+                .preferredColorScheme(.light)
         }
+    }
+
+    private static func reviewPanel(_ access: LocalAccess, _ ticket: LinkedRequest) async throws -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: -9000, y: -9000, width: 420, height: 600),
+                            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: ReviewSnapshot(access: access, ticket: ticket)
+            .environment(\.locale, Locale(identifier: "zh_CN"))
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { [weak panel] height in
+                panel?.setContentSize(NSSize(width: 420, height: min(600, height)))
+            })
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.sharingType = .none
+        panel.orderBack(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        return panel
+    }
+
+    // AppKit does not always vend SwiftUI accessibility children offscreen.
+    // Keep hit points together, measured from the top except for the pinned footer.
+    private enum ApprovalControl: String {
+        case details, batch, expand, item, preview, allow
+
+        var point: NSPoint {
+            switch self {
+            case .details: NSPoint(x: 140, y: 225)
+            case .batch: NSPoint(x: 52, y: 375)
+            case .expand: NSPoint(x: 353, y: 375)
+            case .item: NSPoint(x: 72, y: 435)
+            case .preview: NSPoint(x: 345, y: 370)
+            case .allow: NSPoint(x: 330, y: -40)
+            }
+        }
+    }
+
+    private static func click(_ control: ApprovalControl, in window: NSPanel) async throws {
+        func locate(_ object: Any, depth: Int) -> NSPoint? {
+            guard depth < 16, let element = object as? NSAccessibilityProtocol else { return nil }
+            if element.accessibilityIdentifier() == "approval-" + control.rawValue {
+                let frame = window.convertFromScreen(element.accessibilityFrame())
+                if !frame.isEmpty { return NSPoint(x: frame.midX, y: frame.midY) }
+            }
+            for child in element.accessibilityChildren() ?? [] {
+                if let result = locate(child, depth: depth + 1) { return result }
+            }
+            return nil
+        }
+        let y = control.point.y
+        let point = locate(window, depth: 0) ?? NSPoint(x: control.point.x, y: y < 0 ? -y : window.frame.height - y)
+        try verify(window.contentView?.frame.contains(point) == true && !NSApp.isActive)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw LinkFailure() }
+            window.sendEvent(event)
+        }
+        try await Task.sleep(for: .milliseconds(225))
     }
 
     static func approvalExamples() async throws {
@@ -1039,7 +1018,9 @@ import SwiftUI
                           query: "海岬灯塔", scope: items.count == 1 ? "session" : "all", expires: now + 78,
                           items: items, identity: verified ? "行程助手 · 2346AEFC" : nil, limit: 6)
         }
-        let one = sample([first]), many = sample([first, third, second], verified: true), none = sample([])
+        var one = sample([first])
+        one.signedApplication = LocalAgent.codex.name
+        let many = sample([first, third, second], verified: true), none = sample([])
         let groups = ApprovalBatch.group(many.items)
         try verify(one.readSummary == "申请读取 1 条 AI 会话摘录" && many.readSummary == "申请读取 3 条摘录")
         try verify(sample([third]).readSummary == "申请读取 1 条手记")
@@ -1057,13 +1038,25 @@ import SwiftUI
         selection.toggle(groups[0].ids)
         try verify(selection.ids.isEmpty && selection.period == nil)
         let access = LocalAccess()
-        try await capture(ReviewSnapshot(access: access, ticket: one), "island-single")
-        try await capture(ReviewSnapshot(access: access, ticket: many), "island-groups")
-        try await capture(ReviewSnapshot(access: access, ticket: none), "island-empty")
-        try await capture(IslandPeek(request: one, waiting: 1, locked: false)
-            .frame(width: 280, height: 68).background(.black), "island-peek")
-        try await capture(IslandPeek(request: one, waiting: 1, locked: true)
-            .frame(width: 280, height: 68).background(.black), "island-locked")
+        let single = try await reviewPanel(access, one)
+        defer { single.orderOut(nil) }
+        try snapshot(single, "approval-single")
+        try await click(.details, in: single)
+        try snapshot(single, "approval-single-details")
+        try await click(.preview, in: single)
+        try snapshot(single, "approval-single-preview")
+        for (request, name) in [(many, "approval-groups"), (none, "approval-empty")] {
+            let window = try await reviewPanel(access, request)
+            defer { window.orderOut(nil) }
+            try snapshot(window, name)
+            try await click(.details, in: window)
+            try snapshot(window, name + "-details")
+        }
+        try await capture(HStack(alignment: .top, spacing: 16) {
+            ReviewSnapshot(access: access, ticket: one)
+            ReviewSnapshot(access: access, ticket: many)
+            ReviewSnapshot(access: access, ticket: none)
+        }.frame(height: 372, alignment: .top).padding(16).background(Color(po: 0xE4EAF2)), "approval-compare")
         print("PASS source and type batches, selective removal, default single-use and no cross-batch selection")
     }
 
@@ -1587,25 +1580,34 @@ import SwiftUI
         let args: [String: Any] = ["query": "", "scope": "session", "limit": 1, "purpose": "核对临时航线"]
         try client.call("context_read", args)
         try await wait { access.attention != nil }
-        let island = AccessIsland()
-        defer { island.dismiss() }
-        island.present(access) {}
-        island.toggle()
-        let panel = island.window
-        try verify(panel != nil && island.awaitingUnlock && island.ticket == nil)
+        let approval = AccessPanel()
+        defer { approval.reset() }
+        var unlocks = 0
+        approval.show(access, nil, unlocked: false) { unlocks += 1 }
+        guard let lockedPanel = approval.window else { throw LocalFailure("No locked approval") }
+        try verifyPanel(lockedPanel)
+        try verify(access.first == nil && access.pending.isEmpty && unlocks == 0)
         try await Task.sleep(for: .milliseconds(750))
+        try snapshot(lockedPanel, "approval-locked")
         guard let key = access.attention else { throw LinkFailure() }
         try verify(access.preparingClient(key.id) == nil)
         unlocked = true
         access.resume()
-        island.present(access) {}
-        try verify(island.window === panel && !island.awaitingUnlock && island.ticket == nil)
-        try verify(access.preparingClient(key.id) == LocalAgent.claude.name)
+        approval.show(access, nil, unlocked: true) { unlocks += 1 }
+        guard let preparingPanel = approval.window else { throw LocalFailure("No pending approval") }
+        try verifyPanel(preparingPanel)
+        try verify(access.preparingClient(key.id) == LocalAgent.claude.name && access.first == nil)
+        try snapshot(preparingPanel, "approval-preparing")
         try await wait { access.first != nil }
         guard let original = access.first, let choice = original.items.first else { throw LinkFailure() }
-        island.present(access) {}
-        try verify(island.ticket?.id == key.id && choice.id == id)
-        island.dismiss()
+        approval.show(access, nil, unlocked: true) { unlocks += 1 }
+        guard let review = approval.window else { throw LocalFailure("No review window") }
+        try verifyPanel(review)
+        try verify(original.id == key.id && choice.id == id && unlocks == 0)
+        approval.show(access, nil, unlocked: true) { unlocks += 1 }
+        try verify(approval.window === review && unlocks == 0)
+        approval.reset()
+        try verify(approval.window == nil && !review.isVisible)
         // Newly arrived unrelated results may change the ranking but cannot
         // replace, invalidate or enlarge the owner's actual selection.
         let newer = try await save("approval-reef", "另一条航线", time + 2)
@@ -1838,7 +1840,7 @@ import SwiftUI
         print("PASS obsolete save commands rejected without prompts or writes")
         try await access.phone.invite(host: "127.0.0.1")
         let phone = try await LinkedMac.pair(code: access.phone.code!)
-        let entry = try await local.save("蓝鲸展虚构样例\n周六开放 #海洋", file: nil, syncJournal: false)
+        _ = try await local.save("蓝鲸展虚构样例\n周五开放 #海洋", file: nil, syncJournal: false)
         try verify(try await local.linkedItems(scope: .note, query: "蓝鲸展虚构样例 不存在", limit: 3).isEmpty)
         try verify(try await local.linkedItems(scope: .session, query: "蓝鲸展虚构样例 开放", limit: 3).isEmpty)
         let long = String(repeating: "纸", count: 10500) + "周六开放"
@@ -1846,22 +1848,24 @@ import SwiftUI
         try verify(excerpt.contains("周六开放") && excerpt.unicodeScalars.count <= 8000)
         let hit = LinkedItem(id: "example", kind: "note", title: "蓝鲸展", text: excerpt, source: "示例", created: 0)
         try verify(hit.preview(matching: "蓝鲸展 开放").contains("周六开放"))
+        let entry = try await local.save("蓝鲸展虚构样例\n周六开放 #海洋", file: nil)
         try plugin.call("context_read", query)
         try await wait { access.first != nil }
         try verify(access.first?.items.map(\.id) == [entry.id])
-        try await checkIslandHover(access)
-        let island = AccessIsland()
-        access.decisionCompleted = { id, allowed in
-            island.showDecision(id: id, allowed: allowed) {}
+        let approval = AccessPanel()
+        defer { approval.reset() }
+        access.changed = { [weak access, weak approval] in
+            if let access { approval?.show(access, nil, unlocked: true) {} }
         }
-        island.present(access) {}
-        try await wait { island.stage == .peek }
-        try verify(!NSApp.isActive && island.ticket?.id == access.first?.id)
-        island.toggle()
-        try verify(island.stage == .expanded)
-        try await wait { island.contentHeight != 356 }
-        try verify(island.contentHeight < 520 && island.contentHeight > 210 && !NSApp.isActive)
-        print("PASS measured single approval height \(island.contentHeight)")
+        approval.show(access, nil, unlocked: true) {}
+        guard let panel = approval.window else { throw LocalFailure("No review window") }
+        try verifyPanel(panel)
+        try verify(panel.frame.width == 420 && panel.frame.height <= 600)
+        try snapshot(panel, "approval-live-single")
+        approval.conceal()
+        try verify(!panel.isVisible && access.first?.items.map(\.id) == [entry.id])
+        approval.show(access, nil, unlocked: true) {}
+        try verify(approval.window?.isVisible == true && confirmations == 0)
         do {
             try await access.respond(id: access.first!.id, allowed: [entry.id], duration: 60)
             throw LocalFailure("Unsigned grant")
@@ -1869,17 +1873,14 @@ import SwiftUI
         try verify(access.grants.isEmpty && confirmations == 0)
         try await access.respond(id: access.first!.id, allowed: [])
         try await plugin.expect("denied")
-        try verify(island.decision == .denied && island.ticket == nil)
-        try await wait { island.window == nil }
+        try await wait { approval.window == nil }
         try plugin.call("context_read", query)
-        try await wait { access.first != nil }
-        island.present(access) {}
+        try await wait { access.first != nil && approval.window?.isVisible == true }
         try await phone.decide(id: access.first!.id, allowed: [entry.id])
         try await plugin.expect("approved", excerpt: "周六开放")
-        try verify(island.decision == .allowed && island.ticket == nil)
-        try await wait { island.window == nil }
-        access.decisionCompleted = { _, _ in }
-        print("PASS island expansion, private decision receipts and collapse after Mac / phone decisions")
+        try await wait { approval.window == nil }
+        access.changed = {}
+        print("PASS private review is concealed without approval and closes after Mac or phone decisions")
         try verify(access.grants.isEmpty)
         // A second host has to make its own request, even after an iPhone-approved read.
         let claude = try Plugin(.claude)

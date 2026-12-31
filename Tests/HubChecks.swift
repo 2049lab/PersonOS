@@ -3,6 +3,19 @@ import Synchronization
 import UserNotifications
 
 enum HubChecks {
+    @MainActor static func withFilesPaused(_ action: () async throws -> Void) async throws {
+        let store = LocalStore.shared
+        try await store.checkImport("files")
+        try await store.access("files", enable: false)
+        do {
+            try await action()
+        } catch {
+            try await store.access("files", enable: true)
+            throw error
+        }
+        try await store.access("files", enable: true)
+    }
+
     @MainActor private static func checkNativeSources(_ entries: [HubEntry]) async throws {
         let store = LocalStore.shared
         for source in [ConnectedSource.mail, .contacts] {
@@ -132,6 +145,7 @@ enum HubChecks {
         hub.toggleBookmark(bookmark)
         try LocalSmoke.check(!hub.isBookmarked(bookmark) && hub.bookmarkedEntries.isEmpty, "Remove the saved plugin")
         try await checkNativeSources(hub.entries)
+        try checkConnectedPicker()
         let home = HubBrowser().listing(hub.entries, query: "")
         let installed = HubBrowser(installedOnly: true).listing(hub.entries, query: "")
         try LocalSmoke.check((home.groups[.other] ?? []).allSatisfy { $0.listing != nil },
@@ -239,6 +253,11 @@ enum HubChecks {
         }
         try fm.createSymbolicLink(at: folder.appendingPathComponent("link.md"),
                                   withDestinationURL: child.appendingPathComponent("nested.md"))
+        try await withFilesPaused {
+            await hub.connect(entry, folder: folder)
+            try LocalSmoke.check(hub.issue.contains("设置 → 访问权限") && !hub.busy && HubFolder.grant(entry) == nil,
+                                 "Paused file access must block folder grants and explain how to resume")
+        }
         await hub.connect(entry, folder: folder)
         for _ in 0..<200 {
             if hub.entries.first(where: { $0.id == entry.id })?.status.contains("已检查") == true { break }
@@ -256,7 +275,11 @@ enum HubChecks {
         try Data("# New\nScheduled entry".utf8).write(to: folder.appendingPathComponent("new.markdown"))
         let next = try await grant.scan(entry, previous: replay.checkpoint)
         try LocalSmoke.check(next.writes == 1 && next.checkpoint.count == 2, "Incremental collection")
-        await hub.disconnect(entry)
+        try await withFilesPaused {
+            await hub.disconnect(entry)
+            try LocalSmoke.check(hub.issue.isEmpty && HubFolder.grant(entry) == nil,
+                                 "Pausing files must not prevent revoking a folder grant")
+        }
         try await verifyRevocation(entry, grant: grant)
         await hub.remove(entry)
         try LocalSmoke.check(hub.entries.contains { $0.id == profile.id && !$0.installed }, "Uninstall")
@@ -306,7 +329,18 @@ enum HubChecks {
         let source = folder.appendingPathComponent("chat.json")
         let payload = #"{"type":"personal_chat","name":"Garden","id":331,"messages":[{"type":"message","id":91,"text":"Plant basil.","from":"Botanist","date_unixtime":"1764414000"}]}"#
         try Data(payload.utf8).write(to: source)
-        hub.connectSnapshot(worker, options: ["input": source.path, "account": "test"], credentials: [:])
+        var selection = worker.validatedInput(source)
+        try LocalSmoke.check(selection.input == source && selection.issue.isEmpty, "Valid file was rejected")
+        selection = worker.validatedInput(folder.appendingPathComponent("link.md"))
+        try LocalSmoke.check(selection.input == nil && !selection.issue.isEmpty,
+                             "Selecting a link must clear the previously accepted file")
+        let options = ["input": source.path, "account": "test"]
+        try await withFilesPaused {
+            await hub.connectSnapshot(worker, options: options, credentials: [:])
+            try LocalSmoke.check(hub.issue.contains("设置 → 访问权限") && !hub.busy && HubSnapshot.grant(worker) == nil,
+                                 "Paused file access must block snapshot grants and explain how to resume")
+        }
+        await hub.connectSnapshot(worker, options: options, credentials: [:])
         for _ in 0..<180 {
             if hub.entries.first(where: { $0.id == worker.id })?.status.contains("已检查") == true { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -362,7 +396,7 @@ enum HubChecks {
                                  HubBrowser().listing([item], query: slug).isEmpty && retained.groups[group] == [item],
                                  "Retired collector must remain manageable only in Installed: " + slug)
             restored.clearIssue()
-            restored.connectSnapshot(item, options: [:], credentials: [:])
+            await restored.connectSnapshot(item, options: [:], credentials: [:])
             try LocalSmoke.check(!restored.issue.isEmpty && HubSnapshot.grant(item) == nil,
                                  "A retired collector accepted a new grant: " + slug)
         }
@@ -719,5 +753,29 @@ enum HubPublicationChecks {
                                  copy.publisher().label.contains(local ? "本地" : "外部"),
                                  "External packages cannot claim default market attribution")
         }
+    }
+}
+
+extension HubChecks {
+    @MainActor private static func checkConnectedPicker() throws {
+        let mail = [
+            ConnectedChoice(id: "a", name: "Inbox", group: "Work"),
+            ConnectedChoice(id: "b", name: "Inbox", group: "Personal"),
+            ConnectedChoice(id: "c", name: "Sent", group: "Work"),
+        ]
+        let draft = ConnectedSelection(ids: ["a", "b"], options: ["sender"])
+        let valid = ConnectedPanel.initialSelection(.mail, rows: [mail[0], mail[2]], previous: draft)
+        try LocalSmoke.check(valid == ConnectedSelection(ids: ["a"], options: ["sender"]),
+                             "Refreshing a missing mailbox must retain other explicit choices")
+        let none = ConnectedPanel.initialSelection(.mail, rows: [mail[2]], previous: draft)
+        try LocalSmoke.check(none == ConnectedSelection(), "Never transfer the sender option to replacement mailboxes")
+        let matches = ConnectedChoiceGroup.groups(mail, matching: "  inbox   work  ")
+        try LocalSmoke.check(matches.flatMap(\.rows) == [mail[0]], "Find the right inbox using both account and name")
+        let person = ConnectedChoice(id: "private-id", name: "Sam", group: "Contacts", detail: "Example")
+        try LocalSmoke.check(ConnectedChoiceGroup.groups([person], matching: "Sam Example").count == 1 &&
+                             ConnectedChoiceGroup.groups([person], matching: "private-id").isEmpty,
+                             "Contact search should match visible labels only")
+        let selected = ConnectedChoiceGroup.groups(mail, selected: draft.ids)
+        try LocalSmoke.check(selected.flatMap(\.rows) == [mail[0], mail[1]], "Review checked items from multiple accounts")
     }
 }

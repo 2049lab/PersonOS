@@ -182,7 +182,8 @@ struct MicrosoftSetup: View {
                 }
                 try Task.checkCancellation()
                 guard !hub.busy else { throw LocalFailure(String(localized: "市场正在更新，请重试。")) }
-                hub.connectSnapshot(item, options: options, credentials: grant)
+                await hub.connectSnapshot(item, options: options, credentials: grant)
+                try Task.checkCancellation()
                 if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
             } catch is CancellationError { return }
             catch {

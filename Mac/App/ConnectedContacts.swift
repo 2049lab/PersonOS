@@ -87,8 +87,8 @@ struct ConnectedContacts: ConnectedReader {
                 }
                 try book.visit(.source(source.id), options: []) { card in
                     guard !card.id.isEmpty, seen.insert(card.id).inserted else { return true }
-                    let title = card.name.isEmpty ? String(localized: "未命名联系人") : card.name
-                    let detail = [card.organization, name].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let title = [card.name, card.organization].first { !$0.isEmpty } ?? String(localized: "未命名联系人")
+                    let detail = card.organization.isEmpty || title == card.organization ? name : card.organization + " · " + name
                     people.append(.init(id: "person:" + card.id, name: title, group: String(localized: "联系人"), detail: detail))
                     return true
                 }
@@ -112,6 +112,7 @@ struct ConnectedContacts: ConnectedReader {
             }
             var records = [ConnectedRecord](), seen = Set<String>()
             let limit = mode == .preview ? 3 : Int.max
+            let confirming = mode == .preview || (mode == .manual && cursor == nil)
             for query in queries {
                 try Task.checkCancellation()
                 try requireAccess(book.status)
@@ -121,6 +122,15 @@ struct ConnectedContacts: ConnectedReader {
                     return records.count < limit
                 }
                 if records.count >= limit { break }
+                // A short preview can mean a picked person vanished between the
+                // picker and review. A full preview intentionally stopped early.
+                if confirming, case .contacts(let ids) = query, !seen.isSuperset(of: ids) {
+                    throw ConnectedFailure(String(localized: "选中的内容已不可用，请重新选择。"))
+                }
+            }
+            // Empty sources and groups can receive new contacts later.
+            if confirming, records.isEmpty, selection.ids.allSatisfy({ $0.hasPrefix("person:") }) {
+                throw ConnectedFailure(String(localized: "所选联系人没有可保存的内容。请更改所选联系人或字段。"))
             }
             return ConnectedBatch(records: records, cursor: next, notice: records.isEmpty
                 ? String(localized: "所选范围内没有可同步的联系人。") : nil)

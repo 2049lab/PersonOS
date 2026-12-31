@@ -94,60 +94,126 @@ struct CloudApprovalView: View {
         }
     }
     #else
+    var postpone: (() -> Void)? = nil
+    var maximumHeight: CGFloat = 500
+    @State private var details = false
     @State private var expanded: Set<String> = []
+    @State private var attempted = false
+    private var current: Bool { cloud.requests.contains(request) }
 
     private var review: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Label(String(localized: "云端读取申请"), systemImage: "checkmark.icloud")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Text(verbatim: request.caller).font(.title2.weight(.semibold))
-                    if let principal = request.principalId {
-                        let shortID = String(principal.suffix(8))
-                        Text(String(localized: "连接标识  \(shortID)")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(verbatim: request.purpose).lineSpacing(3)
-                    if let query = request.query { Text(String(localized: "关键词  \(query)")) }
-                    Text("\(cloud.username) · \(cloudTime(request.createdAt))")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let label = request.sessionId {
-                        Text(String(localized: "会话  \(label)")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let label = request.hostSessionId {
-                        Text(String(localized: "对方提供的会话名  \(label)")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Divider()
-                    if cloud.requests.contains(request) {
-                        ForEach(request.recordIds, id: \.self) { id in
-                            if let row = cloud.record(id) { choice(row) }
-                            else { Label(String(localized: "资料已不可用"), systemImage: "doc.badge.ellipsis").foregroundStyle(.secondary) }
-                        }
-                        Text(String(localized: "获准的资料含正文、字段和来源信息，对方可在 5 分钟内领取一次。"))
-                            .font(.footnote).foregroundStyle(.secondary)
-                    } else {
-                        Text(String(localized: "这条申请已失效或已处理。")).foregroundStyle(.secondary)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
-            }
-            if let message = cloud.errorMessage {
-                Text(verbatim: message).font(.footnote).foregroundStyle(.secondary).padding(12)
-            }
+        ApprovalLayout(maximumHeight: maximumHeight) {
+            ApprovalHeading(symbol: "icloud", caption: String(localized: "云端读取申请"),
+                            name: current && details ? request.caller : nil)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                if current {
+                    disclosure
+                    if details { requestDetails }
+                } else {
+                    Text(String(localized: "这条申请已失效或已处理。"))
+                        .foregroundStyle(.secondary).frame(minHeight: 62)
+                }
+            }.padding(.horizontal, 16)
+        } footer: {
+            actions
+        }
+        .disabled(cloud.busy)
+        .onChange(of: request) { _, _ in resetReview() }
+        .onChange(of: current) { _, _ in resetReview() }
+        .onChange(of: cloud.enrolled) { _, _ in resetReview() }
+        .onChange(of: request.recordIds.compactMap(cloud.record)) { _, _ in expanded = [] }
+    }
+
+    private func resetReview() {
+        selected = []
+        expanded = []
+        details = false
+        attempted = false
+    }
+
+    private var disclosure: some View {
+        Button { details.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: details ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .bold)).frame(width: 12).foregroundStyle(.secondary)
+                Image(systemName: "doc.text").font(.system(size: 16)).foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                Text(String(localized: "授权详情")).font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 2)
+                Text(String(localized: "\(request.recordIds.count.formatted()) 条"))
+                    .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
+            }.frame(minHeight: 62).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("approval-details")
+        .accessibilityValue(details ? String(localized: "已展开") : String(localized: "已收起"))
+    }
+
+    private var requestDetails: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Divider()
-            HStack {
-                if cloud.requests.contains(request) {
-                    Button(String(localized: "拒绝"), role: .destructive) { decide([]) }
-                    Spacer()
-                    if cloud.busy { ProgressView().controlSize(.small) }
-                    Button(selected.isEmpty ? String(localized: "允许一次") : String(localized: "允许一次（\(selected.count.formatted())）")) { decide(selected) }
-                        .buttonStyle(.borderedProminent).disabled(selected.isEmpty)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: request.caller).font(.system(size: 14, weight: .semibold))
+                Text(verbatim: request.purpose).font(.system(size: 14)).lineSpacing(2)
+                if let query = request.query, !query.isEmpty {
+                    Text(String(localized: "关键词  \(query)"))
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: [cloud.username, cloudTime(request.createdAt)].filter { !$0.isEmpty }.joined(separator: " · "))
+                if let principal = request.principalId {
+                    let shortID = String(principal.suffix(8))
+                    Text(String(localized: "连接标识  \(shortID)"))
+                }
+                if let label = request.sessionId { Text(String(localized: "会话  \(label)")) }
+                if let label = request.hostSessionId { Text(String(localized: "对方提供的会话名  \(label)")) }
+            }.font(.caption).foregroundStyle(.secondary)
+            ForEach(request.recordIds, id: \.self) { id in
+                Divider()
+                if let row = cloud.record(id) { choice(row) }
+                else { Label(String(localized: "资料已不可用"), systemImage: "doc.badge.ellipsis").foregroundStyle(.secondary) }
+            }
+        }.padding(.bottom, 14)
+    }
+
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if current && details {
+                Text(String(localized: "获准的资料含正文、字段和来源信息，对方可在 5 分钟内领取一次。"))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            if current, details || attempted, let message = cloud.errorMessage {
+                Text(verbatim: message).font(.footnote).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                if current {
+                    Button(String(localized: "拒绝"), role: .destructive) {
+                        attempted = true
+                        decide([])
+                    }
+                    if let postpone {
+                        Button(String(localized: "稍后处理"), action: postpone)
+                            .keyboardShortcut(.cancelAction).buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    if cloud.busy {
+                        ProgressView().controlSize(.small)
+                    } else if !details {
+                        Button(String(localized: "查看申请")) { details = true }
+                            .buttonStyle(.borderedProminent).accessibilityIdentifier("approval-review")
+                    } else {
+                        let title = selected.isEmpty ? String(localized: "允许一次") :
+                            String(localized: "允许一次（\(selected.count.formatted())）")
+                        ApprovalAction(title: title) { decide(selected) }
+                            .disabled(selected.isEmpty)
+                    }
                 } else {
                     Spacer()
                     Button(String(localized: "完成")) { dismiss() }
                 }
-            }.padding(18).disabled(cloud.busy)
+            }.controlSize(.large)
         }
-        .onChange(of: request) { _, _ in expanded = [] }
     }
 
     private func choice(_ row: CloudRecord) -> some View {
@@ -174,7 +240,6 @@ struct CloudApprovalView: View {
                 set: { if $0 { expanded.insert(row.id) } else { expanded.remove(row.id) } }
             )) { CloudRecordBody(row: row).padding(.vertical, 10) }
             .font(.subheadline)
-            Divider()
         }
     }
 

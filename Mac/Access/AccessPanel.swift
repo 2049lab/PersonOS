@@ -1,125 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Visible over the current workspace. Only an explicit click opens PersonOS for review.
-@MainActor final class AccessReminder {
-    private(set) var window: NSPanel?
-    private var deadline: Date?
-
-    func dismiss() {
-        window?.orderOut(nil)
-        window?.contentView = nil
-        window = nil
-        deadline = nil
-    }
-
-    func show(until expires: Date, review: @escaping () -> Void) {
-        guard expires > Date() else { dismiss(); return }
-        if deadline == expires, window?.isVisible == true { return }
-        dismiss()
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
-                ?? NSScreen.main else { return }
-        let bounds = screen.visibleFrame.insetBy(dx: 16, dy: 16)
-        let size = NSSize(width: 334, height: 80)
-        let frame = NSRect(x: bounds.maxX - size.width, y: bounds.maxY - size.height,
-                           width: size.width, height: size.height)
-        let panel = NSPanel(contentRect: frame, styleMask: [.nonactivatingPanel, .borderless],
-                            backing: .buffered, defer: false)
-        panel.title = String(localized: "PersonOS · 待审批")
-        panel.level = .floating
-        panel.isRestorable = false
-        panel.isReleasedWhenClosed = false
-        panel.isExcludedFromWindowsMenu = true
-        panel.canHide = false
-        panel.hidesOnDeactivate = false
-        panel.becomesKeyOnlyIfNeeded = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.contentView = NSHostingView(rootView: HStack(spacing: 12) {
-            Image(systemName: "lock.shield").font(.system(size: 23, weight: .medium)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(String(localized: "PersonOS · 读取申请")).font(.system(size: 14, weight: .semibold))
-                Text(String(localized: "查看并选择要发送的资料")).font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Button(String(localized: "查看申请"), action: review).buttonStyle(.borderedProminent)
-        }.padding(.horizontal, 18).frame(width: size.width, height: size.height)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous)))
-        deadline = expires
-        window = panel
-        panel.orderFrontRegardless()
-    }
-}
-
-/// A single non-restorable panel stays independent of any open original or settings sheet.
-@MainActor final class AccessPanel {
-    private var window: NSPanel?
-    private var current: String?
-    private var later: String?
-
-    func conceal() { window?.orderOut(nil) }
-
-    func reset() {
-        conceal()
-        window?.contentView = nil
-        window = nil
-        current = nil
-        later = nil
-    }
-
-    func show(_ access: LocalAccess, _ cloud: PersonCloud) {
-        let id: String
-        let view: AnyView
-        if let ticket = access.first {
-            id = ticket.id
-            view = AnyView(AgentApprovalView(access: access, ticket: ticket, pid: access.process ?? 0))
-        } else if let request = cloud.pending, later != request.id {
-            id = "cloud-" + request.id
-            view = AnyView(VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button(String(localized: "稍后处理")) { [weak self] in
-                        guard !cloud.busy else { return }
-                        self?.reset()
-                        self?.later = request.id
-                    }.buttonStyle(.plain).foregroundStyle(.secondary)
-                }.padding(.horizontal, 22).padding(.top, 16)
-                CloudApprovalView(cloud: cloud, request: request)
-            })
-        } else {
-            if window != nil { reset() }
-            if cloud.pending == nil { later = nil }
-            return
-        }
-        if let window, current == id {
-            if !window.isVisible { window.makeKeyAndOrderFront(nil) }
-            return
-        }
-        reset()
-        current = id
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 504, height: 548),
-                            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-        panel.title = String(localized: "PersonOS · 读取申请")
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = true
-        panel.isRestorable = false
-        panel.isReleasedWhenClosed = false
-        panel.isMovableByWindowBackground = true
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: view.frame(width: 504, height: 548)
-            .background(.white).preferredColorScheme(.light).tint(.iris)
-            .environment(\.locale, .autoupdatingCurrent))
-        panel.center()
-        window = panel
-        panel.makeKeyAndOrderFront(nil)
-    }
-}
-
 private extension LinkedItem {
     // Localize only the fixed source metadata. The sender and quote are user content.
     var approvalSource: String {
@@ -231,130 +112,98 @@ struct AgentApprovalView: View {
     @ObservedObject var access: LocalAccess
     let ticket: LinkedRequest
     let pid: Int32
-    var island = false
-    var collapse: () -> Void = {}
-    var interacted: () -> Void = {}
-    var measured: (CGFloat) -> Void = { _ in }
+    var maximumHeight: CGFloat = 600
     @State private var selection = ApprovalSelection()
     @State private var openBatches = Set<ApprovalBatch.Key>()
     @State private var expanded = Set<String>()
     @State private var details = false
     @State private var checking = false
     @State private var issue = ""
-    @State private var head: CGFloat = 0
-    @State private var middle: CGFloat = 0
-    @State private var foot: CGFloat = 0
-
-    private var secondaryInk: Color { island ? .white.opacity(0.66) : .hint }
-    private var accentInk: Color { island ? Color(po: 0x9DCBFF) : .iris }
-    private var separator: some View { (island ? Color.white.opacity(0.16) : Color.line).frame(height: 1) }
+    private var secondaryInk: Color { .secondary }
+    private var accentInk: Color { .accentColor }
+    private var separator: some View { Divider() }
     private var single: Bool { ticket.preselectedSingle }
     private var sending: [LinkedItem] { selection.contents(for: ticket) }
     private var canRepeat: Bool { ticket.mayRepeat && access.canRepeat(ticket.id, selected: Set(sending.map(\.id))) }
     private var period: RepeatDuration? { canRepeat ? selection.period : nil }
-    private var totalHeight: CGFloat { head + middle + foot }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { head = $0 }
-            ScrollView {
-                review.frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { middle = $0 }
-            }.scrollBounceBehavior(.basedOnSize)
-            footer.fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { foot = $0 }
+    private var recipient: String { ticket.identity ?? ticket.signedApplication ?? ticket.client }
+    private var launcherIcon: NSImage? {
+        guard let agent = LocalAgent.allCases.first(where: { $0.hasPlugin && $0.name == ticket.signedApplication }) else {
+            return nil
         }
-        .onChange(of: totalHeight) { _, height in
-            if island, head > 0, middle > 0, foot > 0 { measured(height + 1) }
-        }
-        .padding(.horizontal, 22).disabled(checking).foregroundStyle(island ? Color.white : Color.ink)
+        return Connector.agent(agent).logo
+    }
+    private var verification: String {
+        if ticket.identity != nil { return String(localized: "凭据已验证") }
+        if ticket.signedApplication != nil { return String(localized: "应用签名已验证") }
+        return String(localized: "身份未验证")
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            let verified = ticket.identity != nil || ticket.signedApplication != nil
-            Image(systemName: verified ? "checkmark.shield.fill" : "person.crop.circle.badge.questionmark")
-                .font(.system(size: 16)).foregroundStyle(verified ? accentInk : secondaryInk)
-            Text(verbatim: ticket.identity ?? ticket.client).font(.system(size: 15, weight: .semibold))
-                .lineLimit(1).truncationMode(.middle)
-            Text(ticket.identity != nil ? String(localized: "凭据已验证") : verified ? String(localized: "应用签名已验证") : String(localized: "身份未验证"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(verified ? accentInk : island ? Color(po: 0xEFC48C) : POS.posTextWarning)
-                .fixedSize()
-            Button {
-                interacted()
-                details.toggle()
-            } label: {
-                Image(systemName: details ? "info.circle.fill" : "info.circle").font(.system(size: 14))
-                    .frame(width: 20, height: 24).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(secondaryInk).help(String(localized: "申请详情")).accessibilityLabel(String(localized: "申请详情"))
-            Spacer(minLength: 0)
-            if access.waitingCount > 1 {
-                let additional = access.waitingCount - 1
-                Text(String(localized: "另有 \(additional.formatted()) 个")).font(.posMeta).foregroundStyle(secondaryInk)
-            }
-            if checking {
-                Text(String(localized: "正在核对")).font(.system(size: 12)).foregroundStyle(secondaryInk)
-            } else {
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    let seconds = max(0, Int(ceil(ticket.expires - clock.date.timeIntervalSince1970)))
-                    HStack(spacing: 5) {
-                        ZStack {
-                            Circle().stroke(secondaryInk.opacity(0.32), lineWidth: 2)
-                            Circle().trim(from: 0, to: min(1, CGFloat(seconds) / 60))
-                                .stroke(style: .init(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-                        }.frame(width: 12, height: 12).accessibilityHidden(true)
-                        Text(String(localized: "\(seconds.formatted()) 秒")).font(.system(size: 12, weight: .medium).monospacedDigit())
-                    }.foregroundStyle(seconds <= 10 ? (island ? Color.orange : POS.posTextWarning) : secondaryInk)
-                }.fixedSize()
-            }
-            if island {
-                Button(action: collapse) {
-                    Image(systemName: "chevron.up").font(.system(size: 13, weight: .medium))
-                        .frame(width: 22, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).foregroundStyle(secondaryInk).accessibilityLabel(String(localized: "收起"))
-            }
-        }.padding(.top, island ? 10 : 20).padding(.bottom, 10)
+    var body: some View {
+        ApprovalLayout(maximumHeight: maximumHeight) {
+            ApprovalHeading(signedApplication: ticket.signedApplication, launcherIcon: launcherIcon,
+                            credential: ticket.identity != nil,
+                            caption: ticket.readSummary, name: recipient, identityLabel: verification)
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                disclosure
+                if details { review }
+            }.padding(.horizontal, 16)
+        } footer: {
+            footer
+        }.disabled(checking)
+    }
+
+    private var disclosure: some View {
+        Button { details.toggle() } label: {
+            HStack(spacing: 10) {
+                Image(systemName: details ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 11, weight: .bold)).frame(width: 12).foregroundStyle(.secondary)
+                Image(systemName: "doc.text").font(.system(size: 16)).foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(String(localized: "授权详情")).font(.system(size: 14, weight: .semibold))
+                    if access.waitingCount > 1 {
+                        let additional = access.waitingCount - 1
+                        Text(String(localized: "另有 \(additional.formatted()) 个")).font(.posMeta).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 2)
+                if checking {
+                    Text(String(localized: "正在核对")).font(.posControl).foregroundStyle(.secondary)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        let seconds = max(0, Int(ceil(ticket.expires - clock.date.timeIntervalSince1970)))
+                        Text(String(localized: "\(seconds.formatted()) 秒"))
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundStyle(seconds <= 10 ? Color.orange : Color.secondary)
+                    }.fixedSize()
+                }
+            }.frame(minHeight: 62).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("approval-details")
+        .accessibilityValue(details ? String(localized: "已展开") : String(localized: "已收起"))
     }
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: ticket.purpose).font(.system(size: 19, weight: .semibold))
-                .lineSpacing(3).lineLimit(details ? nil : 3)
-                .accessibilityLabel(String(localized: "申请用途，\(ticket.purpose)"))
-            HStack(spacing: 6) {
+            Divider()
+            Text(verbatim: recipient).font(.system(size: 14, weight: .semibold)).padding(.top, 12)
+            Text(verbatim: ticket.purpose).font(.system(size: 14)).lineSpacing(2)
+                .padding(.top, 5).accessibilityLabel(String(localized: "申请用途，\(ticket.purpose)"))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 12))
-                Text(verbatim: ticket.reviewSearch).lineLimit(details ? nil : 1)
+                Text(verbatim: ticket.reviewSearch)
             }.font(.system(size: 13)).foregroundStyle(secondaryInk).padding(.top, 7)
-            if details {
-                VStack(alignment: .leading, spacing: 5) {
-                    let processID = String(pid)
-                    let limit = ticket.limit ?? ticket.items.count
-                    if let app = ticket.signedApplication {
-                        Text(verbatim: String(localized: "启动应用 \(app) · 本机进程 \(processID)"))
-                    } else {
-                        Text(verbatim: String(localized: "自报名称 \(ticket.client) · 本机进程 \(processID)"))
-                    }
-                    Text(verbatim: String(localized: "搜索范围 \(ticket.requestedScope) · 最多 \(limit.formatted()) 条"))
-                    if ticket.signedApplication != nil {
-                        Text(String(localized: "已核对启动应用的签名。用途由申请方填写。"))
-                    } else {
-                        Text(ticket.identity == nil ? String(localized: "名称和用途由申请方填写。请核对刚刚发起的操作。") : String(localized: "凭据已核对。名称和用途由申请方填写。"))
-                    }
-                    if !ticket.items.isEmpty { Text(String(localized: "每条摘录包含正文、标题、来源、时间、类型和标识。")) }
-                }.font(.posControl).foregroundStyle(secondaryInk).padding(.top, 10)
-            }
-            separator.padding(.top, 15)
             if ticket.items.isEmpty {
                 Text(String(localized: "没有匹配的资料")).font(.headline).padding(.top, 16)
                 Text(String(localized: "可以告知对方没有结果。选择拒绝，对方就不知道是否查到资料。"))
-                    .font(.posControl).foregroundStyle(secondaryInk).padding(.top, 6).padding(.bottom, 16)
+                    .font(.posControl).foregroundStyle(secondaryInk).padding(.top, 6)
             } else {
                 let groups = ApprovalBatch.group(ticket.items)
                 ForEach(groups) { group in
-                    if group.id != groups.first?.id { separator }
+                    separator.padding(.top, group.id == groups.first?.id ? 12 : 0)
                     if group.items.first?.localSourceTitle != nil {
                         ForEach(group.items) { item in itemRow(item, source: item.approvalSource) }
                     } else if group.items.count == 1, let item = group.items.first {
@@ -364,20 +213,38 @@ struct AgentApprovalView: View {
                     }
                 }
             }
-        }
+            sourceDetails
+        }.padding(.bottom, 14)
+    }
+
+    private var sourceDetails: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            let processID = String(pid)
+            let limit = ticket.limit ?? ticket.items.count
+            if let app = ticket.signedApplication {
+                Text(verbatim: String(localized: "启动应用 \(app) · 本机进程 \(processID)"))
+                Text(String(localized: "已核对启动应用的签名。用途由申请方填写。"))
+            } else {
+                if pid > 0 {
+                    Text(verbatim: String(localized: "自报名称 \(ticket.client) · 本机进程 \(processID)"))
+                }
+                Text(ticket.identity == nil ? String(localized: "名称和用途由申请方填写。请核对刚刚发起的操作。") : String(localized: "凭据已核对。名称和用途由申请方填写。"))
+            }
+            Text(verbatim: String(localized: "搜索范围 \(ticket.requestedScope) · 最多 \(limit.formatted()) 条"))
+        }.font(.system(size: 12)).foregroundStyle(secondaryInk).padding(.top, ticket.items.isEmpty ? 12 : 0)
     }
 
     private func check(_ ids: Set<String>, label: String) -> some View {
         let all = ids.isSubset(of: selection.ids)
         let partial = !ids.isDisjoint(with: selection.ids)
         return Button {
-            interacted()
             selection.toggle(ids)
         } label: {
             Image(systemName: all ? "checkmark.circle.fill" : partial ? "minus.circle.fill" : "circle")
                 .font(.system(size: 19)).foregroundStyle(partial ? accentInk : secondaryInk)
                 .frame(width: 24, height: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(label)
+            .accessibilityIdentifier(ids.count > 1 ? "approval-batch" : "approval-item")
             .accessibilityValue(all ? String(localized: "全选") : partial ? String(localized: "部分选中") : String(localized: "未选"))
     }
 
@@ -389,7 +256,6 @@ struct AgentApprovalView: View {
             HStack(spacing: 10) {
                 check(batch.ids, label: String(localized: "选择整组 \(batch.title) \(size.formatted()) 条"))
                 Button {
-                    interacted()
                     selection.toggle(batch.ids)
                 } label: {
                     VStack(alignment: .leading, spacing: 5) {
@@ -404,14 +270,13 @@ struct AgentApprovalView: View {
                 }.buttonStyle(.plain).accessibilityLabel(String(localized: "切换整组选择"))
                 Spacer(minLength: 0)
                 Button {
-                    interacted()
                     if open { openBatches.remove(batch.id) } else { openBatches.insert(batch.id) }
                 } label: {
                     HStack(spacing: 4) {
                         Text(open ? String(localized: "收起") : String(localized: "逐条选"))
                         Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
                     }.padding(.vertical, 6).contentShape(Rectangle())
-                }.buttonStyle(.plain).fixedSize().foregroundStyle(accentInk).font(.posControl)
+                }.buttonStyle(.plain).fixedSize().accessibilityIdentifier("approval-expand").foregroundStyle(accentInk).font(.posControl)
             }.padding(.vertical, 13)
             if open {
                 ForEach(batch.items) { item in
@@ -437,7 +302,6 @@ struct AgentApprovalView: View {
                     Text(Date(timeIntervalSince1970: item.created), format: .dateTime.year().month().day()).fixedSize()
                     Spacer(minLength: 0)
                     Button {
-                        interacted()
                         if open { expanded.remove(item.id) } else { expanded.insert(item.id) }
                     } label: {
                         HStack(spacing: 4) {
@@ -445,6 +309,7 @@ struct AgentApprovalView: View {
                             Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2)
                         }.frame(minHeight: 22).contentShape(Rectangle())
                     }.buttonStyle(.plain).fixedSize().foregroundStyle(accentInk)
+                        .accessibilityIdentifier("approval-preview")
                 }.font(.system(size: 12)).foregroundStyle(secondaryInk)
                 VStack(alignment: .leading, spacing: 7) {
                     Text(verbatim: item.approvalTitle).font(.system(size: 15, weight: .medium)).lineLimit(open ? nil : 2)
@@ -466,10 +331,9 @@ struct AgentApprovalView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            separator
-            if !issue.isEmpty { Text(issue).font(.posMeta).foregroundStyle(.orange).padding(.top, 8) }
-            if !ticket.items.isEmpty {
+        VStack(alignment: .leading, spacing: 8) {
+            if !issue.isEmpty { Text(issue).font(.posControl).foregroundStyle(.orange) }
+            if details && !ticket.items.isEmpty {
                 HStack(spacing: 6) {
                     if sending.isEmpty {
                         Text(String(localized: "共 \(ticket.items.count.formatted()) 条，选择要发送的摘录"))
@@ -480,42 +344,39 @@ struct AgentApprovalView: View {
                     Spacer(minLength: 0)
                     if canRepeat && !sending.isEmpty {
                         Menu {
-                            Button(String(localized: "仅这一次")) { interacted(); selection.period = nil }
+                            Button(String(localized: "仅这一次")) { selection.period = nil }
                             ForEach(RepeatDuration.allCases, id: \.self) { choice in
-                                Button(String(localized: "\(choice.title) 内可重读")) { interacted(); selection.period = choice }
+                                Button(String(localized: "\(choice.title) 内可重读")) { selection.period = choice }
                             }
                         } label: {
                             Text(period?.title ?? String(localized: "仅这一次"))
-                        }.fixedSize().accessibilityLabel(String(localized: "授权时长")).onHover { if $0 { interacted() } }
+                        }.fixedSize().accessibilityLabel(String(localized: "授权时长"))
                     } else {
                         Text(String(localized: "仅这一次")).foregroundStyle(secondaryInk)
                     }
-                }.font(.system(size: 13, weight: .medium)).padding(.top, 12)
+                }.font(.system(size: 13, weight: .medium))
                 if !sending.isEmpty {
                     Text(period == nil ? String(localized: "同时发送标题、来源、时间、类型和标识。") :
                          String(localized: "含标题、来源、时间、类型和标识。同一凭据按相同条件可重读这些摘录，新增或变化的内容除外。锁定即失效。"))
                         .font(.system(size: 12)).foregroundStyle(secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true).padding(.top, 5)
-                } else if canRepeat {
-                    Text(String(localized: "勾选后可设置重读时长。")).font(.system(size: 12)).foregroundStyle(secondaryInk).padding(.top, 5)
                 }
             }
             HStack(spacing: 10) {
-                Button(String(localized: "拒绝")) { decide([]) }.buttonStyle(ApprovalButton(island: island, primary: false))
+                Button(String(localized: "拒绝")) { decide([]) }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                if checking { ProgressView().controlSize(.small) }
-                Button {
-                    decide(Set(sending.map(\.id)), reportEmpty: ticket.items.isEmpty)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "touchid").symbolRenderingMode(.monochrome).font(.system(size: 15))
-                            .foregroundStyle(island ? Color.black : Color.white)
-                        Text(approveTitle)
+                if checking {
+                    ProgressView().controlSize(.small)
+                } else if !details {
+                    Button(String(localized: "查看申请")) { details = true }
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("approval-review")
+                } else {
+                    ApprovalAction(title: approveTitle) {
+                        decide(Set(sending.map(\.id)), reportEmpty: ticket.items.isEmpty)
                     }
-                }.buttonStyle(ApprovalButton(island: island, primary: true))
                     .disabled(sending.isEmpty && !ticket.items.isEmpty)
-            }.padding(.top, 14).padding(.bottom, 18)
+                }
+            }.controlSize(.large)
         }
     }
 
@@ -527,7 +388,6 @@ struct AgentApprovalView: View {
     }
 
     private func decide(_ ids: Set<String>, reportEmpty: Bool = false) {
-        interacted()
         checking = true
         let minutes = ids.isEmpty ? 0 : period?.rawValue ?? 0
         Task {
@@ -535,23 +395,6 @@ struct AgentApprovalView: View {
             do {
                 try await access.respond(id: ticket.id, allowed: ids, reportEmpty: reportEmpty, duration: minutes)
             } catch { issue = String(localized: "未完成授权。请重试或拒绝。") }
-        }
-    }
-}
-
-struct ApprovalButton: ButtonStyle {
-    let island: Bool
-    let primary: Bool
-    @Environment(\.isEnabled) private var enabled
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if island {
-            configuration.label.font(.posControl.weight(.semibold))
-                .foregroundStyle(primary ? Color.black : .white)
-                .padding(.horizontal, 18).frame(minHeight: 34)
-                .background(primary ? Color.white : Color.white.opacity(0.16), in: Capsule())
-                .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
-        } else {
-            POSChoice(primary: primary).makeBody(configuration: configuration)
         }
     }
 }

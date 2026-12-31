@@ -10,6 +10,7 @@ struct ConnectedPanel: View {
     @State private var selection = ConnectedSelection()
     @State private var preview: Review?
     @State private var failure: ConnectedFailure?
+    @State private var selectionNotice: ConnectedFailure?
     @State private var confirmDisconnect = false
     @State private var work: Task<Void, Never>?
     @State private var operation: Operation?
@@ -45,7 +46,7 @@ struct ConnectedPanel: View {
             } else {
                 overview
             }
-            if let failure {
+            if let failure = failure ?? selectionNotice {
                 Text(failure.message).foregroundStyle(POS.posTextWarning)
                     .font(.posControl).fixedSize(horizontal: false, vertical: true)
                 if let url = failure.settings {
@@ -200,6 +201,7 @@ struct ConnectedPanel: View {
         preview = nil
         selection = ConnectedSelection()
         failure = nil
+        selectionNotice = nil
     }
 
     private func run(_ action: Operation) {
@@ -207,6 +209,7 @@ struct ConnectedPanel: View {
         let requested = selection
         operation = action
         failure = nil
+        selectionNotice = nil
         work = Task {
             defer { operation = nil; work = nil }
             do {
@@ -218,6 +221,11 @@ struct ConnectedPanel: View {
                     failure = nil
                     let previous = choices == nil && connected ? store.selection(source) : requested
                     selection = Self.initialSelection(source, rows: rows, previous: previous)
+                    if selection.ids != previous.ids {
+                        selectionNotice = ConnectedFailure(selection.ids.isEmpty
+                            ? String(localized: "选中的内容已不可用，请重新选择。")
+                            : String(localized: "部分选择已不可用，请核对剩余项目。"))
+                    }
                     choices = rows
                 case .preview:
                     guard !requested.ids.isEmpty else { return }
@@ -240,7 +248,9 @@ struct ConnectedPanel: View {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                if action == .load {
+                // A failed refresh leaves the last offered choices and draft
+                // intact. Preview will validate the selected IDs again.
+                if action == .load && choices == nil {
                     store.closePicker(source)
                     reset()
                 }
@@ -253,8 +263,9 @@ struct ConnectedPanel: View {
                                  previous: ConnectedSelection) -> ConnectedSelection {
         let ids = Set(rows.map(\.id))
         var selection = previous
+        selection.ids.formIntersection(ids)
         selection.options.formIntersection(source.options.map(\.key))
-        if !selection.ids.isSubset(of: ids) || selection.ids.count > source.limit {
+        if (!previous.ids.isEmpty && selection.ids.isEmpty) || selection.ids.count > source.limit {
             selection = ConnectedSelection()
         }
         return selection

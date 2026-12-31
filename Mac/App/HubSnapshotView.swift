@@ -93,6 +93,19 @@ extension HubEntry {
         return String(localized: "每 15 分钟读取一次最近的记录。仅使用你为这个插件提供的访问凭证。")
     }
 
+    func validatedInput(_ url: URL) -> (input: URL?, issue: String) {
+        if snapshotUsesDirectory {
+            do { _ = try HubDirectory.fingerprint(url.path) }
+            catch { return (nil, String(localized: "请选择具体资料目录，避开链接和受保护的位置。")) }
+            guard !isOfficial || HubDirectory.recognizes(url, as: package.id) else {
+                return (nil, String(localized: "这个文件夹与所需的资料库不符，请重新选择。"))
+            }
+        } else if !ImportChoice.files.allowsSelection(url) {
+            return (nil, String(localized: "请选择普通文件，避开链接和受保护的目录。"))
+        }
+        return (url, "")
+    }
+
     // Only host-selected bundle identifiers may be resolved by Launch Services.
     private static let snapshotApplications = [
         "apple-notes": "com.apple.Notes", "things": "com.culturedcode.ThingsMac",
@@ -175,6 +188,7 @@ struct SnapshotSetup: View {
     @ObservedObject var hub: HubStore
     @Environment(\.dismiss) private var dismiss
     @State private var input: URL?
+    @State private var submitting = false
     @State private var sessionFolders = [CopilotSessionChoice]()
     @State private var repositories = [URL]()
     @State private var account = ""
@@ -294,21 +308,7 @@ struct SnapshotSetup: View {
         panel.canChooseDirectories = item.snapshotUsesDirectory
         if item.snapshotUsesDirectory { panel.showsHiddenFiles = true }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if item.snapshotUsesDirectory {
-            do { _ = try HubDirectory.fingerprint(url.path) }
-            catch { issue = String(localized: "请选择具体资料目录，避开链接和受保护的位置。"); return }
-            guard !item.isOfficial || HubDirectory.recognizes(url, as: slug) else {
-                input = nil
-                issue = String(localized: "这个文件夹与所需的资料库不符，请重新选择。")
-                return
-            }
-            input = url
-            issue = ""
-            return
-        }
-        guard ImportChoice.files.allowsSelection(url) else { issue = String(localized: "请选择普通文件，避开链接和受保护的目录。"); return }
-        input = url
-        issue = ""
+        (input, issue) = item.validatedInput(url)
     }
 
     var localPicker: LocalPickerSource? { item.localPickerSource }
@@ -342,28 +342,29 @@ struct SnapshotSetup: View {
 
     private func clean(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private func submit(_ operation: @escaping @MainActor () async -> Void) {
+        submitting = true
+        issue = ""
+        Task {
+            defer { submitting = false }
+            await operation()
+            if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
+        }
+    }
+
     private func connect() {
+        guard ready, !hub.busy, !submitting else { return }
+        if item.supportsAgentHook {
+            submit { await hub.connectHook(item) }
+            return
+        }
         var options = [String: String](), credentials = [String: String]()
         if item.snapshotUsesDirectory {
+            guard let input else { return }
             do {
-                let root: URL
-                if item.supportsAgentHook {
-                    root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-                        "Library/Application Support/PersonOS Agent Events/" + slug)
-                    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                            attributes: [.posixPermissions: 0o700])
-                    options["managedHook"] = "yes"
-                } else if let input { root = input } else { return }
-                options["input"] = root.path
-                options["directoryGrant"] = try HubDirectory.fingerprint(root.path)
+                options["input"] = input.path
+                options["directoryGrant"] = try HubDirectory.fingerprint(input.path)
                 options["account"] = "local"
-                if item.supportsAgentHook {
-                    Task {
-                        await hub.connectHook(item, options: options)
-                        if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
-                    }
-                    return
-                }
             } catch {
                 issue = (error as? LocalFailure)?.message ?? String(localized: "无法打开目录。")
                 return
@@ -410,8 +411,9 @@ struct SnapshotSetup: View {
         }
         options.merge(item.mailOptions(selected: slug == "gmail" || zohoFeeds.contains("mail"),
                                        includeSender: includeSender)) { _, value in value }
-        hub.connectSnapshot(item, options: options, credentials: credentials)
-        if hub.issue.isEmpty { dismiss() } else { issue = hub.issue }
+        submit { [options, credentials] in
+            await hub.connectSnapshot(item, options: options, credentials: credentials)
+        }
     }
 
     var body: some View {
@@ -457,11 +459,17 @@ struct SnapshotSetup: View {
             }
             if !issue.isEmpty { Text(issue).foregroundStyle(POS.posTextDanger) }
             HStack(spacing: 10) {
+                if submitting { ProgressView().controlSize(.small) }
                 Spacer()
-                Button(String(localized: "取消")) { joplinLogin?.cancel(); dismiss() }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
+                Button(String(localized: "取消")) {
+                    guard !submitting else { return }
+                    joplinLogin?.cancel()
+                    dismiss()
+                }.buttonStyle(POSChoice()).keyboardShortcut(.cancelAction)
                 Button(item.supportsAgentHook ? String(localized: "安装会话钩子并采集") : String(localized: "允许采集"), action: connect).buttonStyle(POSChoice(primary: true)).disabled(!ready || hub.busy)
             }
-        }.interactiveDismissDisabled(hub.busy).padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
+        }.disabled(submitting).interactiveDismissDisabled(hub.busy || submitting)
+            .padding(24).frame(width: 480).font(.system(size: 15)).foregroundStyle(Color.ink)
             .defaultFocus($headingFocused, true).controlSize(.large)
             .background(Color.white.onTapGesture { headingFocused = true })
             .onDisappear { joplinLogin?.cancel() }
@@ -474,7 +482,9 @@ struct SnapshotSetup: View {
                 }.value
                 guard !Task.isCancelled else { return }
                 sessionFolders = choices
-                if choices.count == 1 && input == nil { input = choices.first?.folder }
+                if choices.count == 1, input == nil, issue.isEmpty, let folder = choices.first?.folder {
+                    (input, issue) = item.validatedInput(folder)
+                }
             }
             .task(id: googleAttempt) {
                 guard usesGoogleLogin, item.installed else { return }
@@ -601,7 +611,7 @@ struct SnapshotSetup: View {
                 if slug == "copilot" && !sessionFolders.isEmpty {
                     Menu {
                         ForEach(sessionFolders, id: \.folder) { choice in
-                            Button(choice.name) { input = choice.folder; issue = "" }
+                            Button(choice.name) { (input, issue) = item.validatedInput(choice.folder) }
                         }
                         Divider()
                         Button(String(localized: "选择目录…"), action: chooseFile)

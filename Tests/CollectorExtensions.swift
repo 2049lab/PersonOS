@@ -58,6 +58,18 @@ import Foundation
         let reopened = PlannerStore(defaults: defaults)
         try check(!reopened.enabled && reopened.selections.values.allSatisfy { $0.isEmpty },
                   "Empty planner selections must remain disabled after restart")
+
+        let visible = [PlannerCalendar(id: "kept", name: "Team"), PlannerCalendar(id: "new", name: "Garden"),
+                       PlannerCalendar(id: "other", name: "Garden")]
+        let saved: Set<String> = ["gone", "kept"]
+        try check(PlannerView.updatedSelection(saved, lists: visible, id: "new", enabled: true) == ["kept", "new"],
+                  "A deleted list blocked a new selection or silently selected a same-named list")
+        try check(PlannerView.updatedSelection(saved, lists: visible, id: "kept", enabled: false) == [],
+                  "A deleted list blocked deselecting the last visible list")
+        try check(PlannerView.updatedSelection(["gone"], lists: visible, id: "new", enabled: true) == ["new"],
+                  "An entirely obsolete selection could not be replaced")
+        try check(PlannerView.updatedSelection(saved, lists: visible, id: "gone", enabled: true) == nil,
+                  "A stale checkbox must not change the saved selection")
     }
 
     // Exercise the production mapping without asking EventKit for access to the host Mac.

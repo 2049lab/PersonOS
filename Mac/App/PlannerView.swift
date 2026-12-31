@@ -79,9 +79,19 @@ struct PlannerView: View {
         Binding(get: {
             store.selections[kind]?.contains(id) == true
         }, set: { enabled in
-            var ids = store.selections[kind] ?? []
-            if enabled { ids.insert(id) } else { ids.remove(id) }
+            guard let ids = Self.updatedSelection(store.selections[kind] ?? [], lists: store.lists[kind] ?? [],
+                                                  id: id, enabled: enabled) else { return }
             store.select(kind, ids: ids)
         })
+    }
+
+    static func updatedSelection(_ selected: Set<String>, lists: [PlannerCalendar], id: String, enabled: Bool) -> Set<String>? {
+        // Reconcile only on an explicit edit. A temporarily unavailable list must
+        // not clear the saved grant just because the picker refreshed.
+        let available = Set(lists.map(\.id))
+        guard available.contains(id) else { return nil }
+        var ids = selected.intersection(available)
+        if enabled { ids.insert(id) } else { ids.remove(id) }
+        return ids
     }
 }

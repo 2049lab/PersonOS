@@ -5,13 +5,16 @@ struct ConnectedChoiceGroup: Identifiable {
     let id: String
     var rows: [ConnectedChoice]
 
-    static func groups(_ choices: [ConnectedChoice], matching query: String = "") -> [Self] {
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func groups(_ choices: [ConnectedChoice], matching query: String = "", selected: Set<String>? = nil) -> [Self] {
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
         var groups = [Self](), positions = [String: Int]()
         for row in choices {
-            guard term.isEmpty || row.name.localizedStandardContains(term)
+            if let selected, !selected.contains(row.id) { continue }
+            guard terms.allSatisfy({ term in
+                row.name.localizedStandardContains(term)
                     || row.group.localizedStandardContains(term)
-                    || row.detail.localizedStandardContains(term) else { continue }
+                    || row.detail.localizedStandardContains(term)
+            }) else { continue }
             if let index = positions[row.group] {
                 groups[index].rows.append(row)
             } else {
@@ -28,6 +31,7 @@ struct ConnectedPanelPicker: View {
     let source: ConnectedSource
     @Binding var selection: Set<String>
     @State private var query = ""
+    @State private var selectedOnly = false
     @FocusState private var searching: Bool
 
     private var limit: Int { source.limit }
@@ -38,15 +42,26 @@ struct ConnectedPanelPicker: View {
     }
 
     var body: some View {
-        let groups = ConnectedChoiceGroup.groups(choices, matching: query)
+        let groups = ConnectedChoiceGroup.groups(choices, matching: query, selected: selectedOnly ? selection : nil)
         VStack(alignment: .leading, spacing: POS.posSpace8) {
-            if choices.count > 1 {
+            // Refresh can leave a single nonmatching row. Keep filters reachable.
+            if choices.count > 1 || !query.isEmpty || selectedOnly {
                 HStack(spacing: POS.posSpace12) {
                     search
                     let count = selection.count.formatted() + " / " + min(limit, choices.count).formatted()
-                    Text(String(localized: "已选 \(count)")).monospacedDigit()
-                        .font(.posControl).foregroundStyle(Color.hint)
-                    if query.isEmpty && source != .contacts && choices.count <= limit {
+                    Button {
+                        selectedOnly.toggle()
+                        query = ""
+                    } label: {
+                        Label(String(localized: "已选 \(count)"), systemImage: selectedOnly
+                              ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .monospacedDigit().foregroundStyle(selectedOnly ? Color.iris : Color.hint)
+                    }
+                    .buttonStyle(.plain).font(.posControl).fixedSize()
+                    .help(selectedOnly ? String(localized: "全部") : String(localized: "仅显示已选项"))
+                    .accessibilityAddTraits(selectedOnly ? .isSelected : [])
+                    .disabled(selection.isEmpty)
+                    if !selectedOnly && query.isEmpty && source != .contacts && choices.count <= limit {
                         let all = selection.count == choices.count
                         Button(all ? String(localized: "取消全选") : String(localized: "全选")) {
                             selection = all ? [] : Set(choices.map(\.id))
@@ -74,9 +89,12 @@ struct ConnectedPanelPicker: View {
                     }.padding(.trailing, POS.posSpace12)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .id(query)
+                .id((selectedOnly ? "selected:" : "all:") + query)
                 .frame(height: listHeight)
             }
+        }
+        .onChange(of: selection.isEmpty) { _, empty in
+            if empty { selectedOnly = false }
         }
     }
 

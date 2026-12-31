@@ -98,6 +98,10 @@ else
     ditto Hub/connectors/cloud-apps/resources "$run/Resources/CloudApps"
     /bin/bash Scripts/prepare-library.sh "$run/Resources/Kristal"
     /bin/bash Scripts/prepare-private-hub.sh "$run/Resources/Kristal" --test-fixtures
+    if [[ "${1:-}" == --access ]]; then
+        cp Mac/Resources/PersonOS.icns Mac/Resources/Pico.png "$run/Resources/"
+        ditto Hub/connectors/agent-sessions/icons "$run/Resources/AgentIcons"
+    fi
     # Bundled helpers make Foundation resolve the CLI's resources inside Contents.
     if [[ -d "$run/Contents/Resources" ]]; then
         ditto "$run/Resources/" "$run/Contents/Resources/"

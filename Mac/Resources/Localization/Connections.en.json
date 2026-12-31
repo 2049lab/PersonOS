@@ -572,7 +572,6 @@
   "无法打开本机索引。可以断开连接后重新选择。": "Couldn’t open the local index. Disconnect, then select your items again.",
   "未找到签名有效的 1Password CLI。请从官网下载并安装，然后重试。": "No signed 1Password CLI found. Install it from the official website and try again.",
   "未能核对 1Password 返回的列表。请更新官方 CLI 并重试。": "Couldn’t verify the list from 1Password. Update the official CLI and try again.",
-  "未能连接 1Password。请解锁应用，在「设置 → 开发者」开启与 1Password CLI 集成，然后重试。": "Couldn’t connect to 1Password. Unlock it, enable “Integrate with 1Password CLI” in Settings → Developer, and try again.",
   "本机索引已满，请减少所选项目。": "The local index is full. Select fewer items.",
   "本次选择将替换该保险库的本机索引，不影响其他保险库。项目不会进入时间线、全局搜索或 AI。": "This selection replaces the local index for this vault only. Items stay out of your timeline, global search, and AI.",
   "正在处理…": "Working…",
@@ -590,5 +589,12 @@
   "选择保险库": "Choose a vault",
   "选择或刷新项目": "Select or refresh items",
   "选择登录项目": "Select logins",
-  "部分旧项目已不可用，确认后会从本机索引中移除。": "Some items are no longer available. Confirming will remove them from the local index."
+  "部分旧项目已不可用，确认后会从本机索引中移除。": "Some items are no longer available. Confirming will remove them from the local index.",
+  "部分选择已不可用，请核对剩余项目。": "Some items are no longer available. Review your remaining selections.",
+  "未能读取账户。请登录并解锁 1Password，必要时在「设置 → 开发者」检查 CLI 集成。": "Couldn’t load accounts. Sign in and unlock 1Password. If needed, check CLI integration in Settings → Developer.",
+  "连接未完成": "Connection incomplete",
+  "请点「重试」，然后在 1Password 中确认授权。": "Click Retry, then approve access in 1Password.",
+  "授权未完成": "Authorization incomplete",
+  "仅显示已选项": "Show selected only",
+  "所选联系人没有可保存的内容。请更改所选联系人或字段。": "No information to save for these contacts. Choose other contacts or fields."
 }

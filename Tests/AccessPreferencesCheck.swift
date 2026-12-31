@@ -4,13 +4,10 @@ import SwiftUI
 @MainActor final class LocalAccess: ObservableObject {
     let phone = MacPhoneLink()
     let personalHost = PersonalHostGateway()
-    enum Style { case notification, island }
-    @Published var reminderStyle = Style.island
     @Published var enabled = true
     var issue = ""
     var identities: [AgentIdentity] = []
     var grants: [LinkedGrant] = []
-    func setReminderStyle(_ value: Style) { reminderStyle = value }
     func setEnabled(_ value: Bool) { enabled = value }
     func start() { fatalError() }
     func removeIdentity(id: String) throws { fatalError() }
@@ -59,9 +56,6 @@ struct PersonAppleSyncView: View { let sync: PersonAppleSync; var body: some Vie
         let access = LocalAccess(), cloud = PersonCloud(), apple = PersonAppleSync()
         let detail = AccessSettings(access: access, cloud: cloud, apple: apple)
         let plain = try await check(detail, language + "-plain")
-        let reminder = try await check(POSFormGroup { ApprovalStyleRow(access: access) }, language + "-reminder")
-        precondition(reminder == POS.posSizeRow + 2 * POS.posSpace24)
-        precondition(access.reminderStyle == .notification)
 
         let long = String(repeating: language == "en" ? "W" : "宽", count: 40)
         let identity = AgentIdentity(id: "0000BBBB-ACCC-4F99-ABCD-1234567890AB", name: long)
@@ -90,7 +84,7 @@ struct PersonAppleSyncView: View { let sync: PersonAppleSync; var body: some Vie
             precondition(!text.contains(long) && !text.contains(identity.id))
         }
         _ = try await check(AgentClientSetup(access: access), language + "-client", sheet: true)
-        print("PASS \(language) · 480 pt access preferences, alerts, credentials, client setup and preview")
+        print("PASS \(language) · 480 pt access preferences, credentials, client setup and preview")
     }
 
     /// Use the same inset as POSSplitView. Ask the content for its size before imposing a window frame.
@@ -132,9 +126,7 @@ struct PersonAppleSyncView: View { let sync: PersonAppleSync; var body: some Vie
             try await Task.sleep(for: .milliseconds(50))
         }
         try capture()
-        if name.hasSuffix("-reminder") {
-            try await click(392, size.height / 2)
-        } else if sheet {
+        if sheet {
             try await click(64, 94)
             try capture("-mcp")
             let height = controller.view.bounds.height

@@ -77,7 +77,7 @@ struct ReviewRequestSheet: View {
                     if let ticket = current.preview, ticket.id == target.id {
                         // LocalAccess.respond and the existing popup accept only the first ticket.
                         AgentApprovalView(access: access, ticket: ticket, pid: isFirst ? access.process ?? 0 : 0,
-                                          island: scheme == .dark, collapse: { dismiss() })
+                                          maximumHeight: 460)
                             .id(ticket.id)
                             .disabled(!isFirst || clock.date >= deadline)
                     } else if current.preview == nil {

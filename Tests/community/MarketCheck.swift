@@ -33,7 +33,7 @@ extension ImportCheck {
 
     func connect(_ item: HubEntry, checked: Int, writes: Int) async throws -> HubSnapshot {
         let options = ["input": input.path, "account": Library.hash("default")]
-        hub.connectSnapshot(item, options: options, credentials: [:])
+        await hub.connectSnapshot(item, options: options, credentials: [:])
         let report = HubSnapshot.Report(checked: checked, writes: writes)
         try await wait("connect") { installed?.status.hasSuffix(report.summary) == true }
         guard let live = installed, live.active, let job = HubSnapshot.grant(live),

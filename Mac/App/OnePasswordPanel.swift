@@ -95,10 +95,18 @@ extension OnePasswordIndex {
     }
 
     private var subtitle: String {
+        switch recovery {
+        case .installApp, .installCLI: return String(localized: "连接设置")
+        case .settings: return accounts.isEmpty ? String(localized: "连接未完成") : String(localized: "授权未完成")
+        case .retry: return String(localized: "读取失败")
+        case nil: break
+        }
         switch step {
         case .saved: return entries.isEmpty ? String(localized: "登录项目") : String(localized: "已连接")
-        case .accounts: return String(localized: "选择 1Password 账户")
-        case .vaults: return String(localized: "选择保险库")
+        case .accounts:
+            if accounts.isEmpty { return String(localized: "连接设置") }
+            return task != nil ? String(localized: "等待授权") : String(localized: "选择 1Password 账户")
+        case .vaults: return task != nil ? String(localized: "登录项目") : String(localized: "选择保险库")
         case .logins: return String(localized: "选择登录项目")
         case .review: return String(localized: "同步预览")
         }
@@ -251,7 +259,11 @@ extension OnePasswordIndex {
     @ViewBuilder private var guidance: some View {
         note(issue)
         HStack(spacing: POS.posSpace12) {
-            if !entries.isEmpty {
+            if step == .vaults, vault != nil {
+                Button(String(localized: "上一步")) { vault = nil; recovery = nil; issue = "" }
+            } else if step == .accounts, accounts.count > 1 {
+                Button(String(localized: "切换账户")) { account = nil; recovery = nil; issue = "" }
+            } else if !entries.isEmpty {
                 Button(String(localized: "返回")) { showSaved(entries) }
             }
             Spacer()
@@ -266,8 +278,19 @@ extension OnePasswordIndex {
                 }
             case .retry, nil: EmptyView()
             }
-            Button(String(localized: "重试")) { if entries.isEmpty { start() } else { connect() } }.buttonStyle(POSChoice(primary: true))
+            Button(String(localized: "重试")) { retry() }.buttonStyle(POSChoice(primary: true))
         }.buttonStyle(POSChoice())
+    }
+
+    private func retry() {
+        recovery = nil
+        if step == .vaults, let vault, account != nil {
+            loadItems(vault)
+        } else if step == .accounts, let account {
+            loadVaults(account)
+        } else {
+            connect()
+        }
     }
 
     private func start() {
@@ -285,6 +308,7 @@ extension OnePasswordIndex {
     }
 
     private func readAccounts() async throws {
+        step = .accounts
         progress = String(localized: "正在连接 1Password…")
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: PrivateItemApplication.bundle),
               await Task.detached(priority: .userInitiated, operation: {
@@ -295,7 +319,6 @@ extension OnePasswordIndex {
         try check()
         guard !users.isEmpty else { throw OnePasswordCLI.Failure.unavailable }
         accounts = users
-        step = .accounts
         if users.count == 1 { try await readVaults(users[0]) }
     }
 
@@ -304,6 +327,7 @@ extension OnePasswordIndex {
     }
 
     private func readVaults(_ user: OnePasswordCLI.Account) async throws {
+        account = user
         progress = String(localized: "请在 1Password 中授权。PersonOS 只请求列表，不请求密码、验证码或备注。")
         let boxes = try await OnePasswordCLI.vaults(account: user.id)
         try check()
@@ -311,7 +335,6 @@ extension OnePasswordIndex {
             issue = String(localized: "这个账户没有可访问的保险库。")
             return
         }
-        account = user
         vaults = boxes
         step = .vaults
     }
@@ -319,10 +342,10 @@ extension OnePasswordIndex {
     private func loadItems(_ box: OnePasswordCLI.Vault) {
         guard let account else { return }
         perform {
+            vault = box
             progress = String(localized: "正在读取登录项目列表…")
             let items = try await OnePasswordCLI.logins(account: account.id, vault: box.id)
             try check()
-            vault = box
             draft = OnePasswordSelection(account: account.id, vault: box.id, items: items, saved: entries)
             query = ""
             step = .logins
@@ -375,12 +398,17 @@ extension OnePasswordIndex {
                 case OnePasswordCLI.Failure.missing, OnePasswordCLI.Failure.untrusted:
                     recovery = .installCLI
                     issue = String(localized: "未找到签名有效的 1Password CLI。请从官网下载并安装，然后重试。")
-                case OnePasswordCLI.Failure.unavailable:
+                case OnePasswordCLI.Failure.unavailable, OnePasswordCLI.Failure.timeout:
                     recovery = .settings
-                    issue = String(localized: "未能连接 1Password。请解锁应用，在「设置 → 开发者」开启与 1Password CLI 集成，然后重试。")
-                case OnePasswordCLI.Failure.timeout:
-                    recovery = .retry
-                    issue = String(localized: "1Password 授权超时，请重试。")
+                    // The CLI does not distinguish a dismissed prompt from a
+                    // refusal. Once accounts loaded, offer the same step again.
+                    if accounts.isEmpty {
+                        issue = String(localized: "未能读取账户。请登录并解锁 1Password，必要时在「设置 → 开发者」检查 CLI 集成。")
+                    } else if case OnePasswordCLI.Failure.timeout = error {
+                        issue = String(localized: "1Password 授权超时，请重试。")
+                    } else {
+                        issue = String(localized: "请点「重试」，然后在 1Password 中确认授权。")
+                    }
                 case OnePasswordCLI.Failure.invalid:
                     recovery = .retry
                     issue = String(localized: "未能核对 1Password 返回的列表。请更新官方 CLI 并重试。")
