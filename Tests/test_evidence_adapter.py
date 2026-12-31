@@ -9,10 +9,11 @@ from struct import pack
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Mac/Kristal"))
+KRISTAL = Path(__file__).resolve().parents[1] / "Mac/Kristal"
+sys.path.insert(0, str(KRISTAL))
 
 from evidence_adapter import PassageMemory, PassageSource
-from evidence_adapter.vector_cache import Page
+from evidence_adapter.vector_cache import Page, numpy_backend
 from kristal import Kristal
 from timem.evidence import EvidencePolicy
 from timem.passages import Hit, PassageIndex, Turn
@@ -136,6 +137,17 @@ class EvidenceAdapterTests(unittest.TestCase):
             reader.prepare({}, {}, lambda key: None)
             self.assertEqual(reader.context("ash", allowed=new), [])
 
+    def test_packaged_runtime_shortlists_vectors_with_numpy(self):
+        backend = numpy_backend()
+        self.assertIsNotNone(backend, "Install the bundled NumPy wheel for vector scoring")
+        self.assertIn(f"numpy=={backend.__version__}", (KRISTAL / "requirements.txt").read_text().splitlines())
+        page = Page.assemble([
+            ((1, "first", 0), pack("<2f", 0, 1)),
+            ((2, "second", 0), pack("<2f", 1, 0)),
+        ])
+        hits = list(page.ranked([1.0, 0.0], allowed=page.memories, limit=1))
+        self.assertEqual(hits, [("second", 0, 1.0)])
+
     def test_shared_page_only_scores_permitted_vectors(self):
         page = Page.assemble([
             ((1, "hidden", 0), pack("<2f", 1, 0)),
@@ -143,6 +155,9 @@ class EvidenceAdapterTests(unittest.TestCase):
         ])
         hits = list(page.ranked([1.0, 0.0], allowed={"visible"}, limit=1))
         self.assertEqual(hits, [("visible", 0, 0.0)])
+        with patch.dict(sys.modules, {"numpy": None}):
+            self.assertIsNone(numpy_backend())
+            self.assertEqual(list(page.ranked([1.0, 0.0], allowed={"visible"}, limit=1)), hits)
 
     def test_vectors_respect_allowed_subset_after_warm_and_prune(self):
         class Encoder:

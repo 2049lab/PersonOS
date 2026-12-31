@@ -78,6 +78,8 @@ Both text and vector retrieval restrict results to the requested item IDs, versi
 
 The text path works offline without an encoder. The same adapter attaches a local vector store when an encoder is available. The build and the standalone worker use the same package pins and do not import a framework checkout.
 
+The packaged runtime includes NumPy for batched scoring of authorized vectors. The adapter loads it on demand. In a custom runtime without NumPy, the adapter scores eligible vectors one at a time in Python.
+
 On Apple silicon, choose how to update the index.
 
 - For on-demand encoding, run `bash Scripts/install-embeddings.sh`.

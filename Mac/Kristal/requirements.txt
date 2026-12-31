@@ -9,6 +9,7 @@ kristal==0.2.3
 timem-core==0.8.0
 xberg==1.5.5
 loguru==0.8.0
+numpy==2.4.6
 pydantic==2.14.4
 pydantic-settings==2.16.4
 pydantic_core==2.50.5
